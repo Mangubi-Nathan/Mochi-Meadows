@@ -22,6 +22,7 @@ interface MarketModalProps {
     fishCaught: number;
   };
   initialTab?: 'market' | 'board';
+  showKeyboardHints?: boolean;
   onClose: () => void;
   onBuyItem: (itemId: string, finalPrice: number) => void;
   onSellFish: (fishName: string, sellAll: boolean, unitPrice: number) => void;
@@ -37,6 +38,7 @@ export const MarketModal: React.FC<MarketModalProps> = ({
   completedRequests,
   stats,
   initialTab = 'market',
+  showKeyboardHints = true,
   onClose,
   onBuyItem,
   onSellFish,
@@ -184,10 +186,10 @@ export const MarketModal: React.FC<MarketModalProps> = ({
         </div>
 
         {/* Navigation Tabs */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 overflow-x-auto touch-pan-x scrollbar-none">
           <button
             onClick={() => setTab('market')}
-            className={`px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-black border-2 transition-all cursor-pointer ${
+            className={`px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-black border-2 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
               tab === 'market'
                 ? 'bg-[#ff7aa8] border-[#ff7aa8] text-white shadow-xs'
                 : 'storybook-card border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff] hover:border-[#ff7aa8]'
@@ -197,7 +199,7 @@ export const MarketModal: React.FC<MarketModalProps> = ({
           </button>
           <button
             onClick={() => setTab('board')}
-            className={`px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-black border-2 transition-all cursor-pointer flex items-center gap-1.5 ${
+            className={`px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-black border-2 transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
               tab === 'board'
                 ? 'bg-[#8f5cff] border-[#8f5cff] text-white shadow-xs'
                 : 'storybook-card border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff] hover:border-[#8f5cff]'
@@ -329,7 +331,7 @@ export const MarketModal: React.FC<MarketModalProps> = ({
                 </div>
                 {caughtFishEntries.length === 0 ? (
                   <div className="storybook-well rounded-2xl p-3 text-xs font-bold text-[#4a3550]/70 dark:text-[#fdeeff]/70">
-                    Your creel is empty right now — fish near any shoreline (Key R) and bring your catch here for coins!
+                    Your creel is empty right now — fish near any shoreline {showKeyboardHints ? '(Key R) ' : ''}and bring your catch here for coins!
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

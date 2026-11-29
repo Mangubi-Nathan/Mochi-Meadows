@@ -34,7 +34,7 @@ interface TouchControlsProps {
   onTownInteract?: () => void;
 }
 
-export const TouchControls: React.FC<TouchControlsProps> = ({
+export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
   isPhone,
   isTablet,
   isLandscapePhone = false,
@@ -66,10 +66,10 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   const joystickBaseRef = useRef<HTMLDivElement | null>(null);
   const knobRef = useRef<HTMLDivElement | null>(null);
   const pointerIdRef = useRef<number | null>(null);
+  const stickCenterRef = useRef<{ cx: number; cy: number }>({ cx: 0, cy: 0 });
   const onJoystickMoveRef = useRef(onJoystickMove);
   onJoystickMoveRef.current = onJoystickMove;
 
-  const [isDragging, setIsDragging] = useState(false);
   const [spellDrawerOpen, setSpellDrawerOpen] = useState(false);
   const [spellDrawerPinned, setSpellDrawerPinned] = useState(false);
 
@@ -86,30 +86,45 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
     }
   }, []);
 
+  const setKnobVisualActive = useCallback((active: boolean) => {
+    const base = joystickBaseRef.current;
+    const knob = knobRef.current;
+    if (base) {
+      base.style.borderColor = active ? '#ff7aa8' : '';
+      base.style.borderWidth = active ? '3px' : '';
+    }
+    if (knob) {
+      knob.style.background = active ? 'linear-gradient(to top right, #ff7aa8, #ff9ebb)' : '';
+      knob.style.borderColor = active ? '#ffffff' : '';
+    }
+  }, []);
+
   const updateStickVector = useCallback(
     (clientX: number, clientY: number) => {
-      const base = joystickBaseRef.current;
-      if (!base) return;
-      const rect = base.getBoundingClientRect();
-      const centerX = rect.left + rect.width / 2;
-      const centerY = rect.top + rect.height / 2;
-
-      const dx = clientX - centerX;
-      const dy = clientY - centerY;
+      const { cx, cy } = stickCenterRef.current;
+      const dx = clientX - cx;
+      const dy = clientY - cy;
       const dist = Math.hypot(dx, dy);
 
-      let nx = 0;
-      let ny = 0;
+      let px = 0;
+      let py = 0;
+      let normX = 0;
+      let normY = 0;
       if (dist > 0) {
         const clampedDist = Math.min(dist, maxRadius);
-        nx = (dx / dist) * clampedDist;
-        ny = (dy / dist) * clampedDist;
+        const ux = dx / dist;
+        const uy = dy / dist;
+        px = ux * clampedDist;
+        py = uy * clampedDist;
+        const mag = clampedDist / maxRadius;
+        normX = ux * mag;
+        normY = uy * mag;
       }
 
       if (knobRef.current) {
-        knobRef.current.style.transform = `translate3d(${nx}px, ${ny}px, 0)`;
+        knobRef.current.style.transform = `translate3d(${px}px, ${py}px, 0)`;
       }
-      onJoystickMoveRef.current(nx, ny, true);
+      onJoystickMoveRef.current(normX, normY, true);
     },
     [maxRadius]
   );
@@ -117,18 +132,24 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   const releaseStick = useCallback(() => {
     if (pointerIdRef.current === null) return;
     pointerIdRef.current = null;
-    setIsDragging(false);
+    setKnobVisualActive(false);
     if (knobRef.current) {
       knobRef.current.style.transform = 'translate3d(0px, 0px, 0)';
     }
     onJoystickMoveRef.current(0, 0, false);
-  }, []);
+  }, [setKnobVisualActive]);
 
   const handleJoystickPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (pointerIdRef.current !== null) return;
+    const base = joystickBaseRef.current;
+    if (!base) return;
+    const rect = base.getBoundingClientRect();
+    stickCenterRef.current.cx = rect.left + rect.width / 2;
+    stickCenterRef.current.cy = rect.top + rect.height / 2;
     pointerIdRef.current = e.pointerId;
-    setIsDragging(true);
+    setKnobVisualActive(true);
     updateStickVector(e.clientX, e.clientY);
   };
 
@@ -201,11 +222,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
         <div
           ref={joystickBaseRef}
           style={{ width: baseSize, height: baseSize }}
-          className={`relative rounded-full flex items-center justify-center cursor-pointer touch-none shadow-xl transition-colors ${
-            isDragging
-              ? 'bg-[#ffffff]/42 dark:bg-[#271d31]/82 border-3 border-[#ff7aa8]'
-              : 'bg-[#ffffff]/28 dark:bg-[#271d31]/65 border-2 border-[#ffffff]/70 dark:border-[#ffd3e2]/50'
-          }`}
+          className="relative rounded-full flex items-center justify-center cursor-pointer touch-none shadow-xl bg-[#ffffff]/30 dark:bg-[#271d31]/68 border-2 border-[#ffffff]/70 dark:border-[#ffd3e2]/50"
         >
           <span className="pointer-events-none absolute top-1.5 text-[9px] text-white/60 font-black">▲</span>
           <span className="pointer-events-none absolute bottom-1.5 text-[9px] text-white/60 font-black">▼</span>
@@ -221,11 +238,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               transform: 'translate3d(0px, 0px, 0)',
               willChange: 'transform',
             }}
-            className={`pointer-events-none rounded-full shadow-lg flex items-center justify-center ${
-              isDragging
-                ? 'bg-linear-to-tr from-[#ff7aa8] to-[#ff9ebb] scale-105 border-2 border-white'
-                : 'bg-white/92 dark:bg-[#3d274c]/92 border-2 border-[#ffb3c7]'
-            }`}
+            className="pointer-events-none rounded-full shadow-lg flex items-center justify-center bg-white/92 dark:bg-[#3d274c]/92 border-2 border-[#ffb3c7]"
           >
             <div className="w-3.5 h-3.5 rounded-full bg-[#ff7aa8]/40 flex items-center justify-center">
               <div className="w-1.5 h-1.5 rounded-full bg-[#ff7aa8]" />
@@ -535,5 +548,5 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
       </div>
     </div>
   );
-};
+});
 

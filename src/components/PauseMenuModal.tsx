@@ -45,6 +45,7 @@ interface PauseMenuModalProps {
     auto: number;
     hints: number;
     camPreset?: number;
+    inputMode?: number;
   };
   onUpdateSettings: (key: string, val: number) => void;
   onExportSave: () => any;
@@ -64,6 +65,10 @@ interface PauseMenuModalProps {
   onSelectTrack?: (idx: number) => void;
   currentSlot?: number;
   onStartFreshInSlot?: () => void;
+  useTouchUI?: boolean;
+  showKeyboardHints?: boolean;
+  hasHardwareKeyboard?: boolean;
+  deviceScreenType?: 'phone' | 'tablet' | 'desktop';
 }
 
 export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
@@ -106,6 +111,10 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
   onSelectTrack,
   currentSlot = 1,
   onStartFreshInSlot,
+  useTouchUI = false,
+  showKeyboardHints = true,
+  hasHardwareKeyboard = !useTouchUI,
+  deviceScreenType = 'desktop',
 }) => {
   const [activeTab, setActiveTab] = useState<'menu' | 'progress' | 'settings' | 'cloud' | 'help'>(initialTab);
   const [cloudSlots, setCloudSlots] = useState<BackupSlotMeta[]>([]);
@@ -273,14 +282,18 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                   ? 'Audio, Graphics & Atmosphere'
                   : activeTab === 'cloud'
                   ? 'Server Backup Slots'
-                  : 'Keyboard & Touch Guide'}
+                  : useTouchUI
+                  ? showKeyboardHints
+                    ? 'Touch & Keyboard Guide'
+                    : 'Touch & Gesture Controls'
+                  : 'Keyboard & Mouse Guide'}
               </span>
             </div>
           </div>
 
           <button
             onClick={onClose}
-            title="Close Menu (Esc)"
+            title={showKeyboardHints ? 'Close Menu (Esc)' : 'Close Menu'}
             className="w-8 h-8 rounded-full storybook-card hover:bg-[#ffd3e2]/50 text-[#4a3550] dark:text-[#fdeeff] font-black text-sm flex items-center justify-center transition-colors active:scale-95 cursor-pointer shrink-0"
           >
             ✕
@@ -288,7 +301,7 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
         </div>
 
         {/* Unified Segmented Navigation Control */}
-        <div className="flex storybook-well p-1 rounded-xl sm:rounded-2xl gap-1 w-full overflow-x-auto select-none scrollbar-none shrink-0">
+        <div className="flex storybook-well p-1 rounded-xl sm:rounded-2xl gap-1 w-full overflow-x-auto touch-pan-x select-none scrollbar-none shrink-0">
           {[
             ['menu', 'Overview', '📋'],
             ['progress', 'Progress', '🏆'],
@@ -364,7 +377,9 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                         <div className="text-[10px] opacity-85 font-bold">Return to exploration</div>
                       </div>
                     </div>
-                    <span className="text-xs opacity-75">Esc</span>
+                    <span className="text-xs opacity-75">
+                      {useTouchUI ? (showKeyboardHints ? 'Tap · Esc' : 'Tap ▶') : 'Esc'}
+                    </span>
                   </button>
                 ) : (
                   <button
@@ -430,7 +445,9 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                       <div className="text-[10px] opacity-75 font-bold">Colors, hats & music tracks</div>
                     </div>
                   </div>
-                  <span className="text-xs opacity-75">Key C</span>
+                  <span className="text-xs opacity-75">
+                    {useTouchUI ? (showKeyboardHints ? 'Tap · C' : 'Wardrobe ›') : 'Key C'}
+                  </span>
                 </button>
 
                 {onOpenSongWeaver && !isTitleScreen && (
@@ -445,10 +462,12 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                       <span className="text-xl">🎼</span>
                       <div className="text-left">
                         <div className="leading-tight">Song Weaver Composer</div>
-                        <div className="text-[10px] opacity-75 font-bold">Compose pentatonic melodies & music boxes</div>
+                        <div className="text-[10px] opacity-75 font-bold">Compose pentatonic melodies &amp; music boxes</div>
                       </div>
                     </div>
-                    <span className="text-xs opacity-75">Key K</span>
+                    <span className="text-xs opacity-75">
+                      {useTouchUI ? (showKeyboardHints ? 'Tap · K' : 'Composer ›') : 'Key K'}
+                    </span>
                   </button>
                 )}
 
@@ -463,11 +482,13 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                     <div className="flex items-center gap-2.5">
                       <span className="text-xl">🏡</span>
                       <div className="text-left">
-                        <div className="leading-tight">Moonlit Cottage & Hamlet</div>
-                        <div className="text-[10px] opacity-75 font-bold">Decorate room, garden, aquarium & hamlet</div>
+                        <div className="leading-tight">Moonlit Cottage &amp; Hamlet</div>
+                        <div className="text-[10px] opacity-75 font-bold">Decorate room, garden, aquarium &amp; hamlet</div>
                       </div>
                     </div>
-                    <span className="text-xs opacity-75">Key H</span>
+                    <span className="text-xs opacity-75">
+                      {useTouchUI ? (showKeyboardHints ? 'Tap · H' : 'Hamlet ›') : 'Key H'}
+                    </span>
                   </button>
                 )}
 
@@ -504,7 +525,9 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                         <div className="text-[10px] opacity-75 font-bold">Inspect all 8 islands &amp; 5 layers</div>
                       </div>
                     </div>
-                    <span className="text-xs opacity-75">Key M</span>
+                    <span className="text-xs opacity-75">
+                      {useTouchUI ? (showKeyboardHints ? 'Tap · M' : 'Atlas ›') : 'Key M'}
+                    </span>
                   </button>
                 )}
               </div>
@@ -1024,7 +1047,12 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                       <span>🎥</span> 3D Camera &amp; Perspective
                     </div>
                     <div className="text-[10.5px] font-bold opacity-75">
-                      Choose your camera preset, or drag in-world to orbit and scroll to zoom <span className="opacity-75 hidden sm:inline">(Key V)</span>
+                      {useTouchUI && !showKeyboardHints
+                        ? 'Choose your camera preset, drag to orbit, or pinch with two fingers to zoom'
+                        : useTouchUI && showKeyboardHints
+                        ? 'Choose your camera preset, drag to orbit, or pinch / scroll to zoom (Key V)'
+                        : 'Choose your camera preset, or drag in-world to orbit and scroll to zoom '}
+                      {!useTouchUI && <span className="opacity-75 hidden sm:inline">(Key V)</span>}
                     </div>
                   </div>
                 </div>
@@ -1058,13 +1086,62 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                 </div>
               </div>
 
+              {/* Adaptive Input Controls Mode (Phone / Tablet / PC / External Keyboard) */}
+              <div className="storybook-card rounded-2xl p-3.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-black flex items-center gap-1.5 text-[var(--ac)]">
+                      <span>{useTouchUI ? '📱' : '⌨️'}</span> Controls &amp; Device Layout
+                    </div>
+                    <div className="text-[10.5px] font-bold opacity-75">
+                      Detected:{' '}
+                      {deviceScreenType === 'phone'
+                        ? 'Phone'
+                        : deviceScreenType === 'tablet'
+                        ? 'Tablet'
+                        : 'Desktop PC'}
+                      {hasHardwareKeyboard && deviceScreenType !== 'desktop' ? ' + Keyboard' : ''}
+                    </div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[
+                    { val: 0, label: '✨ Auto' },
+                    { val: 1, label: '👆 Touch' },
+                    { val: 2, label: '⌨️ Keyboard' },
+                  ].map((mode) => {
+                    const active = (settings.inputMode ?? 0) === mode.val;
+                    return (
+                      <button
+                        key={mode.val}
+                        onClick={() => onUpdateSettings('inputMode', mode.val)}
+                        className={`py-2 px-2 rounded-xl border text-[11px] font-black transition-all cursor-pointer whitespace-nowrap ${
+                          active
+                            ? 'bg-[var(--ac)] text-white border-[var(--ac)] shadow-xs'
+                            : 'bg-white/75 dark:bg-[#1f1629] border-[var(--bd)] hover:border-[var(--ac)]'
+                        }`}
+                      >
+                        {mode.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               {/* Game Toggles (iOS-style tactile switches) */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {[
                   ['low', 'Low Graphics Mode', 'Reduces particle density for battery saving', '⚡'],
                   ['night', 'Day & Night Cycle', '7-minute ambient lighting with evening stars', '🌙'],
                   ['auto', 'Autosave to Browser', 'Automatically backs up journey every 15s', '💾'],
-                  ['hints', 'Controls & Guidance', 'Shows keyboard and interaction hints in HUD', '💡'],
+                  [
+                    'hints',
+                    'Controls & Guidance',
+                    useTouchUI && !showKeyboardHints
+                      ? 'Shows action prompts and exploration hints in HUD'
+                      : 'Shows keyboard and interaction hints in HUD',
+                    '💡',
+                  ],
                 ].map(([key, title, desc, icon]) => {
                   const isOn = Boolean(settings[key as keyof typeof settings]);
                   return (
@@ -1191,120 +1268,175 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
           )}
 
           {/* ================= 5. HELP TAB ================= */}
-          {activeTab === 'help' && (
-            <div className="space-y-3 text-xs font-bold leading-relaxed py-1">
-              {/* Keyboard Controls */}
-              <div className="bg-white/70 dark:bg-black/25 border-2 border-[#ffd3e2] dark:border-[#6b4a7a] rounded-2xl p-3.5 space-y-2">
-                <div className="font-black text-xs uppercase tracking-wider text-[#ff7aa8] flex items-center gap-1.5">
-                  <span>⌨️</span> Keyboard Shortcuts
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                  <div className="flex items-center justify-between p-1.5 bg-black/5 dark:bg-white/5 rounded-xl">
-                    <span>Move Mochi</span>
-                    <div className="flex gap-1 font-mono text-[11px]">
-                      <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300">W</kbd>
-                      <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300">A</kbd>
-                      <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300">S</kbd>
-                      <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300">D</kbd>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between p-1.5 bg-black/5 dark:bg-white/5 rounded-xl">
-                    <span>Sprint / Freestyle Swim</span>
-                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300 font-mono text-[11px]">Shift</kbd>
-                  </div>
-
-                  <div className="flex items-center justify-between p-1.5 bg-black/5 dark:bg-white/5 rounded-xl">
-                    <span>Jump / Dolphin Leap</span>
-                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300 font-mono text-[11px]">Space</kbd>
-                  </div>
-
-                  <div className="flex items-center justify-between p-1.5 bg-black/5 dark:bg-white/5 rounded-xl">
-                    <span>Quick Dash</span>
-                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300 font-mono text-[11px]">Q</kbd>
-                  </div>
-
-                  <div className="flex items-center justify-between p-1.5 bg-black/5 dark:bg-white/5 rounded-xl">
-                    <span>Talk to Villagers</span>
-                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300 font-mono text-[11px]">E / Enter</kbd>
-                  </div>
-
-                  <div className="flex items-center justify-between p-1.5 bg-black/5 dark:bg-white/5 rounded-xl">
-                    <span>Dive in Water</span>
-                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300 font-mono text-[11px]">F</kbd>
-                  </div>
-
-                  <div className="flex items-center justify-between p-1.5 bg-black/5 dark:bg-white/5 rounded-xl">
-                    <span>Cast Magic Spells</span>
-                    <div className="flex gap-1 font-mono text-[11px]">
-                      <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300">1</kbd>
-                      <span>–</span>
-                      <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300">5</kbd>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between p-1.5 bg-black/5 dark:bg-white/5 rounded-xl">
-                    <span>Fishing Minigame</span>
-                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300 font-mono text-[11px]">R</kbd>
-                  </div>
-
-                  <div className="flex items-center justify-between p-1.5 bg-black/5 dark:bg-white/5 rounded-xl">
-                    <span>Full World Map</span>
-                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300 font-mono text-[11px]">M / Click Minimap</kbd>
-                  </div>
-
-                  <div className="flex items-center justify-between p-1.5 bg-black/5 dark:bg-white/5 rounded-xl">
-                    <span>Journal / Wardrobe</span>
-                    <div className="flex gap-1 font-mono text-[11px]">
-                      <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300">J</kbd>
-                      <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300">C</kbd>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between p-1.5 bg-black/5 dark:bg-white/5 rounded-xl">
-                    <span>Cycle Camera / Look Around</span>
-                    <div className="flex items-center gap-1 font-mono text-[11px]">
-                      <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300">V</kbd>
-                      <span>· Drag</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Mobile & Tablet Touch Controls */}
+          {activeTab === 'help' && (() => {
+            const touchSection = (
               <div className="bg-white/70 dark:bg-black/25 border-2 border-[#ffd3e2] dark:border-[#6b4a7a] rounded-2xl p-3.5 space-y-1.5">
                 <div className="font-black text-xs uppercase tracking-wider text-[#ff7aa8] flex items-center gap-1.5">
-                  <span>📱</span> Phone & Tablet Controls
+                  <span>{deviceScreenType === 'tablet' ? '📱' : '📱'}</span>{' '}
+                  {deviceScreenType === 'tablet'
+                    ? 'Tablet Touch & Gesture Controls'
+                    : 'Phone & Touch Controls'}
                 </div>
                 <ul className="space-y-1 text-xs opacity-90 list-disc list-inside">
-                  <li><strong>Virtual Analog Joystick:</strong> Bottom-left thumbstick moves Mochi in any direction. Push outward to sprint or freestyle swim!</li>
-                  <li><strong>Action Cluster:</strong> Bottom-right buttons trigger Jump / Dolphin Leap (⬆️/🐬), Dash (⚡), Talk (💬), Fish (🎣), and Dive (🤿).</li>
-                  <li><strong>Camera Look &amp; Modes:</strong> Drag anywhere on the open screen to look or orbit, and switch between 1st Person, 3rd Person Forward/Backward, and 3/4 views via 🎥/Settings.</li>
-                  <li><strong>Interactive World Map:</strong> Tap the minimap in the top-right to view the full island atlas with pan, pinch-to-zoom, and area details.</li>
+                  <li><strong>Virtual Analog Stick:</strong> Bottom-left thumbstick moves Mochi smoothly in any direction. Push outward past 80% to sprint or freestyle swim!</li>
+                  <li><strong>Action Cluster:</strong> Bottom-right buttons trigger Jump / Dolphin Leap (⬆️/🐬), Dash (⚡), Talk (💬), Fish (🎣), Market (🏪), Portal, and Dive (🤿).</li>
+                  <li>
+                    <strong>Magic Spells:</strong>{' '}
+                    {deviceScreenType === 'phone'
+                      ? 'Tap ✨ to open your Spell Tray, or tap 🔄 on the purple orb to cycle spells and tap the orb to cast.'
+                      : 'Tap any spell icon along the bottom dock to cast it, or use the purple Spell Orb & 🔄 cycle button.'}
+                  </li>
+                  <li><strong>3D Fishing:</strong> Tap 🎣 near water to sit on the ledge, then press &amp; hold the blue Reel button until you haul in a catch.</li>
+                  <li><strong>Camera &amp; Tap-to-Move:</strong> Drag with 1 finger to orbit, pinch with 2 fingers to zoom, tap ground to walk there, or pick camera views via the Camera button.</li>
+                  <li><strong>Interactive World Atlas:</strong> Tap the top-right minimap to open the 5-layer atlas, then pinch to zoom, drag to pan, and tap pins to inspect or Warp.</li>
                 </ul>
               </div>
+            );
 
-              {/* Tips & Guidance */}
-              <div className="bg-white/70 dark:bg-black/25 border-2 border-[#ffd3e2] dark:border-[#6b4a7a] rounded-2xl p-3.5 space-y-1.5">
-                <div className="font-black text-xs uppercase tracking-wider text-[#ff7aa8]">
-                  💡 Island Exploration Tips
+            const keyboardGrid = (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                <div className="flex items-center justify-between p-1.5 bg-black/5 dark:bg-white/5 rounded-xl">
+                  <span>Move Mochi</span>
+                  <div className="flex gap-1 font-mono text-[11px]">
+                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300">W</kbd>
+                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300">A</kbd>
+                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300">S</kbd>
+                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300">D</kbd>
+                  </div>
                 </div>
-                <ul className="space-y-1 text-xs opacity-90 list-disc list-inside">
-                  <li>Talk to Pip the Bunny Baker near your waking spot to begin your quest.</li>
-                  <li>In water, pick up sea pearls or cast Bloom (Key 4) to replenish your oxygen bar.</li>
-                  <li>Soar into the Cirrus Sky Kingdom with Cloud Wings (Key 5) once unlocked in Chapter 4!</li>
-                  <li>Villagers react to the changing weather—talk to them or watch them dance and shelter!</li>
-                </ul>
+
+                <div className="flex items-center justify-between p-1.5 bg-black/5 dark:bg-white/5 rounded-xl">
+                  <span>Sprint / Freestyle Swim</span>
+                  <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300 font-mono text-[11px]">Shift</kbd>
+                </div>
+
+                <div className="flex items-center justify-between p-1.5 bg-black/5 dark:bg-white/5 rounded-xl">
+                  <span>Jump / Dolphin Leap / Reel Fish</span>
+                  <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300 font-mono text-[11px]">Space</kbd>
+                </div>
+
+                <div className="flex items-center justify-between p-1.5 bg-black/5 dark:bg-white/5 rounded-xl">
+                  <span>Quick Dash</span>
+                  <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300 font-mono text-[11px]">Q</kbd>
+                </div>
+
+                <div className="flex items-center justify-between p-1.5 bg-black/5 dark:bg-white/5 rounded-xl">
+                  <span>Talk / Market / House Action</span>
+                  <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300 font-mono text-[11px]">E / Enter</kbd>
+                </div>
+
+                <div className="flex items-center justify-between p-1.5 bg-black/5 dark:bg-white/5 rounded-xl">
+                  <span>Dive / Use Portal</span>
+                  <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300 font-mono text-[11px]">F</kbd>
+                </div>
+
+                <div className="flex items-center justify-between p-1.5 bg-black/5 dark:bg-white/5 rounded-xl">
+                  <span>Cast Magic Spells</span>
+                  <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300 font-mono text-[11px]">1–9 · 0 · - · =</kbd>
+                </div>
+
+                <div className="flex items-center justify-between p-1.5 bg-black/5 dark:bg-white/5 rounded-xl">
+                  <span>Fishing Minigame / Song of Teleport</span>
+                  <div className="flex gap-1 font-mono text-[11px]">
+                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300">R</kbd>
+                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300">T</kbd>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between p-1.5 bg-black/5 dark:bg-white/5 rounded-xl">
+                  <span>Full World Map</span>
+                  <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300 font-mono text-[11px]">M / Click Minimap</kbd>
+                </div>
+
+                <div className="flex items-center justify-between p-1.5 bg-black/5 dark:bg-white/5 rounded-xl">
+                  <span>Journal / Look / Cottage / Composer</span>
+                  <div className="flex gap-1 font-mono text-[11px]">
+                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300">J</kbd>
+                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300">C</kbd>
+                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300">H</kbd>
+                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300">K</kbd>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between p-1.5 bg-black/5 dark:bg-white/5 rounded-xl">
+                  <span>Cycle Camera / Music</span>
+                  <div className="flex items-center gap-1 font-mono text-[11px]">
+                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300">V</kbd>
+                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300">N</kbd>
+                    <span>· Drag</span>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between p-1.5 bg-black/5 dark:bg-white/5 rounded-xl">
+                  <span>Pause / Close Menu</span>
+                  <kbd className="px-1.5 py-0.5 bg-white dark:bg-gray-800 rounded border border-gray-300 font-mono text-[11px]">Esc</kbd>
+                </div>
               </div>
-            </div>
-          )}
+            );
+
+            return (
+              <div className="space-y-3 text-xs font-bold leading-relaxed py-1">
+                {useTouchUI ? (
+                  <>
+                    {touchSection}
+                    <details
+                      open={hasHardwareKeyboard}
+                      className="bg-white/70 dark:bg-black/25 border-2 border-[#ffd3e2] dark:border-[#6b4a7a] rounded-2xl p-3.5"
+                    >
+                      <summary className="font-black text-xs uppercase tracking-wider text-[#ff7aa8] flex items-center justify-between cursor-pointer select-none">
+                        <span className="flex items-center gap-1.5">
+                          <span>⌨️</span> External / Bluetooth Keyboard Shortcuts
+                        </span>
+                        <span className="text-[10px] opacity-75 normal-case">
+                          {hasHardwareKeyboard ? 'Detected' : 'Optional'}
+                        </span>
+                      </summary>
+                      <div className="pt-2.5">{keyboardGrid}</div>
+                    </details>
+                  </>
+                ) : (
+                  <>
+                    <div className="bg-white/70 dark:bg-black/25 border-2 border-[#ffd3e2] dark:border-[#6b4a7a] rounded-2xl p-3.5 space-y-2">
+                      <div className="font-black text-xs uppercase tracking-wider text-[#ff7aa8] flex items-center gap-1.5">
+                        <span>⌨️</span> Keyboard &amp; Mouse Shortcuts
+                      </div>
+                      {keyboardGrid}
+                    </div>
+                    {touchSection}
+                  </>
+                )}
+
+                {/* Tips & Guidance */}
+                <div className="bg-white/70 dark:bg-black/25 border-2 border-[#ffd3e2] dark:border-[#6b4a7a] rounded-2xl p-3.5 space-y-1.5">
+                  <div className="font-black text-xs uppercase tracking-wider text-[#ff7aa8]">
+                    💡 Island Exploration Tips
+                  </div>
+                  <ul className="space-y-1 text-xs opacity-90 list-disc list-inside">
+                    <li>Talk to Pip the Bunny Baker near your waking spot to begin your quest.</li>
+                    <li>
+                      In water, pick up sea pearls or cast Bloom{' '}
+                      {showKeyboardHints ? '(Key 7)' : '(🌸 in Spells)'} to replenish your oxygen bar.
+                    </li>
+                    <li>
+                      Soar into the Cirrus Sky Kingdom with Cloud Wings{' '}
+                      {showKeyboardHints ? '(Key 2)' : '(☁️ in Spells)'} once unlocked in Chapter 4!
+                    </li>
+                    <li>Villagers react to the changing weather—talk to them or watch them dance and shelter!</li>
+                  </ul>
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
         {/* Footer Bar */}
         <div className="pt-2 border-t border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 flex items-center justify-between text-xs shrink-0">
           <span className="text-[11px] font-bold opacity-60">
-            Esc closes menu
+            {useTouchUI
+              ? showKeyboardHints
+                ? 'Esc or tap Close Menu'
+                : 'Tap ✕ or Close Menu to return'
+              : 'Esc closes menu'}
           </span>
           <button
             onClick={onClose}

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 
 export type ScreenType = 'phone' | 'tablet' | 'desktop';
+export type ControlSchemeOverride = 'auto' | 'touch' | 'keyboard';
 
 export interface DeviceProfile {
   screenType: ScreenType;
@@ -12,6 +13,10 @@ export interface DeviceProfile {
   isPortraitViewport: boolean;
   isLowEnd: boolean;
   isTouch: boolean;
+  isTouchPrimary: boolean;
+  hasHardwareKeyboard: boolean;
+  useTouchUI: boolean;
+  showKeyboardHints: boolean;
   isIOS: boolean;
   isAndroid: boolean;
   orientation: 'landscape';
@@ -20,6 +25,9 @@ export interface DeviceProfile {
   pixelRatio: number;
   viewScale: number;
 }
+
+const PHYSICAL_KEY_RE = /^([a-zA-Z0-9\-= ]|Escape|Enter|Tab|Shift|ArrowUp|ArrowDown|ArrowLeft|ArrowRight)$/;
+let detectedHardwareKeyboard = false;
 
 function computeProfile(): DeviceProfile {
   const isClient = typeof window !== 'undefined';
@@ -34,12 +42,19 @@ function computeProfile(): DeviceProfile {
   const coarsePointer = isClient && typeof window.matchMedia === 'function'
     ? window.matchMedia('(pointer: coarse)').matches
     : false;
+  const finePointer = isClient && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(pointer: fine)').matches
+    : false;
+  const canHover = isClient && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(hover: hover)').matches
+    : !coarsePointer;
   const isTouch = isClient && (
     coarsePointer ||
     'ontouchstart' in window ||
     navigator.maxTouchPoints > 0 ||
     (navigator as any).msMaxTouchPoints > 0
   );
+  const isTouchPrimary = isTouch && (coarsePointer || !finePointer || !canHover);
 
   // Game runs exclusively in landscape; track vertical viewports only so the Rotate-to-Landscape guard can pause & gate gameplay cleanly.
   const isPortraitViewport = width < height;
@@ -51,7 +66,7 @@ function computeProfile(): DeviceProfile {
   let screenType: ScreenType = 'desktop';
   if (effW < 640 || isLandscapePhone) {
     screenType = 'phone';
-  } else if (effW <= 1080 || (isTouch && effW <= 1280)) {
+  } else if (effW <= 1080 || (isTouchPrimary && effW <= 1520) || (isTouch && effW <= 1280)) {
     screenType = 'tablet';
   } else {
     screenType = 'desktop';
@@ -66,12 +81,12 @@ function computeProfile(): DeviceProfile {
     hardwareCores <= 4 ||
     deviceMemGb <= 4;
 
-  // Adaptive DPR cap: keeps phones, tablets & integrated-GPU PCs smooth without redundant fill-rate
+  // Adaptive DPR cap: keeps phones, tablets & integrated-GPU PCs smooth without redundant fill-rate or GPU queue input lag
   const pixelRatio = isClient
     ? screenType === 'phone'
-      ? Math.min(rawDpr, isCompactPhone || isLowEnd ? 1.15 : 1.25)
+      ? Math.min(rawDpr, isCompactPhone || isLowEnd ? 1.1 : 1.2)
       : screenType === 'tablet'
-      ? Math.min(rawDpr, isLowEnd ? 1.25 : 1.4)
+      ? Math.min(rawDpr, isLowEnd ? 1.2 : 1.3)
       : Math.min(rawDpr, isLowEnd ? 1.35 : 1.65)
     : 1;
 
@@ -87,6 +102,13 @@ function computeProfile(): DeviceProfile {
     viewScale = Math.max(0.86, effH / 680);
   }
 
+  const hasHardwareKeyboard =
+    screenType === 'desktop' ||
+    detectedHardwareKeyboard ||
+    (finePointer && canHover && !coarsePointer);
+  const useTouchUI = screenType !== 'desktop' || isTouchPrimary;
+  const showKeyboardHints = screenType === 'desktop' || hasHardwareKeyboard;
+
   return {
     screenType,
     isPhone: screenType === 'phone',
@@ -97,6 +119,10 @@ function computeProfile(): DeviceProfile {
     isPortraitViewport,
     isLowEnd,
     isTouch,
+    isTouchPrimary,
+    hasHardwareKeyboard,
+    useTouchUI,
+    showKeyboardHints,
     isIOS,
     isAndroid,
     orientation,
@@ -124,6 +150,8 @@ export function useDeviceProfile(): DeviceProfile {
           !isOrientation &&
           sameViewportOrientation &&
           prev.screenType === next.screenType &&
+          prev.hasHardwareKeyboard === next.hasHardwareKeyboard &&
+          prev.useTouchUI === next.useTouchUI &&
           (prev.isTouch || next.isTouch) &&
           dw <= 2 &&
           dh < 64 &&
@@ -138,6 +166,10 @@ export function useDeviceProfile(): DeviceProfile {
           prev.screenType === next.screenType &&
           prev.isLowEnd === next.isLowEnd &&
           prev.isTouch === next.isTouch &&
+          prev.isTouchPrimary === next.isTouchPrimary &&
+          prev.hasHardwareKeyboard === next.hasHardwareKeyboard &&
+          prev.useTouchUI === next.useTouchUI &&
+          prev.showKeyboardHints === next.showKeyboardHints &&
           prev.viewScale === next.viewScale &&
           prev.pixelRatio === next.pixelRatio
         ) {
@@ -157,17 +189,28 @@ export function useDeviceProfile(): DeviceProfile {
 
     const onResize = () => scheduleUpdate(140, false);
     const onOrientation = () => scheduleUpdate(60, true);
+    const onPhysicalKeyDown = (e: KeyboardEvent) => {
+      if (detectedHardwareKeyboard) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase() || '';
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (!PHYSICAL_KEY_RE.test(e.key)) return;
+      detectedHardwareKeyboard = true;
+      applyUpdate(false);
+    };
 
     window.addEventListener('resize', onResize, { passive: true });
     window.addEventListener('orientationchange', onOrientation, { passive: true });
     window.screen?.orientation?.addEventListener?.('change', onOrientation);
     window.visualViewport?.addEventListener('resize', onResize, { passive: true });
+    window.addEventListener('keydown', onPhysicalKeyDown, { passive: true });
     return () => {
       if (timerId !== null) window.clearTimeout(timerId);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('orientationchange', onOrientation);
       window.screen?.orientation?.removeEventListener?.('change', onOrientation);
       window.visualViewport?.removeEventListener('resize', onResize);
+      window.removeEventListener('keydown', onPhysicalKeyDown);
     };
   }, []);
 

@@ -256,8 +256,8 @@ class GlobalAudioScheduler {
     this.stop();
     this.activeCtx = ctx;
     this.tickCallback = onTick;
-    this.nextNoteTime = ctx.currentTime + 0.06;
-    this.timerId = window.setInterval(() => this.tick(), 60);
+    this.nextNoteTime = ctx.currentTime + 0.08;
+    this.timerId = window.setInterval(() => this.tick(), 45);
   }
 
   public stop() {
@@ -268,15 +268,17 @@ class GlobalAudioScheduler {
     this.tickCallback = null;
   }
 
-  public reanchor(offsetSec: number = 0.05) {
+  public reanchor(offsetSec: number = 0.08) {
     if (!this.activeCtx) return;
-    this.nextNoteTime = Math.max(this.nextNoteTime, this.activeCtx.currentTime + offsetSec);
-    if (this.nextNoteTime < this.activeCtx.currentTime - 0.12) {
-      this.nextNoteTime = this.activeCtx.currentTime + offsetSec;
+    const now = this.activeCtx.currentTime;
+    if (this.nextNoteTime < now - 0.14 || this.nextNoteTime > now + 1.0) {
+      this.nextNoteTime = now + offsetSec;
+    } else {
+      this.nextNoteTime = Math.max(this.nextNoteTime, now + offsetSec);
     }
   }
 
-  public resetToNow(offsetSec: number = 0.04) {
+  public resetToNow(offsetSec: number = 0.08) {
     if (!this.activeCtx) return;
     this.nextNoteTime = this.activeCtx.currentTime + offsetSec;
   }
@@ -288,17 +290,23 @@ class GlobalAudioScheduler {
     if (!this.tickCallback) return;
 
     const now = ctx.currentTime;
-    if (this.nextNoteTime < now - 0.12) {
-      this.nextNoteTime = now + 0.04;
+    if (!Number.isFinite(this.nextNoteTime) || this.nextNoteTime < now - 0.14 || this.nextNoteTime > now + 1.2) {
+      this.nextNoteTime = now + 0.06;
     }
 
-    this.tickCallback(
-      now,
-      () => this.nextNoteTime,
-      (stepDur: number) => {
-        this.nextNoteTime += stepDur;
-      }
-    );
+    try {
+      this.tickCallback(
+        now,
+        () => this.nextNoteTime,
+        (stepDur: number) => {
+          if (Number.isFinite(stepDur) && stepDur > 0) {
+            this.nextNoteTime += stepDur;
+          }
+        }
+      );
+    } catch {
+      this.nextNoteTime = ctx.currentTime + 0.08;
+    }
   }
 }
 
@@ -354,6 +362,12 @@ class AudioManager {
   private lastCritterAt: number = 0;
   private lastAmbientEnvSyncMs: number = 0;
   private activeAmbientVoices: number = 0;
+  private activeLiveVoices: number = 0;
+  private lastPopAtMs: number = 0;
+  private lastSpeechAtMs: number = 0;
+  private lastChimeAtMs: number = 0;
+  private hardwareUnlocked: boolean = false;
+  private resumeInFlight: Promise<void> | null = null;
   private gestureResumeBound: boolean = false;
   private isCompactDevice: boolean = false;
 
@@ -421,10 +435,37 @@ class AudioManager {
   ];
 
   constructor() {
-    this.customAudio.volume = 0.7;
+    this.customAudio.preload = 'auto';
+    (this.customAudio as HTMLAudioElement & { playsInline?: boolean }).playsInline = true;
+    try {
+      this.customAudio.volume = 0.7;
+    } catch {
+      // iOS Safari treats HTMLAudioElement.volume as read-only
+    }
     this.customAudio.onended = () => {
       if (this.isCustomPlaying) this.nextCustomTrack();
     };
+    this.customAudio.onerror = () => {
+      this.isCustomPlaying = false;
+    };
+  }
+
+  private detectCompactAudioDevice(): boolean {
+    if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+    const ua = navigator.userAgent || '';
+    const isMobileOrTabletUA =
+      /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile|Tablet|Silk|Kindle/i.test(ua) ||
+      (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
+    const coarsePointer =
+      typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    const hwThreads = navigator.hardwareConcurrency || 8;
+    const minDim = Math.min(window.innerWidth, window.innerHeight);
+    return (
+      isMobileOrTabletUA ||
+      (coarsePointer && minDim <= 1366) ||
+      minDim <= 1024 ||
+      hwThreads <= 4
+    );
   }
 
   private createImpulseBuffer(ctx: BaseAudioContext, seconds: number = 2.8): AudioBuffer {
@@ -501,52 +542,71 @@ class AudioManager {
     ctx: BaseAudioContext,
     destination: AudioNode,
     masterVolume: number,
-    reverbSeconds: number = 2.9
+    reverbSeconds: number = 2.9,
+    compactLiveMode: boolean = false
   ) {
     const masterGain = ctx.createGain();
     masterGain.gain.value = masterVolume;
 
-    // Gentle Studio Mastering Compressor, Warmth EQ & Soft Analog Tape Saturation
-    const compressor = ctx.createDynamicsCompressor();
-    compressor.threshold.value = -15;
-    compressor.knee.value = 18;
-    compressor.ratio.value = 2.8;
-    compressor.attack.value = 0.01;
-    compressor.release.value = 0.24;
+    // Output Brickwall Safety Limiter prevents speaker clipping/crackling on phones & tablets
+    const safetyLimiter = ctx.createDynamicsCompressor();
+    safetyLimiter.threshold.value = -2.2;
+    safetyLimiter.knee.value = 3;
+    safetyLimiter.ratio.value = 18;
+    safetyLimiter.attack.value = 0.002;
+    safetyLimiter.release.value = 0.09;
 
-    const saturator = ctx.createWaveShaper();
-    saturator.curve = this.createWarmSaturationCurve();
-    saturator.oversample = 'none';
+    // Gentle Studio Mastering Compressor
+    const compressor = ctx.createDynamicsCompressor();
+    compressor.threshold.value = compactLiveMode ? -14 : -15;
+    compressor.knee.value = 18;
+    compressor.ratio.value = compactLiveMode ? 3.4 : 2.8;
+    compressor.attack.value = 0.008;
+    compressor.release.value = 0.22;
 
     const warmthFilter = ctx.createBiquadFilter();
     warmthFilter.type = 'lowshelf';
     warmthFilter.frequency.value = 195;
-    warmthFilter.gain.value = 2.4;
-
-    const midBodyFilter = ctx.createBiquadFilter();
-    midBodyFilter.type = 'peaking';
-    midBodyFilter.frequency.value = 340;
-    midBodyFilter.Q.value = 0.75;
-    midBodyFilter.gain.value = 1.4;
+    warmthFilter.gain.value = compactLiveMode ? 1.2 : 2.4;
 
     const airFilter = ctx.createBiquadFilter();
     airFilter.type = 'highshelf';
     airFilter.frequency.value = 6400;
-    airFilter.gain.value = 1.9;
+    airFilter.gain.value = compactLiveMode ? 0.9 : 1.9;
 
-    warmthFilter.connect(midBodyFilter);
-    midBodyFilter.connect(airFilter);
-    airFilter.connect(saturator);
-    saturator.connect(compressor);
-    compressor.connect(masterGain);
-    masterGain.connect(destination);
+    if (compactLiveMode) {
+      // Lightweight high-headroom chain for phones & tablets (avoids saturator/convolver CPU spikes)
+      warmthFilter.connect(airFilter);
+      airFilter.connect(compressor);
+      compressor.connect(safetyLimiter);
+      safetyLimiter.connect(masterGain);
+      masterGain.connect(destination);
+    } else {
+      const saturator = ctx.createWaveShaper();
+      saturator.curve = this.createWarmSaturationCurve();
+      saturator.oversample = 'none';
+
+      const midBodyFilter = ctx.createBiquadFilter();
+      midBodyFilter.type = 'peaking';
+      midBodyFilter.frequency.value = 340;
+      midBodyFilter.Q.value = 0.75;
+      midBodyFilter.gain.value = 1.4;
+
+      warmthFilter.connect(midBodyFilter);
+      midBodyFilter.connect(airFilter);
+      airFilter.connect(saturator);
+      saturator.connect(compressor);
+      compressor.connect(safetyLimiter);
+      safetyLimiter.connect(masterGain);
+      masterGain.connect(destination);
+    }
 
     const dryBus = ctx.createGain();
-    dryBus.gain.value = 0.96;
+    dryBus.gain.value = compactLiveMode ? 0.84 : 0.94;
     dryBus.connect(warmthFilter);
 
     const fxGain = ctx.createGain();
-    fxGain.gain.value = 0.95;
+    fxGain.gain.value = compactLiveMode ? 0.82 : 0.92;
     fxGain.connect(warmthFilter);
 
     // Ping-Pong Stereo Delay
@@ -555,7 +615,7 @@ class AudioManager {
     delayL.delayTime.value = 0.375;
     delayR.delayTime.value = 0.5625;
     const delayGain = ctx.createGain();
-    delayGain.gain.value = 0.32;
+    delayGain.gain.value = compactLiveMode ? 0.24 : 0.32;
 
     const merger = ctx.createChannelMerger(2);
     fxGain.connect(delayL);
@@ -566,14 +626,39 @@ class AudioManager {
     delayR.connect(merger, 0, 1);
     merger.connect(warmthFilter);
 
-    // Lush Stereo Concert-Hall Convolution Reverb (lighter IR in live mobile playback)
-    const convolver = ctx.createConvolver();
-    convolver.buffer = this.createImpulseBuffer(ctx, reverbSeconds);
+    // Spatial Hall Reverb:
+    // Offline WAV & Desktop use full Convolution Reverb;
+    // Phones & Tablets use an underrun-proof damped algorithmic delay reverb tail.
     const reverbGain = ctx.createGain();
-    reverbGain.gain.value = 0.44;
-    fxGain.connect(convolver);
-    convolver.connect(reverbGain);
-    reverbGain.connect(warmthFilter);
+    reverbGain.gain.value = compactLiveMode ? 0.32 : 0.44;
+    if (compactLiveMode) {
+      const roomDelayL = ctx.createDelay(0.25);
+      const roomDelayR = ctx.createDelay(0.25);
+      roomDelayL.delayTime.value = 0.068;
+      roomDelayR.delayTime.value = 0.107;
+      const roomLp = ctx.createBiquadFilter();
+      roomLp.type = 'lowpass';
+      roomLp.frequency.value = 1850;
+      const roomFeedback = ctx.createGain();
+      roomFeedback.gain.value = 0.34;
+      const roomMerger = ctx.createChannelMerger(2);
+
+      fxGain.connect(roomDelayL);
+      roomDelayL.connect(roomDelayR);
+      roomDelayR.connect(roomLp);
+      roomLp.connect(roomFeedback);
+      roomFeedback.connect(roomDelayL);
+      roomDelayL.connect(roomMerger, 0, 0);
+      roomDelayR.connect(roomMerger, 0, 1);
+      roomMerger.connect(reverbGain);
+      reverbGain.connect(warmthFilter);
+    } else {
+      const convolver = ctx.createConvolver();
+      convolver.buffer = this.createImpulseBuffer(ctx, reverbSeconds);
+      fxGain.connect(convolver);
+      convolver.connect(reverbGain);
+      reverbGain.connect(warmthFilter);
+    }
 
     const noiseBuffer = this.createNoiseBuffer(ctx);
     const stagePanners = this.createStagePanners(ctx, fxGain);
@@ -592,35 +677,114 @@ class AudioManager {
     };
   }
 
+  private unlockAudioHardware(ctx: AudioContext) {
+    if (this.hardwareUnlocked || ctx.state !== 'running') return;
+    this.hardwareUnlocked = true;
+    try {
+      const silent = ctx.createBuffer(1, 1, Math.min(48000, Math.max(22050, ctx.sampleRate || 44100)));
+      const src = ctx.createBufferSource();
+      src.buffer = silent;
+      src.connect(ctx.destination);
+      src.onended = () => {
+        try {
+          src.disconnect();
+        } catch {
+          // ignore
+        }
+      };
+      src.start(0);
+    } catch {
+      // ignore unlock failures on restricted contexts
+    }
+  }
+
+  private tryResumeAudio() {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const state = ctx.state as string;
+    if (state === 'running') {
+      this.unlockAudioHardware(ctx);
+      return;
+    }
+    if ((state === 'suspended' || state === 'interrupted') && !this.resumeInFlight) {
+      this.resumeInFlight = ctx
+        .resume()
+        .then(() => {
+          this.resumeInFlight = null;
+          if (this.ctx && this.ctx.state === 'running') {
+            this.unlockAudioHardware(this.ctx);
+            this.scheduler.resetToNow(0.08);
+            this.restoreActiveAudioBuses(0.28);
+            this.updateAmbientBedTargets(0.45);
+          }
+        })
+        .catch(() => {
+          this.resumeInFlight = null;
+        });
+    }
+  }
+
+  private restoreActiveAudioBuses(rampSec: number = 0.22) {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    try {
+      if (this.masterGain) {
+        this.masterGain.gain.setTargetAtTime(this.volume, now, Math.max(0.02, rampSec * 0.3));
+      }
+      if (this.ambientMasterGain) {
+        this.ambientMasterGain.gain.setTargetAtTime(
+          this.ambientEnabled ? 1 : 0,
+          now,
+          Math.max(0.05, rampSec)
+        );
+      }
+    } catch {
+      // ignore closed context errors
+    }
+  }
+
   public init() {
     if (this.ctx) {
-      const state = this.ctx.state as string;
-      if (state === 'suspended' || state === 'interrupted') {
-        this.ctx.resume().then(() => {
-          this.scheduler.reanchor(0.05);
-          this.updateAmbientBedTargets(0.45);
-        }).catch(() => {});
+      if ((this.ctx.state as string) === 'closed') {
+        this.ctx = null;
+        this.ambientMasterGain = null;
+        this.hardwareUnlocked = false;
+      } else {
+        this.tryResumeAudio();
+        return;
       }
-      return;
     }
 
     const AudioContextClass =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioContextClass) return;
-    this.ctx = new AudioContextClass();
 
-    // Lighter reverb IR & noise buffers on phones/tablets/low-core PCs significantly cut tap-start stall
-    const hwThreads = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 8 : 8;
-    const isSmallViewport =
-      typeof window !== 'undefined' && Math.min(window.innerWidth, window.innerHeight) <= 1024;
-    this.isCompactDevice = isSmallViewport || hwThreads <= 4;
+    this.isCompactDevice = this.detectCompactAudioDevice();
+
+    // Use 'playback' buffer sizing on phones/tablets to eliminate audio quantum underruns/crackling
+    let createdCtx: AudioContext | null = null;
+    try {
+      createdCtx = new AudioContextClass({
+        latencyHint: this.isCompactDevice ? 'playback' : 'balanced',
+      });
+    } catch {
+      try {
+        createdCtx = new AudioContextClass();
+      } catch {
+        return;
+      }
+    }
+    this.ctx = createdCtx;
+    this.hardwareUnlocked = false;
+    this.activeLiveVoices = 0;
 
     const chain = this.buildAudioChain(
       this.ctx,
       this.ctx.destination,
       this.volume,
-      this.isCompactDevice ? 1.25 : 2.15
+      this.isCompactDevice ? 1.0 : 2.15,
+      this.isCompactDevice
     );
     this.masterGain = chain.masterGain;
     this.warmthFilter = chain.warmthFilter;
@@ -640,82 +804,95 @@ class AudioManager {
     this.initAmbientEngine();
 
     this.ctx.onstatechange = () => {
-      if (this.ctx && this.ctx.state === 'running') {
-        this.scheduler.reanchor(0.05);
+      if (!this.ctx) return;
+      const st = this.ctx.state as string;
+      if (st === 'running') {
+        this.unlockAudioHardware(this.ctx);
+        this.scheduler.reanchor(0.08);
+        this.restoreActiveAudioBuses(0.25);
         this.updateAmbientBedTargets(0.45);
+      } else if (st === 'interrupted') {
+        this.hardwareUnlocked = false;
       }
     };
 
     if (!this.gestureResumeBound && typeof window !== 'undefined') {
       this.gestureResumeBound = true;
       const resumeIfStalled = () => {
-        if (!this.ctx) return;
-        const st = this.ctx.state as string;
-        if (st === 'suspended' || st === 'interrupted') {
-          this.ctx.resume().then(() => {
-            this.scheduler.reanchor(0.05);
-            this.updateAmbientBedTargets(0.45);
-          }).catch(() => {});
-        }
+        this.tryResumeAudio();
       };
-      window.addEventListener('pointerdown', resumeIfStalled, { passive: true });
-      window.addEventListener('keydown', resumeIfStalled, { passive: true });
+      window.addEventListener('pointerdown', resumeIfStalled, { capture: true, passive: true });
+      window.addEventListener('touchstart', resumeIfStalled, { capture: true, passive: true });
+      window.addEventListener('touchend', resumeIfStalled, { capture: true, passive: true });
+      window.addEventListener('click', resumeIfStalled, { capture: true, passive: true });
+      window.addEventListener('keydown', resumeIfStalled, { capture: true, passive: true });
     }
 
     if (!this.visibilityBound && typeof document !== 'undefined') {
       this.visibilityBound = true;
-      document.addEventListener('visibilitychange', () => {
-        if (document.hidden) {
-          this.wasCustomPlayingBeforeHide = this.isCustomPlaying && !this.customAudio.paused;
-          if (this.wasCustomPlayingBeforeHide) {
-            this.customAudio.pause();
-          }
-          if (this.ambientMasterGain && this.ctx) {
-            try {
-              this.ambientMasterGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
-            } catch {
-              // ignore
-            }
-          }
-        } else {
-          if (this.ctx) {
-            const st = this.ctx.state as string;
-            if (st === 'suspended' || st === 'interrupted') {
-              this.ctx.resume().catch(() => {});
-            }
-            this.scheduler.resetToNow(0.06);
+      const handleAppPause = () => {
+        this.wasCustomPlayingBeforeHide = this.isCustomPlaying && !this.customAudio.paused;
+        if (this.wasCustomPlayingBeforeHide) {
+          this.customAudio.pause();
+        }
+        if (this.ctx) {
+          try {
             if (this.ambientMasterGain) {
-              try {
-                this.ambientMasterGain.gain.setTargetAtTime(
-                  this.ambientEnabled ? 1 : 0,
-                  this.ctx.currentTime,
-                  0.25
-                );
-              } catch {
-                // ignore
-              }
+              this.ambientMasterGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.04);
             }
-            this.updateAmbientBedTargets(0.6);
-          }
-          if (this.wasCustomPlayingBeforeHide && this.currentTrack === 16) {
-            this.wasCustomPlayingBeforeHide = false;
-            this.customAudio.play().catch(() => {});
+            if (this.masterGain) {
+              this.masterGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.04);
+            }
+          } catch {
+            // ignore
           }
         }
+      };
+
+      const handleAppResume = () => {
+        if (this.ctx) {
+          this.tryResumeAudio();
+          this.scheduler.resetToNow(0.09);
+          this.restoreActiveAudioBuses(0.26);
+          this.updateAmbientBedTargets(0.6);
+        }
+        if (this.wasCustomPlayingBeforeHide && this.currentTrack === 16) {
+          this.wasCustomPlayingBeforeHide = false;
+          this.customAudio.play().catch(() => {});
+        }
+      };
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) handleAppPause();
+        else handleAppResume();
       });
+      if (typeof window !== 'undefined') {
+        window.addEventListener('pagehide', handleAppPause, { passive: true });
+        window.addEventListener('pageshow', handleAppResume, { passive: true });
+        window.addEventListener('focus', handleAppResume, { passive: true });
+      }
     }
 
     this.scheduler.start(this.ctx, (now, getNextTime, advanceTime) =>
       this.runGlobalScheduleStep(now, getNextTime, advanceTime)
     );
+    this.tryResumeAudio();
   }
 
   public setVolume(vol: number) {
-    this.volume = Math.max(0, Math.min(1, vol));
-    if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.03);
+    this.volume = Math.max(0, Math.min(1, Number.isFinite(vol) ? vol : 0.8));
+    if (this.masterGain && this.ctx && (this.ctx.state as string) !== 'closed') {
+      try {
+        this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.03);
+      } catch {
+        // ignore
+      }
     }
-    this.customAudio.volume = this.volume * 0.85;
+    try {
+      this.customAudio.volume = this.volume * 0.85;
+    } catch {
+      // iOS Safari disallows setting HTMLAudioElement.volume
+    }
   }
 
   public getVolume(): number {
@@ -728,7 +905,7 @@ class AudioManager {
     if (this.currentTrack === trk && (trk === 16 || activeProgram >= 0)) return;
     this.currentTrack = trk;
     this.trackController.fadeOutActive(this.ctx, 0.28);
-    this.scheduler.resetToNow(0.05);
+    this.scheduler.resetToNow(0.08);
 
     if (trk === 16) {
       this.playCustomTrack();
@@ -887,6 +1064,11 @@ class AudioManager {
     };
   }
 
+  private getRunningLiveNodes(): SynthNodes | null {
+    if (!this.ctx || (this.ctx.state as string) !== 'running') return null;
+    return this.getLiveNodes();
+  }
+
   private getStageOut(
     nodes: SynthNodes,
     stage: 'L' | 'R' | 'WL' | 'WR' | 'C' | 'DRY' = 'C'
@@ -899,9 +1081,76 @@ class AudioManager {
     return nodes.fxGain;
   }
 
+  private isOfflineCtx(ctx: BaseAudioContext): boolean {
+    return typeof OfflineAudioContext !== 'undefined' && ctx instanceof OfflineAudioContext;
+  }
+
   private isFullOrchestraRender(nodes: SynthNodes): boolean {
     if (!this.isCompactDevice) return true;
-    return typeof OfflineAudioContext !== 'undefined' && nodes.ctx instanceof OfflineAudioContext;
+    return this.isOfflineCtx(nodes.ctx);
+  }
+
+  private canAllocateVoice(
+    nodes: SynthNodes,
+    priority: 'high' | 'normal' | 'ornament' = 'normal'
+  ): boolean {
+    if (this.isOfflineCtx(nodes.ctx)) return true;
+    if ((nodes.ctx as AudioContext).state !== 'running') return false;
+    const cap = this.isCompactDevice ? 26 : 68;
+    if (priority === 'ornament') return this.activeLiveVoices < Math.floor(cap * 0.72);
+    if (priority === 'high') return this.activeLiveVoices < cap + 8;
+    return this.activeLiveVoices < cap;
+  }
+
+  private trackLiveVoice(
+    nodes: SynthNodes,
+    stoppable: AudioScheduledSourceNode,
+    disconnectNodes: AudioNode[] = []
+  ) {
+    if (this.isOfflineCtx(nodes.ctx)) return;
+    this.activeLiveVoices++;
+    let cleaned = false;
+    const prevEnded = stoppable.onended;
+    stoppable.onended = (ev) => {
+      if (cleaned) return;
+      cleaned = true;
+      this.activeLiveVoices = Math.max(0, this.activeLiveVoices - 1);
+      if (typeof prevEnded === 'function') {
+        try {
+          prevEnded.call(stoppable, ev);
+        } catch {
+          // ignore
+        }
+      }
+      try {
+        stoppable.disconnect();
+      } catch {
+        // ignore
+      }
+      for (let i = 0; i < disconnectNodes.length; i++) {
+        try {
+          disconnectNodes[i].disconnect();
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }
+
+  private safeFreq(f: number): number {
+    if (!Number.isFinite(f)) return 440;
+    return Math.max(24, Math.min(18000, f));
+  }
+
+  private safeGain(v: number): number {
+    if (!Number.isFinite(v)) return 0.0001;
+    return Math.max(0.00015, Math.min(1, v));
+  }
+
+  private safeTime(ctx: BaseAudioContext, t: number): number {
+    const base = Number.isFinite(t) ? t : ctx.currentTime;
+    if (this.isOfflineCtx(ctx)) return Math.max(0.002, base);
+    return Math.max(base, ctx.currentTime + 0.005);
   }
 
   // ==================== FULL ORCHESTRA & STUDIO INSTRUMENTS ====================
@@ -914,20 +1163,30 @@ class AudioManager {
     d: number,
     v: number,
     a: number = 0.012,
-    stage: 'L' | 'R' | 'WL' | 'WR' | 'C' | 'DRY' | boolean = 'C'
+    stage: 'L' | 'R' | 'WL' | 'WR' | 'C' | 'DRY' | boolean = 'C',
+    priority: 'high' | 'normal' | 'ornament' = 'normal'
   ) {
+    if (!this.canAllocateVoice(nodes, priority)) return;
+    const st = this.safeTime(nodes.ctx, t);
+    const freq = this.safeFreq(f);
+    const amp = this.safeGain(v);
+    const safeD = Math.max(0.025, Number.isFinite(d) ? d : 0.15);
+    const atk = Math.min(Math.max(0.002, a), safeD * 0.45);
+    const endT = Math.max(st + atk + 0.014, st + safeD);
     const resolvedStage = stage === true ? 'DRY' : stage === false ? 'C' : stage;
+
     const o = nodes.ctx.createOscillator();
     const g = nodes.ctx.createGain();
     o.type = type;
-    o.frequency.setValueAtTime(f, t);
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(v, t + a);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + Math.max(a + 0.02, d));
+    o.frequency.setValueAtTime(freq, st);
+    g.gain.setValueAtTime(0.0001, st);
+    g.gain.linearRampToValueAtTime(amp, st + atk);
+    g.gain.exponentialRampToValueAtTime(0.0001, endT);
     o.connect(g);
     g.connect(this.getStageOut(nodes, resolvedStage));
-    o.start(t);
-    o.stop(t + d + 0.06);
+    this.trackLiveVoice(nodes, o, [g]);
+    o.start(st);
+    o.stop(endT + 0.035);
   }
 
   private feltPianoWith(
@@ -938,43 +1197,57 @@ class AudioManager {
     v: number,
     stage: 'L' | 'R' | 'C' = 'C'
   ) {
-    const f = this.midiToFreq(m);
+    if (!this.canAllocateVoice(nodes, 'high')) return;
+    const st = this.safeTime(nodes.ctx, t);
+    const safeD = Math.max(0.06, Number.isFinite(d) ? d : 0.25);
+    const amp = this.safeGain(v);
+    const f = this.safeFreq(this.midiToFreq(m));
     const out = this.getStageOut(nodes, stage);
+
     const lp = nodes.ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(Math.min(4800, f * 7.2), t);
-    lp.frequency.exponentialRampToValueAtTime(Math.max(380, f * 2.0), t + Math.min(d, 0.95));
+    lp.frequency.setValueAtTime(Math.min(4800, f * 7.2), st);
+    lp.frequency.exponentialRampToValueAtTime(Math.max(380, f * 2.0), st + Math.min(safeD, 0.95));
+
+    const atkEnd = st + Math.min(0.009, safeD * 0.25);
+    const midEnd = Math.max(atkEnd + 0.01, st + safeD * 0.38);
+    const endT = Math.max(midEnd + 0.015, st + safeD);
 
     const g = nodes.ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(v, t + 0.009);
-    g.gain.exponentialRampToValueAtTime(v * 0.36, t + d * 0.38);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    g.gain.setValueAtTime(0.0001, st);
+    g.gain.linearRampToValueAtTime(amp, atkEnd);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.00015, amp * 0.36), midEnd);
+    g.gain.exponentialRampToValueAtTime(0.0001, endT);
 
     lp.connect(g);
     g.connect(out);
 
     const detunes = this.isFullOrchestraRender(nodes) ? [-2.6, 2.6] : [0];
-    detunes.forEach((dt) => {
+    detunes.forEach((dt, idx) => {
       const o = nodes.ctx.createOscillator();
       o.type = 'triangle';
-      o.frequency.setValueAtTime(f, t);
-      if (dt !== 0) o.detune.setValueAtTime(dt, t);
+      o.frequency.setValueAtTime(f, st);
+      if (dt !== 0) o.detune.setValueAtTime(dt, st);
       o.connect(lp);
-      o.start(t);
-      o.stop(t + d + 0.05);
+      this.trackLiveVoice(nodes, o, idx === detunes.length - 1 ? [lp, g] : []);
+      o.start(st);
+      o.stop(endT + 0.04);
     });
 
-    const overtone = nodes.ctx.createOscillator();
-    const og = nodes.ctx.createGain();
-    overtone.type = 'sine';
-    overtone.frequency.setValueAtTime(f * 2, t);
-    og.gain.setValueAtTime(v * 0.2, t);
-    og.gain.exponentialRampToValueAtTime(0.0001, t + d * 0.45);
-    overtone.connect(og);
-    og.connect(out);
-    overtone.start(t);
-    overtone.stop(t + d * 0.5 + 0.03);
+    if (this.canAllocateVoice(nodes, 'ornament')) {
+      const overtone = nodes.ctx.createOscillator();
+      const og = nodes.ctx.createGain();
+      const ovEnd = Math.max(st + 0.025, st + safeD * 0.45);
+      overtone.type = 'sine';
+      overtone.frequency.setValueAtTime(this.safeFreq(f * 2), st);
+      og.gain.setValueAtTime(Math.max(0.00015, amp * 0.2), st);
+      og.gain.exponentialRampToValueAtTime(0.0001, ovEnd);
+      overtone.connect(og);
+      og.connect(out);
+      this.trackLiveVoice(nodes, overtone, [og]);
+      overtone.start(st);
+      overtone.stop(ovEnd + 0.03);
+    }
   }
 
   private electricPianoWith(
@@ -985,29 +1258,41 @@ class AudioManager {
     v: number,
     stage: 'L' | 'R' | 'C' = 'L'
   ) {
-    const f = this.midiToFreq(m);
+    if (!this.canAllocateVoice(nodes, 'normal')) return;
+    const st = this.safeTime(nodes.ctx, t);
+    const safeD = Math.max(0.06, Number.isFinite(d) ? d : 0.35);
+    const amp = this.safeGain(v);
+    const f = this.safeFreq(this.midiToFreq(m));
     const out = this.getStageOut(nodes, stage);
+
     const o = nodes.ctx.createOscillator();
     const md = nodes.ctx.createOscillator();
     const ig = nodes.ctx.createGain();
     const g = nodes.ctx.createGain();
     o.type = 'sine';
-    o.frequency.setValueAtTime(f, t);
-    md.frequency.setValueAtTime(f * 2, t);
-    ig.gain.setValueAtTime(f * 0.9, t);
-    ig.gain.exponentialRampToValueAtTime(f * 0.03, t + d * 0.5);
+    o.frequency.setValueAtTime(f, st);
+    md.frequency.setValueAtTime(this.safeFreq(f * 2), st);
+    ig.gain.setValueAtTime(f * 0.9, st);
+    ig.gain.exponentialRampToValueAtTime(Math.max(1, f * 0.03), st + Math.max(0.03, safeD * 0.5));
     md.connect(ig);
     ig.connect(o.frequency);
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(v, t + 0.01);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+
+    const atkEnd = st + Math.min(0.01, safeD * 0.25);
+    const endT = Math.max(atkEnd + 0.02, st + safeD);
+    g.gain.setValueAtTime(0.0001, st);
+    g.gain.linearRampToValueAtTime(amp, atkEnd);
+    g.gain.exponentialRampToValueAtTime(0.0001, endT);
     o.connect(g);
     g.connect(out);
-    o.start(t);
-    md.start(t);
-    o.stop(t + d + 0.05);
-    md.stop(t + d + 0.05);
-    this.toneWith(nodes, 'triangle', f, t, d * 0.72, v * 0.28, 0.012, stage);
+    this.trackLiveVoice(nodes, o, [g, ig]);
+    this.trackLiveVoice(nodes, md, []);
+    o.start(st);
+    md.start(st);
+    o.stop(endT + 0.04);
+    md.stop(endT + 0.04);
+    if (this.isFullOrchestraRender(nodes)) {
+      this.toneWith(nodes, 'triangle', f, st, safeD * 0.72, amp * 0.28, 0.012, stage, 'ornament');
+    }
   }
 
   private bellWith(
@@ -1018,11 +1303,11 @@ class AudioManager {
     v: number,
     stage: 'L' | 'R' | 'WL' | 'WR' | 'C' = 'WL'
   ) {
-    const f = this.midiToFreq(m);
-    this.toneWith(nodes, 'sine', f, t, d, v, 0.005, stage);
-    this.toneWith(nodes, 'sine', f * 2, t, d * 0.65, v * 0.34, 0.004, stage);
+    const f = this.safeFreq(this.midiToFreq(m));
+    this.toneWith(nodes, 'sine', f, t, d, v, 0.005, stage, 'high');
+    this.toneWith(nodes, 'sine', f * 2, t, d * 0.65, v * 0.34, 0.004, stage, 'ornament');
     if (this.isFullOrchestraRender(nodes)) {
-      this.toneWith(nodes, 'sine', f * 3, t, d * 0.26, v * 0.13, 0.003, stage);
+      this.toneWith(nodes, 'sine', f * 3, t, d * 0.26, v * 0.13, 0.003, stage, 'ornament');
     }
   }
 
@@ -1034,27 +1319,38 @@ class AudioManager {
     v: number,
     stage: 'L' | 'R' | 'WL' | 'WR' | 'C' = 'R'
   ) {
-    const f = this.midiToFreq(m);
+    if (!this.canAllocateVoice(nodes, 'normal')) return;
+    const st = this.safeTime(nodes.ctx, t);
+    const safeD = Math.max(0.06, Number.isFinite(d) ? d : 0.5);
+    const amp = this.safeGain(v);
+    const f = this.safeFreq(this.midiToFreq(m));
     const out = this.getStageOut(nodes, stage);
+
     const lp = nodes.ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(4300, t);
-    lp.frequency.exponentialRampToValueAtTime(780, t + d * 0.72);
+    lp.frequency.setValueAtTime(4300, st);
+    lp.frequency.exponentialRampToValueAtTime(780, st + Math.max(0.04, safeD * 0.72));
+
+    const atkEnd = st + Math.min(0.005, safeD * 0.2);
+    const endT = Math.max(atkEnd + 0.02, st + safeD);
     const g = nodes.ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(v, t + 0.005);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    g.gain.setValueAtTime(0.0001, st);
+    g.gain.linearRampToValueAtTime(amp, atkEnd);
+    g.gain.exponentialRampToValueAtTime(0.0001, endT);
     lp.connect(g);
     g.connect(out);
 
     const o = nodes.ctx.createOscillator();
     o.type = 'triangle';
-    o.frequency.setValueAtTime(f, t);
+    o.frequency.setValueAtTime(f, st);
     o.connect(lp);
-    o.start(t);
-    o.stop(t + d + 0.05);
+    this.trackLiveVoice(nodes, o, [lp, g]);
+    o.start(st);
+    o.stop(endT + 0.04);
 
-    this.toneWith(nodes, 'sine', f * 2, t, d * 0.45, v * 0.28, 0.004, stage);
+    if (this.isFullOrchestraRender(nodes)) {
+      this.toneWith(nodes, 'sine', f * 2, st, safeD * 0.45, amp * 0.28, 0.004, stage, 'ornament');
+    }
   }
 
   private harpRollWith(
@@ -1067,9 +1363,10 @@ class AudioManager {
     descending: boolean = false
   ) {
     const ordered = descending ? [...ms].reverse() : ms;
-    const step = ordered.length > 1 ? spreadSec / (ordered.length - 1) : 0;
-    ordered.forEach((midi, idx) => {
-      this.harpWith(nodes, midi, t + idx * step, d, v * (0.85 + (idx / Math.max(1, ordered.length)) * 0.22), 'WR');
+    const notes = this.isFullOrchestraRender(nodes) ? ordered : ordered.slice(0, 3);
+    const step = notes.length > 1 ? spreadSec / (notes.length - 1) : 0;
+    notes.forEach((midi, idx) => {
+      this.harpWith(nodes, midi, t + idx * step, d, v * (0.85 + (idx / Math.max(1, notes.length)) * 0.22), 'WR');
     });
   }
 
@@ -1081,25 +1378,36 @@ class AudioManager {
     v: number,
     stage: 'L' | 'R' | 'C' = 'R'
   ) {
-    const f = this.midiToFreq(m);
+    if (!this.canAllocateVoice(nodes, 'normal')) return;
+    const st = this.safeTime(nodes.ctx, t);
+    const safeD = Math.max(0.05, Number.isFinite(d) ? d : 0.3);
+    const amp = this.safeGain(v);
+    const f = this.safeFreq(this.midiToFreq(m));
     const out = this.getStageOut(nodes, stage);
+
     const o = nodes.ctx.createOscillator();
     const g = nodes.ctx.createGain();
     const lp = nodes.ctx.createBiquadFilter();
     o.type = 'sawtooth';
-    o.frequency.setValueAtTime(f, t);
+    o.frequency.setValueAtTime(f, st);
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(2400, t);
-    lp.frequency.exponentialRampToValueAtTime(410, t + Math.min(d, 0.68));
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(v, t + 0.007);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    lp.frequency.setValueAtTime(2400, st);
+    lp.frequency.exponentialRampToValueAtTime(410, st + Math.min(safeD, 0.68));
+
+    const atkEnd = st + Math.min(0.007, safeD * 0.25);
+    const endT = Math.max(atkEnd + 0.015, st + safeD);
+    g.gain.setValueAtTime(0.0001, st);
+    g.gain.linearRampToValueAtTime(amp, atkEnd);
+    g.gain.exponentialRampToValueAtTime(0.0001, endT);
     o.connect(lp);
     lp.connect(g);
     g.connect(out);
-    o.start(t);
-    o.stop(t + d + 0.05);
-    this.toneWith(nodes, 'triangle', f, t, d * 0.9, v * 0.45, 0.006, stage);
+    this.trackLiveVoice(nodes, o, [lp, g]);
+    o.start(st);
+    o.stop(endT + 0.04);
+    if (this.isFullOrchestraRender(nodes)) {
+      this.toneWith(nodes, 'triangle', f, st, safeD * 0.9, amp * 0.45, 0.006, stage, 'ornament');
+    }
   }
 
   private marimbaWith(
@@ -1110,11 +1418,12 @@ class AudioManager {
     v: number,
     stage: 'L' | 'R' | 'C' = 'R'
   ) {
-    const f = this.midiToFreq(m);
-    // Warm tuned wooden resonator fundamental + fast-decaying 4th overtone bar ring
-    this.toneWith(nodes, 'sine', f, t, Math.min(d, 0.72), v, 0.003, stage);
-    this.toneWith(nodes, 'triangle', f, t, Math.min(d * 0.48, 0.34), v * 0.35, 0.002, stage);
-    this.toneWith(nodes, 'sine', f * 3.98, t, 0.085, v * 0.22, 0.002, stage);
+    const f = this.safeFreq(this.midiToFreq(m));
+    this.toneWith(nodes, 'sine', f, t, Math.min(d, 0.72), v, 0.003, stage, 'high');
+    if (this.isFullOrchestraRender(nodes)) {
+      this.toneWith(nodes, 'triangle', f, t, Math.min(d * 0.48, 0.34), v * 0.35, 0.002, stage, 'ornament');
+    }
+    this.toneWith(nodes, 'sine', f * 3.98, t, 0.085, v * 0.22, 0.002, stage, 'ornament');
   }
 
   private fluteWith(
@@ -1125,53 +1434,63 @@ class AudioManager {
     v: number,
     stage: 'L' | 'R' | 'C' = 'L'
   ) {
-    const f = this.midiToFreq(m);
+    if (!this.canAllocateVoice(nodes, 'high')) return;
+    const st = this.safeTime(nodes.ctx, t);
+    const safeD = Math.max(0.09, Number.isFinite(d) ? d : 0.4);
+    const amp = this.safeGain(v);
+    const f = this.safeFreq(this.midiToFreq(m));
     const out = this.getStageOut(nodes, stage);
+
     const o = nodes.ctx.createOscillator();
     const lfo = nodes.ctx.createOscillator();
     const lg = nodes.ctx.createGain();
     const g = nodes.ctx.createGain();
 
     o.type = 'sine';
-    o.frequency.setValueAtTime(f * 0.986, t);
-    o.frequency.linearRampToValueAtTime(f, t + 0.048);
+    o.frequency.setValueAtTime(this.safeFreq(f * 0.986), st);
+    o.frequency.linearRampToValueAtTime(f, st + Math.min(0.048, safeD * 0.4));
 
-    lfo.frequency.setValueAtTime(5.2, t);
-    lg.gain.setValueAtTime(0, t);
-    lg.gain.linearRampToValueAtTime(f * 0.011, t + Math.min(0.24, d * 0.45));
+    lfo.frequency.setValueAtTime(5.2, st);
+    lg.gain.setValueAtTime(0, st);
+    lg.gain.linearRampToValueAtTime(f * 0.011, st + Math.min(0.24, safeD * 0.45));
     lfo.connect(lg);
     lg.connect(o.frequency);
 
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(v, t + 0.062);
-    g.gain.setValueAtTime(v * 0.9, t + Math.max(0.07, d * 0.7));
-    g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    const atkEnd = st + Math.min(0.062, safeD * 0.32);
+    const holdEnd = Math.max(atkEnd + 0.01, st + safeD * 0.7);
+    const endT = Math.max(holdEnd + 0.015, st + safeD);
+    g.gain.setValueAtTime(0.0001, st);
+    g.gain.linearRampToValueAtTime(amp, atkEnd);
+    g.gain.setValueAtTime(Math.max(0.00015, amp * 0.9), holdEnd);
+    g.gain.exponentialRampToValueAtTime(0.0001, endT);
 
     o.connect(g);
     g.connect(out);
-    o.start(t);
-    lfo.start(t);
-    o.stop(t + d + 0.06);
-    lfo.stop(t + d + 0.06);
+    this.trackLiveVoice(nodes, o, [g, lg]);
+    this.trackLiveVoice(nodes, lfo, []);
+    o.start(st);
+    lfo.start(st);
+    o.stop(endT + 0.045);
+    lfo.stop(endT + 0.045);
 
-    // Subtle breath air chiff & octave harmonic
-    this.toneWith(nodes, 'triangle', f * 2, t, d * 0.78, v * 0.14, 0.065, stage);
+    this.toneWith(nodes, 'triangle', f * 2, st, Math.max(0.09, safeD * 0.78), amp * 0.14, 0.045, stage, 'ornament');
     if (this.isFullOrchestraRender(nodes)) {
       const puff = nodes.ctx.createBufferSource();
       const bp = nodes.ctx.createBiquadFilter();
       const ng = nodes.ctx.createGain();
       puff.buffer = nodes.noiseBuffer;
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(Math.min(3400, f * 2.4), t);
-      bp.Q.setValueAtTime(3.2, t);
-      ng.gain.setValueAtTime(0.0001, t);
-      ng.gain.linearRampToValueAtTime(v * 0.14, t + 0.025);
-      ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.095);
+      bp.frequency.setValueAtTime(Math.min(3400, f * 2.4), st);
+      bp.Q.setValueAtTime(3.2, st);
+      ng.gain.setValueAtTime(0.0001, st);
+      ng.gain.linearRampToValueAtTime(Math.max(0.00015, amp * 0.14), st + 0.025);
+      ng.gain.exponentialRampToValueAtTime(0.0001, st + 0.095);
       puff.connect(bp);
       bp.connect(ng);
       ng.connect(out);
-      puff.start(t);
-      puff.stop(t + 0.12);
+      this.trackLiveVoice(nodes, puff, [bp, ng]);
+      puff.start(st);
+      puff.stop(st + 0.12);
     }
   }
 
@@ -1183,91 +1502,117 @@ class AudioManager {
     v: number,
     stage: 'L' | 'R' | 'C' = 'R'
   ) {
-    // Expressive clarinet / oboe reed warmth
-    const f = this.midiToFreq(m);
+    if (!this.canAllocateVoice(nodes, 'normal')) return;
+    const st = this.safeTime(nodes.ctx, t);
+    const safeD = Math.max(0.1, Number.isFinite(d) ? d : 0.45);
+    const amp = this.safeGain(v);
+    const f = this.safeFreq(this.midiToFreq(m));
     const out = this.getStageOut(nodes, stage);
+
     const lp = nodes.ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(Math.min(2600, f * 3.8), t);
-    lp.frequency.linearRampToValueAtTime(Math.min(3100, f * 4.5), t + Math.min(0.18, d * 0.4));
-    lp.frequency.linearRampToValueAtTime(Math.min(1800, f * 2.8), t + d);
-    lp.Q.setValueAtTime(1.1, t);
+    const lpMid = st + Math.min(0.18, safeD * 0.4);
+    const lpEnd = Math.max(lpMid + 0.02, st + safeD);
+    lp.frequency.setValueAtTime(Math.min(2600, f * 3.8), st);
+    lp.frequency.linearRampToValueAtTime(Math.min(3100, f * 4.5), lpMid);
+    lp.frequency.linearRampToValueAtTime(Math.min(1800, f * 2.8), lpEnd);
+    lp.Q.setValueAtTime(1.1, st);
 
+    const atkEnd = st + Math.min(0.075, safeD * 0.25);
+    const holdEnd = Math.max(atkEnd + 0.01, st + safeD * 0.72);
+    const endT = Math.max(holdEnd + 0.02, st + safeD);
     const g = nodes.ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(v, t + Math.min(0.075, d * 0.22));
-    g.gain.setValueAtTime(v * 0.88, t + Math.max(0.08, d * 0.72));
-    g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    g.gain.setValueAtTime(0.0001, st);
+    g.gain.linearRampToValueAtTime(amp, atkEnd);
+    g.gain.setValueAtTime(Math.max(0.00015, amp * 0.88), holdEnd);
+    g.gain.exponentialRampToValueAtTime(0.0001, endT);
 
     lp.connect(g);
     g.connect(out);
 
     const reed = nodes.ctx.createOscillator();
     reed.type = 'sawtooth';
-    reed.frequency.setValueAtTime(f, t);
+    reed.frequency.setValueAtTime(f, st);
     reed.connect(lp);
-
-    const body = nodes.ctx.createOscillator();
-    body.type = 'triangle';
-    body.frequency.setValueAtTime(f, t);
-    body.detune.setValueAtTime(-3.5, t);
-    body.connect(lp);
 
     const lfo = nodes.ctx.createOscillator();
     const lg = nodes.ctx.createGain();
-    lfo.frequency.setValueAtTime(4.8, t);
-    lg.gain.setValueAtTime(0, t);
-    lg.gain.linearRampToValueAtTime(f * 0.008, t + Math.min(0.28, d * 0.5));
+    lfo.frequency.setValueAtTime(4.8, st);
+    lg.gain.setValueAtTime(0, st);
+    lg.gain.linearRampToValueAtTime(f * 0.008, st + Math.min(0.28, safeD * 0.5));
     lfo.connect(lg);
     lg.connect(reed.frequency);
-    lg.connect(body.frequency);
 
-    reed.start(t);
-    body.start(t);
-    lfo.start(t);
-    reed.stop(t + d + 0.06);
-    body.stop(t + d + 0.06);
-    lfo.stop(t + d + 0.06);
+    if (this.isFullOrchestraRender(nodes)) {
+      const body = nodes.ctx.createOscillator();
+      body.type = 'triangle';
+      body.frequency.setValueAtTime(f, st);
+      body.detune.setValueAtTime(-3.5, st);
+      body.connect(lp);
+      lg.connect(body.frequency);
+      this.trackLiveVoice(nodes, body, []);
+      body.start(st);
+      body.stop(endT + 0.045);
+    }
+
+    this.trackLiveVoice(nodes, reed, [lp, g, lg]);
+    this.trackLiveVoice(nodes, lfo, []);
+    reed.start(st);
+    lfo.start(st);
+    reed.stop(endT + 0.045);
+    lfo.stop(endT + 0.045);
   }
 
   private stringsPadWith(nodes: SynthNodes, ms: number[], t: number, d: number, v: number) {
     if (!ms || ms.length === 0) return;
-    // Share 1 warm formant lowpass filter & 1 swell envelope across all chord voices (highly node-efficient)
+    if (!this.canAllocateVoice(nodes, 'normal')) return;
+    const st = this.safeTime(nodes.ctx, t);
+    const safeD = Math.max(0.2, Number.isFinite(d) ? d : 1.0);
+    const amp = this.safeGain(v);
+
     const lp = nodes.ctx.createBiquadFilter();
     const g = nodes.ctx.createGain();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(480, t);
-    lp.frequency.linearRampToValueAtTime(1320, t + d * 0.45);
-    lp.frequency.linearRampToValueAtTime(580, t + d);
+    const lpMid = st + safeD * 0.45;
+    const lpEnd = Math.max(lpMid + 0.02, st + safeD);
+    lp.frequency.setValueAtTime(480, st);
+    lp.frequency.linearRampToValueAtTime(1320, lpMid);
+    lp.frequency.linearRampToValueAtTime(580, lpEnd);
 
-    const attack = Math.min(0.48, d * 0.34);
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(v, t + attack);
-    g.gain.setValueAtTime(v * 0.9, t + Math.max(attack + 0.02, d * 0.72));
-    g.gain.linearRampToValueAtTime(0.0001, t + d);
+    const attack = Math.min(0.42, safeD * 0.32);
+    const holdEnd = Math.max(st + attack + 0.02, st + safeD * 0.72);
+    const endT = Math.max(holdEnd + 0.03, st + safeD);
+    g.gain.setValueAtTime(0.0001, st);
+    g.gain.linearRampToValueAtTime(amp, st + attack);
+    g.gain.setValueAtTime(Math.max(0.00015, amp * 0.9), holdEnd);
+    g.gain.linearRampToValueAtTime(0.0001, endT);
 
     lp.connect(g);
     g.connect(nodes.fxGain);
 
     const full = this.isFullOrchestraRender(nodes);
-    const notes = full ? ms : ms.slice(0, 3);
+    const notes = full ? ms : ms.slice(0, 2);
     for (let i = 0; i < notes.length; i++) {
-      const f = this.midiToFreq(notes[i]);
+      const f = this.safeFreq(this.midiToFreq(notes[i]));
       const o1 = nodes.ctx.createOscillator();
       o1.type = 'triangle';
-      o1.frequency.setValueAtTime(f, t);
-      o1.detune.setValueAtTime(-6.5, t);
+      o1.frequency.setValueAtTime(f, st);
+      o1.detune.setValueAtTime(-6.5, st);
       o1.connect(lp);
-      o1.start(t);
-      o1.stop(t + d + 0.06);
+      this.trackLiveVoice(nodes, o1, !full && i === notes.length - 1 ? [lp, g] : []);
+      o1.start(st);
+      o1.stop(endT + 0.05);
 
-      const o2 = nodes.ctx.createOscillator();
-      o2.type = 'sawtooth';
-      o2.frequency.setValueAtTime(f, t);
-      o2.detune.setValueAtTime(6.5, t);
-      o2.connect(lp);
-      o2.start(t);
-      o2.stop(t + d + 0.06);
+      if (full) {
+        const o2 = nodes.ctx.createOscillator();
+        o2.type = 'sawtooth';
+        o2.frequency.setValueAtTime(f, st);
+        o2.detune.setValueAtTime(6.5, st);
+        o2.connect(lp);
+        this.trackLiveVoice(nodes, o2, i === notes.length - 1 ? [lp, g] : []);
+        o2.start(st);
+        o2.stop(endT + 0.05);
+      }
     }
   }
 
@@ -1279,46 +1624,56 @@ class AudioManager {
     v: number,
     stage: 'L' | 'R' | 'C' = 'L'
   ) {
-    // Singing orchestral violin section with bow swell & expressive vibrato
-    const f = this.midiToFreq(m);
+    if (!this.canAllocateVoice(nodes, 'high')) return;
+    const st = this.safeTime(nodes.ctx, t);
+    const safeD = Math.max(0.1, Number.isFinite(d) ? d : 0.45);
+    const amp = this.safeGain(v);
+    const f = this.safeFreq(this.midiToFreq(m));
     const out = this.getStageOut(nodes, stage);
+
     const lp = nodes.ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(Math.min(1800, f * 2.8), t);
-    lp.frequency.linearRampToValueAtTime(Math.min(3400, f * 5.2), t + Math.min(0.22, d * 0.35));
-    lp.frequency.linearRampToValueAtTime(Math.min(2000, f * 3.1), t + d);
+    const lpMid = st + Math.min(0.22, safeD * 0.35);
+    const lpEnd = Math.max(lpMid + 0.02, st + safeD);
+    lp.frequency.setValueAtTime(Math.min(1800, f * 2.8), st);
+    lp.frequency.linearRampToValueAtTime(Math.min(3400, f * 5.2), lpMid);
+    lp.frequency.linearRampToValueAtTime(Math.min(2000, f * 3.1), lpEnd);
 
     const g = nodes.ctx.createGain();
-    const bowIn = Math.min(0.14, d * 0.25);
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(v, t + bowIn);
-    g.gain.setValueAtTime(v * 0.92, t + Math.max(bowIn + 0.02, d * 0.74));
-    g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    const bowIn = Math.min(0.14, safeD * 0.25);
+    const holdEnd = Math.max(st + bowIn + 0.015, st + safeD * 0.74);
+    const endT = Math.max(holdEnd + 0.02, st + safeD);
+    g.gain.setValueAtTime(0.0001, st);
+    g.gain.linearRampToValueAtTime(amp, st + bowIn);
+    g.gain.setValueAtTime(Math.max(0.00015, amp * 0.92), holdEnd);
+    g.gain.exponentialRampToValueAtTime(0.0001, endT);
 
     lp.connect(g);
     g.connect(out);
 
     const lfo = nodes.ctx.createOscillator();
     const lg = nodes.ctx.createGain();
-    lfo.frequency.setValueAtTime(5.4, t);
-    lg.gain.setValueAtTime(0, t);
-    lg.gain.linearRampToValueAtTime(f * 0.009, t + Math.min(0.26, d * 0.45));
+    lfo.frequency.setValueAtTime(5.4, st);
+    lg.gain.setValueAtTime(0, st);
+    lg.gain.linearRampToValueAtTime(f * 0.009, st + Math.min(0.26, safeD * 0.45));
     lfo.connect(lg);
 
-    const detunes = this.isFullOrchestraRender(nodes) ? [-7, 0, 7] : [-5, 5];
+    const detunes = this.isFullOrchestraRender(nodes) ? [-7, 0, 7] : [0];
     detunes.forEach((dt, idx) => {
       const o = nodes.ctx.createOscillator();
-      o.type = idx === 1 ? 'triangle' : 'sawtooth';
-      o.frequency.setValueAtTime(f, t);
-      if (dt !== 0) o.detune.setValueAtTime(dt, t);
+      o.type = idx === 1 || detunes.length === 1 ? 'triangle' : 'sawtooth';
+      o.frequency.setValueAtTime(f, st);
+      if (dt !== 0) o.detune.setValueAtTime(dt, st);
       lg.connect(o.frequency);
       o.connect(lp);
-      o.start(t);
-      o.stop(t + d + 0.06);
+      this.trackLiveVoice(nodes, o, idx === detunes.length - 1 ? [lp, g, lg] : []);
+      o.start(st);
+      o.stop(endT + 0.045);
     });
 
-    lfo.start(t);
-    lfo.stop(t + d + 0.06);
+    this.trackLiveVoice(nodes, lfo, []);
+    lfo.start(st);
+    lfo.stop(endT + 0.045);
   }
 
   private pizzicatoStringsWith(
@@ -1329,29 +1684,34 @@ class AudioManager {
     stage: 'L' | 'R' | 'C' = 'L'
   ) {
     if (!ms || ms.length === 0) return;
+    if (!this.canAllocateVoice(nodes, 'ornament')) return;
+    const st = this.safeTime(nodes.ctx, t);
+    const amp = this.safeGain(v);
     const out = this.getStageOut(nodes, stage);
+
     const lp = nodes.ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(2200, t);
-    lp.frequency.exponentialRampToValueAtTime(360, t + 0.22);
+    lp.frequency.setValueAtTime(2200, st);
+    lp.frequency.exponentialRampToValueAtTime(360, st + 0.22);
 
     const g = nodes.ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(v, t + 0.006);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.26);
+    g.gain.setValueAtTime(0.0001, st);
+    g.gain.linearRampToValueAtTime(amp, st + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, st + 0.26);
 
     lp.connect(g);
     g.connect(out);
 
-    const notes = this.isFullOrchestraRender(nodes) ? ms : ms.slice(0, 2);
+    const notes = this.isFullOrchestraRender(nodes) ? ms : ms.slice(0, 1);
     notes.forEach((m, idx) => {
-      const f = this.midiToFreq(m);
+      const f = this.safeFreq(this.midiToFreq(m));
       const o = nodes.ctx.createOscillator();
       o.type = idx % 2 === 0 ? 'triangle' : 'sawtooth';
-      o.frequency.setValueAtTime(f, t);
+      o.frequency.setValueAtTime(f, st);
       o.connect(lp);
-      o.start(t);
-      o.stop(t + 0.29);
+      this.trackLiveVoice(nodes, o, idx === notes.length - 1 ? [lp, g] : []);
+      o.start(st);
+      o.stop(st + 0.29);
     });
   }
 
@@ -1363,100 +1723,134 @@ class AudioManager {
     v: number,
     stage: 'L' | 'R' | 'C' = 'R'
   ) {
-    // Noble cozy fantasy French horn ensemble swell
-    const f = this.midiToFreq(m);
+    if (!this.canAllocateVoice(nodes, 'normal')) return;
+    const st = this.safeTime(nodes.ctx, t);
+    const safeD = Math.max(0.12, Number.isFinite(d) ? d : 0.6);
+    const amp = this.safeGain(v);
+    const f = this.safeFreq(this.midiToFreq(m));
     const out = this.getStageOut(nodes, stage);
+
     const lp = nodes.ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(Math.max(240, f * 1.4), t);
-    lp.frequency.linearRampToValueAtTime(Math.min(1650, f * 4.4), t + Math.min(0.24, d * 0.32));
-    lp.frequency.linearRampToValueAtTime(Math.max(320, f * 2.1), t + d);
-    lp.Q.setValueAtTime(1.4, t);
+    const lpMid = st + Math.min(0.24, safeD * 0.32);
+    const lpEnd = Math.max(lpMid + 0.02, st + safeD);
+    lp.frequency.setValueAtTime(Math.max(240, f * 1.4), st);
+    lp.frequency.linearRampToValueAtTime(Math.min(1650, f * 4.4), lpMid);
+    lp.frequency.linearRampToValueAtTime(Math.max(320, f * 2.1), lpEnd);
+    lp.Q.setValueAtTime(1.4, st);
 
     const g = nodes.ctx.createGain();
-    const atk = Math.min(0.14, d * 0.24);
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(v, t + atk);
-    g.gain.setValueAtTime(v * 0.88, t + Math.max(atk + 0.02, d * 0.72));
-    g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    const atk = Math.min(0.14, safeD * 0.24);
+    const holdEnd = Math.max(st + atk + 0.015, st + safeD * 0.72);
+    const endT = Math.max(holdEnd + 0.02, st + safeD);
+    g.gain.setValueAtTime(0.0001, st);
+    g.gain.linearRampToValueAtTime(amp, st + atk);
+    g.gain.setValueAtTime(Math.max(0.00015, amp * 0.88), holdEnd);
+    g.gain.exponentialRampToValueAtTime(0.0001, endT);
 
     lp.connect(g);
     g.connect(out);
 
-    [-4.5, 4.5].forEach((dt) => {
+    const detunes = this.isFullOrchestraRender(nodes) ? [-4.5, 4.5] : [0];
+    detunes.forEach((dt, idx) => {
       const o = nodes.ctx.createOscillator();
       o.type = 'sawtooth';
-      o.frequency.setValueAtTime(f, t);
-      o.detune.setValueAtTime(dt, t);
+      o.frequency.setValueAtTime(f, st);
+      if (dt !== 0) o.detune.setValueAtTime(dt, st);
       o.connect(lp);
-      o.start(t);
-      o.stop(t + d + 0.06);
+      this.trackLiveVoice(nodes, o, idx === detunes.length - 1 ? [lp, g] : []);
+      o.start(st);
+      o.stop(endT + 0.045);
     });
   }
 
   private celloBassWith(nodes: SynthNodes, m: number, t: number, d: number, v: number) {
-    // Rich orchestral cello & contrabass foundation (clear on both studio monitors & mobile speakers)
-    const f = this.midiToFreq(m);
+    if (!this.canAllocateVoice(nodes, 'normal')) return;
+    const st = this.safeTime(nodes.ctx, t);
+    const safeD = Math.max(0.1, Number.isFinite(d) ? d : 0.45);
+    const amp = this.safeGain(v);
+    const f = this.safeFreq(this.midiToFreq(m));
+
     const lp = nodes.ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(580, t);
-    lp.frequency.linearRampToValueAtTime(760, t + Math.min(0.2, d * 0.35));
-    lp.frequency.exponentialRampToValueAtTime(360, t + d);
+    const lpMid = st + Math.min(0.2, safeD * 0.35);
+    const lpEnd = Math.max(lpMid + 0.02, st + safeD);
+    lp.frequency.setValueAtTime(580, st);
+    lp.frequency.linearRampToValueAtTime(760, lpMid);
+    lp.frequency.exponentialRampToValueAtTime(360, lpEnd);
 
+    const atkEnd = st + Math.min(0.045, safeD * 0.2);
+    const holdEnd = Math.max(atkEnd + 0.015, st + safeD * 0.65);
+    const endT = Math.max(holdEnd + 0.02, st + safeD);
     const g = nodes.ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(v, t + Math.min(0.045, d * 0.2));
-    g.gain.setValueAtTime(v * 0.82, t + Math.max(0.05, d * 0.65));
-    g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    g.gain.setValueAtTime(0.0001, st);
+    g.gain.linearRampToValueAtTime(amp, atkEnd);
+    g.gain.setValueAtTime(Math.max(0.00015, amp * 0.82), holdEnd);
+    g.gain.exponentialRampToValueAtTime(0.0001, endT);
 
     lp.connect(g);
     g.connect(nodes.dryBus);
 
     const sub = nodes.ctx.createOscillator();
     sub.type = 'sine';
-    sub.frequency.setValueAtTime(f * 0.5, t);
+    sub.frequency.setValueAtTime(this.safeFreq(f * 0.5), st);
     sub.connect(lp);
-    sub.start(t);
-    sub.stop(t + d + 0.05);
+    this.trackLiveVoice(nodes, sub, [lp, g]);
+    sub.start(st);
+    sub.stop(endT + 0.045);
 
-    const bowed = nodes.ctx.createOscillator();
-    bowed.type = 'sawtooth';
-    bowed.frequency.setValueAtTime(f, t);
-    bowed.connect(lp);
-    bowed.start(t);
-    bowed.stop(t + d + 0.05);
+    if (this.isFullOrchestraRender(nodes) || this.canAllocateVoice(nodes, 'ornament')) {
+      const bowed = nodes.ctx.createOscillator();
+      bowed.type = 'sawtooth';
+      bowed.frequency.setValueAtTime(f, st);
+      bowed.connect(lp);
+      this.trackLiveVoice(nodes, bowed, []);
+      bowed.start(st);
+      bowed.stop(endT + 0.045);
+    }
 
     if (this.isFullOrchestraRender(nodes)) {
-      // Soft stereo cello aura
-      this.toneWith(nodes, 'triangle', f, t, d * 0.9, v * 0.24, 0.05, 'R');
+      this.toneWith(nodes, 'triangle', f, st, safeD * 0.9, amp * 0.24, 0.05, 'R', 'ornament');
     }
   }
 
   private bassWith(nodes: SynthNodes, m: number, t: number, d: number, v: number) {
-    const f = this.midiToFreq(m);
+    if (!this.canAllocateVoice(nodes, 'normal')) return;
+    const st = this.safeTime(nodes.ctx, t);
+    const safeD = Math.max(0.08, Number.isFinite(d) ? d : 0.35);
+    const amp = this.safeGain(v);
+    const f = this.safeFreq(this.midiToFreq(m));
+
     const lp = nodes.ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(520, t);
+    lp.frequency.setValueAtTime(520, st);
+
+    const atkEnd = st + Math.min(0.015, safeD * 0.25);
+    const endT = Math.max(atkEnd + 0.015, st + safeD);
     const g = nodes.ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(v, t + 0.015);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    g.gain.setValueAtTime(0.0001, st);
+    g.gain.linearRampToValueAtTime(amp, atkEnd);
+    g.gain.exponentialRampToValueAtTime(0.0001, endT);
     lp.connect(g);
     g.connect(nodes.dryBus);
 
     const o1 = nodes.ctx.createOscillator();
     o1.type = 'triangle';
-    o1.frequency.setValueAtTime(f, t);
+    o1.frequency.setValueAtTime(f, st);
     o1.connect(lp);
-    o1.start(t);
-    o1.stop(t + d + 0.05);
+    this.trackLiveVoice(nodes, o1, [lp, g]);
+    o1.start(st);
+    o1.stop(endT + 0.045);
 
-    const o2 = nodes.ctx.createOscillator();
-    o2.type = 'sine';
-    o2.frequency.setValueAtTime(f * 0.5, t);
-    o2.connect(lp);
-    o2.start(t);
-    o2.stop(t + d + 0.05);
+    if (this.isFullOrchestraRender(nodes)) {
+      const o2 = nodes.ctx.createOscillator();
+      o2.type = 'sine';
+      o2.frequency.setValueAtTime(this.safeFreq(f * 0.5), st);
+      o2.connect(lp);
+      this.trackLiveVoice(nodes, o2, []);
+      o2.start(st);
+      o2.stop(endT + 0.045);
+    }
   }
 
   private drumNoiseWith(
@@ -1469,39 +1863,49 @@ class AudioManager {
     ty: BiquadFilterType,
     stage: 'DRY' | 'WL' | 'WR' = 'DRY'
   ) {
+    if (!this.canAllocateVoice(nodes, 'ornament')) return;
+    const st = this.safeTime(nodes.ctx, t);
+    const safeD = Math.max(0.02, Number.isFinite(d) ? d : 0.08);
+    const amp = this.safeGain(v);
+
     const s = nodes.ctx.createBufferSource();
     const f = nodes.ctx.createBiquadFilter();
     const g = nodes.ctx.createGain();
     s.buffer = nodes.noiseBuffer;
     f.type = ty;
-    f.frequency.setValueAtTime(fq, t);
-    f.Q.setValueAtTime(q, t);
-    g.gain.setValueAtTime(v, t);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    f.frequency.setValueAtTime(this.safeFreq(fq), st);
+    f.Q.setValueAtTime(Math.max(0.2, Math.min(12, q)), st);
+    g.gain.setValueAtTime(amp, st);
+    g.gain.exponentialRampToValueAtTime(0.0001, st + safeD);
     s.connect(f);
     f.connect(g);
     g.connect(this.getStageOut(nodes, stage));
-    s.start(t);
-    s.stop(t + d + 0.02);
+    this.trackLiveVoice(nodes, s, [f, g]);
+    s.start(st);
+    s.stop(st + safeD + 0.02);
   }
 
   private kickWith(nodes: SynthNodes, t: number, v: number = 0.14) {
+    if (!this.canAllocateVoice(nodes, 'normal')) return;
+    const st = this.safeTime(nodes.ctx, t);
+    const amp = this.safeGain(v);
     const o = nodes.ctx.createOscillator();
     const g = nodes.ctx.createGain();
     o.type = 'sine';
-    o.frequency.setValueAtTime(108, t);
-    o.frequency.exponentialRampToValueAtTime(44, t + 0.12);
-    g.gain.setValueAtTime(v, t);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
+    o.frequency.setValueAtTime(108, st);
+    o.frequency.exponentialRampToValueAtTime(44, st + 0.12);
+    g.gain.setValueAtTime(amp, st);
+    g.gain.exponentialRampToValueAtTime(0.0001, st + 0.24);
     o.connect(g);
     g.connect(nodes.dryBus);
-    o.start(t);
-    o.stop(t + 0.26);
+    this.trackLiveVoice(nodes, o, [g]);
+    o.start(st);
+    o.stop(st + 0.26);
   }
 
   private snareWith(nodes: SynthNodes, t: number, v: number = 0.042) {
     this.drumNoiseWith(nodes, t, v, 1950, 0.85, 0.13, 'bandpass');
-    this.toneWith(nodes, 'triangle', 175, t, 0.08, v * 0.4, 0.003, 'DRY');
+    this.toneWith(nodes, 'triangle', 175, t, 0.08, v * 0.4, 0.003, 'DRY', 'ornament');
   }
 
   private shakerWith(nodes: SynthNodes, t: number, v: number = 0.013) {
@@ -1513,25 +1917,35 @@ class AudioManager {
   }
 
   private timpaniWith(nodes: SynthNodes, m: number, t: number, v: number = 0.13) {
-    const f = this.midiToFreq(m);
+    if (!this.canAllocateVoice(nodes, 'normal')) return;
+    const st = this.safeTime(nodes.ctx, t);
+    const amp = this.safeGain(v);
+    const f = this.safeFreq(this.midiToFreq(m));
     const o = nodes.ctx.createOscillator();
     const g = nodes.ctx.createGain();
     o.type = 'sine';
-    o.frequency.setValueAtTime(f * 1.18, t);
-    o.frequency.exponentialRampToValueAtTime(f, t + 0.09);
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(v, t + 0.012);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.78);
+    o.frequency.setValueAtTime(this.safeFreq(f * 1.18), st);
+    o.frequency.exponentialRampToValueAtTime(f, st + 0.09);
+    g.gain.setValueAtTime(0.0001, st);
+    g.gain.linearRampToValueAtTime(amp, st + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, st + 0.78);
     o.connect(g);
     g.connect(nodes.dryBus);
-    o.start(t);
-    o.stop(t + 0.82);
-    // Warm hall skin thump
-    this.drumNoiseWith(nodes, t, v * 0.16, 220, 1.1, 0.11, 'lowpass', 'DRY');
+    this.trackLiveVoice(nodes, o, [g]);
+    o.start(st);
+    o.stop(st + 0.82);
+    if (this.isFullOrchestraRender(nodes)) {
+      this.drumNoiseWith(nodes, st, amp * 0.16, 220, 1.1, 0.11, 'lowpass', 'DRY');
+    }
   }
 
   private cymbalSwellWith(nodes: SynthNodes, t: number, dur: number, v: number = 0.032) {
     if (!this.isFullOrchestraRender(nodes) && v < 0.018) return;
+    if (!this.canAllocateVoice(nodes, 'ornament')) return;
+    const st = this.safeTime(nodes.ctx, t);
+    const safeDur = Math.max(0.25, Number.isFinite(dur) ? dur : 1.5);
+    const amp = this.safeGain(v);
+
     const s = nodes.ctx.createBufferSource();
     const bp = nodes.ctx.createBiquadFilter();
     const hp = nodes.ctx.createBiquadFilter();
@@ -1539,44 +1953,48 @@ class AudioManager {
     s.buffer = nodes.noiseBuffer;
     s.loop = true;
 
-    hp.type = 'highpass';
-    hp.frequency.setValueAtTime(3400, t);
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(5200, t);
-    bp.frequency.linearRampToValueAtTime(7600, t + dur * 0.92);
-    bp.Q.setValueAtTime(0.75, t);
+    const peakT = st + safeDur * 0.92;
+    const endT = Math.max(peakT + 0.08, st + safeDur + 0.35);
 
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(v, t + dur * 0.92);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.35);
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(3400, st);
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(5200, st);
+    bp.frequency.linearRampToValueAtTime(7600, peakT);
+    bp.Q.setValueAtTime(0.75, st);
+
+    g.gain.setValueAtTime(0.0001, st);
+    g.gain.exponentialRampToValueAtTime(amp, peakT);
+    g.gain.exponentialRampToValueAtTime(0.0001, endT);
 
     s.connect(hp);
     hp.connect(bp);
     bp.connect(g);
     g.connect(this.getStageOut(nodes, 'WR'));
-    s.start(t);
-    s.stop(t + dur + 0.4);
+    this.trackLiveVoice(nodes, s, [hp, bp, g]);
+    s.start(st);
+    s.stop(endT + 0.05);
   }
 
   // Convenience live wrappers for SFX
   private tone(type: OscillatorType, f: number, t: number, d: number, v: number, a: number = 0.01) {
-    const nodes = this.getLiveNodes();
+    const nodes = this.getRunningLiveNodes();
     if (nodes) this.toneWith(nodes, type, f, t, d, v, a);
   }
   private bell(m: number, t: number, d: number, v: number) {
-    const nodes = this.getLiveNodes();
+    const nodes = this.getRunningLiveNodes();
     if (nodes) this.bellWith(nodes, m, t, d, v);
   }
   private harp(m: number, t: number, d: number, v: number) {
-    const nodes = this.getLiveNodes();
+    const nodes = this.getRunningLiveNodes();
     if (nodes) this.harpWith(nodes, m, t, d, v);
   }
   private flute(m: number, t: number, d: number, v: number) {
-    const nodes = this.getLiveNodes();
+    const nodes = this.getRunningLiveNodes();
     if (nodes) this.fluteWith(nodes, m, t, d, v);
   }
   private feltPiano(m: number, t: number, d: number, v: number) {
-    const nodes = this.getLiveNodes();
+    const nodes = this.getRunningLiveNodes();
     if (nodes) this.feltPianoWith(nodes, m, t, d, v);
   }
 
@@ -2471,7 +2889,9 @@ class AudioManager {
     getNextTime: () => number,
     advanceTime: (stepDur: number) => void
   ) {
-    if (!this.ctx || !this.dryBus || !this.fxGain || !this.noiseBuffer) return;
+    if (!this.ctx || this.ctx.state !== 'running' || !this.dryBus || !this.fxGain || !this.noiseBuffer) {
+      return;
+    }
 
     // Mute (15) or Custom Audio (16): fade out active track instance cleanly & do not accumulate scheduler debt
     if (this.currentTrack >= 15) {
@@ -2480,8 +2900,11 @@ class AudioManager {
       return;
     }
 
+    const maxStepsPerTick = this.isCompactDevice ? 4 : 6;
+    const lookaheadSec = this.isCompactDevice ? 0.24 : 0.28;
     let stepsScheduled = 0;
-    while (getNextTime() < now + 0.28 && stepsScheduled < 6) {
+
+    while (getNextTime() < now + lookaheadSec && stepsScheduled < maxStepsPerTick) {
       stepsScheduled++;
 
       const { programId, song } = this.getSongProgram(this.currentTrack);
@@ -2503,7 +2926,7 @@ class AudioManager {
 
       const isNewSlot = slot.step === 0;
       if (isNewSlot) {
-        this.scheduler.resetToNow(0.04);
+        this.scheduler.resetToNow(0.08);
       }
 
       const sd = 60 / slot.song.bpm / 4;
@@ -2512,7 +2935,18 @@ class AudioManager {
       const pr = slot.song.pr[b % slot.song.pr.length];
       const chord = (this.chordTypes[pr[1]] || this.chordTypes.M).map((x: number) => pr[0] + x);
 
-      slot.song.p(slot.nodes, b, s, getNextTime() + (s % 2 ? sd * slot.song.sw : 0), chord, sd);
+      try {
+        slot.song.p(
+          slot.nodes,
+          b,
+          s,
+          Math.max(this.ctx.currentTime + 0.01, getNextTime() + (s % 2 ? sd * slot.song.sw : 0)),
+          chord,
+          sd
+        );
+      } catch {
+        // Isolate malformed step scheduling from crashing future soundtrack steps
+      }
       advanceTime(sd);
       slot.step++;
     }
@@ -2829,9 +3263,12 @@ class AudioManager {
 
   public chime() {
     this.init();
-    const nodes = this.getLiveNodes();
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (nowMs - this.lastChimeAtMs < 85) return;
+    const nodes = this.getRunningLiveNodes();
     if (!nodes) return;
-    const now = nodes.ctx.currentTime;
+    this.lastChimeAtMs = nowMs;
+    const now = nodes.ctx.currentTime + 0.008;
     [0, 4, 7, 12].forEach((k, i) => {
       this.bellWith(nodes, 76 + k, now + i * 0.065, 1.05, 0.09);
       this.harpWith(nodes, 64 + k, now + i * 0.065, 0.85, 0.055);
@@ -2840,18 +3277,24 @@ class AudioManager {
 
   public pop() {
     this.init();
-    const nodes = this.getLiveNodes();
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (nowMs - this.lastPopAtMs < 42) return;
+    const nodes = this.getRunningLiveNodes();
     if (!nodes) return;
-    const now = nodes.ctx.currentTime;
-    this.feltPianoWith(nodes, 69, now, 0.24, 0.075);
-    this.bellWith(nodes, 81, now + 0.045, 0.32, 0.045);
+    this.lastPopAtMs = nowMs;
+    const now = nodes.ctx.currentTime + 0.006;
+    this.feltPianoWith(nodes, 69, now, 0.24, 0.072);
+    this.bellWith(nodes, 81, now + 0.045, 0.32, 0.042);
   }
 
   public noteSpeech(midi: number) {
     this.init();
-    const nodes = this.getLiveNodes();
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (nowMs - this.lastSpeechAtMs < (this.isCompactDevice ? 54 : 34)) return;
+    const nodes = this.getRunningLiveNodes();
     if (!nodes) return;
-    this.feltPianoWith(nodes, midi, nodes.ctx.currentTime, 0.14, 0.042);
+    this.lastSpeechAtMs = nowMs;
+    this.feltPianoWith(nodes, midi, nodes.ctx.currentTime + 0.006, 0.14, 0.04);
   }
 
   public castSpell(spellId: string) {
@@ -2893,9 +3336,9 @@ class AudioManager {
 
   public castSpellSound(spellIndex: number) {
     this.init();
-    const nodes = this.getLiveNodes();
+    const nodes = this.getRunningLiveNodes();
     if (!nodes) return;
-    const now = nodes.ctx.currentTime;
+    const now = nodes.ctx.currentTime + 0.008;
 
     switch (spellIndex) {
       case 0: // Star Sense
@@ -2959,9 +3402,9 @@ class AudioManager {
 
   public harmonyChime(_name?: string) {
     this.init();
-    const nodes = this.getLiveNodes();
+    const nodes = this.getRunningLiveNodes();
     if (!nodes) return;
-    const now = nodes.ctx.currentTime;
+    const now = nodes.ctx.currentTime + 0.008;
     [60, 67, 72, 76, 79, 84, 88].forEach((m, i) => {
       this.bellWith(nodes, m, now + i * 0.045, 2.4, 0.065);
     });
@@ -2969,9 +3412,9 @@ class AudioManager {
 
   public hollowSoothed() {
     this.init();
-    const nodes = this.getLiveNodes();
+    const nodes = this.getRunningLiveNodes();
     if (!nodes) return;
-    const now = nodes.ctx.currentTime;
+    const now = nodes.ctx.currentTime + 0.008;
     [57, 60, 64, 67, 72, 76].forEach((m, i) => {
       this.harpWith(nodes, m, now + i * 0.07, 1.6, 0.078);
     });
@@ -2983,9 +3426,9 @@ class AudioManager {
 
   public duskWhistle() {
     this.init();
-    const nodes = this.getLiveNodes();
+    const nodes = this.getRunningLiveNodes();
     if (!nodes) return;
-    const now = nodes.ctx.currentTime;
+    const now = nodes.ctx.currentTime + 0.008;
     [62, 65, 67, 69].forEach((m, i) => {
       this.fluteWith(nodes, m, now + i * 0.21, 0.36, 0.075);
     });
@@ -2993,9 +3436,9 @@ class AudioManager {
 
   public dawnChimeSound() {
     this.init();
-    const nodes = this.getLiveNodes();
+    const nodes = this.getRunningLiveNodes();
     if (!nodes) return;
-    const now = nodes.ctx.currentTime;
+    const now = nodes.ctx.currentTime + 0.008;
     [72, 79, 84, 91].forEach((m, i) => {
       this.bellWith(nodes, m, now + i * 0.11, 3.1, 0.078);
     });
@@ -3006,9 +3449,9 @@ class AudioManager {
     instrument: 'bell' | 'flute' | 'harp' | 'marimba' | 'celesta' = 'celesta'
   ) {
     this.init();
-    const nodes = this.getLiveNodes();
+    const nodes = this.getRunningLiveNodes();
     if (!nodes) return;
-    const now = nodes.ctx.currentTime;
+    const now = nodes.ctx.currentTime + 0.006;
     switch (instrument) {
       case 'bell':
         this.bellWith(nodes, midi, now, 1.9, 0.09);
@@ -3036,6 +3479,8 @@ class AudioManager {
     notes.forEach((note, idx) => {
       if (note !== null && typeof note === 'number') {
         setTimeout(() => {
+          if (!this.ctx || this.ctx.state !== 'running') return;
+          if (typeof document !== 'undefined' && document.hidden) return;
           this.playSongWeaverNote(note, 'celesta');
         }, idx * 260);
       }
@@ -3194,7 +3639,7 @@ class AudioManager {
     waveLfo.type = 'sine';
     waveLfo.frequency.setValueAtTime(0.105, now); // ~9.5s natural ocean wave cycle
     const waveDepth = ctx.createGain();
-    waveDepth.gain.setValueAtTime(140, now);
+    waveDepth.gain.setValueAtTime(this.isCompactDevice ? 75 : 105, now);
     waveLfo.connect(waveDepth);
     waveDepth.connect(biomeLp.frequency);
 
@@ -3286,17 +3731,18 @@ class AudioManager {
       weights.muffin_rain * 1.4 +
       (season === 'winter' ? 1.8 : season === 'autumn' ? 1.1 : 0) +
       (isPeakOrTundra || isSky ? 1.5 : 0);
-    const targetWindQ = isUnderwater || isGlowdeep ? 0.9 : Math.min(6.4, 1.1 + howlResonance);
+    const maxWindQ = this.isCompactDevice ? 3.2 : 4.8;
+    const targetWindQ = isUnderwater || isGlowdeep ? 0.9 : Math.min(maxWindQ, 1.1 + howlResonance);
     const targetWindFreq = isUnderwater
-      ? 160
+      ? 220
       : isGlowdeep
-      ? 210
+      ? 240
       : season === 'winter'
       ? 430
       : season === 'autumn'
       ? 350
       : 310;
-    const targetWindLp = isUnderwater ? 320 : isGlowdeep ? 440 : 1850;
+    const targetWindLp = isUnderwater ? 360 : isGlowdeep ? 460 : 1850;
 
     try {
       this.windGain.gain.setTargetAtTime(targetWindGain, now, timeConst);
@@ -3349,13 +3795,13 @@ class AudioManager {
       }
 
       this.biomeGain.gain.setTargetAtTime(targetBiomeGain, now, timeConst);
-      this.biomeLpFilter?.frequency.setTargetAtTime(targetBiomeLp, now, timeConst);
+      this.biomeLpFilter?.frequency.setTargetAtTime(Math.max(220, targetBiomeLp), now, timeConst);
     } catch {
       // Ignore closed/disposed AudioContext state updates
     }
   }
 
-  private trackAmbientVoice(node: AudioScheduledSourceNode) {
+  private trackAmbientVoice(node: AudioScheduledSourceNode, extraNodes: AudioNode[] = []) {
     this.activeAmbientVoices++;
     node.onended = () => {
       this.activeAmbientVoices = Math.max(0, this.activeAmbientVoices - 1);
@@ -3364,6 +3810,13 @@ class AudioManager {
       } catch {
         // ignore
       }
+      for (let i = 0; i < extraNodes.length; i++) {
+        try {
+          extraNodes[i].disconnect();
+        } catch {
+          // ignore
+        }
+      }
     };
   }
 
@@ -3371,10 +3824,10 @@ class AudioManager {
     if (!this.ctx || this.ctx.state !== 'running') return;
     if (!this.ambientEnabled || this.volume <= 0.002) return;
     if (typeof document !== 'undefined' && document.hidden) return;
-    const maxVoices = this.isCompactDevice ? 3 : 6;
+    const maxVoices = this.isCompactDevice ? 2 : 6;
     if (this.activeAmbientVoices >= maxVoices) return;
 
-    const nodes = this.getLiveNodes();
+    const nodes = this.getRunningLiveNodes();
     if (!nodes) return;
 
     const now = this.ctx.currentTime;
@@ -3502,12 +3955,13 @@ class AudioManager {
     biomeId: number,
     intensity: number
   ) {
+    const st = this.safeTime(nodes.ctx, t);
     const vol = Math.max(0.008, Math.min(0.032, 0.022 * intensity));
     // Forest cuckoo in Whisper Woods / Bellwood
     if ((biomeId === 4 || biomeId === 18) && season !== 'winter' && Math.random() < 0.24) {
       const f1 = season === 'autumn' ? 660 : 740;
-      this.toneWith(nodes, 'sine', f1, t, 0.14, vol * 0.9, 0.018);
-      this.toneWith(nodes, 'sine', f1 * 0.8, t + 0.19, 0.2, vol * 0.78, 0.02);
+      this.toneWith(nodes, 'sine', f1, st, 0.14, vol * 0.9, 0.018);
+      this.toneWith(nodes, 'sine', f1 * 0.8, st + 0.19, 0.2, vol * 0.78, 0.02);
       return;
     }
 
@@ -3523,16 +3977,16 @@ class AudioManager {
     const noteCount = season === 'winter' ? 2 : season === 'spring' ? 3 + (Math.random() < 0.5 ? 1 : 0) : 2 + (Math.random() < 0.55 ? 1 : 0);
 
     for (let i = 0; i < noteCount; i++) {
-      const start = t + i * (0.095 + Math.random() * 0.055);
+      const start = st + i * (0.095 + Math.random() * 0.055);
       const dur = 0.065 + Math.random() * 0.055;
       const o = nodes.ctx.createOscillator();
       const g = nodes.ctx.createGain();
-      const f0 = basePitch * (0.9 + Math.random() * 0.26);
+      const f0 = this.safeFreq(basePitch * (0.9 + Math.random() * 0.26));
       const bend = season === 'autumn' ? 0.82 : 1.18 + Math.random() * 0.16;
 
       o.type = 'sine';
       o.frequency.setValueAtTime(f0, start);
-      o.frequency.exponentialRampToValueAtTime(Math.max(400, f0 * bend), start + dur * 0.75);
+      o.frequency.exponentialRampToValueAtTime(this.safeFreq(Math.max(400, f0 * bend)), start + dur * 0.75);
 
       g.gain.setValueAtTime(0.0001, start);
       g.gain.linearRampToValueAtTime(vol * (0.85 + Math.random() * 0.3), start + 0.012);
@@ -3540,17 +3994,18 @@ class AudioManager {
 
       o.connect(g);
       g.connect(nodes.fxGain);
-      this.trackAmbientVoice(o);
+      this.trackAmbientVoice(o, [g]);
       o.start(start);
       o.stop(start + dur + 0.03);
     }
   }
 
   private playSeagullCall(nodes: SynthNodes, t: number, intensity: number) {
+    const st = this.safeTime(nodes.ctx, t);
     const vol = Math.max(0.008, Math.min(0.024, intensity));
     const count = Math.random() < 0.5 ? 2 : 1;
     for (let i = 0; i < count; i++) {
-      const start = t + i * 0.26;
+      const start = st + i * 0.26;
       const o = nodes.ctx.createOscillator();
       const bp = nodes.ctx.createBiquadFilter();
       const g = nodes.ctx.createGain();
@@ -3572,7 +4027,7 @@ class AudioManager {
       o.connect(bp);
       bp.connect(g);
       g.connect(nodes.fxGain);
-      this.trackAmbientVoice(o);
+      this.trackAmbientVoice(o, [bp, g]);
       o.start(start);
       o.stop(start + 0.26);
     }
@@ -3604,15 +4059,17 @@ class AudioManager {
     src.connect(lp);
     lp.connect(g);
     g.connect(this.ambientMasterGain || nodes.dryBus);
+    const cleanupNodes: AudioNode[] = [lp, g];
     if (!muffled) {
       // Subtle hall send on mid rumble tails
       const fxSend = nodes.ctx.createGain();
       fxSend.gain.setValueAtTime(0.28, t);
       g.connect(fxSend);
       fxSend.connect(nodes.fxGain);
+      cleanupNodes.push(fxSend);
     }
 
-    this.trackAmbientVoice(src);
+    this.trackAmbientVoice(src, cleanupNodes);
     src.start(t);
     src.stop(t + 3.9);
   }
@@ -3638,10 +4095,19 @@ class AudioManager {
     bp.frequency.setValueAtTime(fLow, t);
     bp.frequency.exponentialRampToValueAtTime(fPeak, t + dur * 0.42);
     bp.frequency.exponentialRampToValueAtTime(fLow * 0.88, t + dur);
-    bp.Q.setValueAtTime(season === 'winter' || highAltitudeOrIce ? 5.6 : 3.4, t);
+    bp.Q.setValueAtTime(
+      this.isCompactDevice
+        ? season === 'winter' || highAltitudeOrIce
+          ? 3.2
+          : 2.4
+        : season === 'winter' || highAltitudeOrIce
+        ? 4.6
+        : 3.1,
+      t
+    );
 
     const g = nodes.ctx.createGain();
-    const vol = Math.min(0.075, 0.045 * intensity);
+    const vol = Math.min(0.072, 0.042 * intensity);
     g.gain.setValueAtTime(0.0001, t);
     g.gain.linearRampToValueAtTime(vol, t + dur * 0.38);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
@@ -3649,7 +4115,7 @@ class AudioManager {
     src.connect(bp);
     bp.connect(g);
     g.connect(this.ambientMasterGain || nodes.dryBus);
-    this.trackAmbientVoice(src);
+    this.trackAmbientVoice(src, [bp, g]);
     src.start(t);
     src.stop(t + dur + 0.06);
   }
@@ -3679,6 +4145,7 @@ class AudioManager {
 
       o.connect(g);
       g.connect(nodes.fxGain);
+      this.trackAmbientVoice(o, [g]);
       o.start(start);
       o.stop(start + 0.13);
     });
@@ -3701,6 +4168,7 @@ class AudioManager {
 
       o.connect(g);
       g.connect(nodes.fxGain);
+      this.trackAmbientVoice(o, [g]);
       o.start(start);
       o.stop(start + 0.12);
     }
@@ -3720,6 +4188,7 @@ class AudioManager {
 
     o.connect(g);
     g.connect(nodes.fxGain);
+    this.trackAmbientVoice(o, [g]);
     o.start(t);
     o.stop(t + 0.12);
   }

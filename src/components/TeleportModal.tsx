@@ -6,6 +6,7 @@ interface TeleportModalProps {
   playerPos: { x: number; y: number; sky: boolean; dive: boolean; glowdeep?: boolean; moonroad?: boolean };
   mana: number;
   spellCost: number;
+  showKeyboardHints?: boolean;
   onTeleport: (town: Town) => void;
   onClose: () => void;
 }
@@ -43,6 +44,7 @@ export const TeleportModal: React.FC<TeleportModalProps> = ({
   playerPos,
   mana,
   spellCost,
+  showKeyboardHints = true,
   onTeleport,
   onClose,
 }) => {
@@ -113,7 +115,7 @@ export const TeleportModal: React.FC<TeleportModalProps> = ({
             <button
               onClick={onClose}
               className="w-8 h-8 rounded-full storybook-card hover:bg-[#ff7aa8] hover:text-white text-[#4a3550] dark:text-[#fdeeff] font-black flex items-center justify-center transition-all cursor-pointer active:scale-95 shrink-0"
-              title="Close (Esc)"
+              title={showKeyboardHints ? 'Close (Esc)' : 'Close'}
             >
               ✕
             </button>
@@ -121,7 +123,7 @@ export const TeleportModal: React.FC<TeleportModalProps> = ({
         </div>
 
         {/* Filter Tabs */}
-        <div className="px-3 sm:px-4 py-2 border-b border-[#ffd3e2]/50 dark:border-[#5a3a6b]/50 flex items-center gap-1.5 overflow-x-auto scrollbar-none bg-white/40 dark:bg-black/15">
+        <div className="px-3 sm:px-4 py-2 border-b border-[#ffd3e2]/50 dark:border-[#5a3a6b]/50 flex items-center gap-1.5 overflow-x-auto touch-pan-x scrollbar-none bg-white/40 dark:bg-black/15">
           {(
             [
               ['all', 'All Towns'],

@@ -56,6 +56,7 @@ import {
   CompanionRig,
   createMochiRig,
   updateMochiRig,
+  disposeMochiRig,
   createCompanionRig,
   updateCompanionRig,
   disposeCompanionRig,
@@ -276,7 +277,8 @@ function enrichVibrantColor(
 const CHUNK_HALF = 30; // 60x60 tiles visible terrain
 const CHUNK_SIZE = CHUNK_HALF * 2;
 const PROP_RADIUS = 23;
-const PROP_RADIUS_LOW = 16;
+const PROP_RADIUS_TABLET = 18;
+const PROP_RADIUS_LOW = 15;
 
 const TOWN_ROOF_HEX = [0xe86f88, 0x5ea0de, 0xeb9d4d, 0x8574dc, 0x57b181];
 
@@ -1084,11 +1086,13 @@ class TiltShiftGaussianDofPass extends Pass {
 export class WorldRenderer3D {
   public readonly isSoftwareGl: boolean;
   public readonly isMobileMode: boolean;
+  public readonly isTabletMode: boolean;
   public readonly container: HTMLElement;
   public readonly renderer: THREE.WebGLRenderer;
   public readonly scene: THREE.Scene;
   public readonly camera: THREE.PerspectiveCamera;
   private shadowMapRes = 2048;
+  private shadowExtent = 24;
 
   private pmrem: THREE.PMREMGenerator;
   private envRT: THREE.WebGLRenderTarget;
@@ -1099,6 +1103,11 @@ export class WorldRenderer3D {
   private onContextLostCb?: () => void;
   private onContextRestoredCb?: () => void;
   private surfaceHeightCache = new Float32Array(52 * 52);
+  private chunkTileR = new Float32Array(64 * 64);
+  private chunkTileG = new Float32Array(64 * 64);
+  private chunkTileB = new Float32Array(64 * 64);
+  private chunkTileBiome = new Float32Array(64 * 64);
+  private chunkTileRoad = new Float32Array(64 * 64);
   private bgColor = new THREE.Color('#66b5ea');
   private fog: THREE.FogExp2;
   private sunLight: THREE.DirectionalLight;
@@ -1292,7 +1301,12 @@ export class WorldRenderer3D {
 
   constructor(
     container: HTMLElement,
-    hooks?: { onContextLost?: () => void; onContextRestored?: () => void; isMobile?: boolean }
+    hooks?: {
+      onContextLost?: () => void;
+      onContextRestored?: () => void;
+      isMobile?: boolean;
+      deviceTier?: 'phone' | 'tablet' | 'desktop';
+    }
   ) {
     this.container = container;
     this.onContextLostCb = hooks?.onContextLost;
@@ -1302,9 +1316,13 @@ export class WorldRenderer3D {
       (('ontouchstart' in window) || (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches));
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
-    const inferredMobile = Boolean(coarseTouch && (vw < 640 || (vw >= vh && vh <= 520)));
-    const isMobile = hooks?.isMobile ?? inferredMobile;
+    const inferredPhone = Boolean(coarseTouch && (vw < 640 || (vw >= vh && vh <= 540)));
+    const inferredTablet = Boolean(coarseTouch && !inferredPhone && Math.max(vw, vh) <= 1520);
+    const isTablet = hooks?.deviceTier === 'tablet' || (hooks?.deviceTier === undefined && inferredTablet);
+    const isMobile =
+      hooks?.isMobile ?? (hooks?.deviceTier === 'phone' || isTablet || inferredPhone);
     this.isMobileMode = isMobile;
+    this.isTabletMode = isTablet;
 
     const renderer = new THREE.WebGLRenderer({
       antialias: !isMobile,
@@ -1391,18 +1409,20 @@ export class WorldRenderer3D {
 
     this.sunLight = new THREE.DirectionalLight(0xfff3d8, 1.65);
     this.sunLight.castShadow = !this.isSoftwareGl;
-    const sMapRes = this.isSoftwareGl ? 512 : isMobile ? 1024 : 2048;
+    const isPhoneOnly = isMobile && !isTablet;
+    const sMapRes = this.isSoftwareGl ? 512 : isPhoneOnly ? 512 : isTablet ? 1024 : 2048;
     this.shadowMapRes = sMapRes;
     this.sunLight.shadow.mapSize.set(sMapRes, sMapRes);
     this.sunLight.shadow.camera.near = 2;
-    this.sunLight.shadow.camera.far = 84;
-    const sExtent = 24;
+    this.sunLight.shadow.camera.far = isMobile ? 64 : 84;
+    const sExtent = isMobile ? 19 : 24;
+    this.shadowExtent = sExtent;
     this.sunLight.shadow.camera.left = -sExtent;
     this.sunLight.shadow.camera.right = sExtent;
     this.sunLight.shadow.camera.top = sExtent;
     this.sunLight.shadow.camera.bottom = -sExtent;
-    this.sunLight.shadow.bias = isMobile ? -0.0008 : -0.00055;
-    this.sunLight.shadow.normalBias = isMobile ? 0.035 : 0.025;
+    this.sunLight.shadow.bias = isMobile ? -0.0007 : -0.00055;
+    this.sunLight.shadow.normalBias = isMobile ? 0.036 : 0.025;
     this.sunLight.shadow.radius = isMobile ? 1.0 : 1.5;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
@@ -2335,7 +2355,9 @@ export class WorldRenderer3D {
       });
     }
 
-    if (!this.isSoftwareGl) {
+    // Skip offscreen HalfFloat + DepthTexture EffectComposer on phones, tablets & software GL
+    // so mobile GPUs render straight to the backbuffer with zero FBO pipeline stalls or depth-buffer artifacts.
+    if (!this.isSoftwareGl && !this.isMobileMode) {
       const pr = this.renderer.getPixelRatio();
       const pw = Math.max(1, Math.round(w * pr));
       const ph = Math.max(1, Math.round(h * pr));
@@ -2946,6 +2968,27 @@ export class WorldRenderer3D {
     const season = W.season || 'spring';
     const wt = SEASON_THEMES[season].world;
 
+    // Precompute surface tile colors & metadata once per chunk (~3,969 tiles vs 58,564 sub-vertex HSL conversions!)
+    const cacheSpan = CHUNK_SIZE + 3;
+    const baseTileX = Math.floor(Math.max(0, Math.min(N - 1, originTx)) - 0.5);
+    const baseTileZ = Math.floor(Math.max(0, Math.min(N - 1, originTz)) - 0.5);
+    if (layer === 'surface') {
+      for (let tzOff = 0; tzOff < cacheSpan; tzOff++) {
+        const rowOff = tzOff * cacheSpan;
+        const sz = baseTileZ + tzOff;
+        for (let txOff = 0; txOff < cacheSpan; txOff++) {
+          const sx = baseTileX + txOff;
+          const m = this.sampleSurfaceTileColor(sx, sz, W, season, _col);
+          const ci = rowOff + txOff;
+          this.chunkTileR[ci] = _col.r;
+          this.chunkTileG[ci] = _col.g;
+          this.chunkTileB[ci] = _col.b;
+          this.chunkTileBiome[ci] = m.biomeCode;
+          this.chunkTileRoad[ci] = m.roadW;
+        }
+      }
+    }
+
     for (let gz = 0; gz < vertsPerSide; gz++) {
       const tz = originTz + gz * step;
       const clampedZ = Math.max(0, Math.min(N - 1, tz));
@@ -3028,7 +3071,7 @@ export class WorldRenderer3D {
           else if (cell === 'nebula') _col.set(hash(ixFloor, izFloor, 443) > 0.5 ? '#4c2c85' : '#583496');
           else _col.set('#140c33');
         } else {
-          // Smooth bilinear color & biome blend across sub-tile vertices
+          // Smooth bilinear color & biome blend across sub-tile vertices using pre-cached tile grid
           const sx = clampedX - 0.5;
           const sz = clampedZ - 0.5;
           const x0 = Math.floor(sx);
@@ -3038,27 +3081,33 @@ export class WorldRenderer3D {
           const ux = fx * fx * (3 - 2 * fx);
           const uz = fz * fz * (3 - 2 * fz);
 
-          const m00 = this.sampleSurfaceTileColor(x0, z0, W, season, _col);
-          const r00 = _col.r, g00 = _col.g, b00 = _col.b;
-          const m10 = this.sampleSurfaceTileColor(x0 + 1, z0, W, season, _col2);
-          const r10 = _col2.r, g10 = _col2.g, b10 = _col2.b;
+          const cx0 = Math.max(0, Math.min(cacheSpan - 2, x0 - baseTileX));
+          const cz0 = Math.max(0, Math.min(cacheSpan - 2, z0 - baseTileZ));
+          const i00 = cz0 * cacheSpan + cx0;
+          const i10 = i00 + 1;
+          const i01 = i00 + cacheSpan;
+          const i11 = i01 + 1;
+
           const w00 = (1 - ux) * (1 - uz);
           const w10 = ux * (1 - uz);
-
-          const m01 = this.sampleSurfaceTileColor(x0, z0 + 1, W, season, _col);
-          const r01 = _col.r, g01 = _col.g, b01 = _col.b;
-          const m11 = this.sampleSurfaceTileColor(x0 + 1, z0 + 1, W, season, _col2);
-          const r11 = _col2.r, g11 = _col2.g, b11 = _col2.b;
           const w01 = (1 - ux) * uz;
           const w11 = ux * uz;
 
           _col.setRGB(
-            r00 * w00 + r10 * w10 + r01 * w01 + r11 * w11,
-            g00 * w00 + g10 * w10 + g01 * w01 + g11 * w11,
-            b00 * w00 + b10 * w10 + b01 * w01 + b11 * w11
+            this.chunkTileR[i00] * w00 + this.chunkTileR[i10] * w10 + this.chunkTileR[i01] * w01 + this.chunkTileR[i11] * w11,
+            this.chunkTileG[i00] * w00 + this.chunkTileG[i10] * w10 + this.chunkTileG[i01] * w01 + this.chunkTileG[i11] * w11,
+            this.chunkTileB[i00] * w00 + this.chunkTileB[i10] * w10 + this.chunkTileB[i01] * w01 + this.chunkTileB[i11] * w11
           );
-          biomeCode = m00.biomeCode * w00 + m10.biomeCode * w10 + m01.biomeCode * w01 + m11.biomeCode * w11;
-          roadW = m00.roadW * w00 + m10.roadW * w10 + m01.roadW * w01 + m11.roadW * w11;
+          biomeCode =
+            this.chunkTileBiome[i00] * w00 +
+            this.chunkTileBiome[i10] * w10 +
+            this.chunkTileBiome[i01] * w01 +
+            this.chunkTileBiome[i11] * w11;
+          roadW =
+            this.chunkTileRoad[i00] * w00 +
+            this.chunkTileRoad[i10] * w10 +
+            this.chunkTileRoad[i01] * w01 +
+            this.chunkTileRoad[i11] * w11;
         }
         col.setXYZ(vIdx, _col.r, _col.g, _col.b);
         meta.setXYZW(vIdx, biomeCode, roadW, h, hash(ixFloor, izFloor, 77));
@@ -3929,7 +3978,7 @@ export class WorldRenderer3D {
       for (const p of W.pearls) {
         if (!p.got) addStarItem(p.x, p.y, '#fff4fe', 1.08);
       }
-      const lowMode = Boolean(W.lowQuality || this.isSoftwareGl);
+      const lowMode = Boolean(W.lowQuality || this.isMobileMode || this.isSoftwareGl);
       const schoolSize = lowMode ? 2 : 3;
       const pTx = W.player.x / T;
       const pTz = W.player.y / T;
@@ -4299,7 +4348,7 @@ export class WorldRenderer3D {
     const sunRelY = Math.max(11, 22 - Math.abs(sunAngle) * 6);
     const sunRelZ = 10 + Math.cos(((t % 420) / 420) * Math.PI * 2) * 1.5;
     this.shaderUniforms.uSunDir.value.set(sunRelX, sunRelY, sunRelZ).normalize();
-    const shadowTexel = 48 / this.shadowMapRes;
+    const shadowTexel = (this.shadowExtent * 2) / this.shadowMapRes;
     const snapX = Math.round(focusX / shadowTexel) * shadowTexel;
     const snapZ = Math.round(focusZ / shadowTexel) * shadowTexel;
     const snapY = Math.round(focusY / shadowTexel) * shadowTexel;
@@ -4313,7 +4362,7 @@ export class WorldRenderer3D {
 
     // Update volumetric cumulus clouds (cloud-sea beneath Sky Kingdom OR high horizon drift on Surface)
     if (this.skyCloudsMesh.visible) {
-      const cloudCount = W.lowQuality || this.isSoftwareGl ? 28 : 58;
+      const cloudCount = W.lowQuality || this.isMobileMode || this.isSoftwareGl ? 28 : 58;
       const cMat = this.skyCloudsMesh.material as THREE.MeshStandardMaterial;
       if (layer === 'surface') {
         cMat.color.set('#ffffff');
@@ -4368,7 +4417,7 @@ export class WorldRenderer3D {
     }
 
     const activeCount =
-      !showWeather || wType === 'none' ? 0 : W.lowQuality || this.isSoftwareGl ? 38 : 120;
+      !showWeather || wType === 'none' ? 0 : W.lowQuality || this.isMobileMode || this.isSoftwareGl ? 38 : 120;
     this.weatherInstMesh.visible = activeCount > 0;
     if (activeCount > 0) {
       for (let i = 0; i < activeCount; i++) {
@@ -4409,12 +4458,13 @@ export class WorldRenderer3D {
     }
 
     // Continuous Ambient Realm Motes (rising pearl bubbles underwater, fireflies/petals on surface, spores in caverns, starlight)
+    const lowFX = Boolean(W.lowQuality || this.isMobileMode || this.isSoftwareGl);
     const moteCount =
       layer === 'house'
-        ? W.lowQuality || this.isSoftwareGl
+        ? lowFX
           ? 8
           : 18
-        : W.lowQuality || this.isSoftwareGl
+        : lowFX
         ? 34
         : 96;
     const isNightSurface = layer === 'surface' && (nightFactor > 0.28 || sunsetFactor > 0.38);
@@ -4503,7 +4553,7 @@ export class WorldRenderer3D {
     }
 
     const t = W.time;
-    const lowMode = Boolean(W.lowQuality || this.isSoftwareGl);
+    const lowMode = Boolean(W.lowQuality || this.isMobileMode || this.isSoftwareGl);
     const maxCritters = lowMode ? 48 : 132;
     const bflyCols = ['#ff7aa8', '#ffb347', '#5ce1ff', '#ffe45e', '#d69eff'];
     const birdCols = ['#fff8ee', '#f5c07a', '#7cc6fe', '#e88fb4'];
@@ -4797,7 +4847,7 @@ export class WorldRenderer3D {
     const w = Math.max(1, Math.round(width));
     const h = Math.max(1, Math.round(height));
     const safeDpr = this.isSoftwareGl ? 1 : Math.max(0.75, Math.min(Number.isFinite(dpr) ? dpr : 1, 2));
-    const dimTolerance = this.isMobileMode && this.lastResizeW > 0 ? 4 : 1;
+    const dimTolerance = this.isMobileMode && this.lastResizeW > 0 ? 6 : 1;
     if (
       Math.abs(w - this.lastResizeW) < dimTolerance &&
       Math.abs(h - this.lastResizeH) < dimTolerance &&
@@ -4844,7 +4894,11 @@ export class WorldRenderer3D {
     // Track quality tier smoothly for prop scatter/particle budget without toggling shadowMap.enabled or camera.far (which stalls the GPU via full shader recompilation!)
     this.activeLowQuality = lowMode;
 
-    const propRadius = lowMode ? PROP_RADIUS_LOW : PROP_RADIUS;
+    const propRadius = lowMode
+      ? this.isTabletMode && !W.lowQuality && !this.isSoftwareGl
+        ? PROP_RADIUS_TABLET
+        : PROP_RADIUS_LOW
+      : PROP_RADIUS;
     const layer = this.getLayerName(W);
     const t = Number.isFinite(W.time) ? W.time : 0;
 
@@ -5349,6 +5403,7 @@ export class WorldRenderer3D {
     const isFirstPerson = !W.isTitleMode && camPresetActive === 'first_person';
     const fishingActive = Boolean(W.fishing?.active && !W.isTitleMode && !isHouse);
     this.playerRig.root.visible = !isFirstPerson || fishingActive;
+    this.playerRig.headGroup.visible = !(fishingActive && isFirstPerson);
     this.fishingStageGroup.visible = fishingActive;
 
     if (W.isTitleMode && lanternTree) {
@@ -6028,18 +6083,101 @@ export class WorldRenderer3D {
       const fs = W.fishing;
       const ledgeGroundY = getTerrainHeight3D(fs.ledgeTx, fs.ledgeTz, layer, W.B, W.SB, W.iceMap, W.lilyMap);
       const isCeleb = fs.mode === 'celebrate';
-      const camDist = isCeleb ? 3.9 : 4.65;
-      const sideYaw = fs.facingYaw + 1.15;
-      desiredTargetX = THREE.MathUtils.lerp(fs.ledgeTx, fs.waterTx, isCeleb ? 0.24 : 0.38);
-      desiredTargetZ = THREE.MathUtils.lerp(fs.ledgeTz, fs.waterTz, isCeleb ? 0.24 : 0.38);
-      desiredTargetY = Math.max(0, ledgeGroundY) + (isCeleb ? 0.56 : 0.36);
-      desiredCamX = desiredTargetX + Math.sin(sideYaw) * camDist;
-      desiredCamZ = desiredTargetZ + Math.cos(sideYaw) * camDist;
-      desiredCamY = Math.max(0.25, ledgeGroundY) + (isCeleb ? 2.05 : 2.38);
-      targetFov = 44;
-      targetNear = 0.2;
-      dampPosLambda = 7.5;
-      dampTargetLambda = 8.5;
+      if (camPresetActive === 'first_person') {
+        const fishPitch = THREE.MathUtils.clamp(pitch - 0.14, -0.68, 0.55);
+        const cosP = Math.cos(fishPitch);
+        const lookX = -Math.sin(yaw) * cosP;
+        const lookY = Math.sin(fishPitch);
+        const lookZ = -Math.cos(yaw) * cosP;
+
+        desiredCamX = fs.ledgeTx + Math.sin(fs.facingYaw) * 0.14;
+        desiredCamY = Math.max(0.05, ledgeGroundY) + (isCeleb ? 1.12 : 0.94);
+        desiredCamZ = fs.ledgeTz + Math.cos(fs.facingYaw) * 0.14;
+        desiredTargetX = desiredCamX + lookX * 7.5;
+        desiredTargetY = desiredCamY + lookY * 7.5;
+        desiredTargetZ = desiredCamZ + lookZ * 7.5;
+        targetFov = THREE.MathUtils.clamp(62 / Math.sqrt(zMul), 44, 76);
+        targetNear = 0.1;
+        dampPosLambda = 18;
+        dampTargetLambda = 24;
+      } else if (camPresetActive === 'third_forward') {
+        const dist = (isCeleb ? 3.2 : 3.65) * zMul;
+        const elev = THREE.MathUtils.clamp(0.24 + pitch * 0.85, 0.06, 0.92);
+        const horizDist = Math.cos(elev) * dist;
+        const height = Math.sin(elev) * dist + 0.72;
+
+        desiredTargetX = THREE.MathUtils.lerp(fs.ledgeTx, fs.waterTx, 0.44);
+        desiredTargetZ = THREE.MathUtils.lerp(fs.ledgeTz, fs.waterTz, 0.44);
+        desiredTargetY = Math.max(0, ledgeGroundY) + (isCeleb ? 0.65 : 0.46) + Math.sin(pitch) * 1.1;
+        desiredCamX = fs.ledgeTx + Math.sin(yaw) * horizDist;
+        desiredCamY = Math.max(0.2, ledgeGroundY) + height;
+        desiredCamZ = fs.ledgeTz + Math.cos(yaw) * horizDist;
+        targetFov = 50;
+        targetNear = 0.2;
+        dampPosLambda = 11;
+        dampTargetLambda = 13;
+      } else if (camPresetActive === 'third_backward') {
+        const camYaw = yaw + Math.PI;
+        const dist = (isCeleb ? 3.0 : 3.6) * zMul;
+        const elev = THREE.MathUtils.clamp(0.22 + pitch * 0.85, 0.05, 0.92);
+        const horizDist = Math.cos(elev) * dist;
+        const height = Math.sin(elev) * dist + 0.68;
+
+        desiredTargetX = THREE.MathUtils.lerp(fs.ledgeTx, fs.waterTx, isCeleb ? 0.14 : 0.25);
+        desiredTargetZ = THREE.MathUtils.lerp(fs.ledgeTz, fs.waterTz, isCeleb ? 0.14 : 0.25);
+        desiredTargetY = Math.max(0, ledgeGroundY) + (isCeleb ? 0.62 : 0.48) + Math.sin(pitch) * 1.0;
+        desiredCamX = desiredTargetX + Math.sin(camYaw) * horizDist;
+        desiredCamY = Math.max(0.2, ledgeGroundY) + height;
+        desiredCamZ = desiredTargetZ + Math.cos(camYaw) * horizDist;
+        targetFov = 48;
+        targetNear = 0.2;
+        dampPosLambda = 11;
+        dampTargetLambda = 13;
+      } else {
+        const fishDioramaCfg: Record<
+          'cozy' | 'close' | 'vista',
+          { dist: number; height: number; sideOffset: number; targetBias: number; targetY: number; fov: number }
+        > = {
+          cozy: {
+            dist: isCeleb ? 3.9 : 4.65,
+            height: isCeleb ? 2.05 : 2.38,
+            sideOffset: 1.15,
+            targetBias: isCeleb ? 0.24 : 0.38,
+            targetY: isCeleb ? 0.54 : 0.36,
+            fov: 44,
+          },
+          close: {
+            dist: isCeleb ? 2.75 : 3.2,
+            height: isCeleb ? 1.22 : 1.42,
+            sideOffset: 0.82,
+            targetBias: isCeleb ? 0.16 : 0.26,
+            targetY: isCeleb ? 0.62 : 0.46,
+            fov: 46,
+          },
+          vista: {
+            dist: isCeleb ? 7.8 : 9.2,
+            height: isCeleb ? 4.8 : 5.6,
+            sideOffset: 1.32,
+            targetBias: 0.45,
+            targetY: 0.34,
+            fov: 42,
+          },
+        };
+        const cfg = fishDioramaCfg[camPresetActive] || fishDioramaCfg.cozy;
+        const sideYaw = fs.facingYaw + cfg.sideOffset + yaw;
+        const dist = cfg.dist * zMul;
+        const height = Math.max(0.85, cfg.height * zMul * (1 + pitch * 0.45));
+        desiredTargetX = THREE.MathUtils.lerp(fs.ledgeTx, fs.waterTx, cfg.targetBias);
+        desiredTargetZ = THREE.MathUtils.lerp(fs.ledgeTz, fs.waterTz, cfg.targetBias);
+        desiredTargetY = Math.max(0, ledgeGroundY) + cfg.targetY;
+        desiredCamX = desiredTargetX + Math.sin(sideYaw) * dist;
+        desiredCamZ = desiredTargetZ + Math.cos(sideYaw) * dist;
+        desiredCamY = Math.max(0.25, ledgeGroundY) + height;
+        targetFov = cfg.fov;
+        targetNear = 0.2;
+        dampPosLambda = 8.5;
+        dampTargetLambda = 9.5;
+      }
     } else if (camPresetActive === 'first_person') {
       const headBob = isPlayerMoving ? Math.sin(t * 9.5) * 0.028 : Math.sin(t * 2.4) * 0.008;
       const eyeHeight = (W.player.swim && jumpZWorld < 0.08 ? 0.54 : 0.88) + headBob;
@@ -6165,11 +6303,10 @@ export class WorldRenderer3D {
       _v3Dir.copy(this.camTarget).add(_v3).add(_v3b);
       this.camera.lookAt(_v3Dir);
     }
-    if (this.composer && !this.isSoftwareGl) {
+    if (this.composer && !this.isSoftwareGl && !this.isMobileMode && !W.lowQuality) {
       if (this.dofPass) {
-        const useDof = !W.lowQuality;
-        this.dofPass.enabled = useDof;
-        if (useDof) {
+        this.dofPass.enabled = true;
+        {
           const focusDist = this.camPos.distanceTo(this.camTarget);
           let focusBand = 11.5;
           let farSpan = 28.0;
@@ -6180,13 +6317,46 @@ export class WorldRenderer3D {
           let blurRadius = this.isMobileMode ? 1.05 : 1.25;
 
           if (fishingActive) {
-            focusBand = 5.5;
-            farSpan = 16.0;
-            nearSafe = 2.6;
-            blurStrength = 0.56;
-            tiltShiftStrength = 0.18;
-            maxMix = 0.54;
-            blurRadius = 1.0;
+            if (camPresetActive === 'first_person') {
+              focusBand = 22.0;
+              farSpan = 48.0;
+              nearSafe = 0.4;
+              blurStrength = 0.32;
+              tiltShiftStrength = 0.0;
+              maxMix = 0.36;
+              blurRadius = 0.9;
+            } else if (camPresetActive === 'vista') {
+              focusBand = 11.5;
+              farSpan = 28.0;
+              nearSafe = 3.8;
+              blurStrength = 0.68;
+              tiltShiftStrength = 0.58;
+              maxMix = 0.68;
+            } else if (camPresetActive === 'close') {
+              focusBand = 4.2;
+              farSpan = 13.5;
+              nearSafe = 1.8;
+              blurStrength = 0.54;
+              tiltShiftStrength = 0.16;
+              maxMix = 0.52;
+              blurRadius = 0.95;
+            } else if (camPresetActive === 'third_forward' || camPresetActive === 'third_backward') {
+              focusBand = 12.0;
+              farSpan = 28.0;
+              nearSafe = 1.6;
+              blurStrength = 0.48;
+              tiltShiftStrength = 0.15;
+              maxMix = 0.5;
+              blurRadius = 0.95;
+            } else {
+              focusBand = 5.5;
+              farSpan = 16.0;
+              nearSafe = 2.6;
+              blurStrength = 0.56;
+              tiltShiftStrength = 0.22;
+              maxMix = 0.54;
+              blurRadius = 1.0;
+            }
           } else if (isHouse) {
             focusBand = 5.5;
             farSpan = 12.0;
@@ -6302,6 +6472,10 @@ export class WorldRenderer3D {
     this.ownedTextures = [];
     this.houseInterior?.dispose();
     this.houseInterior = null;
+    disposeMochiRig(this.playerRig);
+    for (const rig of this.npcRigs) disposeMochiRig(rig);
+    for (const rig of this.hollowRigs) disposeMochiRig(rig);
+    for (const rig of this.ghostRigs) disposeMochiRig(rig);
     disposeCompanionRig(this.companionRig);
 
     this.renderPass?.dispose();

@@ -23,6 +23,7 @@ interface JournalModalProps {
   lullabyDone?: boolean;
   initialTab?: JournalTab;
   season?: SeasonId;
+  showKeyboardHints?: boolean;
   onClose: () => void;
   onPlayCutscene: (sceneKey: string) => void;
 }
@@ -37,6 +38,7 @@ export const JournalModal: React.FC<JournalModalProps> = ({
   lullabyDone = false,
   initialTab = 'quests',
   season = 'spring',
+  showKeyboardHints = true,
   onClose,
   onPlayCutscene,
 }) => {
@@ -77,7 +79,7 @@ export const JournalModal: React.FC<JournalModalProps> = ({
           </div>
           <button
             onClick={onClose}
-            title="Close Journal (Esc or J)"
+            title={showKeyboardHints ? 'Close Journal (Esc or J)' : 'Close Journal'}
             className="w-8 h-8 rounded-full storybook-card hover:bg-[#ffd3e2]/50 text-[#4a3550] dark:text-[#fdeeff] font-black text-sm flex items-center justify-center transition-colors active:scale-95 cursor-pointer shrink-0"
           >
             ✕
@@ -85,7 +87,7 @@ export const JournalModal: React.FC<JournalModalProps> = ({
         </div>
 
         {/* Segmented Tab Controls */}
-        <div className="flex storybook-well p-1 rounded-xl sm:rounded-2xl gap-1 w-full overflow-x-auto select-none scrollbar-none shrink-0">
+        <div className="flex storybook-well p-1 rounded-xl sm:rounded-2xl gap-1 w-full overflow-x-auto touch-pan-x select-none scrollbar-none shrink-0">
           {[
             ['quests', 'Quests', '🎯', `${completedQuestsCount}/${quests.length}`],
             ['chapters', 'Story Acts', '📜', lullabyDone ? '12/12 ✨' : `Ch. ${currentChapter}/12`],
@@ -555,7 +557,7 @@ export const JournalModal: React.FC<JournalModalProps> = ({
         {/* Footer Bar */}
         <div className="pt-2 border-t border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 flex items-center justify-between text-xs shrink-0">
           <span className="text-[11px] font-bold opacity-60">
-            Press J or Esc to close
+            {showKeyboardHints ? 'Press J or Esc to close' : 'Tap ✕ or Close Journal to return'}
           </span>
           <button
             onClick={onClose}

@@ -516,7 +516,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
           {/* Right Column: Category Tabs & Scrollable Content */}
           <div className="flex-1 min-h-0 flex flex-col gap-2.5 overflow-hidden">
             {/* Segmented Navigation Tabs */}
-            <div className="flex storybook-well p-1 rounded-xl sm:rounded-2xl gap-1 w-full overflow-x-auto select-none scrollbar-none shrink-0">
+            <div className="flex storybook-well p-1 rounded-xl sm:rounded-2xl gap-1 w-full overflow-x-auto touch-pan-x select-none scrollbar-none shrink-0">
               {[
                 ['body', '🐾 Body'],
                 ['hair', '💇 Hair'],

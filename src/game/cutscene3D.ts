@@ -13,6 +13,7 @@ import {
   CompanionRig,
   createMochiRig,
   updateMochiRig,
+  disposeMochiRig,
   createCompanionRig,
   updateCompanionRig,
   disposeCompanionRig,
@@ -127,22 +128,44 @@ export class Cutscene3DStageRenderer {
 
   private currentSpec: Cutscene3DSceneSpec | null = null;
   private slideElapsed = 0;
+  private isCompactViewport = false;
+  private contextLost = false;
+  private onContextLostBound: (e: Event) => void;
+  private onContextRestoredBound: () => void;
 
   constructor(canvas: HTMLCanvasElement, width: number, height: number) {
-    const isCompactViewport = typeof window !== 'undefined' && (window.innerWidth < 640 || window.innerHeight <= 520);
+    const coarseTouch =
+      typeof window !== 'undefined' &&
+      (('ontouchstart' in window) ||
+        (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches));
+    const isCompactViewport =
+      typeof window !== 'undefined' &&
+      (window.innerWidth < 640 ||
+        window.innerHeight <= 520 ||
+        (coarseTouch && Math.min(window.innerWidth, window.innerHeight) <= 1024));
+    this.isCompactViewport = isCompactViewport;
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: !isCompactViewport,
       alpha: false,
       powerPreference: isCompactViewport ? 'default' : 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isCompactViewport ? 1.1 : 1.75));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isCompactViewport ? 1.15 : 1.75));
     this.renderer.setSize(Math.max(1, width), Math.max(1, height), false);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = isCompactViewport ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    this.onContextLostBound = (e: Event) => {
+      e.preventDefault();
+      this.contextLost = true;
+    };
+    this.onContextRestoredBound = () => {
+      this.contextLost = false;
+    };
+    canvas.addEventListener('webglcontextlost', this.onContextLostBound);
+    canvas.addEventListener('webglcontextrestored', this.onContextRestoredBound);
 
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.FogExp2(0xbce9ff, 0.012);
@@ -190,7 +213,8 @@ export class Cutscene3DStageRenderer {
     this.sunLight = new THREE.DirectionalLight(0xfff1cf, 1.85);
     this.sunLight.position.set(10, 15, 9);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(1024, 1024);
+    const sRes = isCompactViewport ? 512 : 1024;
+    this.sunLight.shadow.mapSize.set(sRes, sRes);
     this.sunLight.shadow.camera.near = 1;
     this.sunLight.shadow.camera.far = 45;
     this.sunLight.shadow.camera.left = -12;
@@ -574,8 +598,14 @@ export class Cutscene3DStageRenderer {
     const h = Math.max(1, height);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(
+      Math.min(window.devicePixelRatio || 1, this.isCompactViewport ? 1.15 : 1.75)
+    );
     this.renderer.setSize(w, h, false);
+  }
+
+  public isContextLost(): boolean {
+    return this.contextLost;
   }
 
   public setSlide(
@@ -994,31 +1024,25 @@ export class Cutscene3DStageRenderer {
       this.moonHaloMat.color.copy(_cTempA).lerp(_cTempB, Math.sin(uT * 1.5) * 0.5 + 0.5);
     }
 
-    this.renderer.render(this.scene, this.camera);
+    if (!this.contextLost) {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   public dispose(): void {
+    const canvas = this.renderer.domElement;
+    canvas.removeEventListener('webglcontextlost', this.onContextLostBound);
+    canvas.removeEventListener('webglcontextrestored', this.onContextRestoredBound);
+
     for (const g of this.ownedGeos) g.dispose();
     this.ownedGeos.length = 0;
 
     for (const m of this.ownedMats) m.dispose();
     this.ownedMats.length = 0;
 
-    const disposeRigMaterials = (root: THREE.Object3D) => {
-      root.traverse((obj) => {
-        if ((obj as THREE.Mesh).isMesh) {
-          const m = obj as THREE.Mesh;
-          if (Array.isArray(m.material)) {
-            m.material.forEach((mt) => mt.dispose());
-          } else {
-            m.material?.dispose();
-          }
-        }
-      });
-    };
-    disposeRigMaterials(this.playerRig.root);
+    disposeMochiRig(this.playerRig);
     disposeCompanionRig(this.companionRig);
-    for (const rig of this.npcRigs) disposeRigMaterials(rig.root);
+    for (const rig of this.npcRigs) disposeMochiRig(rig);
 
     this.uniforms.uWorldMapTex.value.dispose();
     this.envRT.dispose();

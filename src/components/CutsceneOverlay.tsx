@@ -10,6 +10,8 @@ interface CutsceneOverlayProps {
   playerLook: PlayerLook;
   getNpcLook: (name: string) => PlayerLook | null;
   season?: SeasonId;
+  showKeyboardHints?: boolean;
+  useTouchUI?: boolean;
   onFinish: () => void;
 }
 
@@ -18,6 +20,8 @@ export const CutsceneOverlay: React.FC<CutsceneOverlayProps> = ({
   playerLook,
   getNpcLook,
   season = 'spring',
+  showKeyboardHints = true,
+  useTouchUI = false,
   onFinish,
 }) => {
   const [slideIdx, setSlideIdx] = useState(0);
@@ -96,7 +100,12 @@ export const CutsceneOverlay: React.FC<CutsceneOverlayProps> = ({
     const rect = stageEl.getBoundingClientRect();
     const initW = Math.max(1, Math.floor(rect.width || window.innerWidth));
     const initH = Math.max(1, Math.floor(rect.height || window.innerHeight * 0.76));
-    const renderer3D = new Cutscene3DStageRenderer(canvas, initW, initH);
+    let renderer3D: Cutscene3DStageRenderer | null = null;
+    try {
+      renderer3D = new Cutscene3DStageRenderer(canvas, initW, initH);
+    } catch {
+      renderer3D = null;
+    }
     stage3DRef.current = renderer3D;
 
     const syncSize = () => {
@@ -105,9 +114,9 @@ export const CutsceneOverlay: React.FC<CutsceneOverlayProps> = ({
       const r = el.getBoundingClientRect();
       const w = Math.max(1, Math.floor(r.width));
       const h = Math.max(1, Math.floor(r.height));
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.75);
       sizeRef.current = { w, h, dpr };
-      renderer3D.resize(w, h);
+      renderer3D?.resize(w, h);
       const fb = fallbackCanvasRef.current;
       if (fb) {
         fb.width = Math.floor(w * dpr);
@@ -124,7 +133,7 @@ export const CutsceneOverlay: React.FC<CutsceneOverlayProps> = ({
       window.removeEventListener('resize', syncSize);
       window.removeEventListener('orientationchange', syncSize);
       window.visualViewport?.removeEventListener('resize', syncSize);
-      renderer3D.dispose();
+      renderer3D?.dispose();
       stage3DRef.current = null;
     };
   }, []);
@@ -138,13 +147,17 @@ export const CutsceneOverlay: React.FC<CutsceneOverlayProps> = ({
     }
 
     const renderer3D = stage3DRef.current;
-    if (renderer3D && currentSlide.scene3D) {
-      renderer3D.setSlide(
-        currentSlide.scene3D,
-        playerLookRef.current,
-        getNpcLookRef.current,
-        seasonRef.current
-      );
+    if (renderer3D && !renderer3D.isContextLost() && currentSlide.scene3D) {
+      try {
+        renderer3D.setSlide(
+          currentSlide.scene3D,
+          playerLookRef.current,
+          getNpcLookRef.current,
+          seasonRef.current
+        );
+      } catch {
+        // Fallback smoothly to 2D canvas if 3D stage fails
+      }
     }
 
     // Parse speaker name if format is "Speaker|Text"
@@ -176,8 +189,9 @@ export const CutsceneOverlay: React.FC<CutsceneOverlayProps> = ({
       const slide = currentSlideRef.current;
       if (!slide) return;
 
-      if (slide.scene3D && stage3DRef.current) {
-        stage3DRef.current.render(dt, slide.duration, playerLookRef.current);
+      const active3D = stage3DRef.current;
+      if (slide.scene3D && active3D && !active3D.isContextLost()) {
+        active3D.render(dt, slide.duration, playerLookRef.current);
       } else if (fallbackCanvasRef.current) {
         const ctx = fallbackCanvasRef.current.getContext('2d');
         if (ctx) {
@@ -280,7 +294,11 @@ export const CutsceneOverlay: React.FC<CutsceneOverlayProps> = ({
           {typedText}
         </div>
         <div className="text-white/45 text-[10px] sm:text-[11px] font-bold mt-1 sm:mt-1.5">
-          (Tap anywhere to advance)
+          {useTouchUI
+            ? showKeyboardHints
+              ? '(Tap or press Space to advance · Esc to skip)'
+              : '(Tap anywhere to advance)'
+            : '(Click or press Space / Enter to advance · Esc to skip)'}
         </div>
       </div>
     </div>

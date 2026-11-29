@@ -19,6 +19,8 @@ interface FishingMinigameProps {
   is3D?: boolean;
   isGlowdeep?: boolean;
   spotLabel?: string;
+  showKeyboardHints?: boolean;
+  useTouchUI?: boolean;
   onSyncFishingState?: (state: FishingLiveState) => void;
   onCatchFish: (fishName: string, coinsEarned: number) => void;
   onClose: () => void;
@@ -49,6 +51,8 @@ export const FishingMinigame: React.FC<FishingMinigameProps> = ({
   is3D = true,
   isGlowdeep = false,
   spotLabel = 'Waterside Ledge',
+  showKeyboardHints = true,
+  useTouchUI = false,
   onSyncFishingState,
   onCatchFish,
   onClose,
@@ -65,7 +69,11 @@ export const FishingMinigame: React.FC<FishingMinigameProps> = ({
     coins: number;
     rarity: string;
   } | null>(null);
-  const [statusMsg, setStatusMsg] = useState('Hold the Reel button (or Space) to reel a fish in!');
+  const [statusMsg, setStatusMsg] = useState(
+    showKeyboardHints
+      ? 'Hold the Reel button (or Space) to reel a fish in!'
+      : 'Press & hold the Reel button to reel a fish in!'
+  );
 
   const isPressingRef = useRef(false);
   const modeRef = useRef<FishingActionMode>('idle');
@@ -73,6 +81,8 @@ export const FishingMinigame: React.FC<FishingMinigameProps> = ({
   const celebrateTimerRef = useRef(0);
   const lastCatchColorRef = useRef('#ff9f43');
   const lastTickSfxRef = useRef(0);
+  const showKeyboardHintsRef = useRef(showKeyboardHints);
+  showKeyboardHintsRef.current = showKeyboardHints;
   const onSyncRef = useRef(onSyncFishingState);
   onSyncRef.current = onSyncFishingState;
   const onCatchRef = useRef(onCatchFish);
@@ -110,7 +120,9 @@ export const FishingMinigame: React.FC<FishingMinigameProps> = ({
       setStatusMsg(
         progressRef.current > 0.08
           ? 'Resting on the ledge… hold Reel to keep pulling!'
-          : 'Hold the Reel button (or Space) to fish!'
+          : showKeyboardHintsRef.current
+          ? 'Hold the Reel button (or Space) to fish!'
+          : 'Press & hold Reel to fish!'
       );
     }
   }, []);
@@ -163,7 +175,9 @@ export const FishingMinigame: React.FC<FishingMinigameProps> = ({
           setStatusMsg(
             nextMode === 'reeling'
               ? 'Casting again… reeling it in!'
-              : 'Ready on the ledge! Hold Reel (or Space) to fish!'
+              : showKeyboardHintsRef.current
+              ? 'Ready on the ledge! Hold Reel (or Space) to fish!'
+              : 'Ready on the ledge! Press & hold Reel to fish!'
           );
         }
       } else if (isPressingRef.current) {
@@ -378,7 +392,7 @@ export const FishingMinigame: React.FC<FishingMinigameProps> = ({
             onPointerCancel={stopReeling}
             onLostPointerCapture={stopReeling}
             onContextMenu={(e) => e.preventDefault()}
-            className={`touch-none select-none shrink-0 px-4 sm:px-5 py-2.5 rounded-2xl font-black text-xs sm:text-sm shadow-md transition-transform cursor-pointer ${
+            className={`touch-none select-none shrink-0 min-h-[44px] px-4 sm:px-5 py-2.5 rounded-2xl font-black text-xs sm:text-sm shadow-md transition-transform cursor-pointer ${
               isCelebrating
                 ? 'bg-linear-to-r from-[#ffd23f] to-[#ff9f43] text-[#4a3550] scale-100'
                 : isReeling
@@ -390,7 +404,9 @@ export const FishingMinigame: React.FC<FishingMinigameProps> = ({
               ? '✨ Hooray!'
               : isReeling
               ? '🎣 Reeling!'
-              : '🎣 Hold to Reel (Space)'}
+              : showKeyboardHints && !useTouchUI
+              ? '🎣 Hold to Reel (Space)'
+              : '🎣 Hold to Reel'}
           </button>
         </div>
       </div>

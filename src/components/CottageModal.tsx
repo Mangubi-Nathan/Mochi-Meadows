@@ -18,7 +18,7 @@ import {
   mapRoomPercentToHouseWorld,
   unmapHouseWorldToRoomPercent,
 } from '../game/houseInterior3D';
-import { createMochiRig, updateMochiRig } from '../game/mochiModel3D';
+import { createMochiRig, updateMochiRig, disposeMochiRig } from '../game/mochiModel3D';
 
 type TabKey = HouseRoomId | 'hamlet';
 
@@ -54,6 +54,8 @@ interface CottageModalProps {
   onOpenWardrobe: () => void;
   onPlayMusicBox: () => void;
   onStepOutside?: () => void;
+  showKeyboardHints?: boolean;
+  useTouchUI?: boolean;
   onClose: () => void;
 }
 
@@ -348,6 +350,7 @@ const RoomInterior3DCanvas: React.FC<{
   isArrangeMode: boolean;
   movingDecoId: string | null;
   activeEffect: { decoId: string; kind: FurnitureAnimationKind; nonce: number } | null;
+  useTouchUI?: boolean;
   onPlaceMovingAt: (xPct: number, yPct: number) => void;
   onSelectDecoration: (deco: CottageDecoration) => void;
   onMoveDecorationStart: (decoId: string) => void;
@@ -362,6 +365,7 @@ const RoomInterior3DCanvas: React.FC<{
   isArrangeMode,
   movingDecoId,
   activeEffect,
+  useTouchUI = false,
   onPlaceMovingAt,
   onSelectDecoration,
   onMoveDecorationStart,
@@ -592,12 +596,7 @@ const RoomInterior3DCanvas: React.FC<{
       ro?.disconnect();
       renderer.domElement.removeEventListener('webglcontextlost', onLost);
       interior.dispose();
-      mochiRig.root.traverse((obj) => {
-        if ((obj as THREE.Mesh).isMesh) {
-          const m = obj as THREE.Mesh;
-          m.geometry?.dispose();
-        }
-      });
+      disposeMochiRig(mochiRig);
       for (const g of ownedGeos) g.dispose();
       for (const m of ownedMats) m.dispose();
       renderer.dispose();
@@ -696,7 +695,11 @@ const RoomInterior3DCanvas: React.FC<{
                 onSelectDecoration(deco);
               }
             }}
-            title={isArrangeMode ? `${deco.name} (click to move)` : `${deco.name} (click to interact)`}
+            title={
+              isArrangeMode
+                ? `${deco.name} (${useTouchUI ? 'tap' : 'click'} to move)`
+                : `${deco.name} (${useTouchUI ? 'tap' : 'click'} to interact)`
+            }
             className={`group absolute -translate-x-1/2 -translate-y-1/2 flex items-center gap-1 px-1.5 py-0.5 rounded-xl text-[11px] font-black shadow-md cursor-pointer transition-transform ${
               isMovingThis
                 ? 'bg-[#ffd23f] text-[#4a3550] ring-2 ring-white scale-115 z-20'
@@ -753,6 +756,8 @@ export const CottageModal: React.FC<CottageModalProps> = ({
   onOpenWardrobe,
   onPlayMusicBox,
   onStepOutside,
+  showKeyboardHints = true,
+  useTouchUI = false,
   onClose,
 }) => {
   const [activeTab, setActiveTab] = useState<TabKey>(currentRoom3D || 'living');
@@ -1541,7 +1546,7 @@ export const CottageModal: React.FC<CottageModalProps> = ({
         </div>
 
         {/* Single-Line Room Navigation */}
-        <div className="flex storybook-well p-1 rounded-xl sm:rounded-2xl gap-1 overflow-x-auto scrollbar-none shrink-0">
+        <div className="flex storybook-well p-1 rounded-xl sm:rounded-2xl gap-1 overflow-x-auto touch-pan-x scrollbar-none shrink-0">
           {(Object.keys(ROOM_META) as TabKey[]).map((key) => {
             const meta = ROOM_META[key];
             const active = activeTab === key;
@@ -1587,6 +1592,7 @@ export const CottageModal: React.FC<CottageModalProps> = ({
                   isArrangeMode={isArrangeMode}
                   movingDecoId={movingDecoId}
                   activeEffect={activeEffect}
+                  useTouchUI={useTouchUI}
                   onPlaceMovingAt={handlePlaceMovingAt}
                   onSelectDecoration={handleInteractDecoration}
                   onMoveDecorationStart={(id) => {
@@ -1599,7 +1605,14 @@ export const CottageModal: React.FC<CottageModalProps> = ({
 
                 <div className="flex flex-wrap items-center justify-between gap-2 px-1">
                   <p className="text-[11px] font-bold text-[#7c5c75] dark:text-[#d5bddb] flex-1 min-w-[200px]">
-                    {ROOM_META[activeRoomId].subtitle} · {isArrangeMode ? 'Click ✥ on an item, then tap the 3D floor to place it.' : 'Drag to orbit 3D view or click items to interact.'}
+                    {ROOM_META[activeRoomId].subtitle} ·{' '}
+                    {isArrangeMode
+                      ? useTouchUI && !showKeyboardHints
+                        ? 'Tap ✥ on an item, then tap the 3D floor to place it.'
+                        : 'Click ✥ on an item, then click the 3D floor to place it.'
+                      : useTouchUI && !showKeyboardHints
+                      ? 'Drag to orbit 3D view or tap items to interact.'
+                      : 'Drag to orbit 3D view or click items to interact.'}
                   </p>
                   <button
                     onClick={() => {
@@ -1628,7 +1641,9 @@ export const CottageModal: React.FC<CottageModalProps> = ({
         {/* Clean Unboxed Footer */}
         <div className="pt-2 border-t border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 flex items-center justify-end sm:justify-between gap-3 text-xs shrink-0">
           <span className="hidden sm:inline text-[11px] opacity-75 font-bold truncate">
-            Your 6-room 3D Mochi House on Lantern Isle · Walk up to the front door or press H anytime
+            {showKeyboardHints
+              ? 'Your 6-room 3D Mochi House on Lantern Isle · Walk up to the front door or press H anytime'
+              : 'Your 6-room 3D Mochi House on Lantern Isle · Walk up to the front door or open Cottage from Menu anytime'}
           </span>
           <button
             onClick={onClose}

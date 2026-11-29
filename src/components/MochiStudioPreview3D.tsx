@@ -4,6 +4,7 @@ import { PlayerLook } from '../game/engine';
 import {
   createMochiRig,
   updateMochiRig,
+  disposeMochiRig,
   createCompanionRig,
   updateCompanionRig,
   disposeCompanionRig,
@@ -41,11 +42,11 @@ const PRESET_ANGLES: Record<
   StudioCameraPreset,
   { yaw: number; pitch: number; dist: number; lookX: number; lookY: number; lookZ: number }
 > = {
-  front: { yaw: 0, pitch: 0.14, dist: 2.55, lookX: 0, lookY: 0.72, lookZ: 0 },
-  three_quarter: { yaw: 0.56, pitch: 0.2, dist: 2.5, lookX: 0, lookY: 0.72, lookZ: 0 },
-  side: { yaw: Math.PI * 0.5, pitch: 0.15, dist: 2.55, lookX: 0, lookY: 0.72, lookZ: 0 },
-  back: { yaw: Math.PI, pitch: 0.18, dist: 2.55, lookX: 0, lookY: 0.72, lookZ: 0 },
-  face: { yaw: 0.12, pitch: 0.1, dist: 1.68, lookX: 0, lookY: 0.96, lookZ: 0 },
+  front: { yaw: 0, pitch: 0.14, dist: 2.55, lookX: 0, lookY: 0.74, lookZ: 0 },
+  three_quarter: { yaw: 0.56, pitch: 0.2, dist: 2.5, lookX: 0, lookY: 0.74, lookZ: 0 },
+  side: { yaw: Math.PI * 0.5, pitch: 0.15, dist: 2.55, lookX: 0, lookY: 0.74, lookZ: 0 },
+  back: { yaw: Math.PI, pitch: 0.18, dist: 2.55, lookX: 0, lookY: 0.74, lookZ: 0 },
+  face: { yaw: 0.12, pitch: 0.08, dist: 1.68, lookX: 0, lookY: 0.91, lookZ: 0 },
   companion: { yaw: -0.32, pitch: 0.22, dist: 1.52, lookX: -0.62, lookY: 0.44, lookZ: 0.14 },
 };
 
@@ -230,6 +231,11 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
     rimLight.position.set(-2.8, 2.2, -2.6);
     scene.add(rimLight);
 
+    // Gentle front fill eliminates harsh dark under-chin shadows on cheeks and outfits
+    const fillLight = new THREE.DirectionalLight(0xfff7f2, 0.52);
+    fillLight.position.set(-1.4, 1.15, 3.4);
+    scene.add(fillLight);
+
     // Stylized Studio Pedestal (owned geometries/materials disposed on unmount)
     const studioGroup = new THREE.Group();
     scene.add(studioGroup);
@@ -385,6 +391,8 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
         keyLight.intensity = theme.keyInt;
         rimLight.color.setHex(theme.rimCol);
         rimLight.intensity = theme.rimInt;
+        fillLight.color.setHex(mood === 'starlight' ? 0xd0c6ff : mood === 'dawn' ? 0xffe2d1 : 0xfff7f2);
+        fillLight.intensity = mood === 'starlight' ? 0.46 : 0.54;
         moteMat.color.setHex(theme.moteCol);
         turfMat.color.setHex(mood === 'starlight' ? 0x568b6b : mood === 'dawn' ? 0x8fc973 : 0x86d97e);
       }
@@ -471,37 +479,8 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
       Object.values(bgTextures).forEach((t) => t.dispose());
 
       // Dispose per-rig cloned materials created inside createMochiRig / createCompanionRig
-      const rigMats = new Set<THREE.Material>();
-      rig.root.traverse((obj) => {
-        if ((obj as THREE.Mesh).isMesh) {
-          const mat = (obj as THREE.Mesh).material;
-          if (Array.isArray(mat)) mat.forEach((m) => rigMats.add(m));
-          else if (mat) rigMats.add(mat);
-        }
-      });
-      // Exclude module-level shared STATIC_MAT materials from disposal by only disposing rig-owned materials:
-      [
-        rig.mainMat,
-        rig.bellyMat,
-        rig.accentMat,
-        rig.hatMat,
-        rig.hatShadeMat,
-        rig.patMat,
-        rig.noseMat,
-        rig.outfitSoftMat,
-        rig.outfitMat1,
-        rig.outfitMat2,
-        rig.outfitMat3,
-        rig.hairMat,
-        rig.hairShadeMat,
-        rig.darkMat,
-        rig.faceMat,
-        rig.shadowMat,
-        rig.highlightRing.material as THREE.Material,
-        ...rig.auraOrbs.map((o) => o.material as THREE.Material),
-      ].forEach((m) => m.dispose());
+      disposeMochiRig(rig);
       disposeCompanionRig(companionRig);
-      rigMats.clear();
 
       envRT?.dispose();
       pmrem?.dispose();

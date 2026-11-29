@@ -47,6 +47,8 @@ interface WorldMapModalProps {
   quests: Quest[];
   mana?: number;
   season?: SeasonId;
+  showKeyboardHints?: boolean;
+  useTouchUI?: boolean;
   onTeleportToTown?: (town: Town) => void;
   onClose: () => void;
 }
@@ -726,7 +728,7 @@ const PHASE_META: Record<
     label: '🌿 Ground',
     shortLabel: 'Ground',
     title: 'Surface Archipelago (11 Islands)',
-    howToReach: 'Default Realm · Sail docks with B or walk shores',
+    howToReach: 'Default Realm · Swim open seas, follow ferry lanes, or walk shores',
     accent: '#ff7aa8',
     bgVoid: '#2f7db8',
     legend: [
@@ -740,7 +742,7 @@ const PHASE_META: Record<
     label: '🌊 Reef',
     shortLabel: 'Reef',
     title: 'Coral Kingdom & Abyssal Seafloor',
-    howToReach: 'Swim in water and press Dive (V)',
+    howToReach: 'Swim in water and press Dive (Key F)',
     accent: '#52d6c6',
     bgVoid: '#091f3a',
     legend: [
@@ -815,6 +817,8 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   quests,
   mana = 0,
   season = 'spring',
+  showKeyboardHints = true,
+  useTouchUI = false,
   onTeleportToTown,
   onClose,
 }) => {
@@ -3183,7 +3187,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
           <div className="flex items-center gap-1.5 sm:gap-2 max-w-full">
             {/* Layer / Phase Selector Segmented Controls */}
-            <div className="flex storybook-well p-0.5 sm:p-1 rounded-xl sm:rounded-2xl gap-0.5 sm:gap-1 overflow-x-auto scrollbar-none max-w-[74vw] sm:max-w-none">
+            <div className="flex storybook-well p-0.5 sm:p-1 rounded-xl sm:rounded-2xl gap-0.5 sm:gap-1 overflow-x-auto touch-pan-x scrollbar-none max-w-[74vw] sm:max-w-none">
               <button
                 onClick={() => handleSelectLayer(0)}
                 className={`px-2 sm:px-2.5 py-1 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
@@ -3240,7 +3244,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
             <button
               onClick={onClose}
               className="w-8 h-8 rounded-full bg-[#f3e4ee] dark:bg-[#1b1424] hover:bg-[#ff7aa8] hover:text-white text-[#4a3550] dark:text-[#fdeeff] font-black flex items-center justify-center transition-all cursor-pointer shadow-xs active:scale-95 text-sm shrink-0"
-              title="Close Map (Esc)"
+              title={showKeyboardHints ? 'Close Map (Esc)' : 'Close Map'}
             >
               ✕
             </button>
@@ -3249,7 +3253,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
         {/* Second Utility Row: Filter Chips & Search Bar */}
         <div className="px-2.5 sm:px-3 py-1.5 border-b border-[#ffd3e2]/40 dark:border-[#5a3a6b]/40 flex items-center justify-between gap-2 bg-[#fffaf2]/80 dark:bg-[#20152b]/80 overflow-visible">
-          <div className="flex items-center gap-1 overflow-x-auto text-xs font-black py-0.5 scrollbar-none flex-nowrap shrink min-w-0">
+          <div className="flex items-center gap-1 overflow-x-auto touch-pan-x text-xs font-black py-0.5 scrollbar-none flex-nowrap shrink min-w-0">
             <span className="text-[10px] sm:text-[11px] opacity-60 mr-0.5 hidden xs:inline">Show:</span>
             {[
               ['all', 'All'],
@@ -3304,7 +3308,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         </div>
 
         {/* Third Row: Layer Quick-Focus Hubs for Instant Detail Zoom */}
-        <div className="px-2.5 sm:px-3 py-1.5 border-b border-[#ffd3e2]/40 dark:border-[#5a3a6b]/40 flex items-center gap-1.5 overflow-x-auto scrollbar-none bg-[#fdf3f9]/85 dark:bg-[#1a1124]/90">
+        <div className="px-2.5 sm:px-3 py-1.5 border-b border-[#ffd3e2]/40 dark:border-[#5a3a6b]/40 flex items-center gap-1.5 overflow-x-auto touch-pan-x scrollbar-none bg-[#fdf3f9]/85 dark:bg-[#1a1124]/90">
           <span className="text-[10px] font-black text-[#5a425f] dark:text-[#c4b3cc] uppercase tracking-wide whitespace-nowrap shrink-0">
             Zoom Into:
           </span>
@@ -3360,7 +3364,15 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               <div className="flex items-center gap-1.5 text-[10px] sm:text-xs font-black">
                 <span className="truncate">{activePhase.label}</span>
                 <span className="hidden sm:inline opacity-40">·</span>
-                <span className="hidden sm:inline opacity-85 font-bold truncate">{activePhase.howToReach}</span>
+                <span className="hidden sm:inline opacity-85 font-bold truncate">
+                  {selectedLayer === 1 && useTouchUI && !showKeyboardHints
+                    ? 'Swim in water and tap 🤿 Dive'
+                    : selectedLayer === 2 && useTouchUI && !showKeyboardHints
+                    ? 'Cast Cloud Wings (☁️ in Spells) to soar'
+                    : selectedLayer === 4 && useTouchUI && !showKeyboardHints
+                    ? 'Cast Dreamwalk (🌙 in Spells) on starry nights'
+                    : activePhase.howToReach}
+                </span>
               </div>
               <div className="hidden xs:flex items-center flex-wrap gap-x-2.5 gap-y-0.5 text-[9.5px] sm:text-[10px] font-bold opacity-90">
                 {activePhase.legend.map((item) => (
@@ -3537,11 +3549,11 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
           )}
 
           {/* Floating Map Zoom Slider & Navigation Controls */}
-          <div className="absolute left-2 bottom-2 sm:left-3 sm:bottom-3 max-w-[calc(100%-1rem)] overflow-x-auto scrollbar-none flex items-center gap-1 sm:gap-1.5 bg-[#fffaf2fa] dark:bg-[#271d31fa] border-2 border-[#ffd3e2] dark:border-[#5a3a6b] p-1 sm:p-1.5 rounded-xl sm:rounded-2xl shadow-xl select-none z-10">
+          <div className="absolute left-2 bottom-2 sm:left-3 sm:bottom-3 max-w-[calc(100%-1rem)] overflow-x-auto touch-pan-x scrollbar-none flex items-center gap-1 sm:gap-1.5 bg-[#fffaf2fa] dark:bg-[#271d31fa] border-2 border-[#ffd3e2] dark:border-[#5a3a6b] p-1 sm:p-1.5 rounded-xl sm:rounded-2xl shadow-xl select-none z-10">
             <button
               onClick={() => handleStepZoom(0.75)}
               className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl bg-white/75 dark:bg-black/25 hover:bg-[#ffd3e2] text-xs sm:text-sm font-black flex items-center justify-center cursor-pointer shadow-xs active:scale-95 shrink-0"
-              title="Zoom Out (-)"
+              title={showKeyboardHints ? 'Zoom Out (-)' : 'Zoom Out'}
             >
               ➖
             </button>
@@ -3571,7 +3583,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
             <button
               onClick={() => handleStepZoom(1.35)}
               className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl bg-white/75 dark:bg-black/25 hover:bg-[#ffd3e2] text-xs sm:text-sm font-black flex items-center justify-center cursor-pointer shadow-xs active:scale-95 shrink-0"
-              title="Zoom In (+)"
+              title={showKeyboardHints ? 'Zoom In (+)' : 'Zoom In'}
             >
               ➕
             </button>
@@ -3581,7 +3593,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
             <button
               onClick={handleCenterOnPlayer}
               className="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg sm:rounded-xl bg-[#ff7aa8] hover:bg-[#ff6b6b] text-white text-[10px] sm:text-xs font-black flex items-center gap-1 cursor-pointer shadow-xs active:scale-95 whitespace-nowrap shrink-0"
-              title="Recenter on Mochi (C)"
+              title={showKeyboardHints ? 'Recenter on Mochi (C)' : 'Recenter on Mochi'}
             >
               <span>📍</span>
               <span className="hidden xs:inline">Center Me</span>
@@ -3589,7 +3601,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
             <button
               onClick={handleFitAll}
               className="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg sm:rounded-xl bg-white/75 dark:bg-black/25 hover:bg-[#ffd3e2] text-[#4a3550] dark:text-[#fdeeff] text-[10px] sm:text-xs font-black flex items-center gap-1 cursor-pointer shadow-xs active:scale-95 whitespace-nowrap shrink-0"
-              title="Fit Entire Phase Map (F)"
+              title={showKeyboardHints ? 'Fit Entire Phase Map (F)' : 'Fit Entire Phase Map'}
             >
               <span>🔄</span>
               <span className="hidden xs:inline">Fit Layer</span>
@@ -3679,7 +3691,11 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
           {/* Quick Helper Tip */}
           {zoomUi < 1.55 && (
             <div className="absolute right-2.5 top-2.5 sm:right-3 sm:top-3 hidden md:block bg-[#1b1228]/88 text-white/90 text-[10px] px-2.5 py-1 rounded-lg pointer-events-none">
-              🖱️ Scroll or Double-Click to zoom cursor · Drag/WASD to pan · Click tiles to inspect
+              {useTouchUI && !showKeyboardHints
+                ? '🤏 Pinch to zoom · Drag to pan · Tap tiles or pins to inspect'
+                : useTouchUI
+                ? '🤏 Pinch or Scroll to zoom · Drag/WASD to pan · Tap tiles to inspect'
+                : '🖱️ Scroll or Double-Click to zoom cursor · Drag/WASD to pan · Click tiles to inspect'}
             </div>
           )}
         </div>

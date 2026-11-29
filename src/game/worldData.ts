@@ -61,7 +61,7 @@ export const ALL_CHARACTERS_MM2: BaseNPCData[] = [
     g: 'Ahoy, first mate! The Puddle is no longer a puddle! She’s the Puddle II, queen of the sea lanes!',
     t: [
       ['Are you still afraid of deep water?', 'Arr… slightly. But as long as the sails catch Tide Song and Gloria the rock is onboard, I feel twenty feet tall!'],
-      ['Where can we sail?', 'Tidepool Atoll, Cinder Cradle, Mirror Fens… the whole Starlit Archipelago is waiting! Just press B at any dock.'],
+      ['Where can we sail?', 'Tidepool Atoll, Cinder Cradle, Mirror Fens… the whole Starlit Archipelago is waiting! Swim out from any dock or glide across the open sea!'],
       ['Who is Tidbit?', 'The lighthouse keeper at the Atoll! Poor lad’s afraid of the dark. We need to help him light the great beacon.'],
     ],
     i: ['Full sail ahead!', 'Anchors aweigh!', 'Mind the spray!'],

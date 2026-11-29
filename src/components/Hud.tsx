@@ -83,6 +83,8 @@ interface HudProps {
   isTablet?: boolean;
   isLandscapePhone?: boolean;
   isCompactPhone?: boolean;
+  useTouchUI?: boolean;
+  showKeyboardHints?: boolean;
   activeSpells?: Record<string, boolean>;
   isGlowdeep?: boolean;
   isMoonRoad?: boolean;
@@ -102,6 +104,7 @@ interface HudProps {
   onSingDawnDuet?: () => void;
   nearbyTownAction?: { kind: 'market' | 'board'; townName: string; label: string; icon: string } | null;
   onTownInteract?: () => void;
+  isFishing?: boolean;
 }
 
 export const Hud: React.FC<HudProps> = React.memo(({
@@ -127,6 +130,7 @@ export const Hud: React.FC<HudProps> = React.memo(({
   isSky,
   canDive,
   canFish,
+  isFishing = false,
   nearNpc,
   currentChapter,
   minimapRef,
@@ -148,6 +152,8 @@ export const Hud: React.FC<HudProps> = React.memo(({
   isTablet = false,
   isLandscapePhone = false,
   isCompactPhone = false,
+  useTouchUI: useTouchUIProp,
+  showKeyboardHints: showKeyboardHintsProp,
   activeSpells = {},
   isGlowdeep = false,
   isMoonRoad = false,
@@ -168,6 +174,8 @@ export const Hud: React.FC<HudProps> = React.memo(({
   canSingDawnDuet = false,
   onSingDawnDuet,
 }) => {
+  const useTouchUI = useTouchUIProp ?? isTouch;
+  const showKeyboardHints = showKeyboardHintsProp ?? !useTouchUI;
   // Collapse minimap & quest tracker automatically on landscape phones to keep center viewport open
   const [minimapCollapsed, setMinimapCollapsed] = useState(() => isLandscapePhone);
   const [trackerCollapsed, setTrackerCollapsed] = useState(() => isLandscapePhone);
@@ -467,7 +475,13 @@ export const Hud: React.FC<HudProps> = React.memo(({
                 {isSwimming && !isDiving && (
                   <div className="flex items-center justify-between gap-2 px-2 py-0.5 rounded-lg bg-[#67d4ff]/20 border border-[#52c4eb]/45 text-[10px] font-extrabold text-[#165e88] dark:text-[#9ef0ff]">
                     <span>🏊 Swimming</span>
-                    <span className="opacity-80">Shift: Freestyle · F: Dive · Space: Leap</span>
+                    <span className="opacity-85">
+                      {showKeyboardHints && !useTouchUI
+                        ? 'Shift: Freestyle · F: Dive · Space: Leap'
+                        : useTouchUI && showKeyboardHints
+                        ? 'Stick/Shift: Swim · 🤿/F: Dive · 🐬/Space: Leap'
+                        : 'Push Stick: Freestyle · 🤿 Dive · 🐬 Leap'}
+                    </span>
                   </div>
                 )}
               </div>
@@ -569,11 +583,11 @@ export const Hud: React.FC<HudProps> = React.memo(({
                   <button
                     type="button"
                     {...multiTouchTap(onOpenJournal)}
-                    title="Open Story Journal & Full Chapters"
+                    title={showKeyboardHints ? 'Open Story Journal & Full Chapters (Key J)' : 'Open Story Journal & Full Chapters'}
                     className="px-1.5 py-0.5 rounded-lg touch-none bg-[#ffd3e2]/45 dark:bg-[#5a3a6b]/55 hover:bg-[#ff7aa8]/30 text-[10px] font-black text-[#d94d80] dark:text-[#ff94ba] flex items-center gap-0.5 cursor-pointer transition-colors"
                   >
                     <span>📖</span>
-                    {!isTouch && <span className="opacity-80">J</span>}
+                    {showKeyboardHints && <span className="opacity-80">J</span>}
                   </button>
                   <button
                     type="button"
@@ -679,7 +693,7 @@ export const Hud: React.FC<HudProps> = React.memo(({
               <button
                 type="button"
                 {...multiTouchTap(onOpenMap)}
-                title="Open Full World Atlas (Key M)"
+                title={showKeyboardHints ? 'Open Full World Atlas (Key M)' : 'Tap to open full World Atlas'}
                 aria-label="Open Full World Atlas"
                 className="w-8 h-8 touch-none rounded-lg hover:bg-[#ffd3e2]/55 dark:hover:bg-[#5a3a6b]/60 text-[#4a3550] dark:text-[#fdeeff] flex items-center justify-center cursor-pointer"
               >
@@ -699,7 +713,7 @@ export const Hud: React.FC<HudProps> = React.memo(({
                   }
                 }}
                 aria-label="Open Full World Atlas"
-                title="Tap to open full World Atlas (Key M)"
+                title={showKeyboardHints ? 'Open Full World Atlas (Key M)' : 'Tap to open full World Atlas'}
                 className="cursor-pointer touch-none relative overflow-hidden rounded-2xl group transition-transform active:scale-95 shadow-[0_10px_24px_-6px_rgba(35,20,55,0.45)]"
               >
                 <canvas
@@ -747,7 +761,11 @@ export const Hud: React.FC<HudProps> = React.memo(({
                   if (onSelectCameraPreset) setCamMenuOpen((prev) => !prev);
                   else onCycleCamera?.();
                 })}
-                title={`Camera: ${cameraPresetLabel} (Choose 1st/3rd Person or Key V)`}
+                title={
+                  showKeyboardHints
+                    ? `Camera: ${cameraPresetLabel} (Choose 1st/3rd Person or Key V)`
+                    : `Camera: ${cameraPresetLabel} (Tap to switch view)`
+                }
                 className="h-9 sm:h-10 px-2 touch-none rounded-xl hover:bg-[#ffd3e2]/55 dark:hover:bg-[#5a3a6b]/60 text-[#4a3550] dark:text-[#fdeeff] flex items-center gap-1 cursor-pointer transition-all hover:scale-105 active:scale-95 text-[10.5px] font-black"
               >
                 <span>{cameraPresetLabel === '1st Person' ? '👁️' : '🎥'}</span>
@@ -755,9 +773,9 @@ export const Hud: React.FC<HudProps> = React.memo(({
                 <span className="text-[9px] opacity-65">▾</span>
               </button>
               {camMenuOpen && onSelectCameraPreset && (
-                <div className="absolute right-0 top-full mt-1.5 w-48 storybook-panel border border-[#ffd3e2] dark:border-[#6b4a7a] rounded-2xl p-1.5 shadow-xl z-50 flex flex-col gap-0.5">
+                <div className="absolute right-0 top-full mt-1.5 w-52 storybook-panel border border-[#ffd3e2] dark:border-[#6b4a7a] rounded-2xl p-1.5 shadow-xl z-50 flex flex-col gap-0.5">
                   <div className="px-2 py-1 text-[10px] font-black uppercase tracking-wide opacity-65">
-                    Camera View (Key V)
+                    {showKeyboardHints ? 'Camera View (Key V)' : 'Camera View'}
                   </div>
                   {[
                     { idx: 0, icon: '🎥', label: 'Cozy 3/4' },
@@ -776,7 +794,7 @@ export const Hud: React.FC<HudProps> = React.memo(({
                           onSelectCameraPreset(opt.idx);
                           setCamMenuOpen(false);
                         })}
-                        className={`w-full px-2.5 py-1.5 touch-none rounded-xl text-left text-[11px] font-bold flex items-center gap-2 cursor-pointer transition-colors ${
+                        className={`w-full px-2.5 ${useTouchUI ? 'min-h-[38px] py-2' : 'py-1.5'} touch-none rounded-xl text-left text-[11px] font-bold flex items-center gap-2 cursor-pointer transition-colors ${
                           active
                             ? 'bg-[#ff7aa8] text-white shadow-xs'
                             : 'hover:bg-[#ffd3e2]/55 dark:hover:bg-[#5a3a6b]/60 text-[#4a3550] dark:text-[#fdeeff]'
@@ -794,7 +812,7 @@ export const Hud: React.FC<HudProps> = React.memo(({
           <button
             type="button"
             {...multiTouchTap(onToggleMusic)}
-            title="Cycle Music Track / Mute (Key N)"
+            title={showKeyboardHints ? 'Cycle Music Track / Mute (Key N)' : 'Cycle Music Track / Mute'}
             aria-label="Cycle Music Track"
             className={`${dockBtnSize} touch-none rounded-xl hover:bg-[#ffd3e2]/55 dark:hover:bg-[#5a3a6b]/60 text-[#4a3550] dark:text-[#fdeeff] flex items-center justify-center cursor-pointer transition-all hover:scale-105 active:scale-95`}
           >
@@ -804,7 +822,7 @@ export const Hud: React.FC<HudProps> = React.memo(({
           <button
             type="button"
             {...multiTouchTap(onOpenPause)}
-            title="Game Menu, Tools & Settings (Esc)"
+            title={showKeyboardHints ? 'Game Menu, Tools & Settings (Esc)' : 'Game Menu, Tools & Settings'}
             aria-label="Open Game Menu and Tools"
             className={`${dockBtnSize} touch-none rounded-xl bg-linear-to-b from-[#ff8bb3] to-[#f05c93] hover:brightness-105 text-white flex items-center justify-center cursor-pointer transition-all hover:scale-105 active:scale-95 shadow-[inset_0_1px_0_rgba(255,255,255,0.4)]`}
           >
@@ -814,14 +832,14 @@ export const Hud: React.FC<HudProps> = React.memo(({
       </div>
 
       {/* Bottom Center: Enchanted Magic Spells Bar (Hidden on phones where TouchControls provides Quick Spell Tray; sized safely on tablets & desktops) */}
-      {spellsCollapsed ? (
+      {!isFishing && (spellsCollapsed ? (
         <button
           type="button"
           {...multiTouchTap(() => setSpellsCollapsed(false))}
           title="Restore Magic Spells Bar"
           aria-label="Restore Magic Spells Bar"
           className={`fixed left-1/2 -translate-x-1/2 items-center gap-1.5 pointer-events-auto touch-none storybook-panel border border-[#ffd3e2] dark:border-[#6b4a7a] rounded-2xl px-3 py-1.5 text-[11px] font-black text-[#4a3550] dark:text-[#fdeeff] hover:border-[#ff7aa8] cursor-pointer transition-colors ${
-            isTouch
+            useTouchUI
               ? isPhone
                 ? 'hidden'
                 : 'hidden sm:flex bottom-[max(1.25rem,env(safe-area-inset-bottom,0px))]'
@@ -837,11 +855,11 @@ export const Hud: React.FC<HudProps> = React.memo(({
         </button>
       ) : (
       <div
-        className={`fixed left-1/2 -translate-x-1/2 items-center gap-1 sm:gap-1.5 pointer-events-auto storybook-panel border border-[#ffd3e2] dark:border-[#6b4a7a] rounded-full p-1 sm:p-1.5 overflow-x-auto scrollbar-none ${
-          isTouch
+        className={`fixed left-1/2 -translate-x-1/2 items-center gap-1 sm:gap-1.5 pointer-events-auto storybook-panel border border-[#ffd3e2] dark:border-[#6b4a7a] rounded-full p-1 sm:p-1.5 overflow-x-auto scrollbar-none touch-pan-x ${
+          useTouchUI
             ? isPhone
               ? 'hidden'
-              : 'hidden sm:flex bottom-[max(1.25rem,env(safe-area-inset-bottom,0px))] max-w-[calc(100vw-24rem)] lg:max-w-fit'
+              : 'hidden sm:flex bottom-[max(1.25rem,env(safe-area-inset-bottom,0px))] max-w-[calc(100vw-28rem)] lg:max-w-[min(600px,calc(100vw-28rem))]'
             : 'flex bottom-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:bottom-[max(1rem,env(safe-area-inset-bottom,0px))] max-w-[calc(100vw-18.5rem)] md:max-w-[calc(100vw-21rem)] lg:max-w-fit'
         }`}
       >
@@ -862,8 +880,8 @@ export const Hud: React.FC<HudProps> = React.memo(({
             ? '='
             : String(idx + 1);
           const spellTooltip = variant
-            ? `${variant.seasonBadge} ${variant.variantName} (${spell.name}, Key ${keyLabel}, ${spell.cost} MP) — ${variant.bonusSummary}`
-            : `${spell.name} (Key ${keyLabel}, ${spell.cost} MP) - ${spell.desc}`;
+            ? `${variant.seasonBadge} ${variant.variantName} (${spell.name}${showKeyboardHints ? `, Key ${keyLabel}` : ''}, ${spell.cost} MP) — ${variant.bonusSummary}`
+            : `${spell.name} (${showKeyboardHints ? `Key ${keyLabel}, ` : ''}${spell.cost} MP) - ${spell.desc}`;
           return (
             <button
               key={spell.name}
@@ -899,7 +917,7 @@ export const Hud: React.FC<HudProps> = React.memo(({
                   style={{ backgroundColor: variant.ringColor }}
                 />
               )}
-              {!isTouch && (
+              {showKeyboardHints && (
                 <span className="absolute right-0.5 bottom-0 text-[7px] sm:text-[8px] font-black opacity-80 bg-[#fffaf2]/80 dark:bg-[#271d31]/80 px-0.5 rounded">
                   {keyLabel}
                 </span>
@@ -917,16 +935,16 @@ export const Hud: React.FC<HudProps> = React.memo(({
           —
         </button>
       </div>
-      )}
+      ))}
 
-      {/* Desktop Contextual Prompts (Only appear near NPCs, water, fishing spots, or portals; no permanent Jump/Dash thumb buttons) */}
-      {!isTouch && (
+      {/* Desktop / Keyboard-Only Contextual Prompts (Hidden when on-screen TouchControls are active) */}
+      {!useTouchUI && !isFishing && (
         <>
           {nearNpc && (
             <button
               onClick={onTalk}
               className="absolute left-4 bottom-[max(1rem,env(safe-area-inset-bottom,0px))] pointer-events-auto w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-linear-to-b from-[#ffe26a] to-[#f4b932] border-2 border-[#fff3b8] text-[#4a3550] font-black text-2xl flex items-center justify-center shadow-[0_8px_20px_rgba(180,120,20,0.45)] active:scale-95 transition-transform cursor-pointer"
-              title="Talk (Key E)"
+              title={showKeyboardHints ? 'Talk (Key E)' : 'Talk'}
             >
               💬
             </button>
@@ -936,10 +954,12 @@ export const Hud: React.FC<HudProps> = React.memo(({
             <button
               onClick={onTownInteract}
               className="absolute left-4 bottom-[max(1rem,env(safe-area-inset-bottom,0px))] pointer-events-auto px-4 h-14 sm:h-16 rounded-full bg-linear-to-b from-[#ff96ba] to-[#f05c93] border-2 border-[#ffe2ee] text-white font-black text-xs sm:text-sm flex items-center gap-2 shadow-[0_8px_20px_rgba(180,45,100,0.45)] hover:scale-105 active:scale-95 transition-transform cursor-pointer"
-              title={`${nearbyTownAction.label} (Key E)`}
+              title={showKeyboardHints ? `${nearbyTownAction.label} (Key E)` : nearbyTownAction.label}
             >
               <span className="text-xl">{nearbyTownAction.icon}</span>
-              <span className="hidden sm:inline whitespace-nowrap">[E] {nearbyTownAction.label}</span>
+              <span className="hidden sm:inline whitespace-nowrap">
+                {showKeyboardHints ? `[E] ${nearbyTownAction.label}` : nearbyTownAction.label}
+              </span>
             </button>
           )}
 
@@ -949,7 +969,7 @@ export const Hud: React.FC<HudProps> = React.memo(({
               className={`absolute ${
                 nearNpc ? 'left-20' : nearbyTownAction ? 'left-44' : 'left-4'
               } bottom-[max(1rem,env(safe-area-inset-bottom,0px))] pointer-events-auto w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-linear-to-b from-[#9ee0ff] to-[#4fa8f0] border-2 border-[#d4f2ff] text-[#1d344f] font-black text-2xl flex items-center justify-center shadow-[0_8px_20px_rgba(40,110,180,0.4)] hover:scale-105 active:scale-95 transition-transform cursor-pointer`}
-              title="Fish (Key R)"
+              title={showKeyboardHints ? 'Fish (Key R)' : 'Fish'}
             >
               🎣
             </button>
@@ -959,7 +979,7 @@ export const Hud: React.FC<HudProps> = React.memo(({
             <button
               onClick={onUsePortal}
               className="absolute right-4 bottom-[max(1rem,env(safe-area-inset-bottom,0px))] pointer-events-auto px-3.5 h-14 sm:h-16 rounded-full border-2 font-black text-xs sm:text-sm flex items-center gap-1.5 shadow-[0_8px_20px_rgba(80,45,140,0.45)] hover:scale-105 active:scale-95 transition-transform cursor-pointer bg-linear-to-b from-[#9b6bff] to-[#6a3fd9] border-[#e8dcff] text-white"
-              title={`${nearbyPortal.label} (Key F)`}
+              title={showKeyboardHints ? `${nearbyPortal.label} (Key F)` : nearbyPortal.label}
             >
               <span className="text-xl">{nearbyPortal.icon}</span>
               <span className="hidden sm:inline whitespace-nowrap">{nearbyPortal.label}</span>
@@ -970,7 +990,21 @@ export const Hud: React.FC<HudProps> = React.memo(({
             <button
               onClick={onDive}
               className="absolute right-4 bottom-[max(1rem,env(safe-area-inset-bottom,0px))] pointer-events-auto w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-linear-to-b from-[#8cebff] to-[#3eb8c2] border-2 border-[#d8fbff] text-[#153b45] font-black text-2xl flex items-center justify-center shadow-[0_8px_20px_rgba(30,130,150,0.4)] hover:scale-105 active:scale-95 transition-transform cursor-pointer"
-              title={isDiving ? 'Surface (Key F)' : isSky ? 'Land via Cloud Wings' : isSwimming ? 'Dive Underwater (Key F)' : 'Dive in Water (Key F)'}
+              title={
+                showKeyboardHints
+                  ? isDiving
+                    ? 'Surface (Key F)'
+                    : isSky
+                    ? 'Land via Cloud Wings'
+                    : isSwimming
+                    ? 'Dive Underwater (Key F)'
+                    : 'Dive in Water (Key F)'
+                  : isDiving
+                  ? 'Surface'
+                  : isSky
+                  ? 'Land'
+                  : 'Dive Underwater'
+              }
             >
               {isDiving ? '🌊' : isSky ? '☁️' : '🤿'}
             </button>

@@ -190,17 +190,25 @@ function readSlotSaveRaw(slot: number): string | null {
 }
 
 function writeSlotSaveRaw(slot: number, payload: string): void {
-  localStorage.setItem(LOCAL_STORAGE_ACTIVE_SLOT_KEY, String(slot));
-  localStorage.setItem(getSlotStorageKey(slot), payload);
-  if (slot === 1) {
-    localStorage.removeItem(LOCAL_STORAGE_SLOT1_CLEARED_KEY);
+  try {
+    localStorage.setItem(LOCAL_STORAGE_ACTIVE_SLOT_KEY, String(slot));
+    localStorage.setItem(getSlotStorageKey(slot), payload);
+    if (slot === 1) {
+      localStorage.removeItem(LOCAL_STORAGE_SLOT1_CLEARED_KEY);
+    }
+  } catch {
+    // Ignore storage quota or private-browsing access errors
   }
 }
 
 function eraseSlotSave(slot: number): void {
-  localStorage.removeItem(getSlotStorageKey(slot));
-  if (slot === 1) {
-    localStorage.setItem(LOCAL_STORAGE_SLOT1_CLEARED_KEY, '1');
+  try {
+    localStorage.removeItem(getSlotStorageKey(slot));
+    if (slot === 1) {
+      localStorage.setItem(LOCAL_STORAGE_SLOT1_CLEARED_KEY, '1');
+    }
+  } catch {
+    // Ignore storage quota or private-browsing access errors
   }
 }
 
@@ -308,11 +316,11 @@ function computeViewportDpr(
   isSoftwareGl: boolean
 ): number {
   if (isSoftwareGl) return 1;
-  const maxDeviceDpr = lowQ ? 0.9 : isPhone ? 1.08 : isTablet ? 1.35 : 1.65;
+  const maxDeviceDpr = lowQ ? 0.9 : isPhone ? 1.05 : isTablet ? 1.28 : 1.65;
   const rawDpr = Math.min(Math.max(1, pixelRatio || 1), maxDeviceDpr);
-  const maxPixelBudget = lowQ ? 580_000 : isPhone ? 680_000 : 1_200_000;
+  const maxPixelBudget = lowQ ? 560_000 : isPhone ? 640_000 : isTablet ? 900_000 : 1_200_000;
   const pixelCapDpr = Math.sqrt(maxPixelBudget / Math.max(1, w * h));
-  const minDpr = lowQ ? 0.75 : isPhone ? 0.85 : 1;
+  const minDpr = lowQ ? 0.75 : isPhone ? 0.85 : isTablet ? 0.95 : 1;
   return Math.max(minDpr, Math.min(rawDpr, pixelCapDpr));
 }
 
@@ -332,9 +340,12 @@ export default function App() {
     lastY: 0,
     didDrag: false,
     touchId: null as number | null,
+    touchDownTime: 0,
     pinchStartDist: 0,
     pinchStartZoom: 1,
   });
+  const lastJoystickEndMsRef = useRef(0);
+  const suppressClickUntilRef = useRef(0);
   const [webglReady, setWebglReady] = useState(false);
   const minimapRef = useRef<HTMLCanvasElement | null>(null);
   const device = useDeviceProfile();
@@ -559,6 +570,8 @@ export default function App() {
     pxQuant: -999,
     pyQuant: -999,
     layerKey: '',
+    lastBarSyncMs: 0,
+    lastPosSyncMs: 0,
     lastMinimapMs: 0,
     lastModalDrawMs: 0,
     lastTitle3DMs: 0,
@@ -592,6 +605,7 @@ export default function App() {
     auto: number;
     hints: number;
     camPreset: number;
+    inputMode: number;
   }>({
     vol: 0.8,
     low: 0,
@@ -599,9 +613,18 @@ export default function App() {
     auto: 1,
     hints: 1,
     camPreset: 0,
+    inputMode: 0,
   });
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+
+  const inputModePref = settings.inputMode ?? 0;
+  const resolvedUseTouchUI =
+    inputModePref === 1 ? true : inputModePref === 2 ? false : device.useTouchUI;
+  const resolvedShowKeyboardHints =
+    inputModePref === 2 ? true : inputModePref === 1 ? false : device.showKeyboardHints;
+  const showKeyboardHintsRef = useRef(resolvedShowKeyboardHints);
+  showKeyboardHintsRef.current = resolvedShowKeyboardHints;
 
   // Track & Music
   const [currentTrackIdx, setCurrentTrackIdx] = useState(0);
@@ -875,8 +898,12 @@ export default function App() {
     if (isNextPerspective) {
       if (!wasPrevPerspective) {
         const W = worldRef.current;
-        const dLen = Math.hypot(W.player.dx, W.player.dy);
-        const faceYaw = dLen > 0.01 ? Math.atan2(W.player.dx, W.player.dy) : 0;
+        const spot = activeModalRef.current === 'fishing' ? activeFishingSpotRef.current : null;
+        const faceYaw = spot
+          ? spot.facingYaw
+          : Math.hypot(W.player.dx, W.player.dy) > 0.01
+          ? Math.atan2(W.player.dx, W.player.dy)
+          : 0;
         camera3DStateRef.current.yaw = faceYaw + Math.PI;
       }
       camera3DStateRef.current.pitch = 0;
@@ -894,7 +921,11 @@ export default function App() {
       const prevIdx = prev.camPreset ?? 0;
       alignCameraForPreset(prevIdx, safeIdx);
       const updated = { ...prev, camPreset: safeIdx };
-      localStorage.setItem(LOCAL_STORAGE_SETTINGS_KEY, JSON.stringify(updated));
+      try {
+        localStorage.setItem(LOCAL_STORAGE_SETTINGS_KEY, JSON.stringify(updated));
+      } catch {
+        // ignore storage quota errors
+      }
       showToast(`🎥 Camera: ${CAMERA_PRESET_LABELS[safeIdx]}`);
       return updated;
     });
@@ -906,7 +937,11 @@ export default function App() {
       const nextIdx = (prevIdx + 1) % CAMERA_PRESETS_3D.length;
       alignCameraForPreset(prevIdx, nextIdx);
       const updated = { ...prev, camPreset: nextIdx };
-      localStorage.setItem(LOCAL_STORAGE_SETTINGS_KEY, JSON.stringify(updated));
+      try {
+        localStorage.setItem(LOCAL_STORAGE_SETTINGS_KEY, JSON.stringify(updated));
+      } catch {
+        // ignore storage quota errors
+      }
       showToast(`🎥 Camera: ${CAMERA_PRESET_LABELS[nextIdx]}`);
       return updated;
     });
@@ -2461,7 +2496,8 @@ export default function App() {
     let contextLostTimer: number | null = null;
     try {
       const r3d = new WorldRenderer3D(mount, {
-        isMobile: deviceRef.current.isPhone,
+        isMobile: deviceRef.current.isPhone || deviceRef.current.isTablet,
+        deviceTier: deviceRef.current.screenType,
         onContextLost: () => {
           if (cancelled) return;
           if (contextLostTimer !== null) {
@@ -2623,7 +2659,7 @@ export default function App() {
         setActiveModal((prev) => (prev === 'songweaver' ? 'none' : 'songweaver'));
       } else if (k === 'h' && !cutscene) {
         setActiveModal((prev) => (prev === 'cottage' ? 'none' : 'cottage'));
-      } else if (k === 'v' && !cutscene && modal === 'none') {
+      } else if (k === 'v' && !cutscene && (modal === 'none' || modal === 'fishing')) {
         cycleCameraFnRef.current();
       } else if (k === 'n') {
         cycleMusicFnRef.current();
@@ -3791,6 +3827,12 @@ export default function App() {
     audio.init();
     activeFishingSpotRef.current = spot;
     fishingLiveStateRef.current = { mode: 'idle', reelProgress: 0 };
+    const curPreset = CAMERA_PRESETS_3D[settingsRef.current.camPreset ?? 0] ?? 'cozy';
+    const isPersp =
+      curPreset === 'first_person' || curPreset === 'third_forward' || curPreset === 'third_backward';
+    camera3DStateRef.current.yaw = isPersp ? spot.facingYaw + Math.PI : 0;
+    camera3DStateRef.current.pitch = 0;
+    camera3DStateRef.current.zoom = 1;
     setActiveModal('fishing');
   }, [computeFishingSpot]);
   startFishingFnRef.current = startFishingSession;
@@ -5480,6 +5522,8 @@ export default function App() {
         pxQuant: -999,
         pyQuant: -999,
         layerKey: '',
+        lastBarSyncMs: 0,
+        lastPosSyncMs: 0,
       };
 
       setPlayerPos({
@@ -5906,11 +5950,13 @@ export default function App() {
         showToast('Decoded custom save code! ✨');
       }
     } else {
-      const raw = localStorage.getItem(LOCAL_STORAGE_LEGACY_SAVE);
-      if (raw) {
-        try {
+      try {
+        const raw = localStorage.getItem(LOCAL_STORAGE_LEGACY_SAVE);
+        if (raw) {
           legacyData = JSON.parse(raw);
-        } catch (e) {}
+        }
+      } catch {
+        // ignore storage/parse errors
       }
     }
 
@@ -5942,6 +5988,72 @@ export default function App() {
     snapCamera();
     setGameState('playing');
   };
+
+  castSpellFnRef.current = handleCastSpell;
+  portalInteractFnRef.current = handlePortalInteract;
+
+  // Stable callbacks for React.memo(TouchControls) & React.memo(Hud) so ticks never trigger redundant UI reconciliations
+  const handleTouchJoystickMove = useCallback((dx: number, dy: number, active: boolean) => {
+    const tj = worldRef.current.touchJoystick;
+    if (!active && tj.active) {
+      lastJoystickEndMsRef.current = performance.now();
+    }
+    tj.active = active;
+    tj.startX = 0;
+    tj.startY = 0;
+    tj.curX = dx;
+    tj.curY = dy;
+  }, []);
+
+  const handleStableDash = useCallback(() => dashFnRef.current(), []);
+  const handleStableJump = useCallback(() => jumpFnRef.current(), []);
+  const handleStableDive = useCallback(() => diveFnRef.current(), []);
+  const handleStableFish = useCallback(() => startFishingFnRef.current(), []);
+  const handleStablePortal = useCallback(() => portalInteractFnRef.current(), []);
+  const handleStableCastSpell = useCallback((idx: number) => castSpellFnRef.current(idx), []);
+  const handleStableTouchCastSpell = useCallback((idx: number) => {
+    setSelectedSpellIdx(idx);
+    castSpellFnRef.current(idx);
+  }, []);
+  const handleStableCycleSpell = useCallback(() => {
+    setSelectedSpellIdx((s) => (s + 1) % MAGIC_SPELLS.length);
+  }, []);
+  const handleStableTalk = useCallback(() => {
+    const npc = activeNpcRef.current;
+    if (npc) {
+      audio.init();
+      npc.met = true;
+      setActiveModal('dialog');
+    }
+  }, []);
+  const handleStableTownInteract = useCallback(() => {
+    const act = nearbyTownActionRef.current;
+    if (!act) return;
+    audio.init();
+    setActiveMarketTown(act.townName);
+    setMarketInitialTab(act.kind);
+    setActiveModal('market');
+  }, []);
+  const handleStableCycleMusic = useCallback(() => cycleMusicFnRef.current(), []);
+  const handleStableCycleCamera = useCallback(() => cycleCameraFnRef.current(), []);
+  const handleStableOpenMap = useCallback(() => setActiveModal('map'), []);
+  const handleStableOpenJournal = useCallback(() => {
+    setJournalInitialTab('quests');
+    setActiveModal('journal');
+  }, []);
+  const handleStableOpenAchievements = useCallback(() => {
+    setJournalInitialTab('achievements');
+    setActiveModal('journal');
+  }, []);
+  const handleStableOpenPause = useCallback(() => {
+    setPauseInitialTab('menu');
+    setActiveModal('pause');
+  }, []);
+  const handleStableOpenGazette = useCallback(() => {
+    markGazetteSlotSeen();
+    setHasNewGazette(false);
+    setActiveModal('gazette');
+  }, []);
 
   // Save automatically when closing/reloading browser tab while playing
   useEffect(() => {
@@ -6148,7 +6260,7 @@ export default function App() {
                 thermalGlideTimer: 0,
                 echoMagnetTimer: 0,
               },
-              lowQuality: Boolean(liveSettings.low) || isPhone,
+              lowQuality: Boolean(liveSettings.low) || isPhone || isTablet,
               isTitleMode: true,
               cameraYaw: 0,
               cameraPitch: 0,
@@ -6210,7 +6322,7 @@ export default function App() {
             sync.activeSpellTimers.frostGlowTimer = 0;
             sync.activeSpellTimers.thermalGlideTimer = 0;
             sync.activeSpellTimers.echoMagnetTimer = 0;
-            sync.lowQuality = Boolean(liveSettings.low) || isPhone;
+            sync.lowQuality = Boolean(liveSettings.low) || isPhone || isTablet;
             sync.isTitleMode = true;
             sync.cameraYaw = 0;
             sync.cameraPitch = 0;
@@ -6230,16 +6342,17 @@ export default function App() {
       const liveUpgrades = upgradesRef.current;
       const lowQ = Boolean(liveSettings.low);
 
-      // Stable adaptive quality (high hysteresis to avoid prop rebuild thrashing; never drops HUD/nameplates)
+      // Stable adaptive quality tracking BOTH CPU work and actual GPU frame pacing
       if (!isPhone && !liveDevice.isLowEnd && lastLoopWorkMs > 0) {
         emaWorkMs = emaWorkMs * 0.9 + Math.min(80, lastLoopWorkMs) * 0.1;
-        if (lastLoopWorkMs > 42) {
+        const isGpuSlow = rawFrameMs > 38 && rawFrameMs < 240;
+        if (lastLoopWorkMs > 42 || isGpuSlow) {
           slowFrameStreak++;
           fastFrameStreak = 0;
-          if (slowFrameStreak >= 18) adaptiveLowQ = true;
+          if (slowFrameStreak >= 22) adaptiveLowQ = true;
         } else {
           slowFrameStreak = 0;
-          if (emaWorkMs < 16) {
+          if (emaWorkMs < 16 && rawFrameMs < 24) {
             fastFrameStreak++;
             if (fastFrameStreak >= 300) adaptiveLowQ = false;
           }
@@ -6378,13 +6491,13 @@ export default function App() {
           const jx = W.touchJoystick.curX - W.touchJoystick.startX;
           const jy = W.touchJoystick.curY - W.touchJoystick.startY;
           const dist = Math.hypot(jx, jy);
-          if (dist > 6) {
+          if (dist > 0.1) {
             const normX = jx / dist;
             const normY = jy / dist;
-            const strength = Math.min(1, dist / 42);
+            const strength = Math.min(1, (dist - 0.1) / 0.85);
             ix += normX * strength;
             iy += normY * strength;
-            if (strength > 0.88) {
+            if (dist > 0.86) {
               touchSprint = true;
             }
           }
@@ -6693,7 +6806,7 @@ export default function App() {
       const desiredVx = len > 0 || W.player.dash > 0 ? ix * baseSpeed : 0;
       const desiredVy = len > 0 || W.player.dash > 0 ? iy * baseSpeed : 0;
       const accelRate = W.player.dash > 0 ? 32 : isSwimming ? (len > 0 ? 9.0 : 6.2) : len > 0 ? 18 : 15;
-      const blend = Math.min(1, accelRate * dt);
+      const blend = 1 - Math.exp(-accelRate * dt);
       W.player.vx += (desiredVx - W.player.vx) * blend;
       W.player.vy += (desiredVy - W.player.vy) * blend;
 
@@ -6764,45 +6877,51 @@ export default function App() {
 
       const preMoveX = W.player.x;
       const preMoveY = W.player.y;
-      const stepX = Math.max(T, Math.min((N - 1) * T, W.player.x + W.player.vx * dt));
-      const stepY = Math.max(T, Math.min((N - 1) * T, W.player.y + W.player.vy * dt));
-      const stillBlocked = W.dreamwalkTimer <= 0 && isPosBlocked(W.player.x, W.player.y);
+      const moveDeltaMag = Math.hypot(W.player.vx * dt, W.player.vy * dt);
+      const subSteps = Math.min(5, Math.max(1, Math.ceil(moveDeltaMag / 6)));
+      const subDt = dt / subSteps;
 
-      if (!stillBlocked && !isPosBlocked(stepX, W.player.y)) {
-        W.player.x = stepX;
-      } else {
-        // Tangent nudge: slide smoothly around single trees/rocks/boulders when hitting slightly off-center
-        let nudgedX = false;
-        if (!stillBlocked && Math.abs(stepX - W.player.x) > 0.05 && Math.abs(W.player.vy) < 45) {
-          for (const offset of [6, -6, 12, -12]) {
-            const tryY = Math.max(T, Math.min((N - 1) * T, W.player.y + offset));
-            if (!isPosBlocked(stepX, tryY)) {
-              W.player.x = stepX;
-              W.player.y = W.player.y + Math.sign(offset) * Math.min(Math.abs(offset), Math.abs(W.player.vx * dt) * 0.85);
-              nudgedX = true;
-              break;
+      for (let s = 0; s < subSteps; s++) {
+        const stepX = Math.max(T, Math.min((N - 1) * T, W.player.x + W.player.vx * subDt));
+        const stepY = Math.max(T, Math.min((N - 1) * T, W.player.y + W.player.vy * subDt));
+        const stillBlocked = W.dreamwalkTimer <= 0 && isPosBlocked(W.player.x, W.player.y);
+
+        if (!stillBlocked && !isPosBlocked(stepX, W.player.y)) {
+          W.player.x = stepX;
+        } else {
+          // Tangent nudge: slide smoothly around single trees/rocks/boulders when hitting slightly off-center
+          let nudgedX = false;
+          if (!stillBlocked && Math.abs(stepX - W.player.x) > 0.05 && Math.abs(W.player.vy) < 45) {
+            for (const offset of [6, -6, 12, -12]) {
+              const tryY = Math.max(T, Math.min((N - 1) * T, W.player.y + offset));
+              if (!isPosBlocked(stepX, tryY)) {
+                W.player.x = stepX;
+                W.player.y = W.player.y + Math.sign(offset) * Math.min(Math.abs(offset), Math.abs(W.player.vx * subDt) * 0.85);
+                nudgedX = true;
+                break;
+              }
             }
           }
+          if (!nudgedX) W.player.vx = 0;
         }
-        if (!nudgedX) W.player.vx = 0;
-      }
 
-      if (!stillBlocked && !isPosBlocked(W.player.x, stepY)) {
-        W.player.y = stepY;
-      } else {
-        let nudgedY = false;
-        if (!stillBlocked && Math.abs(stepY - W.player.y) > 0.05 && Math.abs(W.player.vx) < 45) {
-          for (const offset of [6, -6, 12, -12]) {
-            const tryX = Math.max(T, Math.min((N - 1) * T, W.player.x + offset));
-            if (!isPosBlocked(tryX, stepY)) {
-              W.player.y = stepY;
-              W.player.x = W.player.x + Math.sign(offset) * Math.min(Math.abs(offset), Math.abs(W.player.vy * dt) * 0.85);
-              nudgedY = true;
-              break;
+        if (!stillBlocked && !isPosBlocked(W.player.x, stepY)) {
+          W.player.y = stepY;
+        } else {
+          let nudgedY = false;
+          if (!stillBlocked && Math.abs(stepY - W.player.y) > 0.05 && Math.abs(W.player.vx) < 45) {
+            for (const offset of [6, -6, 12, -12]) {
+              const tryX = Math.max(T, Math.min((N - 1) * T, W.player.x + offset));
+              if (!isPosBlocked(tryX, stepY)) {
+                W.player.y = stepY;
+                W.player.x = W.player.x + Math.sign(offset) * Math.min(Math.abs(offset), Math.abs(W.player.vy * subDt) * 0.85);
+                nudgedY = true;
+                break;
+              }
             }
           }
+          if (!nudgedY) W.player.vy = 0;
         }
-        if (!nudgedY) W.player.vy = 0;
       }
 
       // Tolerate brief corner slides during tap-to-move; cancel only if stalled > 0.35s
@@ -6978,7 +7097,7 @@ export default function App() {
         W.footstepTimer = 0.05;
       }
 
-      // Smooth spring-follow camera with subtle velocity look-ahead
+      // Smooth spring-follow camera with subtle velocity look-ahead (framerate-independent)
       if (!W.camera.initialized) {
         W.camera.x = W.player.x;
         W.camera.y = W.player.y;
@@ -6986,7 +7105,7 @@ export default function App() {
       } else {
         const targetCamX = W.player.x + W.player.vx * 0.04;
         const targetCamY = W.player.y + W.player.vy * 0.04;
-        const camLerp = Math.min(1, 14 * dt);
+        const camLerp = 1 - Math.exp(-14 * dt);
         W.camera.x += (targetCamX - W.camera.x) * camLerp;
         W.camera.y += (targetCamY - W.camera.y) * camLerp;
       }
@@ -7001,7 +7120,7 @@ export default function App() {
       const orbitSwayY = Math.sin(W.time * 2.9) * 4;
       const targetCompX = W.player.x + compBackX * 22 + compSideX * (10 + orbitSwayX);
       const targetCompY = W.player.y + 4 + compBackY * 22 + compSideY * (10 + orbitSwayX) + orbitSwayY;
-      const compFollow = Math.min(1, 6.2 * dt);
+      const compFollow = 1 - Math.exp(-6.2 * dt);
       W.companionPos.x += (targetCompX - W.companionPos.x) * compFollow;
       W.companionPos.y += (targetCompY - W.companionPos.y) * compFollow;
 
@@ -7111,23 +7230,35 @@ export default function App() {
         W.player.o2 = Math.min(100, W.player.o2 + 40 * dt);
       }
 
-      // Diff-guarded React HUD sync (prevents 60-FPS unconditional re-render storms)
+      // Throttled & diff-guarded React HUD sync (caps React commits to ~10Hz bars / ~4.5Hz pos so mobile CPUs stay jitter-free)
       const stInt = Math.round(W.player.st);
-      if (stInt !== hudSyncRef.current.st) {
-        hudSyncRef.current.st = stInt;
-        setStamina(stInt);
-      }
       const o2Int = Math.round(W.player.o2);
-      if (o2Int !== hudSyncRef.current.o2) {
-        hudSyncRef.current.o2 = o2Int;
-        setAir(o2Int);
-      }
       const mpInt = Math.round(W.player.mp);
-      if (mpInt !== hudSyncRef.current.mp) {
-        hudSyncRef.current.mp = mpInt;
-        setMana(mpInt);
+      const barBoundary =
+        (stInt !== hudSyncRef.current.st && (stInt === 0 || stInt === 100)) ||
+        (o2Int !== hudSyncRef.current.o2 && (o2Int === 0 || o2Int === 100)) ||
+        (mpInt !== hudSyncRef.current.mp && (mpInt === 0 || mpInt === 100));
+      if (barBoundary || now - hudSyncRef.current.lastBarSyncMs >= 95) {
+        let anyBarChanged = false;
+        if (stInt !== hudSyncRef.current.st) {
+          hudSyncRef.current.st = stInt;
+          setStamina(stInt);
+          anyBarChanged = true;
+        }
+        if (o2Int !== hudSyncRef.current.o2) {
+          hudSyncRef.current.o2 = o2Int;
+          setAir(o2Int);
+          anyBarChanged = true;
+        }
+        if (mpInt !== hudSyncRef.current.mp) {
+          hudSyncRef.current.mp = mpInt;
+          setMana(mpInt);
+          anyBarChanged = true;
+        }
+        if (anyBarChanged) hudSyncRef.current.lastBarSyncMs = now;
       }
 
+      const houseRoomTag = W.player.house ? `:${getHouseRoomAt(W.player.x, W.player.y)}` : '';
       const layerKey = `${
         W.player.house
           ? 'house'
@@ -7140,20 +7271,23 @@ export default function App() {
           : W.player.moonroad
           ? 'moon'
           : 'surf'
-      }:${W.player.swim ? 'S' : 'L'}`;
-      const pxQuant = Math.round(W.player.x / 16);
-      const pyQuant = Math.round(W.player.y / 16);
+      }:${W.player.swim ? 'S' : 'L'}${houseRoomTag}`;
+      const pxQuant = Math.round(W.player.x / 48);
+      const pyQuant = Math.round(W.player.y / 48);
       const mapOrTeleportOpen = activeModalRef.current === 'map' || activeModalRef.current === 'teleport';
+      const layerChanged = layerKey !== hudSyncRef.current.layerKey;
+      const posIntervalOk = now - hudSyncRef.current.lastPosSyncMs >= (mapOrTeleportOpen ? 100 : 220);
       const shouldSyncPlayerPos =
-        layerKey !== hudSyncRef.current.layerKey ||
+        layerChanged ||
         (!dropNonEssentialUi &&
-          (pxQuant !== hudSyncRef.current.pxQuant ||
-            pyQuant !== hudSyncRef.current.pyQuant)) ||
-        (mapOrTeleportOpen && actualSpeed > 2);
+          posIntervalOk &&
+          (pxQuant !== hudSyncRef.current.pxQuant || pyQuant !== hudSyncRef.current.pyQuant)) ||
+        (mapOrTeleportOpen && posIntervalOk && actualSpeed > 2);
       if (shouldSyncPlayerPos) {
         hudSyncRef.current.layerKey = layerKey;
         hudSyncRef.current.pxQuant = pxQuant;
         hudSyncRef.current.pyQuant = pyQuant;
+        hudSyncRef.current.lastPosSyncMs = now;
         setPlayerPos({
           x: W.player.x,
           y: W.player.y,
@@ -7541,7 +7675,8 @@ export default function App() {
       }
       const curModal = activeModalRef.current;
       const isSideDrawerModal = curModal === 'cottage' && W.player.house;
-      const modalOccluding3D = curModal !== 'none' && curModal !== 'dialog' && !isSideDrawerModal;
+      const modalOccluding3D =
+        curModal !== 'none' && curModal !== 'dialog' && curModal !== 'fishing' && !isSideDrawerModal;
       const modalCovering = curModal !== 'none' && !isSideDrawerModal;
       if (modalOccluding3D && renderer3DRef.current) {
         lastLoopWorkMs = 0;
@@ -7948,7 +8083,7 @@ export default function App() {
                 if (isTargeted && !(npc.say && npc.sayT > 0)) {
                   r3d.projectWorldToScreen(npc.x, npc.y, promptHeight, w, h, W.B, W.SB, W.iceMap, layerName3D, projOut);
                   if (projOut.visible) {
-                    const tag = '[E] Talk';
+                    const tag = showKeyboardHintsRef.current ? '[E] Talk' : '💬 Talk';
                     ctx.font = '800 11px Nunito, sans-serif';
                     const tw = ctx.measureText(tag).width + 14;
                     const tx = projOut.x - tw / 2;
@@ -7993,10 +8128,11 @@ export default function App() {
                 const izWorld = (HOUSE_ORIGIN_TZ + nearHouseItem.localZ) * T;
                 r3d.projectWorldToScreen(ixWorld, izWorld, 1.45, w, h, W.B, W.SB, W.iceMap, layerName3D, projOut);
                 if (projOut.visible) {
-                  const tag =
-                    nearHouseItem.id === 'exit_house'
+                  const tag = showKeyboardHintsRef.current
+                    ? nearHouseItem.id === 'exit_house'
                       ? `[F / E] ${nearHouseItem.icon} ${nearHouseItem.label}`
-                      : `[E] ${nearHouseItem.icon} ${nearHouseItem.label}`;
+                      : `[E] ${nearHouseItem.icon} ${nearHouseItem.label}`
+                    : `${nearHouseItem.icon} ${nearHouseItem.label}`;
                   ctx.save();
                   ctx.font = '800 11px Nunito, sans-serif';
                   ctx.textAlign = 'center';
@@ -8021,7 +8157,9 @@ export default function App() {
                 const tw = nearbyTownWorldTargetRef.current;
                 r3d.projectWorldToScreen(tw.x, tw.y, 2.05, w, h, W.B, W.SB, W.iceMap, layerName3D, projOut);
                 if (projOut.visible) {
-                  const tag = `[E] ${nearbyTownActionRef.current.icon} ${nearbyTownActionRef.current.label}`;
+                  const tag = showKeyboardHintsRef.current
+                    ? `[E] ${nearbyTownActionRef.current.icon} ${nearbyTownActionRef.current.label}`
+                    : `${nearbyTownActionRef.current.icon} ${nearbyTownActionRef.current.label}`;
                   ctx.save();
                   ctx.font = '800 11px Nunito, sans-serif';
                   ctx.textAlign = 'center';
@@ -8088,7 +8226,7 @@ export default function App() {
                   portalWorld = {
                     x: W.playerHomePortal.doorX,
                     y: W.playerHomePortal.doorY,
-                    text: '[F] Enter House',
+                    text: showKeyboardHintsRef.current ? '[F] Enter House' : '🏡 Enter House',
                     accent: '#ff9ebb',
                   };
                 } else if (
@@ -8098,7 +8236,11 @@ export default function App() {
                   portalWorld = {
                     x: W.glowdeepPortal.x,
                     y: W.glowdeepPortal.y,
-                    text: W.glowdeepPortal.open ? '[F] Enter Glowdeep' : '🔒 Sealed (Ch. 9)',
+                    text: W.glowdeepPortal.open
+                      ? showKeyboardHintsRef.current
+                        ? '[F] Enter Glowdeep'
+                        : '🍄 Enter Glowdeep'
+                      : '🔒 Sealed (Ch. 9)',
                     accent: W.glowdeepPortal.open ? '#64f5c1' : '#cbd5e1',
                   };
                 } else if (
@@ -8108,7 +8250,11 @@ export default function App() {
                   portalWorld = {
                     x: W.moonGatePortal.x,
                     y: W.moonGatePortal.y,
-                    text: W.moonGatePortal.open ? '[F] Moon Road' : '🔒 Sealed (Ch. 7)',
+                    text: W.moonGatePortal.open
+                      ? showKeyboardHintsRef.current
+                        ? '[F] Moon Road'
+                        : '🌙 Moon Road'
+                      : '🔒 Sealed (Ch. 7)',
                     accent: W.moonGatePortal.open ? '#ffd23f' : '#cbd5e1',
                   };
                 }
@@ -8116,13 +8262,23 @@ export default function App() {
                 const rx = GLOWDEEP_RETURN_TILE.x * T + T / 2;
                 const ry = GLOWDEEP_RETURN_TILE.y * T + T / 2;
                 if (Math.hypot(W.player.x - rx, W.player.y - ry) < 64) {
-                  portalWorld = { x: rx, y: ry, text: '[F] Ascend Home', accent: '#64f5c1' };
+                  portalWorld = {
+                    x: rx,
+                    y: ry,
+                    text: showKeyboardHintsRef.current ? '[F] Ascend Home' : '🌿 Ascend Home',
+                    accent: '#64f5c1',
+                  };
                 }
               } else if (W.player.moonroad) {
                 const rx = MOONROAD_RETURN_TILE.x * T + T / 2;
                 const ry = MOONROAD_RETURN_TILE.y * T + T / 2;
                 if (Math.hypot(W.player.x - rx, W.player.y - ry) < 64) {
-                  portalWorld = { x: rx, y: ry, text: '[F] Lantern Isle', accent: '#ffd23f' };
+                  portalWorld = {
+                    x: rx,
+                    y: ry,
+                    text: showKeyboardHintsRef.current ? '[F] Lantern Isle' : '🏮 Lantern Isle',
+                    accent: '#ffd23f',
+                  };
                 }
               }
               if (portalWorld) {
@@ -8607,7 +8763,7 @@ export default function App() {
                   renderGreatLanternTree(ctx, npc.x, npc.y, W.time, liveLullabyDone, liveSeason);
                   if (!dropNonEssentialUi && isTargetedTree) {
                     ctx.save();
-                    const tag = '[E] Talk';
+                    const tag = showKeyboardHintsRef.current ? '[E] Talk' : '💬 Talk';
                     ctx.font = '800 10.5px Nunito, sans-serif';
                     ctx.textAlign = 'center';
                     const tw = ctx.measureText(tag).width + 14;
@@ -8697,7 +8853,7 @@ export default function App() {
 
                   if (!dropNonEssentialUi && isTargeted && !(npc.say && npc.sayT > 0)) {
                     ctx.save();
-                    const tag = '[E] Talk';
+                    const tag = showKeyboardHintsRef.current ? '[E] Talk' : '💬 Talk';
                     ctx.font = '800 10.5px Nunito, sans-serif';
                     const tw = ctx.measureText(tag).width + 14;
                     const tx = npc.x - tw / 2;
@@ -9051,7 +9207,7 @@ export default function App() {
                 portalWorld = {
                   x: W.playerHomePortal.doorX,
                   y: W.playerHomePortal.doorY - 34,
-                  text: '[F] Enter House',
+                  text: showKeyboardHintsRef.current ? '[F] Enter House' : '🏡 Enter House',
                   accent: '#ff9ebb',
                 };
               } else if (
@@ -9061,7 +9217,11 @@ export default function App() {
                 portalWorld = {
                   x: W.glowdeepPortal.x,
                   y: W.glowdeepPortal.y - 34,
-                  text: W.glowdeepPortal.open ? '[F] Enter Glowdeep' : '🔒 Sealed (Ch. 9)',
+                  text: W.glowdeepPortal.open
+                    ? showKeyboardHintsRef.current
+                      ? '[F] Enter Glowdeep'
+                      : '🍄 Enter Glowdeep'
+                    : '🔒 Sealed (Ch. 9)',
                   accent: W.glowdeepPortal.open ? '#64f5c1' : '#cbd5e1',
                 };
               } else if (
@@ -9071,7 +9231,11 @@ export default function App() {
                 portalWorld = {
                   x: W.moonGatePortal.x,
                   y: W.moonGatePortal.y - 34,
-                  text: W.moonGatePortal.open ? '[F] Moon Road' : '🔒 Sealed (Ch. 7)',
+                  text: W.moonGatePortal.open
+                    ? showKeyboardHintsRef.current
+                      ? '[F] Moon Road'
+                      : '🌙 Moon Road'
+                    : '🔒 Sealed (Ch. 7)',
                   accent: W.moonGatePortal.open ? '#ffd23f' : '#cbd5e1',
                 };
               }
@@ -9079,13 +9243,23 @@ export default function App() {
               const rx = GLOWDEEP_RETURN_TILE.x * T + T / 2;
               const ry = GLOWDEEP_RETURN_TILE.y * T + T / 2;
               if (Math.hypot(W.player.x - rx, W.player.y - ry) < 64) {
-                portalWorld = { x: rx, y: ry - 34, text: '[F] Ascend Home', accent: '#64f5c1' };
+                portalWorld = {
+                  x: rx,
+                  y: ry - 34,
+                  text: showKeyboardHintsRef.current ? '[F] Ascend Home' : '🌿 Ascend Home',
+                  accent: '#64f5c1',
+                };
               }
             } else if (W.player.moonroad) {
               const rx = MOONROAD_RETURN_TILE.x * T + T / 2;
               const ry = MOONROAD_RETURN_TILE.y * T + T / 2;
               if (Math.hypot(W.player.x - rx, W.player.y - ry) < 64) {
-                portalWorld = { x: rx, y: ry - 34, text: '[F] Lantern Isle', accent: '#ffd23f' };
+                portalWorld = {
+                  x: rx,
+                  y: ry - 34,
+                  text: showKeyboardHintsRef.current ? '[F] Lantern Isle' : '🏮 Lantern Isle',
+                  accent: '#ffd23f',
+                };
               }
             }
             if (portalWorld) {
@@ -9893,13 +10067,14 @@ export default function App() {
     (gameState === 'playing' &&
       activeModal !== 'none' &&
       activeModal !== 'dialog' &&
+      activeModal !== 'fishing' &&
       !(activeModal === 'cottage' && playerPos.house));
 
   return (
     <div
       className="fixed inset-0 w-full h-full overflow-hidden select-none bg-[#181028]"
       onWheel={(e) => {
-        if (!is3DActive || gameState !== 'playing' || activeModal !== 'none' || activeCutscene) return;
+        if (!is3DActive || gameState !== 'playing' || (activeModal !== 'none' && activeModal !== 'fishing') || activeCutscene) return;
         const delta = Math.sign(e.deltaY) * 0.08;
         camera3DStateRef.current.zoom = Math.max(0.65, Math.min(1.55, camera3DStateRef.current.zoom + delta));
       }}
@@ -9918,11 +10093,12 @@ export default function App() {
           if (is3DActive) e.preventDefault();
         }}
         onMouseDown={(e) => {
-          if (!is3DActive || gameState !== 'playing' || activeModal !== 'none' || activeCutscene) return;
+          if (!is3DActive || gameState !== 'playing' || (activeModal !== 'none' && activeModal !== 'fishing') || activeCutscene) return;
           if (e.button === 0 || e.button === 1 || e.button === 2) {
             const cam = camera3DStateRef.current;
             cam.pointerDown = true;
-            cam.dragging = e.button === 2 || e.button === 1 || (e.button === 0 && e.shiftKey);
+            cam.dragging =
+              activeModal === 'fishing' || e.button === 2 || e.button === 1 || (e.button === 0 && e.shiftKey);
             cam.startX = e.clientX;
             cam.startY = e.clientY;
             cam.lastX = e.clientX;
@@ -9954,13 +10130,14 @@ export default function App() {
           camera3DStateRef.current.dragging = false;
         }}
         onTouchStart={(e) => {
-          if (!is3DActive || gameState !== 'playing' || activeModal !== 'none' || activeCutscene) return;
+          if (gameState !== 'playing' || (activeModal !== 'none' && activeModal !== 'fishing') || activeCutscene) return;
           const cam = camera3DStateRef.current;
           // Use e.targetTouches (touches on the canvas itself) so Finger 1 on the joystick
           // never blocks Finger 2 from rotating/zooming the 3D camera on the canvas.
           if (e.targetTouches.length === 1) {
             const t0 = e.targetTouches[0];
             cam.touchId = t0.identifier;
+            cam.touchDownTime = performance.now();
             cam.pointerDown = true;
             cam.dragging = false;
             cam.startX = t0.clientX;
@@ -10032,9 +10209,59 @@ export default function App() {
             cam.lastY = rem.clientY;
             return;
           }
+          const wasCleanTap = !cam.didDrag && !cam.dragging && e.changedTouches.length === 1;
+          const tapAge = performance.now() - cam.touchDownTime;
+          const endedTouch = wasCleanTap ? e.changedTouches[0] : null;
           cam.pointerDown = false;
           cam.dragging = false;
           cam.touchId = null;
+          cam.didDrag = false;
+
+          // Instant 0ms tap-to-move on clean single-finger canvas tap (eliminates 300ms mobile ghost-click lag)
+          if (endedTouch) {
+            suppressClickUntilRef.current = performance.now() + 650;
+            const sinceJoystick = performance.now() - lastJoystickEndMsRef.current;
+            if (
+              tapAge < 260 &&
+              sinceJoystick > 160 &&
+              !worldRef.current.touchJoystick.active &&
+              gameState === 'playing' &&
+              activeModal === 'none' &&
+              !activeCutscene
+            ) {
+              const canvas = canvasRef.current;
+              if (canvas) {
+                const rect = canvas.getBoundingClientRect();
+                const W = worldRef.current;
+                if (is3DActive && renderer3DRef.current) {
+                  const layerName3D: 'surface' | 'sky' | 'dive' | 'glowdeep' | 'moonroad' | 'house' = W.player.house
+                    ? 'house'
+                    : W.player.sky
+                    ? 'sky'
+                    : W.player.dive
+                    ? 'dive'
+                    : W.player.glowdeep
+                    ? 'glowdeep'
+                    : W.player.moonroad
+                    ? 'moonroad'
+                    : 'surface';
+                  const planeY = getTerrainHeight3D(W.player.x / T, W.player.y / T, layerName3D, W.B, W.SB, W.iceMap, W.lilyMap);
+                  const hit = { x: W.player.x, y: W.player.y };
+                  if (renderer3DRef.current.raycastGroundPoint(endedTouch.clientX, endedTouch.clientY, rect, planeY, hit)) {
+                    W.player.moveTarget = hit;
+                  }
+                } else {
+                  const z = device.viewScale || 1;
+                  const wx = (W.camera.initialized ? W.camera.x : W.player.x) + (endedTouch.clientX - rect.left - rect.width / 2) / z;
+                  const wy = (W.camera.initialized ? W.camera.y : W.player.y) + (endedTouch.clientY - rect.top - rect.height / 2) / z;
+                  W.player.moveTarget = {
+                    x: Math.max(T * 1.5, Math.min((N - 1.5) * T, wx)),
+                    y: Math.max(T * 1.5, Math.min((N - 1.5) * T, wy)),
+                  };
+                }
+              }
+            }
+          }
         }}
         onTouchCancel={(e) => {
           const cam = camera3DStateRef.current;
@@ -10043,14 +10270,18 @@ export default function App() {
             cam.pointerDown = false;
             cam.dragging = false;
             cam.touchId = null;
+            cam.didDrag = false;
           }
         }}
         onClick={(e) => {
+          if (performance.now() < suppressClickUntilRef.current) {
+            return;
+          }
           if (camera3DStateRef.current.didDrag) {
             camera3DStateRef.current.didDrag = false;
             return;
           }
-          if (worldRef.current.touchJoystick.active) {
+          if (worldRef.current.touchJoystick.active || performance.now() - lastJoystickEndMsRef.current < 180) {
             return;
           }
           if (gameState !== 'playing' || activeModal !== 'none' || activeCutscene) return;
@@ -10143,10 +10374,7 @@ export default function App() {
           questTracker={getQuestTrackerData()}
           achievementsUnlocked={unlockedAchievements.length}
           achievementsTotal={ACHIEVEMENTS.length}
-          onOpenAchievements={() => {
-            setJournalInitialTab('achievements');
-            setActiveModal('journal');
-          }}
+          onOpenAchievements={handleStableOpenAchievements}
           canSingDawnDuet={currentChapter >= 12 && !lullabyDone}
           onSingDawnDuet={completeDawnDuetFinale}
           stamina={stamina}
@@ -10159,15 +10387,10 @@ export default function App() {
           isMoonRoad={playerPos.moonroad}
           canDive={(playerPos.dive || playerPos.swim) && !playerPos.sky && !playerPos.glowdeep && !playerPos.moonroad && !playerPos.house}
           canFish={activeModal !== 'fishing' && canFish()}
+          isFishing={activeModal === 'fishing'}
           nearNpc={Boolean(activeNpc)}
           nearbyTownAction={nearbyTownAction}
-          onTownInteract={() => {
-            if (!nearbyTownAction) return;
-            audio.init();
-            setActiveMarketTown(nearbyTownAction.townName);
-            setMarketInitialTab(nearbyTownAction.kind);
-            setActiveModal('market');
-          }}
+          onTownInteract={handleStableTownInteract}
           nearbyPortal={nearbyPortal}
           currentChapter={currentChapter}
           minimapRef={minimapRef}
@@ -10184,32 +10407,16 @@ export default function App() {
             dreamwalk: worldRef.current.dreamwalkTimer > 0,
             dawn_break: worldRef.current.dawnTimer > 0,
           }}
-          onCastSpell={handleCastSpell}
-          onDive={handleDiveToggle}
-          onUsePortal={handlePortalInteract}
-          onTalk={() => {
-            if (activeNpc) {
-              audio.init();
-              activeNpc.met = true;
-              setActiveModal('dialog');
-            }
-          }}
-          onFish={startFishingSession}
-          onToggleMusic={cycleMusic}
-          onOpenMap={() => setActiveModal('map')}
-          onOpenJournal={() => {
-            setJournalInitialTab('quests');
-            setActiveModal('journal');
-          }}
-          onOpenPause={() => {
-            setPauseInitialTab('menu');
-            setActiveModal('pause');
-          }}
-          onOpenGazette={() => {
-            markGazetteSlotSeen();
-            setHasNewGazette(false);
-            setActiveModal('gazette');
-          }}
+          onCastSpell={handleStableCastSpell}
+          onDive={handleStableDive}
+          onUsePortal={handleStablePortal}
+          onTalk={handleStableTalk}
+          onFish={handleStableFish}
+          onToggleMusic={handleStableCycleMusic}
+          onOpenMap={handleStableOpenMap}
+          onOpenJournal={handleStableOpenJournal}
+          onOpenPause={handleStableOpenPause}
+          onOpenGazette={handleStableOpenGazette}
           hasNewGazette={hasNewGazette}
           musicIcon={currentTrackIdx === 15 ? '🔇' : '🎵'}
           hasCustomMusic={audio.customTracks.length > 0}
@@ -10217,6 +10424,8 @@ export default function App() {
           season={currentSeason}
           seasonRemainingSec={seasonRemainingSec}
           isTouch={device.isTouch}
+          useTouchUI={resolvedUseTouchUI}
+          showKeyboardHints={resolvedShowKeyboardHints}
           isPhone={device.isPhone}
           isTablet={device.isTablet}
           isLandscapePhone={device.isLandscapePhone}
@@ -10224,13 +10433,13 @@ export default function App() {
           is3D={is3DActive}
           cameraPresetLabel={activeCamPresetLabel}
           cameraPresetIdx={settings.camPreset ?? 0}
-          onCycleCamera={cycleCameraPreset}
+          onCycleCamera={handleStableCycleCamera}
           onSelectCameraPreset={selectCameraPreset}
         />
       )}
 
       {/* On-Screen Touch Controls (Virtual Joystick & Action Cluster for Phone/Tablet) */}
-      {gameState === 'playing' && device.isTouch && !device.isPortraitViewport && activeModal === 'none' && !activeCutscene && (
+      {gameState === 'playing' && resolvedUseTouchUI && !device.isPortraitViewport && activeModal === 'none' && !activeCutscene && (
         <TouchControls
           isPhone={device.isPhone}
           isTablet={device.isTablet}
@@ -10241,13 +10450,7 @@ export default function App() {
           nearNpc={Boolean(activeNpc)}
           activeNpcName={activeNpc?.n}
           nearbyTownAction={nearbyTownAction}
-          onTownInteract={() => {
-            if (!nearbyTownAction) return;
-            audio.init();
-            setActiveMarketTown(nearbyTownAction.townName);
-            setMarketInitialTab(nearbyTownAction.kind);
-            setActiveModal('market');
-          }}
+          onTownInteract={handleStableTownInteract}
           canDive={(playerPos.dive || playerPos.swim) && !playerPos.sky && !playerPos.glowdeep && !playerPos.moonroad && !playerPos.house}
           isDiving={playerPos.dive}
           isSwimming={playerPos.swim}
@@ -10256,32 +10459,15 @@ export default function App() {
           mana={mana}
           selectedSpellIdx={selectedSpellIdx}
           nearbyPortal={nearbyPortal}
-          onUsePortal={handlePortalInteract}
-          onJoystickMove={(dx, dy, active) => {
-            worldRef.current.touchJoystick = {
-              active,
-              startX: 0,
-              startY: 0,
-              curX: dx,
-              curY: dy,
-            };
-          }}
-          onDash={handleDash}
-          onJump={handleJump}
-          onTalk={() => {
-            if (activeNpc) {
-              audio.init();
-              activeNpc.met = true;
-              setActiveModal('dialog');
-            }
-          }}
-          onDive={handleDiveToggle}
-          onFish={startFishingSession}
-          onCastSpell={(idx) => {
-            setSelectedSpellIdx(idx);
-            handleCastSpell(idx);
-          }}
-          onCycleSpell={() => setSelectedSpellIdx((s) => (s + 1) % MAGIC_SPELLS.length)}
+          onUsePortal={handleStablePortal}
+          onJoystickMove={handleTouchJoystickMove}
+          onDash={handleStableDash}
+          onJump={handleStableJump}
+          onTalk={handleStableTalk}
+          onDive={handleStableDive}
+          onFish={handleStableFish}
+          onCastSpell={handleStableTouchCastSpell}
+          onCycleSpell={handleStableCycleSpell}
         />
       )}
 
@@ -10289,7 +10475,7 @@ export default function App() {
       {gameState === 'playing' && playerPos.house && !device.isPortraitViewport && activeModal === 'none' && !activeCutscene && (
         <div
           className={`fixed left-1/2 -translate-x-1/2 z-30 pointer-events-auto flex flex-col items-center gap-1.5 max-w-[94vw] ${
-            device.isTouch ? 'top-2 pt-safe' : 'bottom-[max(4.75rem,calc(env(safe-area-inset-bottom,0px)+4.75rem))]'
+            resolvedUseTouchUI ? 'top-2 pt-safe' : 'bottom-[max(4.75rem,calc(env(safe-area-inset-bottom,0px)+4.75rem))]'
           }`}
         >
           {activeHouseInteractable && (
@@ -10300,11 +10486,13 @@ export default function App() {
             >
               <span>{activeHouseInteractable.icon}</span>
               <span>
-                [{activeHouseInteractable.id === 'exit_house' ? 'F / E' : 'E'}] {activeHouseInteractable.label}
+                {resolvedShowKeyboardHints
+                  ? `[${activeHouseInteractable.id === 'exit_house' ? 'F / E' : 'E'}] ${activeHouseInteractable.label}`
+                  : activeHouseInteractable.label}
               </span>
             </button>
           )}
-          <div className="storybook-panel border border-[#ffd3e2] dark:border-[#6b4a7a] rounded-2xl p-1 flex items-center gap-1 overflow-x-auto scrollbar-none shadow-lg max-w-full">
+          <div className="storybook-panel border border-[#ffd3e2] dark:border-[#6b4a7a] rounded-2xl p-1 flex items-center gap-1 overflow-x-auto touch-pan-x scrollbar-none shadow-lg max-w-full">
             {(
               [
                 { id: 'living', icon: '🛋️', label: 'Living' },
@@ -10338,7 +10526,7 @@ export default function App() {
               type="button"
               {...multiTouchTap(() => setActiveModal('cottage'))}
               className="px-2.5 py-1 rounded-xl touch-none bg-[#ffd23f] hover:brightness-105 text-[#4a3550] text-[11px] font-black whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer"
-              title="Open House Decorator & Hamlet (Key H)"
+              title={resolvedShowKeyboardHints ? 'Open House Decorator & Hamlet (Key H)' : 'Open House Decorator & Hamlet'}
             >
               <span>🎨</span>
               <span>Decorate</span>
@@ -10540,6 +10728,7 @@ export default function App() {
             fishCaught: Object.values(fishLog).reduce((sum, count) => sum + count, 0),
           }}
           initialTab={marketInitialTab}
+          showKeyboardHints={resolvedShowKeyboardHints}
           onClose={() => setActiveModal('none')}
           onBuyItem={(itemId, cost) => {
             const shopDef = SHOP_ITEMS.find((s) => s.id === itemId);
@@ -10633,6 +10822,7 @@ export default function App() {
           lullabyDone={lullabyDone}
           initialTab={journalInitialTab}
           season={currentSeason}
+          showKeyboardHints={resolvedShowKeyboardHints}
           onClose={() => setActiveModal('none')}
           onPlayCutscene={(key) => triggerCutscene(key)}
         />
@@ -10737,7 +10927,11 @@ export default function App() {
                 alignCameraForPreset(prev.camPreset ?? 0, val);
               }
               const updated = { ...prev, [key]: val };
-              localStorage.setItem(LOCAL_STORAGE_SETTINGS_KEY, JSON.stringify(updated));
+              try {
+                localStorage.setItem(LOCAL_STORAGE_SETTINGS_KEY, JSON.stringify(updated));
+              } catch {
+                // ignore storage quota errors
+              }
               return updated;
             });
           }}
@@ -10763,6 +10957,10 @@ export default function App() {
             setCurrentTrackIdx(idx);
             audio.setTrack(idx);
           }}
+          useTouchUI={resolvedUseTouchUI}
+          showKeyboardHints={resolvedShowKeyboardHints}
+          hasHardwareKeyboard={device.hasHardwareKeyboard}
+          deviceScreenType={device.screenType}
         />
       )}
 
@@ -10787,6 +10985,8 @@ export default function App() {
           quests={worldRef.current.quests}
           mana={mana}
           season={currentSeason}
+          showKeyboardHints={resolvedShowKeyboardHints}
+          useTouchUI={resolvedUseTouchUI}
           onTeleportToTown={handleTeleportToTown}
           onClose={() => setActiveModal('none')}
         />
@@ -10799,6 +10999,7 @@ export default function App() {
           playerPos={playerPos}
           mana={mana}
           spellCost={MAGIC_SPELLS.find((s) => s.id === 'teleport')?.cost ?? 25}
+          showKeyboardHints={resolvedShowKeyboardHints}
           onTeleport={handleTeleportToTown}
           onClose={() => setActiveModal('none')}
         />
@@ -10903,6 +11104,8 @@ export default function App() {
           is3D={is3DActive}
           isGlowdeep={Boolean(activeFishingSpotRef.current?.isGlowdeep || playerPos.glowdeep)}
           spotLabel={activeFishingSpotRef.current?.spotLabel || 'Waterside Ledge'}
+          showKeyboardHints={resolvedShowKeyboardHints}
+          useTouchUI={resolvedUseTouchUI}
           onSyncFishingState={(nextState) => {
             fishingLiveStateRef.current = nextState;
           }}
@@ -11083,6 +11286,8 @@ export default function App() {
             showToast('Music box is chiming your melody! 🎶');
           }}
           onStepOutside={exitHouse3D}
+          showKeyboardHints={resolvedShowKeyboardHints}
+          useTouchUI={resolvedUseTouchUI}
           onClose={() => setActiveModal('none')}
         />
       )}
@@ -11094,6 +11299,8 @@ export default function App() {
           slides={activeCutscene}
           playerLook={playerLook}
           season={currentSeason}
+          showKeyboardHints={resolvedShowKeyboardHints}
+          useTouchUI={resolvedUseTouchUI}
           getNpcLook={(name) => {
             const found = worldRef.current.npcs.find((n) => n.n === name);
             if (!found) return null;
