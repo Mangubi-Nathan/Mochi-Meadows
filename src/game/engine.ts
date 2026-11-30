@@ -230,6 +230,32 @@ export interface CottageDecoration {
   interactionCount?: number;
 }
 
+export type HousePoseMode = 'sit' | 'sleep' | 'bath' | 'read' | 'stargaze';
+
+export interface HouseLiveEffects {
+  iceboxOpenUntil: number;
+  kettleSteamUntil: number;
+  ovenBakeUntil: number;
+  mirrorSplashUntil: number;
+  aquariumFeedUntil: number;
+  wateringCanUntil: number;
+  musicNotesUntil: number;
+  telescopeGazeUntil: number;
+}
+
+export interface HousePoseState {
+  mode: HousePoseMode;
+  spotId: string;
+  label: string;
+  icon: string;
+  x: number;
+  y: number;
+  elevationY: number;
+  facingYaw: number;
+  exitX: number;
+  exitY: number;
+}
+
 export interface CottageState {
   decorationsPlaced: CottageDecoration[];
   gardenPlots: { seedType: string; stage: number; plantedAt: number }[];
@@ -239,6 +265,8 @@ export interface CottageState {
   fireplaceLit?: boolean;
   lampOn?: boolean;
   tubFilled?: boolean;
+  bubbleBath?: boolean;
+  bathScent?: 'lavender' | 'citrus' | 'rose';
   ovenWarm?: boolean;
   lastInteractedFurnitureId?: string;
   furnitureInteractCount?: number;

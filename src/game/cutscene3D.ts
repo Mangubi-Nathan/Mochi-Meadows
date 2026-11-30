@@ -45,6 +45,11 @@ import {
   createWildflowerBlossomGeometry,
   createToadstoolCapGeometry,
 } from './worldShaders3D';
+import {
+  configureWorldTextureAnisotropy,
+  getWorldCausticTexture,
+  getWorldTextureSet,
+} from './worldTextures3D';
 
 const FALLBACK_NPC_LOOKS: Record<string, Partial<PlayerLook>> = {
   Pip: { sp: 'bunny', col: '#ffffff', hat: 'leaf', ac: '#ff7aa8', eyes: 1 },
@@ -157,6 +162,11 @@ export class Cutscene3DStageRenderer {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = isCompactViewport ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    configureWorldTextureAnisotropy(
+      this.renderer.capabilities.getMaxAnisotropy(),
+      isCompactViewport,
+      false
+    );
     this.onContextLostBound = (e: Event) => {
       e.preventDefault();
       this.contextLost = true;
@@ -249,8 +259,18 @@ export class Cutscene3DStageRenderer {
       }
     }
     groundGeo.computeVertexNormals();
+    const grassStageTex = getWorldTextureSet('foliage', 6, 6);
+    const sandShoreTex = getWorldTextureSet('plaster', 8, 2);
+    const causticTex = getWorldCausticTexture();
     this.stageGroundMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x7fd66b, roughness: 0.86, metalness: 0.02 })
+      new THREE.MeshStandardMaterial({
+        color: 0x7fd66b,
+        roughness: 0.86,
+        metalness: 0.02,
+        map: grassStageTex.map,
+        bumpMap: grassStageTex.bumpMap,
+        bumpScale: 0.025,
+      })
     );
     this.stageGround = new THREE.Mesh(groundGeo, this.stageGroundMat);
     this.stageGround.position.y = -0.8;
@@ -258,7 +278,15 @@ export class Cutscene3DStageRenderer {
     this.scene.add(this.stageGround);
 
     // Sandy Shoreline Ring
-    this.stageShoreMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xf4dca0, roughness: 0.9 }));
+    this.stageShoreMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xf4dca0,
+        roughness: 0.9,
+        map: sandShoreTex.map,
+        bumpMap: sandShoreTex.bumpMap,
+        bumpScale: 0.02,
+      })
+    );
     this.stageShore = new THREE.Mesh(
       trackGeo(new THREE.CylinderGeometry(11.6, 12.6, 0.55, 48)),
       this.stageShoreMat
@@ -271,6 +299,9 @@ export class Cutscene3DStageRenderer {
     this.seaMat = trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x1a82d9,
+        emissive: 0x165e88,
+        emissiveMap: causticTex,
+        emissiveIntensity: 0.35,
         roughness: 0.14,
         metalness: 0.12,
         transparent: true,
@@ -385,9 +416,30 @@ export class Cutscene3DStageRenderer {
     this.pineGroveGroup = new THREE.Group();
     const pineBoughGeo = trackGeo(createFlutedPineBoughGeometry());
     const trunkGeo = trackGeo(createOrganicTreeTrunkGeometry());
-    const pineMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x2b6e56, roughness: 0.74 }));
+    const pineTex = getWorldTextureSet('pine', 2, 2);
+    const barkTex = getWorldTextureSet('bark', 1, 2);
+    const leafTex = getWorldTextureSet('foliage', 2, 2);
+    const flowerTex = getWorldTextureSet('flower');
+    const toadTex = getWorldTextureSet('toadstool');
+    const pineMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x2f7a5f,
+        roughness: 0.74,
+        map: pineTex.map,
+        bumpMap: pineTex.bumpMap,
+        bumpScale: 0.028,
+      })
+    );
     applyFoliageShader(pineMat, this.uniforms);
-    const barkMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x5c3e32, roughness: 0.9 }));
+    const barkMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x6e4b3c,
+        roughness: 0.9,
+        map: barkTex.map,
+        bumpMap: barkTex.bumpMap,
+        bumpScale: 0.038,
+      })
+    );
     for (const [tx, tz, ts] of [
       [-4.2, -3.4, 1.35],
       [4.0, -3.2, 1.28],
@@ -416,8 +468,24 @@ export class Cutscene3DStageRenderer {
     // Lush Meadow Deciduous Trees, Wildflowers & Toadstools
     this.meadowTreesGroup = new THREE.Group();
     const leafGeo = trackGeo(createOrganicLeafClusterGeometry());
-    const leafMat1 = trackMat(new THREE.MeshStandardMaterial({ color: 0x4cc973, roughness: 0.65 }));
-    const leafMat2 = trackMat(new THREE.MeshStandardMaterial({ color: 0x7be888, roughness: 0.62 }));
+    const leafMat1 = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x52d47b,
+        roughness: 0.65,
+        map: leafTex.map,
+        bumpMap: leafTex.bumpMap,
+        bumpScale: 0.022,
+      })
+    );
+    const leafMat2 = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x82f090,
+        roughness: 0.62,
+        map: leafTex.map,
+        bumpMap: leafTex.bumpMap,
+        bumpScale: 0.022,
+      })
+    );
     applyFoliageShader(leafMat1, this.uniforms);
     applyFoliageShader(leafMat2, this.uniforms);
     for (const [tx, tz, ts] of [
@@ -443,8 +511,12 @@ export class Cutscene3DStageRenderer {
       this.meadowTreesGroup.add(tree);
     }
     const blossomGeo = trackGeo(createWildflowerBlossomGeometry());
-    const blossomMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xffa8d4, roughness: 0.5 }));
-    const flowerGoldMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xffe066, roughness: 0.5 }));
+    const blossomMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xffa8d4, roughness: 0.5, map: flowerTex.map })
+    );
+    const flowerGoldMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xffe066, roughness: 0.5, map: flowerTex.map })
+    );
     for (let f = 0; f < 16; f++) {
       const ang = (f / 16) * Math.PI * 2 + 0.2;
       const rad = 3.2 + (f % 3) * 1.4;
@@ -465,6 +537,9 @@ export class Cutscene3DStageRenderer {
         emissive: 0x22d9aa,
         emissiveIntensity: 0.85,
         roughness: 0.35,
+        map: toadTex.map,
+        bumpMap: toadTex.bumpMap,
+        bumpScale: 0.02,
       })
     );
     for (const [cx, cz, s, isViolet] of [

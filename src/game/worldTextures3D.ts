@@ -1,0 +1,1291 @@
+/**
+ * Mochi Meadows 2 — Shared Procedural World, Nature, Architecture & Interior Texture Library
+ * Generates cached, device-tiered, seamless PBR maps (albedo map in sRGB + linear bumpMap/roughnessMap)
+ * and a single-tap GLSL terrain/architecture micro-relief texture for crisp visual fidelity across
+ * PC, Tablet, and Phone with minimal VRAM and zero external asset fetches.
+ */
+
+import * as THREE from 'three';
+
+export type WorldTexKind =
+  | 'bark'
+  | 'foliage'
+  | 'pine'
+  | 'rock'
+  | 'toadstool'
+  | 'flower'
+  | 'lilyPad'
+  | 'ice'
+  | 'fishScale'
+  | 'woodPlank'
+  | 'wovenSail'
+  | 'cushionFabric'
+  | 'plaster'
+  | 'shingle'
+  | 'masonry'
+  | 'marble'
+  | 'copperBrushed'
+  | 'cork'
+  | 'parchment'
+  | 'rope'
+  | 'hardwoodOak'
+  | 'hardwoodWalnut'
+  | 'ceramicTile'
+  | 'spaTile'
+  | 'flagstone'
+  | 'brick'
+  | 'wallpaper'
+  | 'wainscot'
+  | 'braidedRug'
+  | 'studyRug'
+  | 'quilt'
+  | 'terracotta'
+  | 'pottingSoil';
+
+export interface WorldPBRTextureSet {
+  map?: THREE.CanvasTexture;
+  bumpMap?: THREE.CanvasTexture;
+  roughnessMap?: THREE.CanvasTexture;
+}
+
+let cachedCompactWorldFlag: boolean | null = null;
+let configuredAnisotropy = 2;
+
+const baseSetCache = new Map<WorldTexKind, WorldPBRTextureSet>();
+const tiledCloneCache = new Map<string, THREE.CanvasTexture>();
+let cachedCausticTex: THREE.CanvasTexture | null = null;
+let cachedDetailTex: THREE.DataTexture | null = null;
+
+export function isCompactWorldTextureDevice(): boolean {
+  if (cachedCompactWorldFlag !== null) return cachedCompactWorldFlag;
+  if (typeof window === 'undefined') return false;
+  const coarse =
+    'ontouchstart' in window ||
+    (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
+  cachedCompactWorldFlag =
+    window.innerWidth < 640 ||
+    window.innerHeight <= 520 ||
+    (coarse && Math.min(window.innerWidth, window.innerHeight) <= 1024);
+  return cachedCompactWorldFlag;
+}
+
+export function getWorldAnisotropy(): number {
+  return configuredAnisotropy;
+}
+
+export function configureWorldTextureAnisotropy(
+  gpuMaxAnisotropy: number,
+  isMobile: boolean,
+  isTablet: boolean
+): void {
+  const safeMax = Math.max(1, gpuMaxAnisotropy || 1);
+  const cap = isMobile ? (isTablet ? 4 : 2) : 8;
+  configuredAnisotropy = Math.min(safeMax, cap);
+
+  const applyAniso = (t?: THREE.Texture | null) => {
+    if (!t) return;
+    t.anisotropy = configuredAnisotropy;
+    t.needsUpdate = true;
+  };
+  applyAniso(cachedCausticTex);
+  baseSetCache.forEach((set) => {
+    applyAniso(set.map);
+    applyAniso(set.bumpMap);
+    applyAniso(set.roughnessMap);
+  });
+  tiledCloneCache.forEach((t) => applyAniso(t));
+}
+
+function texSize(desktopSize = 256, compactSize = 128): number {
+  return isCompactWorldTextureDevice() ? compactSize : desktopSize;
+}
+
+function seededRand(seed: number): () => number {
+  let s = seed | 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) | 0;
+    return ((s >>> 0) % 100000) / 100000;
+  };
+}
+
+function createCanvas(size: number): [HTMLCanvasElement, CanvasRenderingContext2D | null] {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  return [canvas, canvas.getContext('2d')];
+}
+
+function finalizeCanvasTex(
+  canvas: HTMLCanvasElement,
+  colorSpace: THREE.ColorSpace,
+  repeat = true,
+  rx = 1,
+  ry = 1
+): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = colorSpace;
+  if (repeat) {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+  } else {
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+  }
+  tex.repeat.set(rx, ry);
+  tex.anisotropy = configuredAnisotropy;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Wraps a base texture with a custom repeat scale using cached lightweight clones
+ * that share the exact same underlying canvas without extra CPU generation.
+ */
+function getRepeatedClone(
+  keyPrefix: string,
+  base: THREE.CanvasTexture | undefined,
+  rx: number,
+  ry: number
+): THREE.CanvasTexture | undefined {
+  if (!base) return undefined;
+  if (Math.abs(rx - 1) < 0.001 && Math.abs(ry - 1) < 0.001) return base;
+  const cacheKey = `${keyPrefix}_${rx.toFixed(2)}_${ry.toFixed(2)}`;
+  const existing = tiledCloneCache.get(cacheKey);
+  if (existing) return existing;
+  const clone = base.clone();
+  clone.wrapS = THREE.RepeatWrapping;
+  clone.wrapT = THREE.RepeatWrapping;
+  clone.repeat.set(rx, ry);
+  clone.anisotropy = configuredAnisotropy;
+  clone.needsUpdate = true;
+  tiledCloneCache.set(cacheKey, clone);
+  return clone;
+}
+
+/** Helper to draw a shape wrapped across all 3x3 periodic offsets so Canvas2D stamps tile seamlessly. */
+function drawWrapped(
+  size: number,
+  cx: number,
+  cy: number,
+  margin: number,
+  drawFn: (x: number, y: number) => void
+): void {
+  for (const ox of [-size, 0, size]) {
+    for (const oy of [-size, 0, size]) {
+      const x = cx + ox;
+      const y = cy + oy;
+      if (x < -margin || x > size + margin || y < -margin || y > size + margin) continue;
+      drawFn(x, y);
+    }
+  }
+}
+
+/**
+ * Single-tap seamless tileable RGBA terrain/architecture micro-detail texture (linear NoColorSpace).
+ * - R: tangent X micro-slope (0..255 centered at 128)
+ * - G: tangent Z micro-slope (0..255 centered at 128)
+ * - B: organic granular albedo modulation (0..255 centered at 128)
+ * - A: micro-roughness variation (0..255 centered at 128)
+ * Enables crisp surface grain & normal relief on PC, Tablet AND Phone at 1 texture2D cost!
+ */
+export function getTerrainDetailTexture(): THREE.DataTexture {
+  if (cachedDetailTex) return cachedDetailTex;
+  const size = isCompactWorldTextureDevice() ? 128 : 256;
+  const data = new Uint8Array(size * size * 4);
+  const heights = new Float32Array(size * size);
+  const tau = Math.PI * 2;
+
+  for (let y = 0; y < size; y++) {
+    const v = (y / size) * tau;
+    for (let x = 0; x < size; x++) {
+      const u = (x / size) * tau;
+      // Seamless multi-octave periodic harmonics + fine mineral hash grain
+      const h1 = Math.sin(u * 2 + Math.cos(v * 3)) * 0.34 + Math.cos(v * 2 - Math.sin(u * 3)) * 0.34;
+      const h2 = Math.sin(u * 6 + v * 5) * 0.18 + Math.cos(u * 7 - v * 6) * 0.14;
+      const h3 = Math.sin(u * 13 - v * 11) * 0.08 + Math.cos(u * 15 + v * 14) * 0.07;
+      // Deterministic wrap-safe high-frequency pebble/blade grain
+      const cell = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
+      const grain = (cell - Math.floor(cell) - 0.5) * 0.24;
+      heights[y * size + x] = h1 + h2 + h3 + grain;
+    }
+  }
+
+  for (let y = 0; y < size; y++) {
+    const yPrev = (y - 1 + size) % size;
+    const yNext = (y + 1) % size;
+    for (let x = 0; x < size; x++) {
+      const xPrev = (x - 1 + size) % size;
+      const xNext = (x + 1) % size;
+      const idx = y * size + x;
+      const hC = heights[idx];
+      const dx = (heights[y * size + xNext] - heights[y * size + xPrev]) * 0.5;
+      const dz = (heights[yNext * size + x] - heights[yPrev * size + x]) * 0.5;
+      const i4 = idx * 4;
+      data[i4] = Math.max(0, Math.min(255, Math.round(128 + dx * 190)));
+      data[i4 + 1] = Math.max(0, Math.min(255, Math.round(128 + dz * 190)));
+      data[i4 + 2] = Math.max(0, Math.min(255, Math.round(128 + hC * 54)));
+      data[i4 + 3] = Math.max(0, Math.min(255, Math.round(128 - hC * 46)));
+    }
+  }
+
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  cachedDetailTex = tex;
+  return tex;
+}
+
+/**
+ * Multi-octave periodic Voronoi water caustic & turquoise ripple web texture.
+ */
+export function getWorldCausticTexture(): THREE.CanvasTexture {
+  if (cachedCausticTex) return cachedCausticTex;
+  const size = texSize(256, 128);
+  const [canvas, ctx] = createCanvas(size);
+  if (ctx) {
+    const img = ctx.createImageData(size, size);
+    const d = img.data;
+    const rand = seededRand(4109);
+    const numCellsA = 18;
+    const numCellsB = 14;
+    const ptsA: [number, number][] = [];
+    const ptsB: [number, number][] = [];
+    for (let i = 0; i < numCellsA; i++) ptsA.push([rand(), rand()]);
+    for (let i = 0; i < numCellsB; i++) ptsB.push([rand(), rand()]);
+
+    const toroMin2 = (u: number, v: number, pts: [number, number][]): number => {
+      let d1 = 9;
+      let d2 = 9;
+      for (let k = 0; k < pts.length; k++) {
+        let dx = Math.abs(u - pts[k][0]);
+        let dy = Math.abs(v - pts[k][1]);
+        if (dx > 0.5) dx = 1 - dx;
+        if (dy > 0.5) dy = 1 - dy;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        if (dist < d1) {
+          d2 = d1;
+          d1 = dist;
+        } else if (dist < d2) {
+          d2 = dist;
+        }
+      }
+      return d2 - d1;
+    };
+
+    for (let y = 0; y < size; y++) {
+      const v = y / size;
+      for (let x = 0; x < size; x++) {
+        const u = x / size;
+        // Subtle organic warp so caustic ridges undulate naturally
+        const wu = (u + Math.sin(v * Math.PI * 4) * 0.024 + 1) % 1;
+        const wv = (v + Math.cos(u * Math.PI * 4) * 0.024 + 1) % 1;
+        const edgeA = toroMin2(wu, wv, ptsA);
+        const edgeB = toroMin2((wu + 0.37) % 1, (wv + 0.61) % 1, ptsB);
+        const ridgeA = Math.pow(Math.max(0, 1 - edgeA * 14.5), 2.4);
+        const ridgeB = Math.pow(Math.max(0, 1 - edgeB * 12.0), 2.8);
+        const caustic = Math.min(1, ridgeA * 0.85 + ridgeB * 0.62 + ridgeA * ridgeB * 0.45);
+        const idx = (y * size + x) * 4;
+        d[idx] = Math.min(255, Math.round(14 + caustic * 212));
+        d[idx + 1] = Math.min(255, Math.round(58 + caustic * 195));
+        d[idx + 2] = Math.min(255, Math.round(92 + caustic * 163));
+        d[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+  cachedCausticTex = finalizeCanvasTex(canvas, THREE.SRGBColorSpace, true, 16, 16);
+  return cachedCausticTex;
+}
+
+function buildWorldTextureSet(kind: WorldTexKind): WorldPBRTextureSet {
+  const size = texSize(256, 128);
+  const rand = seededRand(
+    kind.split('').reduce((acc, ch) => (acc * 31 + ch.charCodeAt(0)) | 0, 9137)
+  );
+  const [cMap, ctxMap] = createCanvas(size);
+  const [cBump, ctxBump] = createCanvas(size);
+  const needsRough = kind === 'ice' || kind === 'fishScale' || kind === 'copperBrushed';
+  const [cRough, ctxRough] = needsRough ? createCanvas(size) : [null, null];
+
+  const fillBump = (v = 128) => {
+    if (!ctxBump) return;
+    ctxBump.fillStyle = `rgb(${v},${v},${v})`;
+    ctxBump.fillRect(0, 0, size, size);
+  };
+
+  if (kind === 'bark') {
+    if (ctxMap) {
+      ctxMap.fillStyle = '#ebe4dc';
+      ctxMap.fillRect(0, 0, size, size);
+    }
+    fillBump(128);
+    // Vertical furrowed bark fissures & warm organic ridges (high-key neutral for instanceColor tinting)
+    const furrows = Math.round(size * 0.16);
+    for (let i = 0; i < furrows; i++) {
+      const x = rand() * size;
+      const w = size * (0.018 + rand() * 0.032);
+      const dark = rand() > 0.35;
+      drawWrapped(size, x, size * 0.5, w * 2, (wx) => {
+        if (ctxMap) {
+          ctxMap.strokeStyle = dark ? 'rgba(130,115,105,0.42)' : 'rgba(255,252,246,0.52)';
+          ctxMap.lineWidth = w;
+          ctxMap.beginPath();
+          ctxMap.moveTo(wx, -4);
+          ctxMap.bezierCurveTo(wx + w * 0.8, size * 0.33, wx - w * 0.8, size * 0.66, wx, size + 4);
+          ctxMap.stroke();
+        }
+        if (ctxBump) {
+          ctxBump.strokeStyle = dark ? 'rgba(42,42,42,0.55)' : 'rgba(232,232,232,0.48)';
+          ctxBump.lineWidth = w;
+          ctxBump.beginPath();
+          ctxBump.moveTo(wx, -4);
+          ctxBump.bezierCurveTo(wx + w * 0.8, size * 0.33, wx - w * 0.8, size * 0.66, wx, size + 4);
+          ctxBump.stroke();
+        }
+      });
+    }
+    // Subtle moss flecks & knot eyes
+    for (let i = 0; i < 8; i++) {
+      const kx = rand() * size;
+      const ky = rand() * size;
+      const kr = size * (0.03 + rand() * 0.03);
+      drawWrapped(size, kx, ky, kr + 4, (wx, wy) => {
+        if (ctxMap) {
+          ctxMap.strokeStyle = 'rgba(116,102,92,0.38)';
+          ctxMap.lineWidth = 2;
+          ctxMap.beginPath();
+          ctxMap.ellipse(wx, wy, kr * 0.7, kr * 1.3, 0, 0, Math.PI * 2);
+          ctxMap.stroke();
+        }
+        if (ctxBump) {
+          ctxBump.fillStyle = 'rgba(70,70,70,0.45)';
+          ctxBump.beginPath();
+          ctxBump.ellipse(wx, wy, kr * 0.65, kr * 1.2, 0, 0, Math.PI * 2);
+          ctxBump.fill();
+        }
+      });
+    }
+  } else if (kind === 'foliage') {
+    if (ctxMap) {
+      ctxMap.fillStyle = '#e5ece4';
+      ctxMap.fillRect(0, 0, size, size);
+    }
+    fillBump(110);
+    const leaves = Math.round(size * 0.36);
+    for (let i = 0; i < leaves; i++) {
+      const lx = rand() * size;
+      const ly = rand() * size;
+      const r = size * (0.065 + rand() * 0.055);
+      const ang = rand() * Math.PI * 2;
+      const bright = Math.round(215 + rand() * 40);
+      const bVal = Math.round(135 + rand() * 105);
+      drawWrapped(size, lx, ly, r * 1.6, (wx, wy) => {
+        if (ctxMap) {
+          ctxMap.save();
+          ctxMap.translate(wx, wy);
+          ctxMap.rotate(ang);
+          ctxMap.fillStyle = `rgb(${bright},${Math.min(255, bright + 6)},${bright})`;
+          ctxMap.beginPath();
+          ctxMap.ellipse(0, 0, r, r * 0.58, 0, 0, Math.PI * 2);
+          ctxMap.fill();
+          ctxMap.strokeStyle = 'rgba(130,152,126,0.34)';
+          ctxMap.lineWidth = 1.4;
+          ctxMap.stroke();
+          ctxMap.strokeStyle = 'rgba(255,255,255,0.45)';
+          ctxMap.beginPath();
+          ctxMap.moveTo(-r * 0.7, 0);
+          ctxMap.lineTo(r * 0.7, 0);
+          ctxMap.stroke();
+          ctxMap.restore();
+        }
+        if (ctxBump) {
+          ctxBump.save();
+          ctxBump.translate(wx, wy);
+          ctxBump.rotate(ang);
+          ctxBump.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
+          ctxBump.beginPath();
+          ctxBump.ellipse(0, 0, r, r * 0.58, 0, 0, Math.PI * 2);
+          ctxBump.fill();
+          ctxBump.restore();
+        }
+      });
+    }
+  } else if (kind === 'pine') {
+    if (ctxMap) {
+      ctxMap.fillStyle = '#dde6e0';
+      ctxMap.fillRect(0, 0, size, size);
+    }
+    fillBump(105);
+    const sprays = Math.round(size * 0.28);
+    for (let i = 0; i < sprays; i++) {
+      const sx = rand() * size;
+      const sy = rand() * size;
+      const len = size * (0.09 + rand() * 0.06);
+      const ang = rand() * Math.PI * 2;
+      const tone = Math.round(210 + rand() * 45);
+      drawWrapped(size, sx, sy, len + 4, (wx, wy) => {
+        for (let n = -3; n <= 3; n++) {
+          const na = ang + n * 0.24;
+          const ex = wx + Math.cos(na) * len;
+          const ey = wy + Math.sin(na) * len;
+          if (ctxMap) {
+            ctxMap.strokeStyle = `rgb(${tone - 8},${tone},${tone - 4})`;
+            ctxMap.lineWidth = 2.0;
+            ctxMap.beginPath();
+            ctxMap.moveTo(wx, wy);
+            ctxMap.lineTo(ex, ey);
+            ctxMap.stroke();
+          }
+          if (ctxBump) {
+            ctxBump.strokeStyle = 'rgba(235,235,235,0.58)';
+            ctxBump.lineWidth = 2.0;
+            ctxBump.beginPath();
+            ctxBump.moveTo(wx, wy);
+            ctxBump.lineTo(ex, ey);
+            ctxBump.stroke();
+          }
+        }
+      });
+    }
+  } else if (kind === 'rock') {
+    if (ctxMap) {
+      ctxMap.fillStyle = '#e2e5ea';
+      ctxMap.fillRect(0, 0, size, size);
+    }
+    fillBump(128);
+    // Mineral speckles & angular stone strata patches
+    for (let i = 0; i < Math.round(size * 0.45); i++) {
+      const rx = rand() * size;
+      const ry = rand() * size;
+      const rr = size * (0.02 + rand() * 0.055);
+      const dark = rand() > 0.48;
+      drawWrapped(size, rx, ry, rr + 4, (wx, wy) => {
+        if (ctxMap) {
+          ctxMap.fillStyle = dark ? 'rgba(138,144,156,0.28)' : 'rgba(255,255,255,0.34)';
+          ctxMap.beginPath();
+          ctxMap.arc(wx, wy, rr, 0, Math.PI * 2);
+          ctxMap.fill();
+        }
+        if (ctxBump) {
+          ctxBump.fillStyle = dark ? 'rgba(72,72,72,0.36)' : 'rgba(218,218,218,0.36)';
+          ctxBump.beginPath();
+          ctxBump.arc(wx, wy, rr, 0, Math.PI * 2);
+          ctxBump.fill();
+        }
+      });
+    }
+    // Fine fracture veins
+    for (let i = 0; i < 12; i++) {
+      const x1 = rand() * size;
+      const y1 = rand() * size;
+      const ang = rand() * Math.PI * 2;
+      const len = size * (0.14 + rand() * 0.16);
+      drawWrapped(size, x1, y1, len, (wx, wy) => {
+        if (ctxMap) {
+          ctxMap.strokeStyle = 'rgba(110,116,128,0.32)';
+          ctxMap.lineWidth = 1.6;
+          ctxMap.beginPath();
+          ctxMap.moveTo(wx, wy);
+          ctxMap.lineTo(wx + Math.cos(ang) * len, wy + Math.sin(ang) * len);
+          ctxMap.stroke();
+        }
+        if (ctxBump) {
+          ctxBump.strokeStyle = 'rgba(40,40,40,0.48)';
+          ctxBump.lineWidth = 1.8;
+          ctxBump.beginPath();
+          ctxBump.moveTo(wx, wy);
+          ctxBump.lineTo(wx + Math.cos(ang) * len, wy + Math.sin(ang) * len);
+          ctxBump.stroke();
+        }
+      });
+    }
+  } else if (kind === 'toadstool') {
+    if (ctxMap) {
+      // Top half = spotted cap, lower band = soft cream under-gills
+      const g = ctxMap.createLinearGradient(0, 0, 0, size);
+      g.addColorStop(0, '#ffffff');
+      g.addColorStop(0.68, '#f0ece8');
+      g.addColorStop(0.72, '#dfd4c6');
+      g.addColorStop(1, '#cfc2b2');
+      ctxMap.fillStyle = g;
+      ctxMap.fillRect(0, 0, size, size);
+    }
+    fillBump(120);
+    // Iconic creamy storybook polka-dot spots across the upper cap band
+    const spots = [
+      [0.14, 0.22, 0.068],
+      [0.36, 0.16, 0.055],
+      [0.58, 0.26, 0.072],
+      [0.82, 0.19, 0.062],
+      [0.24, 0.44, 0.074],
+      [0.48, 0.48, 0.058],
+      [0.72, 0.42, 0.068],
+      [0.94, 0.46, 0.055],
+      [0.08, 0.56, 0.05],
+      [0.62, 0.6, 0.048],
+    ];
+    for (const [sx, sy, sr] of spots) {
+      const cx = sx * size;
+      const cy = sy * size;
+      const r = sr * size;
+      drawWrapped(size, cx, cy, r + 4, (wx, wy) => {
+        if (ctxMap) {
+          ctxMap.fillStyle = 'rgba(255,253,246,0.92)';
+          ctxMap.beginPath();
+          ctxMap.arc(wx, wy, r, 0, Math.PI * 2);
+          ctxMap.fill();
+          ctxMap.strokeStyle = 'rgba(210,198,185,0.45)';
+          ctxMap.lineWidth = 1.2;
+          ctxMap.stroke();
+        }
+        if (ctxBump) {
+          ctxBump.fillStyle = 'rgba(240,240,240,0.85)';
+          ctxBump.beginPath();
+          ctxBump.arc(wx, wy, r, 0, Math.PI * 2);
+          ctxBump.fill();
+        }
+      });
+    }
+    // Lower gill ridges
+    const gills = 24;
+    for (let i = 0; i < gills; i++) {
+      const gx = (i / gills) * size;
+      if (ctxMap) {
+        ctxMap.strokeStyle = 'rgba(145,130,118,0.42)';
+        ctxMap.lineWidth = 1.6;
+        ctxMap.beginPath();
+        ctxMap.moveTo(gx, size * 0.72);
+        ctxMap.lineTo(gx, size);
+        ctxMap.stroke();
+      }
+      if (ctxBump) {
+        ctxBump.strokeStyle = 'rgba(65,65,65,0.5)';
+        ctxBump.lineWidth = 1.8;
+        ctxBump.beginPath();
+        ctxBump.moveTo(gx, size * 0.72);
+        ctxBump.lineTo(gx, size);
+        ctxBump.stroke();
+      }
+    }
+  } else if (kind === 'flower') {
+    if (ctxMap) {
+      const grad = ctxMap.createRadialGradient(size * 0.5, size * 0.5, size * 0.04, size * 0.5, size * 0.5, size * 0.5);
+      grad.addColorStop(0, '#fff7cc');
+      grad.addColorStop(0.28, '#ffffff');
+      grad.addColorStop(0.82, '#f5eff4');
+      grad.addColorStop(1, '#dfd6e0');
+      ctxMap.fillStyle = grad;
+      ctxMap.fillRect(0, 0, size, size);
+      // Delicate radial petal veins
+      ctxMap.strokeStyle = 'rgba(210,195,210,0.42)';
+      ctxMap.lineWidth = 1.2;
+      for (let i = 0; i < 15; i++) {
+        const a = (i / 15) * Math.PI * 2;
+        ctxMap.beginPath();
+        ctxMap.moveTo(size * 0.5, size * 0.5);
+        ctxMap.lineTo(size * 0.5 + Math.cos(a) * size * 0.48, size * 0.5 + Math.sin(a) * size * 0.48);
+        ctxMap.stroke();
+      }
+    }
+    fillBump(128);
+  } else if (kind === 'lilyPad') {
+    if (ctxMap) {
+      const grad = ctxMap.createRadialGradient(size * 0.5, size * 0.5, size * 0.04, size * 0.5, size * 0.5, size * 0.52);
+      grad.addColorStop(0, '#f4fff0');
+      grad.addColorStop(0.7, '#dcefd4');
+      grad.addColorStop(1, '#bad4b2');
+      ctxMap.fillStyle = grad;
+      ctxMap.fillRect(0, 0, size, size);
+    }
+    fillBump(132);
+    // Radial dichotomous lily veins + dewdrops
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2;
+      const ex = size * 0.5 + Math.cos(a) * size * 0.46;
+      const ey = size * 0.5 + Math.sin(a) * size * 0.46;
+      if (ctxMap) {
+        ctxMap.strokeStyle = 'rgba(148,192,136,0.58)';
+        ctxMap.lineWidth = 1.8;
+        ctxMap.beginPath();
+        ctxMap.moveTo(size * 0.5, size * 0.5);
+        ctxMap.lineTo(ex, ey);
+        ctxMap.stroke();
+      }
+      if (ctxBump) {
+        ctxBump.strokeStyle = 'rgba(198,198,198,0.6)';
+        ctxBump.lineWidth = 2.0;
+        ctxBump.beginPath();
+        ctxBump.moveTo(size * 0.5, size * 0.5);
+        ctxBump.lineTo(ex, ey);
+        ctxBump.stroke();
+      }
+    }
+    for (let d = 0; d < 6; d++) {
+      const dx = size * (0.28 + rand() * 0.44);
+      const dy = size * (0.28 + rand() * 0.44);
+      const dr = size * (0.015 + rand() * 0.012);
+      if (ctxMap) {
+        ctxMap.fillStyle = 'rgba(255,255,255,0.85)';
+        ctxMap.beginPath();
+        ctxMap.arc(dx, dy, dr, 0, Math.PI * 2);
+        ctxMap.fill();
+      }
+      if (ctxBump) {
+        ctxBump.fillStyle = 'rgb(245,245,245)';
+        ctxBump.beginPath();
+        ctxBump.arc(dx, dy, dr, 0, Math.PI * 2);
+        ctxBump.fill();
+      }
+    }
+  } else if (kind === 'ice') {
+    if (ctxMap) {
+      ctxMap.fillStyle = '#eefaff';
+      ctxMap.fillRect(0, 0, size, size);
+    }
+    fillBump(140);
+    if (ctxRough) {
+      ctxRough.fillStyle = 'rgb(34,34,34)';
+      ctxRough.fillRect(0, 0, size, size);
+    }
+    // Crystalline ice facets & frost fractures
+    for (let i = 0; i < 20; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      const len = size * (0.14 + rand() * 0.24);
+      const ang = rand() * Math.PI * 2;
+      drawWrapped(size, x, y, len + 4, (wx, wy) => {
+        if (ctxMap) {
+          ctxMap.strokeStyle = 'rgba(255,255,255,0.75)';
+          ctxMap.lineWidth = 1.6;
+          ctxMap.beginPath();
+          ctxMap.moveTo(wx, wy);
+          ctxMap.lineTo(wx + Math.cos(ang) * len, wy + Math.sin(ang) * len);
+          ctxMap.stroke();
+        }
+        if (ctxBump) {
+          ctxBump.strokeStyle = 'rgba(72,72,72,0.52)';
+          ctxBump.lineWidth = 2.0;
+          ctxBump.beginPath();
+          ctxBump.moveTo(wx, wy);
+          ctxBump.lineTo(wx + Math.cos(ang) * len, wy + Math.sin(ang) * len);
+          ctxBump.stroke();
+        }
+        if (ctxRough) {
+          ctxRough.strokeStyle = 'rgba(138,138,138,0.6)';
+          ctxRough.lineWidth = 2.4;
+          ctxRough.beginPath();
+          ctxRough.moveTo(wx, wy);
+          ctxRough.lineTo(wx + Math.cos(ang) * len, wy + Math.sin(ang) * len);
+          ctxRough.stroke();
+        }
+      });
+    }
+  } else if (kind === 'fishScale') {
+    if (ctxMap) {
+      ctxMap.fillStyle = '#f2f7fa';
+      ctxMap.fillRect(0, 0, size, size);
+    }
+    fillBump(110);
+    if (ctxRough) {
+      ctxRough.fillStyle = 'rgb(52,52,52)';
+      ctxRough.fillRect(0, 0, size, size);
+    }
+    const cols = 10;
+    const rows = 10;
+    const cw = size / cols;
+    const rh = size / rows;
+    for (let r = -1; r <= rows + 1; r++) {
+      for (let c = -1; c <= cols + 1; c++) {
+        const cx = (c + (r % 2) * 0.5) * cw;
+        const cy = r * rh;
+        if (ctxMap) {
+          const g = ctxMap.createRadialGradient(cx, cy, cw * 0.08, cx, cy, cw * 0.62);
+          g.addColorStop(0, 'rgba(255,255,255,0.85)');
+          g.addColorStop(0.75, 'rgba(226,238,246,0.55)');
+          g.addColorStop(1, 'rgba(176,198,214,0.68)');
+          ctxMap.fillStyle = g;
+          ctxMap.beginPath();
+          ctxMap.arc(cx, cy, cw * 0.56, 0, Math.PI * 2);
+          ctxMap.fill();
+        }
+        if (ctxBump) {
+          ctxBump.fillStyle = 'rgb(208,208,208)';
+          ctxBump.beginPath();
+          ctxBump.arc(cx, cy, cw * 0.48, 0, Math.PI * 2);
+          ctxBump.fill();
+          ctxBump.strokeStyle = 'rgb(58,58,58)';
+          ctxBump.lineWidth = 1.4;
+          ctxBump.stroke();
+        }
+        if (ctxRough) {
+          ctxRough.strokeStyle = 'rgb(112,112,112)';
+          ctxRough.lineWidth = 1.6;
+          ctxRough.beginPath();
+          ctxRough.arc(cx, cy, cw * 0.52, 0, Math.PI * 2);
+          ctxRough.stroke();
+        }
+      }
+    }
+  } else if (kind === 'woodPlank' || kind === 'hardwoodOak' || kind === 'hardwoodWalnut') {
+    const baseHex =
+      kind === 'hardwoodWalnut' ? '#e5d8ce' : kind === 'hardwoodOak' ? '#f7eee4' : '#f3ece4';
+    if (ctxMap) {
+      ctxMap.fillStyle = baseHex;
+      ctxMap.fillRect(0, 0, size, size);
+    }
+    fillBump(145);
+    const planks = 6;
+    const ph = size / planks;
+    for (let p = 0; p < planks; p++) {
+      const y0 = p * ph;
+      const shade = Math.round(234 + (rand() - 0.5) * 26);
+      if (ctxMap) {
+        ctxMap.fillStyle = `rgba(${shade},${Math.round(shade * 0.96)},${Math.round(shade * 0.91)},0.45)`;
+        ctxMap.fillRect(0, y0, size, ph);
+      }
+      // Grain lines along plank
+      for (let g = 0; g < 6; g++) {
+        const gy = y0 + (0.14 + rand() * 0.72) * ph;
+        if (ctxMap) {
+          ctxMap.strokeStyle = 'rgba(130,92,62,0.20)';
+          ctxMap.lineWidth = 1.2;
+          ctxMap.beginPath();
+          ctxMap.moveTo(0, gy);
+          ctxMap.bezierCurveTo(size * 0.33, gy + (rand() - 0.5) * 5, size * 0.66, gy + (rand() - 0.5) * 5, size, gy);
+          ctxMap.stroke();
+        }
+        if (ctxBump) {
+          ctxBump.strokeStyle = 'rgba(105,105,105,0.28)';
+          ctxBump.lineWidth = 1.2;
+          ctxBump.beginPath();
+          ctxBump.moveTo(0, gy);
+          ctxBump.lineTo(size, gy);
+          ctxBump.stroke();
+        }
+      }
+      // Horizontal plank seam + staggered vertical joint
+      const jointX = ((p * 0.37 + 0.18) % 1) * size;
+      if (ctxMap) {
+        ctxMap.strokeStyle = 'rgba(92,60,38,0.44)';
+        ctxMap.lineWidth = 1.8;
+        ctxMap.beginPath();
+        ctxMap.moveTo(0, y0);
+        ctxMap.lineTo(size, y0);
+        ctxMap.moveTo(jointX, y0);
+        ctxMap.lineTo(jointX, y0 + ph);
+        ctxMap.stroke();
+      }
+      if (ctxBump) {
+        ctxBump.strokeStyle = 'rgb(38,38,38)';
+        ctxBump.lineWidth = 2.2;
+        ctxBump.beginPath();
+        ctxBump.moveTo(0, y0);
+        ctxBump.lineTo(size, y0);
+        ctxBump.moveTo(jointX, y0);
+        ctxBump.lineTo(jointX, y0 + ph);
+        ctxBump.stroke();
+      }
+    }
+  } else if (kind === 'wovenSail' || kind === 'cushionFabric' || kind === 'wallpaper') {
+    if (ctxMap) {
+      ctxMap.fillStyle = kind === 'wallpaper' ? '#faf8f6' : '#f7f5f0';
+      ctxMap.fillRect(0, 0, size, size);
+    }
+    fillBump(132);
+    const step = kind === 'wovenSail' ? 8 : 6;
+    for (let i = 0; i < size; i += step) {
+      if (ctxMap) {
+        ctxMap.strokeStyle = 'rgba(182,172,162,0.16)';
+        ctxMap.lineWidth = 1;
+        ctxMap.beginPath();
+        ctxMap.moveTo(i, 0);
+        ctxMap.lineTo(i, size);
+        ctxMap.moveTo(0, i);
+        ctxMap.lineTo(size, i);
+        ctxMap.stroke();
+      }
+      if (ctxBump) {
+        ctxBump.strokeStyle = 'rgba(92,92,92,0.34)';
+        ctxBump.lineWidth = 1.2;
+        ctxBump.beginPath();
+        ctxBump.moveTo(i, 0);
+        ctxBump.lineTo(i, size);
+        ctxBump.moveTo(0, i);
+        ctxBump.lineTo(size, i);
+        ctxBump.stroke();
+      }
+    }
+    if (kind === 'wovenSail') {
+      // Stitched horizontal reefing seams
+      for (let sy = size * 0.25; sy < size; sy += size * 0.25) {
+        if (ctxMap) {
+          ctxMap.strokeStyle = 'rgba(155,140,122,0.42)';
+          ctxMap.setLineDash([5, 4]);
+          ctxMap.lineWidth = 1.5;
+          ctxMap.beginPath();
+          ctxMap.moveTo(0, sy);
+          ctxMap.lineTo(size, sy);
+          ctxMap.stroke();
+          ctxMap.setLineDash([]);
+        }
+        if (ctxBump) {
+          ctxBump.strokeStyle = 'rgb(70,70,70)';
+          ctxBump.lineWidth = 2;
+          ctxBump.beginPath();
+          ctxBump.moveTo(0, sy);
+          ctxBump.lineTo(size, sy);
+          ctxBump.stroke();
+        }
+      }
+    } else if (kind === 'wallpaper') {
+      // Subtle botanical diamond motif
+      const cell = size / 4;
+      for (let r = 0; r < 4; r++) {
+        for (let c = 0; c < 4; c++) {
+          const cx = (c + (r % 2) * 0.5) * cell;
+          const cy = (r + 0.5) * cell;
+          drawWrapped(size, cx, cy, cell, (wx, wy) => {
+            if (ctxMap) {
+              ctxMap.fillStyle = 'rgba(255,255,255,0.45)';
+              ctxMap.beginPath();
+              ctxMap.ellipse(wx, wy, cell * 0.16, cell * 0.24, 0, 0, Math.PI * 2);
+              ctxMap.fill();
+            }
+            if (ctxBump) {
+              ctxBump.fillStyle = 'rgba(182,182,182,0.42)';
+              ctxBump.beginPath();
+              ctxBump.ellipse(wx, wy, cell * 0.16, cell * 0.24, 0, 0, Math.PI * 2);
+              ctxBump.fill();
+            }
+          });
+        }
+      }
+    }
+  } else if (kind === 'plaster') {
+    if (ctxMap) {
+      ctxMap.fillStyle = '#f8f4ee';
+      ctxMap.fillRect(0, 0, size, size);
+    }
+    fillBump(128);
+    for (let i = 0; i < Math.round(size * 0.35); i++) {
+      const px = rand() * size;
+      const py = rand() * size;
+      const pr = size * (0.04 + rand() * 0.08);
+      const v = rand() > 0.5;
+      drawWrapped(size, px, py, pr + 2, (wx, wy) => {
+        if (ctxMap) {
+          ctxMap.fillStyle = v ? 'rgba(255,255,255,0.22)' : 'rgba(218,205,190,0.18)';
+          ctxMap.beginPath();
+          ctxMap.arc(wx, wy, pr, 0, Math.PI * 2);
+          ctxMap.fill();
+        }
+        if (ctxBump) {
+          ctxBump.fillStyle = v ? 'rgba(176,176,176,0.28)' : 'rgba(84,84,84,0.26)';
+          ctxBump.beginPath();
+          ctxBump.arc(wx, wy, pr, 0, Math.PI * 2);
+          ctxBump.fill();
+        }
+      });
+    }
+  } else if (kind === 'shingle') {
+    if (ctxMap) {
+      ctxMap.fillStyle = '#ede8e4';
+      ctxMap.fillRect(0, 0, size, size);
+    }
+    fillBump(135);
+    const rows = 8;
+    const cols = 6;
+    const rh = size / rows;
+    const cw = size / cols;
+    for (let r = 0; r <= rows; r++) {
+      for (let c = -1; c <= cols; c++) {
+        const cx = (c + (r % 2) * 0.5) * cw;
+        const cy = r * rh;
+        if (ctxMap) {
+          ctxMap.fillStyle = `rgba(${226 + (rand() * 28) | 0},${222 + (rand() * 26) | 0},${220 + (rand() * 24) | 0},0.45)`;
+          ctxMap.fillRect(cx, cy, cw, rh);
+          ctxMap.strokeStyle = 'rgba(105,94,88,0.42)';
+          ctxMap.lineWidth = 1.6;
+          ctxMap.beginPath();
+          ctxMap.arc(cx + cw * 0.5, cy + rh * 0.45, cw * 0.5, 0, Math.PI);
+          ctxMap.stroke();
+        }
+        if (ctxBump) {
+          ctxBump.strokeStyle = 'rgb(44,44,44)';
+          ctxBump.lineWidth = 2.0;
+          ctxBump.beginPath();
+          ctxBump.arc(cx + cw * 0.5, cy + rh * 0.45, cw * 0.5, 0, Math.PI);
+          ctxBump.stroke();
+        }
+      }
+    }
+  } else if (kind === 'masonry' || kind === 'brick') {
+    if (ctxMap) {
+      ctxMap.fillStyle = kind === 'brick' ? '#e8dcd4' : '#e6e4e8';
+      ctxMap.fillRect(0, 0, size, size);
+    }
+    fillBump(65);
+    const rows = kind === 'brick' ? 8 : 5;
+    const cols = kind === 'brick' ? 4 : 4;
+    const rh = size / rows;
+    const cw = size / cols;
+    const pad = Math.max(2, size * 0.015);
+    for (let r = 0; r < rows; r++) {
+      for (let c = -1; c <= cols; c++) {
+        const bx = (c + (r % 2) * 0.5) * cw + pad;
+        const by = r * rh + pad;
+        const bw = cw - pad * 2;
+        const bh = rh - pad * 2;
+        const tone = Math.round(218 + rand() * 34);
+        if (ctxMap) {
+          ctxMap.fillStyle = `rgb(${tone},${tone - (kind === 'brick' ? 12 : 2)},${tone - (kind === 'brick' ? 18 : 0)})`;
+          ctxMap.fillRect(bx, by, bw, bh);
+        }
+        if (ctxBump) {
+          const bVal = Math.round(175 + rand() * 55);
+          ctxBump.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
+          ctxBump.fillRect(bx, by, bw, bh);
+        }
+      }
+    }
+  } else if (kind === 'marble') {
+    if (ctxMap) {
+      ctxMap.fillStyle = '#faf8fc';
+      ctxMap.fillRect(0, 0, size, size);
+    }
+    fillBump(128);
+    for (let i = 0; i < 10; i++) {
+      const y0 = rand() * size;
+      if (ctxMap) {
+        ctxMap.strokeStyle = 'rgba(176,166,192,0.28)';
+        ctxMap.lineWidth = 1.4 + rand() * 1.8;
+        ctxMap.beginPath();
+        ctxMap.moveTo(0, y0);
+        ctxMap.bezierCurveTo(size * 0.35, y0 + (rand() - 0.5) * 38, size * 0.65, y0 + (rand() - 0.5) * 38, size, y0);
+        ctxMap.stroke();
+      }
+      if (ctxBump) {
+        ctxBump.strokeStyle = 'rgba(98,98,98,0.25)';
+        ctxBump.lineWidth = 1.6;
+        ctxBump.beginPath();
+        ctxBump.moveTo(0, y0);
+        ctxBump.lineTo(size, y0);
+        ctxBump.stroke();
+      }
+    }
+  } else if (kind === 'copperBrushed') {
+    fillBump(128);
+    if (ctxRough) {
+      ctxRough.fillStyle = 'rgb(88,88,88)';
+      ctxRough.fillRect(0, 0, size, size);
+    }
+    for (let y = 0; y < size; y += 3) {
+      const shade = Math.round(115 + rand() * 34);
+      if (ctxBump) {
+        ctxBump.strokeStyle = `rgb(${shade},${shade},${shade})`;
+        ctxBump.lineWidth = 1.2;
+        ctxBump.beginPath();
+        ctxBump.moveTo(0, y);
+        ctxBump.lineTo(size, y);
+        ctxBump.stroke();
+      }
+      if (ctxRough) {
+        const rv = Math.round(72 + rand() * 48);
+        ctxRough.strokeStyle = `rgb(${rv},${rv},${rv})`;
+        ctxRough.beginPath();
+        ctxRough.moveTo(0, y);
+        ctxRough.lineTo(size, y);
+        ctxRough.stroke();
+      }
+    }
+  } else if (kind === 'cork' || kind === 'terracotta' || kind === 'pottingSoil') {
+    const base =
+      kind === 'pottingSoil' ? '#ded8d0' : kind === 'terracotta' ? '#f5e8e0' : '#f2e6d8';
+    if (ctxMap) {
+      ctxMap.fillStyle = base;
+      ctxMap.fillRect(0, 0, size, size);
+    }
+    fillBump(124);
+    const specks = Math.round(size * (kind === 'pottingSoil' ? 1.1 : 0.7));
+    for (let i = 0; i < specks; i++) {
+      const sx = rand() * size;
+      const sy = rand() * size;
+      const sr = size * (0.012 + rand() * 0.026);
+      const light = rand() > 0.5;
+      drawWrapped(size, sx, sy, sr + 2, (wx, wy) => {
+        if (ctxMap) {
+          ctxMap.fillStyle = light ? 'rgba(255,250,242,0.36)' : 'rgba(115,82,58,0.34)';
+          ctxMap.beginPath();
+          ctxMap.arc(wx, wy, sr, 0, Math.PI * 2);
+          ctxMap.fill();
+        }
+        if (ctxBump) {
+          ctxBump.fillStyle = light ? 'rgba(218,218,218,0.48)' : 'rgba(54,54,54,0.48)';
+          ctxBump.beginPath();
+          ctxBump.arc(wx, wy, sr, 0, Math.PI * 2);
+          ctxBump.fill();
+        }
+      });
+    }
+  } else if (kind === 'parchment') {
+    if (ctxMap) {
+      ctxMap.fillStyle = '#fcf6e6';
+      ctxMap.fillRect(0, 0, size, size);
+      // Warm ruled manuscript lines & wax seal flourish
+      ctxMap.strokeStyle = 'rgba(148,118,86,0.36)';
+      ctxMap.lineWidth = 1.6;
+      for (let y = size * 0.18; y < size * 0.84; y += size * 0.11) {
+        ctxMap.beginPath();
+        ctxMap.moveTo(size * 0.14, y);
+        ctxMap.lineTo(size * (0.64 + rand() * 0.2), y);
+        ctxMap.stroke();
+      }
+      ctxMap.fillStyle = 'rgba(216,78,94,0.65)';
+      ctxMap.beginPath();
+      ctxMap.arc(size * 0.78, size * 0.78, size * 0.075, 0, Math.PI * 2);
+      ctxMap.fill();
+    }
+    fillBump(132);
+  } else if (kind === 'rope') {
+    if (ctxMap) {
+      ctxMap.fillStyle = '#f2e8d4';
+      ctxMap.fillRect(0, 0, size, size);
+    }
+    fillBump(110);
+    const bands = 10;
+    const step = size / bands;
+    for (let i = -bands; i <= bands * 2; i++) {
+      if (ctxMap) {
+        ctxMap.strokeStyle = 'rgba(136,104,68,0.45)';
+        ctxMap.lineWidth = step * 0.38;
+        ctxMap.beginPath();
+        ctxMap.moveTo(i * step, 0);
+        ctxMap.lineTo((i + 2) * step, size);
+        ctxMap.stroke();
+      }
+      if (ctxBump) {
+        ctxBump.strokeStyle = 'rgb(218,218,218)';
+        ctxBump.lineWidth = step * 0.48;
+        ctxBump.beginPath();
+        ctxBump.moveTo(i * step, 0);
+        ctxBump.lineTo((i + 2) * step, size);
+        ctxBump.stroke();
+      }
+    }
+  } else if (kind === 'ceramicTile' || kind === 'spaTile') {
+    if (ctxMap) {
+      ctxMap.fillStyle = '#faf7f4';
+      ctxMap.fillRect(0, 0, size, size);
+    }
+    fillBump(75);
+    const grid = kind === 'spaTile' ? 6 : 4;
+    const cell = size / grid;
+    const pad = Math.max(2, cell * 0.06);
+    for (let r = 0; r < grid; r++) {
+      for (let c = 0; c < grid; c++) {
+        const tx = c * cell + pad;
+        const ty = r * cell + pad;
+        const tw = cell - pad * 2;
+        const tone = Math.round(238 + rand() * 17);
+        if (ctxMap) {
+          ctxMap.fillStyle = `rgb(${tone},${tone},${tone})`;
+          ctxMap.fillRect(tx, ty, tw, tw);
+          ctxMap.strokeStyle = 'rgba(255,255,255,0.5)';
+          ctxMap.lineWidth = 1.2;
+          ctxMap.strokeRect(tx + 1, ty + 1, tw - 2, tw - 2);
+        }
+        if (ctxBump) {
+          ctxBump.fillStyle = 'rgb(212,212,212)';
+          ctxBump.fillRect(tx, ty, tw, tw);
+        }
+      }
+    }
+  } else if (kind === 'flagstone') {
+    if (ctxMap) {
+      ctxMap.fillStyle = '#d6d2c9';
+      ctxMap.fillRect(0, 0, size, size);
+    }
+    fillBump(65);
+    const slabs = [
+      [0.04, 0.04, 0.44, 0.38],
+      [0.52, 0.04, 0.44, 0.28],
+      [0.52, 0.36, 0.44, 0.34],
+      [0.04, 0.46, 0.44, 0.5],
+      [0.52, 0.74, 0.44, 0.22],
+    ];
+    for (const [sx, sy, sw, sh] of slabs) {
+      const shade = Math.round(220 + rand() * 30);
+      if (ctxMap) {
+        ctxMap.fillStyle = `rgb(${shade},${shade - 2},${shade - 6})`;
+        ctxMap.fillRect(sx * size, sy * size, sw * size, sh * size);
+      }
+      if (ctxBump) {
+        const bVal = Math.round(182 + rand() * 52);
+        ctxBump.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
+        ctxBump.fillRect(sx * size, sy * size, sw * size, sh * size);
+      }
+    }
+  } else if (kind === 'wainscot') {
+    if (ctxMap) {
+      ctxMap.fillStyle = '#f6eee4';
+      ctxMap.fillRect(0, 0, size, size);
+    }
+    fillBump(165);
+    const slats = 8;
+    const sw = size / slats;
+    for (let i = 0; i < slats; i++) {
+      const x = i * sw;
+      if (ctxMap) {
+        ctxMap.strokeStyle = 'rgba(130,96,68,0.34)';
+        ctxMap.lineWidth = 2;
+        ctxMap.beginPath();
+        ctxMap.moveTo(x, 0);
+        ctxMap.lineTo(x, size);
+        ctxMap.stroke();
+      }
+      if (ctxBump) {
+        ctxBump.strokeStyle = 'rgb(52,52,52)';
+        ctxBump.lineWidth = 3;
+        ctxBump.beginPath();
+        ctxBump.moveTo(x, 0);
+        ctxBump.lineTo(x, size);
+        ctxBump.stroke();
+      }
+    }
+  } else if (kind === 'braidedRug') {
+    const cx = size * 0.5;
+    const cy = size * 0.5;
+    if (ctxMap) {
+      ctxMap.fillStyle = '#ffe2ec';
+      ctxMap.fillRect(0, 0, size, size);
+    }
+    fillBump(128);
+    const cols = ['#ffe6ef', '#f9bdd1', '#fff5dc', '#f59eb9', '#ffd2e1'];
+    for (let r = size * 0.48; r > 6; r -= size * 0.055) {
+      const ci = Math.floor(r / (size * 0.055)) % cols.length;
+      if (ctxMap) {
+        ctxMap.strokeStyle = cols[ci];
+        ctxMap.lineWidth = size * 0.048;
+        ctxMap.beginPath();
+        ctxMap.arc(cx, cy, r, 0, Math.PI * 2);
+        ctxMap.stroke();
+      }
+      if (ctxBump) {
+        ctxBump.strokeStyle = ci % 2 === 0 ? 'rgb(208,208,208)' : 'rgb(112,112,112)';
+        ctxBump.lineWidth = size * 0.036;
+        ctxBump.beginPath();
+        ctxBump.arc(cx, cy, r, 0, Math.PI * 2);
+        ctxBump.stroke();
+      }
+    }
+  } else if (kind === 'studyRug') {
+    if (ctxMap) {
+      ctxMap.fillStyle = '#4b8f74';
+      ctxMap.fillRect(0, 0, size, size);
+      ctxMap.strokeStyle = '#ffd670';
+      ctxMap.lineWidth = size * 0.045;
+      ctxMap.strokeRect(size * 0.08, size * 0.08, size * 0.84, size * 0.84);
+      ctxMap.strokeStyle = '#2e5f4b';
+      ctxMap.lineWidth = size * 0.024;
+      ctxMap.strokeRect(size * 0.15, size * 0.15, size * 0.7, size * 0.7);
+      ctxMap.fillStyle = 'rgba(255,214,112,0.34)';
+      ctxMap.beginPath();
+      ctxMap.arc(size * 0.5, size * 0.5, size * 0.16, 0, Math.PI * 2);
+      ctxMap.fill();
+    }
+    fillBump(128);
+    if (ctxBump) {
+      ctxBump.strokeStyle = 'rgb(212,212,212)';
+      ctxBump.lineWidth = size * 0.04;
+      ctxBump.strokeRect(size * 0.08, size * 0.08, size * 0.84, size * 0.84);
+    }
+  } else if (kind === 'quilt') {
+    if (ctxMap) {
+      ctxMap.fillStyle = '#ffeef4';
+      ctxMap.fillRect(0, 0, size, size);
+    }
+    fillBump(160);
+    const cells = 4;
+    const cs = size / cells;
+    const patches = ['#ffd0e0', '#fff4d8', '#d9f2ec', '#e9dcff'];
+    for (let r = 0; r < cells; r++) {
+      for (let c = 0; c < cells; c++) {
+        if (ctxMap) {
+          ctxMap.fillStyle = patches[(r + c) % patches.length];
+          ctxMap.fillRect(c * cs, r * cs, cs, cs);
+          ctxMap.strokeStyle = 'rgba(255,255,255,0.65)';
+          ctxMap.setLineDash([4, 4]);
+          ctxMap.lineWidth = 1.6;
+          ctxMap.strokeRect(c * cs + 2, r * cs + 2, cs - 4, cs - 4);
+          ctxMap.setLineDash([]);
+        }
+        if (ctxBump) {
+          ctxBump.strokeStyle = 'rgb(64,64,64)';
+          ctxBump.lineWidth = 2.4;
+          ctxBump.strokeRect(c * cs, r * cs, cs, cs);
+        }
+      }
+    }
+  }
+
+  const set: WorldPBRTextureSet = {
+    map: kind !== 'copperBrushed' ? finalizeCanvasTex(cMap, THREE.SRGBColorSpace, true) : undefined,
+    bumpMap: ctxBump ? finalizeCanvasTex(cBump, THREE.NoColorSpace, true) : undefined,
+    roughnessMap: cRough ? finalizeCanvasTex(cRough, THREE.NoColorSpace, true) : undefined,
+  };
+  return set;
+}
+
+/**
+ * Returns a cached PBR texture set for a world, nature, architecture, or interior material.
+ * Optionally wraps repeatX/repeatY cleanly via shared Canvas source clones.
+ */
+export function getWorldTextureSet(
+  kind: WorldTexKind,
+  repeatX = 1,
+  repeatY = 1
+): WorldPBRTextureSet {
+  let base = baseSetCache.get(kind);
+  if (!base) {
+    base = buildWorldTextureSet(kind);
+    baseSetCache.set(kind, base);
+  }
+  if (Math.abs(repeatX - 1) < 0.001 && Math.abs(repeatY - 1) < 0.001) {
+    return base;
+  }
+  return {
+    map: getRepeatedClone(`${kind}_map`, base.map, repeatX, repeatY),
+    bumpMap: getRepeatedClone(`${kind}_bump`, base.bumpMap, repeatX, repeatY),
+    roughnessMap: getRepeatedClone(`${kind}_rough`, base.roughnessMap, repeatX, repeatY),
+  };
+}
+
+/**
+ * Cleanly disposes all world texture caches when tearing down the 3D engine.
+ */
+export function disposeAllWorldTextures(): void {
+  baseSetCache.forEach((set) => {
+    set.map?.dispose();
+    set.bumpMap?.dispose();
+    set.roughnessMap?.dispose();
+  });
+  baseSetCache.clear();
+  tiledCloneCache.forEach((t) => t.dispose());
+  tiledCloneCache.clear();
+  if (cachedCausticTex) {
+    cachedCausticTex.dispose();
+    cachedCausticTex = null;
+  }
+  if (cachedDetailTex) {
+    cachedDetailTex.dispose();
+    cachedDetailTex = null;
+  }
+}

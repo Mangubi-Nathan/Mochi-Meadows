@@ -21,6 +21,7 @@ import {
   getOrCreateBellyTexture,
   getOrCreateBodyTexture,
   getOrCreateFaceTexture,
+  getOrCreateHeadTexture,
   getSoftShadowTexture,
 } from './mochiTextures3D';
 import { MOCHI_GEO as GEO } from './mochiGeometries3D';
@@ -66,6 +67,7 @@ export interface MochiActorOptions {
   weatherBehavior?: 'dancing' | 'sheltering' | 'stargazing' | 'shivering' | 'idle';
   emoteAnim?: MochiEmoteAnim;
   fishingProgress?: number;
+  housePose?: 'sit' | 'sleep' | 'bath' | 'read' | 'stargaze';
   cloudWings?: boolean;
   thermalWings?: boolean;
 }
@@ -257,6 +259,8 @@ export interface MochiRig {
   faceMesh: THREE.Mesh;
   leftFoot: THREE.Mesh;
   rightFoot: THREE.Mesh;
+  leftLeg: THREE.Mesh;
+  rightLeg: THREE.Mesh;
   leftArmPivot: THREE.Group;
   rightArmPivot: THREE.Group;
   leftArm: THREE.Mesh;
@@ -277,6 +281,7 @@ export interface MochiRig {
   auraGroup: THREE.Group;
   auraOrbs: THREE.Mesh[];
   mainMat: THREE.MeshPhysicalMaterial;
+  headMat: THREE.MeshPhysicalMaterial;
   bellyMat: THREE.MeshStandardMaterial;
   accentMat: THREE.MeshStandardMaterial;
   hatMat: THREE.MeshStandardMaterial;
@@ -334,6 +339,7 @@ export interface MochiRig {
   lastOutKey: string;
   lastFaceKey: string;
   lastBodyTexKey: string;
+  lastHeadTexKey: string;
   lastBellyTexKey: string;
   lastCoatFinish: string;
 }
@@ -341,6 +347,7 @@ export interface MochiRig {
 export function disposeMochiRig(rig: MochiRig): void {
   const mats: (THREE.Material | undefined)[] = [
     rig.mainMat,
+    rig.headMat,
     rig.bellyMat,
     rig.accentMat,
     rig.hatMat,
@@ -372,7 +379,18 @@ export function createMochiRig(): MochiRig {
   const hairMaps = getHairSurfaceMaps();
 
   const mainMat = new THREE.MeshPhysicalMaterial({
-    color: 0xffb3c7,
+    color: 0xffffff,
+    bumpMap: plushSurface.bumpMap,
+    bumpScale: 0.004,
+    roughnessMap: plushSurface.roughnessMap,
+    roughness: 0.56,
+    metalness: 0.01,
+    sheen: 0.44,
+    sheenRoughness: 0.58,
+    sheenColor: new THREE.Color(0xfff4f8),
+  });
+  const headMat = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff,
     bumpMap: plushSurface.bumpMap,
     bumpScale: 0.004,
     roughnessMap: plushSurface.roughnessMap,
@@ -467,10 +485,10 @@ export function createMochiRig(): MochiRig {
   });
   const faceMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.32,
+    roughness: 0.42,
     metalness: 0.0,
     transparent: true,
-    alphaTest: 0.02,
+    alphaTest: 0.01,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -2,
@@ -503,37 +521,47 @@ export function createMochiRig(): MochiRig {
   root.add(highlightRing);
 
   const torsoMesh = new THREE.Mesh(GEO.torso, mainMat);
-  torsoMesh.position.y = 0.36;
+  torsoMesh.position.y = 0.37;
   torsoMesh.scale.set(1.06, 0.94, 0.96);
   torsoMesh.castShadow = true;
   torsoMesh.receiveShadow = true;
   bodyPivot.add(torsoMesh);
 
   const bellyMesh = new THREE.Mesh(GEO.belly, bellyMat);
-  bellyMesh.position.set(0, 0.32, 0.168);
+  bellyMesh.position.set(0, 0.34, 0.155);
   bellyMesh.scale.set(0.92, 0.84, 0.68);
   bodyPivot.add(bellyMesh);
 
-  const leftFoot = new THREE.Mesh(GEO.foot, darkMat);
-  leftFoot.position.set(-0.155, 0.095, 0.04);
+  const leftLeg = new THREE.Mesh(GEO.leg, mainMat);
+  leftLeg.position.set(-0.145, 0.165, 0.02);
+  leftLeg.castShadow = true;
+  bodyPivot.add(leftLeg);
+
+  const rightLeg = new THREE.Mesh(GEO.leg, mainMat);
+  rightLeg.position.set(0.145, 0.165, 0.02);
+  rightLeg.castShadow = true;
+  bodyPivot.add(rightLeg);
+
+  const leftFoot = new THREE.Mesh(GEO.foot, mainMat);
+  leftFoot.position.set(-0.145, 0.086, 0.04);
   leftFoot.scale.set(1, 0.72, 1.32);
   leftFoot.castShadow = true;
   bodyPivot.add(leftFoot);
 
-  const rightFoot = new THREE.Mesh(GEO.foot, darkMat);
-  rightFoot.position.set(0.155, 0.095, 0.04);
+  const rightFoot = new THREE.Mesh(GEO.foot, mainMat);
+  rightFoot.position.set(0.145, 0.086, 0.04);
   rightFoot.scale.set(1, 0.72, 1.32);
   rightFoot.castShadow = true;
   bodyPivot.add(rightFoot);
 
   // Anatomical Shoulder Pivots so arms swing smoothly around shoulder sockets!
   const leftArmPivot = new THREE.Group();
-  leftArmPivot.position.set(-0.295, 0.5, 0.02);
+  leftArmPivot.position.set(-0.282, 0.485, 0.02);
   leftArmPivot.rotation.z = -0.34;
   bodyPivot.add(leftArmPivot);
 
   const rightArmPivot = new THREE.Group();
-  rightArmPivot.position.set(0.295, 0.5, 0.02);
+  rightArmPivot.position.set(0.282, 0.485, 0.02);
   rightArmPivot.rotation.z = 0.34;
   bodyPivot.add(rightArmPivot);
 
@@ -552,17 +580,17 @@ export function createMochiRig(): MochiRig {
   rightArmPivot.add(rightSleeveGroup);
 
   const tailGroup = new THREE.Group();
-  tailGroup.position.set(0, 0.26, -0.3);
+  tailGroup.position.set(0, 0.24, -0.27);
   bodyPivot.add(tailGroup);
 
   const backGroup = new THREE.Group();
   bodyPivot.add(backGroup);
 
   const headGroup = new THREE.Group();
-  headGroup.position.y = 0.81;
+  headGroup.position.y = 0.875;
   bodyPivot.add(headGroup);
 
-  const headMesh = new THREE.Mesh(GEO.head, mainMat);
+  const headMesh = new THREE.Mesh(GEO.head, headMat);
   headMesh.scale.set(1.08, 0.98, 1.0);
   headMesh.castShadow = true;
   headMesh.receiveShadow = true;
@@ -593,7 +621,7 @@ export function createMochiRig(): MochiRig {
   bodyPivot.add(rightShoeGroup);
 
   const hatGroup = new THREE.Group();
-  hatGroup.position.set(0, 0.4, 0);
+  hatGroup.position.set(0, 0.39, 0);
   headGroup.add(hatGroup);
 
   const auraGroup = new THREE.Group();
@@ -726,6 +754,8 @@ export function createMochiRig(): MochiRig {
     faceMesh,
     leftFoot,
     rightFoot,
+    leftLeg,
+    rightLeg,
     leftArmPivot,
     rightArmPivot,
     leftArm,
@@ -746,6 +776,7 @@ export function createMochiRig(): MochiRig {
     auraGroup,
     auraOrbs,
     mainMat,
+    headMat,
     bellyMat,
     accentMat,
     hatMat,
@@ -825,13 +856,14 @@ export function createMochiRig(): MochiRig {
     bellyBaseScale: [0.95, 0.86, 0.72],
     footBaseScale: [1, 0.72, 1.32],
     armBaseScale: [1, 1, 1],
-    armBaseX: 0.305,
+    armBaseX: 0.282,
     lastSpecKey: '',
     lastHatKey: '',
     lastHairKey: '',
     lastOutKey: '',
     lastFaceKey: '',
     lastBodyTexKey: '',
+    lastHeadTexKey: '',
     lastBellyTexKey: '',
     lastCoatFinish: '',
   };
@@ -883,8 +915,8 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, faceGear = 
     rig.bellyBaseScale = [0.98, 0.86, 0.76];
     rig.footBaseScale = [1.24, 0.52, 1.46];
     rig.armBaseScale = [0.95, 1.0, 0.95];
-    rig.leftFoot.material = rig.darkMat;
-    rig.rightFoot.material = rig.darkMat;
+    rig.leftFoot.material = rig.mainMat;
+    rig.rightFoot.material = rig.mainMat;
   } else if (sp === 'bear') {
     rig.headMesh.scale.set(1.12, 1.0, 1.02);
     rig.faceMesh.scale.set(1.12, 1.0, 1.03);
@@ -892,8 +924,8 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, faceGear = 
     rig.bellyBaseScale = [0.98, 0.88, 0.76];
     rig.footBaseScale = [1.08, 0.72, 1.35];
     rig.armBaseScale = [1.1, 1.04, 1.1];
-    rig.leftFoot.material = rig.darkMat;
-    rig.rightFoot.material = rig.darkMat;
+    rig.leftFoot.material = rig.mainMat;
+    rig.rightFoot.material = rig.mainMat;
   } else if (sp === 'axolotl') {
     rig.headMesh.scale.set(1.14, 0.92, 1.04);
     rig.faceMesh.scale.set(1.14, 0.92, 1.05);
@@ -901,15 +933,15 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, faceGear = 
     rig.bellyBaseScale = [0.92, 0.84, 0.72];
     rig.footBaseScale = [1.0, 0.65, 1.3];
     rig.armBaseScale = [0.9, 0.95, 0.9];
-    rig.leftFoot.material = rig.darkMat;
-    rig.rightFoot.material = rig.darkMat;
+    rig.leftFoot.material = rig.mainMat;
+    rig.rightFoot.material = rig.mainMat;
   } else if (sp === 'slime') {
     rig.torsoBaseScale = [1.24, 1.08, 1.18];
     rig.bellyBaseScale = [0.95, 0.86, 0.72];
     rig.footBaseScale = [1, 0.7, 1.35];
     rig.armBaseScale = [1, 1, 1];
-    rig.leftFoot.material = rig.darkMat;
-    rig.rightFoot.material = rig.darkMat;
+    rig.leftFoot.material = rig.mainMat;
+    rig.rightFoot.material = rig.mainMat;
   } else {
     rig.headMesh.scale.set(1.08, 0.98, 1.0);
     rig.faceMesh.scale.set(1.08, 0.98, 1.01);
@@ -917,8 +949,8 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, faceGear = 
     rig.bellyBaseScale = [0.95, 0.86, 0.72];
     rig.footBaseScale = [1.0, 0.7, 1.35];
     rig.armBaseScale = [1, 1, 1];
-    rig.leftFoot.material = rig.darkMat;
-    rig.rightFoot.material = rig.darkMat;
+    rig.leftFoot.material = rig.mainMat;
+    rig.rightFoot.material = rig.mainMat;
   }
   rig.torsoMesh.scale.set(rig.torsoBaseScale[0], rig.torsoBaseScale[1], rig.torsoBaseScale[2]);
   rig.bellyMesh.scale.set(rig.bellyBaseScale[0], rig.bellyBaseScale[1], rig.bellyBaseScale[2]);
@@ -951,7 +983,7 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, faceGear = 
       }
     }
     const nose = new THREE.Mesh(GEO.muzzle, rig.noseMat);
-    nose.position.set(0, -0.04, 0.422);
+    nose.position.set(0, -0.035, 0.415);
     nose.scale.set(0.28, 0.2, 0.2);
     rig.speciesGroup.add(nose);
   } else if (sp === 'bunny') {
@@ -977,7 +1009,7 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, faceGear = 
       rig.earGroup.add(inner);
     }
     const nose = new THREE.Mesh(GEO.muzzle, rig.noseMat);
-    nose.position.set(0, -0.038, 0.424);
+    nose.position.set(0, -0.032, 0.418);
     nose.scale.set(0.28, 0.22, 0.2);
     rig.speciesGroup.add(nose);
   } else if (sp === 'bear') {
@@ -994,7 +1026,7 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, faceGear = 
       rig.earGroup.add(inner);
     }
     const nose = new THREE.Mesh(GEO.muzzle, rig.noseMat);
-    nose.position.set(0, -0.036, 0.43);
+    nose.position.set(0, -0.032, 0.424);
     nose.scale.set(0.36, 0.26, 0.24);
     rig.speciesGroup.add(nose);
   } else if (sp === 'fox') {
@@ -1025,21 +1057,21 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, faceGear = 
       rig.earGroup.add(tuft);
     }
     const snout = new THREE.Mesh(GEO.snoutCone, creamMat);
-    snout.position.set(0, -0.042, 0.425);
+    snout.position.set(0, -0.04, 0.402);
     snout.rotation.x = Math.PI / 2 + 0.06;
-    snout.scale.set(0.72, 0.68, 0.56);
+    snout.scale.set(0.56, 0.4, 0.4);
     rig.speciesGroup.add(snout);
 
     const nose = new THREE.Mesh(GEO.muzzle, rig.noseMat);
-    nose.position.set(0, -0.046, 0.49);
-    nose.scale.set(0.24, 0.2, 0.2);
+    nose.position.set(0, -0.044, 0.466);
+    nose.scale.set(0.22, 0.18, 0.18);
     rig.speciesGroup.add(nose);
   } else if (sp === 'dragon') {
     for (const k of [-1, 1]) {
-      const horn = new THREE.Mesh(GEO.hairAhoge, goldMat);
-      horn.position.set(k * 0.18, 0.35, -0.02);
-      horn.rotation.set(-0.28, k > 0 ? 1.75 : 1.39, -k * 0.22);
-      horn.scale.set(1.45, 1.55, 1.45);
+      const horn = new THREE.Mesh(GEO.dragonHorn, goldMat);
+      horn.position.set(k * 0.175, 0.33, -0.02);
+      horn.rotation.set(-0.08, 0, -k * 0.25);
+      horn.scale.setScalar(1.05);
       horn.castShadow = true;
       rig.earGroup.add(horn);
 
@@ -1050,13 +1082,13 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, faceGear = 
       rig.earGroup.add(earFin);
     }
     const snout = new THREE.Mesh(GEO.muzzle, rig.mainMat);
-    snout.position.set(0, -0.042, 0.405);
-    snout.scale.set(0.86, 0.5, 0.58);
+    snout.position.set(0, -0.036, 0.395);
+    snout.scale.set(0.6, 0.34, 0.42);
     rig.speciesGroup.add(snout);
     for (const k of [-1, 1]) {
       const nostril = new THREE.Mesh(GEO.muzzle, rig.accentMat);
-      nostril.position.set(k * 0.046, -0.028, 0.468);
-      nostril.scale.set(0.18, 0.14, 0.15);
+      nostril.position.set(k * 0.038, -0.026, 0.445);
+      nostril.scale.set(0.16, 0.12, 0.14);
       rig.speciesGroup.add(nostril);
     }
     for (let s = 0; s < 3; s++) {
@@ -1095,15 +1127,15 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, faceGear = 
       rig.speciesGroup.add(browArch);
     }
     const beak = new THREE.Mesh(GEO.beakCone, beakMat);
-    beak.position.set(0, -0.032, 0.468);
+    beak.position.set(0, -0.028, 0.452);
     beak.rotation.x = Math.PI * 0.58;
-    beak.scale.set(1.06, 1.15, 0.92);
+    beak.scale.set(0.88, 0.96, 0.78);
     rig.speciesGroup.add(beak);
 
     const lowerBeak = new THREE.Mesh(GEO.beakLower, goldMat);
-    lowerBeak.position.set(0, -0.068, 0.445);
+    lowerBeak.position.set(0, -0.056, 0.432);
     lowerBeak.rotation.x = Math.PI * 0.48;
-    lowerBeak.scale.set(0.95, 0.88, 0.78);
+    lowerBeak.scale.set(0.8, 0.75, 0.68);
     rig.speciesGroup.add(lowerBeak);
 
     const wingL = new THREE.Group();
@@ -1212,20 +1244,20 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, faceGear = 
       }
     }
     const nose = new THREE.Mesh(GEO.muzzle, rig.noseMat);
-    nose.position.set(0, -0.036, 0.428);
-    nose.scale.set(0.34, 0.24, 0.22);
+    nose.position.set(0, -0.032, 0.422);
+    nose.scale.set(0.32, 0.22, 0.2);
     rig.speciesGroup.add(nose);
   } else if (sp === 'penguin') {
     const beak = new THREE.Mesh(GEO.beakCone, beakMat);
-    beak.position.set(0, -0.042, 0.458);
+    beak.position.set(0, -0.036, 0.445);
     beak.rotation.x = Math.PI * 0.52;
-    beak.scale.set(1.22, 1.12, 0.78);
+    beak.scale.set(1.05, 0.95, 0.72);
     rig.speciesGroup.add(beak);
 
     const lowerBeak = new THREE.Mesh(GEO.beakLower, goldMat);
-    lowerBeak.position.set(0, -0.076, 0.442);
+    lowerBeak.position.set(0, -0.066, 0.43);
     lowerBeak.rotation.x = Math.PI * 0.46;
-    lowerBeak.scale.set(1.12, 0.92, 0.7);
+    lowerBeak.scale.set(0.95, 0.8, 0.64);
     rig.speciesGroup.add(lowerBeak);
 
     const crest = new THREE.Mesh(GEO.earInnerCone, rig.darkMat);
@@ -1265,8 +1297,8 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, faceGear = 
       rig.earGroup.add(fork);
     }
     const nose = new THREE.Mesh(GEO.muzzle, rig.noseMat);
-    nose.position.set(0, -0.042, 0.428);
-    nose.scale.set(0.3, 0.22, 0.2);
+    nose.position.set(0, -0.036, 0.42);
+    nose.scale.set(0.28, 0.2, 0.18);
     rig.speciesGroup.add(nose);
 
     for (const [sx, sy, sz] of [[-0.22, 0.42, -0.24], [0.22, 0.44, -0.22], [-0.12, 0.34, -0.31], [0.14, 0.32, -0.3]]) {
@@ -1316,9 +1348,9 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, faceGear = 
     const isAxolotl = sp === 'axolotl';
     const isOwl = sp === 'owl';
     const isSlime = sp === 'slime';
-    const eyY = isFrog ? 0.35 : isSlime ? 0.02 : 0.024;
-    const eyZ = isFrog ? 0.355 : isSlime ? 0.40 : 0.436;
-    const spanX = isFrog ? 0.225 : isAxolotl ? 0.142 : isOwl ? 0.115 : 0.122;
+    const eyY = isFrog ? 0.34 : isSlime ? -0.008 : -0.004;
+    const eyZ = isFrog ? 0.345 : isSlime ? 0.395 : 0.422;
+    const spanX = isFrog ? 0.225 : isAxolotl ? 0.126 : isOwl ? 0.102 : 0.112;
 
     const glassGrp = new THREE.Group();
     const frameMat = faceGear === 1 ? STATIC_MAT.frameGold : STATIC_MAT.frameDark;
@@ -1874,7 +1906,7 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
   const addSideLocks = (lenScale = 0.95, sweepZ = 0.08) => {
     for (const k of [-1, 1]) {
       const sideGrp = new THREE.Group();
-      sideGrp.position.set(k * 0.405, 0.15, 0.06);
+      sideGrp.position.set(k * 0.388, 0.14, 0.05);
       const lock = new THREE.Mesh(GEO.hairLock, mat);
       lock.position.set(0, -0.13 - (lenScale - 1) * 0.05, 0.01);
       lock.rotation.set(sweepZ, 0, -k * 0.18);
@@ -1894,18 +1926,18 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     }
   };
 
-  // Forehead hairline bangs framing the upper brow cleanly
+  // Forehead hairline bangs framing the upper brow cleanly (negative rotX sweeps tips smoothly over forehead)
   const addPartedBangs = (spreadX = 0.13, lenScale = 0.85) => {
     for (const k of [-1, 1]) {
       const bang = new THREE.Mesh(GEO.hairLock, mat);
-      bang.position.set(k * spreadX, 0.285, 0.335);
-      bang.rotation.set(0.32, k * 0.22, k * 0.56);
+      bang.position.set(k * spreadX, 0.242, 0.335);
+      bang.rotation.set(-0.34, k * 0.2, k * 0.52);
       bang.scale.set(0.95, lenScale, 0.72);
       rig.hairGroup.add(bang);
 
       const subBang = new THREE.Mesh(GEO.hairLock, shade);
-      subBang.position.set(k * (spreadX + 0.075), 0.265, 0.31);
-      subBang.rotation.set(0.28, k * 0.32, k * 0.4);
+      subBang.position.set(k * (spreadX + 0.075), 0.228, 0.308);
+      subBang.rotation.set(-0.28, k * 0.28, k * 0.38);
       subBang.scale.set(0.7, lenScale * 0.8, 0.58);
       rig.hairGroup.add(subBang);
     }
@@ -1913,7 +1945,7 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
 
   // ==================== 1. MALE / SHORT STYLED CUTS ====================
   if (hairId === 'spiky') {
-    addCrownCap(-0.34);
+    addCrownCap(-0.04);
     if (isDomeHat) {
       for (const [sx, sy, sz, rx, rz] of [
         [-0.2, 0.3, 0.27, 0.95, 0.55],
@@ -1955,14 +1987,14 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     }
     for (const k of [-1, 0, 1]) {
       const b = new THREE.Mesh(GEO.hairSpike, shade);
-      b.position.set(k * 0.12, 0.31, 0.33);
-      b.rotation.set(2.15, 0, -k * 0.38);
+      b.position.set(k * 0.115, 0.245, 0.33);
+      b.rotation.set(Math.PI - 0.36, 0, -k * 0.36);
       b.scale.set(0.72, 0.7, 0.52);
       rig.hairGroup.add(b);
     }
     addSideLocks(0.7, 0.1);
   } else if (hairId === 'quiff') {
-    addCrownCap(-0.32);
+    addCrownCap(-0.04);
     const waveLift = isDomeHat ? 0.05 : hasCapHat ? 0.02 : 0;
     const crestGrp = new THREE.Group();
     crestGrp.position.set(0, 0.32, 0.22);
@@ -1981,14 +2013,14 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     if (!isDomeHat) rig.hairCrest = crestGrp;
 
     const bangTip = new THREE.Mesh(GEO.hairSpike, shade);
-    bangTip.position.set(0.18, 0.31, 0.31);
-    bangTip.rotation.set(1.6, 0, -0.95);
+    bangTip.position.set(0.17, 0.245, 0.325);
+    bangTip.rotation.set(Math.PI - 0.42, 0, -0.78);
     bangTip.scale.set(0.72, 0.75, 0.5);
     rig.hairGroup.add(bangTip);
 
     addSideLocks(0.68, 0.08);
   } else if (hairId === 'curtains') {
-    addCrownCap(-0.3);
+    addCrownCap(-0.04);
     addBackCap(0.95);
     addPartedBangs(0.15, 0.96);
     for (const k of [-1, 1]) {
@@ -2000,7 +2032,7 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     }
     addSideLocks(0.88, 0.1);
   } else if (hairId === 'tousled') {
-    addCrownCap(-0.32);
+    addCrownCap(-0.04);
     addAhogeWisp(0.03, 0.25, 1.05);
     const crestGrp = new THREE.Group();
     crestGrp.position.set(0, 0.32, 0);
@@ -2037,13 +2069,13 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
 
     for (const k of [-1, 0, 1]) {
       const wisp = new THREE.Mesh(GEO.hairSpike, mat);
-      wisp.position.set(k * 0.11, 0.3, 0.33);
-      wisp.rotation.set(2.2, 0, -k * 0.32);
+      wisp.position.set(k * 0.105, 0.245, 0.33);
+      wisp.rotation.set(Math.PI - 0.36, 0, -k * 0.3);
       wisp.scale.set(0.65, 0.64, 0.46);
       rig.hairGroup.add(wisp);
     }
   } else if (hairId === 'undercut') {
-    addCrownCap(-0.34);
+    addCrownCap(-0.04);
     const layerCount = 6;
     for (let i = 0; i < layerCount; i++) {
       const a = (i / layerCount) * Math.PI * 2;
@@ -2068,7 +2100,7 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     rig.hairTailBack = napeTail;
     rig.hairBackAmp = 0.62;
   } else if (hairId === 'pomp') {
-    addCrownCap(-0.32);
+    addCrownCap(-0.04);
     const pompScale = isDomeHat ? 0.72 : hasCapHat ? 0.85 : 1.0;
     const crestGrp = new THREE.Group();
     crestGrp.position.set(0, 0.34, 0.18);
@@ -2090,20 +2122,20 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
 
   // ==================== 2. FEMALE & LONG / EXPRESSIVE CUTS ====================
   } else if (hairId === 'bob') {
-    addCrownCap(-0.3);
+    addCrownCap(-0.04);
     addBackCap(1.04);
     addAhogeWisp(-0.02, -0.4, 0.88);
     for (const bx of [-0.16, -0.055, 0.055, 0.16]) {
       const bang = new THREE.Mesh(GEO.hairLock, mat);
-      bang.position.set(bx, 0.318, 0.315);
-      bang.rotation.set(0.48, bx * 0.65, -bx * 0.45);
+      bang.position.set(bx, 0.245, 0.33);
+      bang.rotation.set(-0.36, bx * 0.55, -bx * 0.42);
       bang.scale.set(0.9, 0.72, 0.64);
       rig.hairGroup.add(bang);
     }
     // Sculpted layered inward bob locks flanking temples/cheeks
     for (const k of [-1, 1]) {
       const sideGrp = new THREE.Group();
-      sideGrp.position.set(k * 0.395, 0.16, 0.02);
+      sideGrp.position.set(k * 0.382, 0.15, 0.02);
       const bobTail = new THREE.Mesh(GEO.hairTail, mat);
       bobTail.position.set(0, -0.14, 0);
       bobTail.rotation.set(0.12, 0, -k * 0.2);
@@ -2121,17 +2153,17 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
       else rig.hairSideR = sideGrp;
     }
   } else if (hairId === 'twintails') {
-    addCrownCap(-0.32);
+    addCrownCap(-0.04);
     addPartedBangs(0.12, 0.78);
     addAhogeWisp(0.02, 0.42, 0.9);
     for (const k of [-1, 1]) {
       const band = new THREE.Mesh(GEO.hairBand, bandMat);
-      band.position.set(k * 0.4, 0.14, -0.08);
+      band.position.set(k * 0.385, 0.14, -0.08);
       band.rotation.y = (k * Math.PI) / 2;
       rig.hairGroup.add(band);
 
       const tailGrp = new THREE.Group();
-      tailGrp.position.set(k * 0.42, 0.14, -0.09);
+      tailGrp.position.set(k * 0.395, 0.14, -0.09);
       const upper = new THREE.Mesh(GEO.hairTail, mat);
       upper.position.set(k * 0.1, -0.15, -0.03);
       upper.rotation.set(0.12, 0, k * 0.42);
@@ -2151,23 +2183,23 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     }
     addSideLocks(0.82, 0.1);
   } else if (hairId === 'ponytail') {
-    addCrownCap(-0.32);
+    addCrownCap(-0.04);
     for (const bx of [-0.14, 0, 0.14]) {
       const bang = new THREE.Mesh(GEO.hairLock, mat);
-      bang.position.set(bx, 0.318, 0.315);
-      bang.rotation.set(0.46, bx * 0.45, -bx * 0.4);
+      bang.position.set(bx, 0.245, 0.33);
+      bang.rotation.set(-0.36, bx * 0.42, -bx * 0.36);
       bang.scale.set(0.88, 0.7, 0.64);
       rig.hairGroup.add(bang);
     }
     addSideLocks(0.82, 0.1);
 
     const band = new THREE.Mesh(GEO.hairBand, bandMat);
-    band.position.set(0, 0.24, -0.4);
+    band.position.set(0, 0.24, -0.385);
     band.rotation.x = 0.4;
     rig.hairGroup.add(band);
 
     const tailGrp = new THREE.Group();
-    tailGrp.position.set(0, 0.24, -0.41);
+    tailGrp.position.set(0, 0.24, -0.39);
     const tailMain = new THREE.Mesh(GEO.hairTail, mat);
     tailMain.position.set(0, -0.2, -0.13);
     tailMain.rotation.x = -0.54;
@@ -2184,13 +2216,13 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     rig.hairGroup.add(tailGrp);
     rig.hairTailBack = tailGrp;
   } else if (hairId === 'long_wavy') {
-    addCrownCap(-0.32);
+    addCrownCap(-0.04);
     addBackCap(1.06);
     addPartedBangs(0.14, 0.84);
     addSideLocks(1.16, 0.1);
 
     const waveGrp = new THREE.Group();
-    waveGrp.position.set(0, 0.04, -0.36);
+    waveGrp.position.set(0, 0.04, -0.345);
     for (const k of [-1, 0, 1]) {
       const wave = new THREE.Mesh(GEO.hairTail, k === 0 ? mat : shade);
       wave.position.set(k * 0.18, -0.2, -0.03);
@@ -2207,14 +2239,14 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     rig.hairGroup.add(waveGrp);
     rig.hairTailBack = waveGrp;
   } else if (hairId === 'space_buns') {
-    addCrownCap(-0.32);
+    addCrownCap(-0.04);
     addPartedBangs(0.14, 0.78);
-    const bunX = isDomeHat ? 0.38 : 0.3;
-    const bunY = isDomeHat ? 0.24 : 0.41;
+    const bunX = isDomeHat ? 0.4 : 0.34;
+    const bunY = isDomeHat ? 0.22 : 0.35;
     const bunS = isDomeHat ? 0.98 : 1.15;
     for (const k of [-1, 1]) {
       const bunGrp = new THREE.Group();
-      bunGrp.position.set(k * bunX, bunY, -0.06);
+      bunGrp.position.set(k * bunX, bunY, -0.14);
       const bun = new THREE.Mesh(GEO.hairCurl, mat);
       bun.scale.set(1.12 * bunS, 1.08 * bunS, 1.08 * bunS);
       bun.castShadow = true;
@@ -2231,13 +2263,13 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     }
     addSideLocks(0.88, 0.1);
   } else if (hairId === 'braids') {
-    addCrownCap(-0.32);
+    addCrownCap(-0.04);
     addBackCap(0.95);
     addPartedBangs(0.14, 0.8);
     rig.hairTailAmp = 0.82;
     for (const k of [-1, 1]) {
       const braidGrp = new THREE.Group();
-      braidGrp.position.set(k * 0.41, 0.06, 0.02);
+      braidGrp.position.set(k * 0.392, 0.06, 0.02);
       for (let seg = 0; seg < 4; seg++) {
         const bead = new THREE.Mesh(GEO.hairBraidBead, seg % 2 === 0 ? mat : shade);
         bead.position.set(k * (0.02 + seg * 0.015), -seg * 0.105, 0.01 * seg);
@@ -2262,18 +2294,18 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
       else rig.hairTailR = braidGrp;
     }
   } else if (hairId === 'hime') {
-    addCrownCap(-0.3);
+    addCrownCap(-0.04);
     addBackCap(1.06);
     for (const bx of [-0.17, -0.085, 0, 0.085, 0.17]) {
       const bang = new THREE.Mesh(GEO.hairLock, mat);
-      bang.position.set(bx, 0.315, 0.315);
-      bang.rotation.set(0.46, bx * 0.45, -bx * 0.15);
+      bang.position.set(bx, 0.242, 0.33);
+      bang.rotation.set(-0.35, bx * 0.4, -bx * 0.15);
       bang.scale.set(0.86, 0.68, 0.62);
       rig.hairGroup.add(bang);
     }
     for (const k of [-1, 1]) {
       const sideGrp = new THREE.Group();
-      sideGrp.position.set(k * 0.395, 0.14, 0.06);
+      sideGrp.position.set(k * 0.382, 0.14, 0.05);
       const himeLock = new THREE.Mesh(GEO.hairTail, mat);
       himeLock.position.set(0, -0.18, 0);
       himeLock.rotation.z = -k * 0.06;
@@ -2285,7 +2317,7 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
       else rig.hairSideR = sideGrp;
     }
     const backVeil = new THREE.Group();
-    backVeil.position.set(0, 0.04, -0.36);
+    backVeil.position.set(0, 0.04, -0.345);
     for (const k of [-1, 0, 1]) {
       const veil = new THREE.Mesh(GEO.hairTail, k === 0 ? mat : shade);
       veil.position.set(k * 0.19, -0.2, -0.04);
@@ -2297,17 +2329,17 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     rig.hairTailBack = backVeil;
     rig.hairBackAmp = 0.86;
   } else if (hairId === 'pixie_curl') {
-    addCrownCap(-0.32);
+    addCrownCap(-0.04);
     addAhogeWisp(0.02, 0.18, 0.95);
     const sweep = new THREE.Mesh(GEO.hairLock, mat);
-    sweep.position.set(-0.06, 0.32, 0.31);
-    sweep.rotation.set(0.45, -0.18, -0.85);
+    sweep.position.set(-0.06, 0.245, 0.33);
+    sweep.rotation.set(-0.36, -0.18, -0.75);
     sweep.scale.set(0.95, 1.04, 0.68);
     rig.hairGroup.add(sweep);
 
     for (const k of [-1, 1]) {
       const sideGrp = new THREE.Group();
-      sideGrp.position.set(k * 0.395, 0.12, 0.02);
+      sideGrp.position.set(k * 0.382, 0.12, 0.02);
       const earCurl = new THREE.Mesh(GEO.hairCurl, shade);
       earCurl.position.set(0, -0.08, 0);
       earCurl.scale.set(0.76, 0.98, 0.85);
@@ -2342,30 +2374,30 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
       rig.hairGroup.add(crestGrp);
       rig.hairCrest = crestGrp;
     } else {
-      addCrownCap(-0.32);
+      addCrownCap(-0.04);
     }
   } else if (hairId === 'prince_part') {
-    addCrownCap(-0.32);
+    addCrownCap(-0.04);
     addBackCap(0.98);
     addAhogeWisp(-0.02, -0.22, 0.88);
     const swoosh = new THREE.Mesh(GEO.hairLock, mat);
-    swoosh.position.set(0.08, 0.32, 0.31);
-    swoosh.rotation.set(0.42, 0.25, 0.88);
+    swoosh.position.set(0.08, 0.245, 0.33);
+    swoosh.rotation.set(-0.34, 0.22, 0.78);
     swoosh.scale.set(1.06, 1.18, 0.74);
     rig.hairGroup.add(swoosh);
     addSideLocks(0.86, 0.1);
   } else if (hairId === 'twin_drills') {
-    addCrownCap(-0.32);
+    addCrownCap(-0.04);
     addPartedBangs(0.14, 0.78);
     addAhogeWisp(0.0, 0.3, 0.92);
     for (const k of [-1, 1]) {
       const band = new THREE.Mesh(GEO.hairBand, bandMat);
-      band.position.set(k * 0.4, 0.14, -0.06);
+      band.position.set(k * 0.385, 0.14, -0.06);
       band.rotation.y = (k * Math.PI) / 2;
       rig.hairGroup.add(band);
 
       const drillGrp = new THREE.Group();
-      drillGrp.position.set(k * 0.43, 0.14, -0.06);
+      drillGrp.position.set(k * 0.405, 0.14, -0.06);
 
       const helix = new THREE.Mesh(GEO.hairSpiral, mat);
       helix.position.set(k * 0.09, -0.04, -0.02);
@@ -2386,7 +2418,7 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     }
     addSideLocks(0.75, 0.08);
   } else if (hairId === 'messy_bun') {
-    addCrownCap(-0.32);
+    addCrownCap(-0.04);
     addBackCap(0.95);
     addPartedBangs(0.13, 0.78);
     addSideLocks(0.86, 0.12);
@@ -2406,7 +2438,7 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     rig.hairTailBack = bunGrp;
     rig.hairBackAmp = 0.45;
   } else if (hairId === 'braid_crown') {
-    addCrownCap(-0.31);
+    addCrownCap(-0.04);
     addBackCap(1.0);
     addPartedBangs(0.15, 0.76);
     addSideLocks(0.82, 0.1);
@@ -2474,12 +2506,18 @@ function rebuildOutfitParts(
   rig.leftArm.material = armMat;
   rig.rightArm.material = armMat;
 
-  const armX = hasLongSleeves ? 0.316 : 0.295;
+  const armX = hasLongSleeves ? 0.298 : 0.282;
   rig.armBaseX = armX;
   rig.leftArmPivot.position.x = -armX;
   rig.rightArmPivot.position.x = armX;
   rig.leftArm.position.set(0, 0, 0);
   rig.rightArm.position.set(0, 0, 0);
+
+  const hasPants = bottom === 'trousers' || bottom === 'jeans' || bottom === 'shorts' || bottom === 'cargo_pants';
+  const hasSkirt =
+    bottom === 'pleated_skirt' || bottom === 'flared_skirt' || bottom === 'petal_skirt' || bottom === 'hakama';
+  const hasBottom = hasPants || hasSkirt;
+  const tuckedW = hasSkirt ? 0.99 : hasPants ? 1.03 : 1.07;
 
   // Bind tactile woven fabric textures to outfit materials
   const topFabric: FabricKind =
@@ -2602,8 +2640,8 @@ function rebuildOutfitParts(
     }
 
     if (!isSlime) {
-      const legLen = bottom === 'shorts' ? 0.65 : 1.0;
-      const legY = bottom === 'shorts' ? 0.14 : 0.11;
+      const legLen = bottom === 'shorts' ? 0.48 : 0.68;
+      const legY = bottom === 'shorts' ? 0.195 : 0.155;
       for (const k of [-1, 1]) {
         const leg = new THREE.Mesh(GEO.pantLeg, hipMat);
         leg.position.set(k * 0.14, legY, 0.02);
@@ -2612,13 +2650,13 @@ function rebuildOutfitParts(
 
         if (bottom === 'cargo_pants') {
           const pocket = new THREE.Mesh(GEO.outfitBib, mat1);
-          pocket.position.set(k * 0.25, 0.14, 0.04);
+          pocket.position.set(k * 0.24, 0.17, 0.04);
           pocket.rotation.y = (k * Math.PI) / 2;
-          pocket.scale.set(0.38, 0.35, 0.55);
+          pocket.scale.set(0.36, 0.32, 0.52);
           rig.outfitGroup.add(pocket);
         } else if (bottom === 'jeans') {
           const cuff = new THREE.Mesh(GEO.shoeCuff, whiteMat);
-          cuff.position.set(k * 0.14, 0.03, 0.02);
+          cuff.position.set(k * 0.14, 0.098, 0.02);
           cuff.scale.set(1.12, 0.35, 1.15);
           rig.outfitGroup.add(cuff);
         }
@@ -2695,78 +2733,78 @@ function rebuildOutfitParts(
   // ==================== 2. TOPS ====================
   if (top === 'tshirt') {
     const tee = new THREE.Mesh(GEO.outfitTunic, mat1);
-    tee.position.set(0, 0.36, 0);
-    tee.scale.set(1.07, 0.72, 1.04);
+    tee.position.set(0, hasBottom ? 0.38 : 0.36, 0);
+    tee.scale.set(tuckedW, hasBottom ? 0.66 : 0.72, tuckedW - 0.02);
     tee.castShadow = true;
     rig.outfitGroup.add(tee);
 
     const collar = new THREE.Mesh(GEO.outfitCollar, whiteMat);
-    collar.position.set(0, isSlime ? 0.46 : 0.54, 0);
+    collar.position.set(0, isSlime ? 0.46 : 0.555, 0);
     collar.rotation.x = Math.PI / 2;
     collar.scale.set(1.02, 0.98, 0.75);
     rig.outfitGroup.add(collar);
 
     const emblem = new THREE.Mesh(GEO.pom, goldMat);
-    emblem.position.set(0.11, 0.42, 0.365);
+    emblem.position.set(0.11, 0.43, 0.358);
     emblem.scale.set(0.55, 0.55, 0.28);
     rig.outfitGroup.add(emblem);
   } else if (top === 'hoodie') {
     const body = new THREE.Mesh(GEO.outfitTunic, mat1);
-    body.position.set(0, 0.35, 0);
-    body.scale.set(1.1, 0.84, 1.06);
+    body.position.set(0, 0.36, 0);
+    body.scale.set(1.11, 0.84, 1.07);
     body.castShadow = true;
     rig.outfitGroup.add(body);
 
     const hood = new THREE.Mesh(GEO.scarfTorus, mat1);
-    hood.position.set(0, isSlime ? 0.46 : 0.54, -0.05);
+    hood.position.set(0, isSlime ? 0.46 : 0.555, -0.05);
     hood.rotation.x = Math.PI / 2 + 0.18;
     hood.scale.set(1.12, 1.14, 1.05);
     rig.outfitGroup.add(hood);
 
     const pocket = new THREE.Mesh(GEO.outfitBib, mat2);
-    pocket.position.set(0, 0.28, 0.38);
+    pocket.position.set(0, 0.29, 0.385);
     pocket.scale.set(0.75, 0.45, 0.45);
     rig.outfitGroup.add(pocket);
 
     for (const k of [-1, 1]) {
       const string = new THREE.Mesh(GEO.outfitStrap, whiteMat);
-      string.position.set(k * 0.06, 0.44, 0.37);
+      string.position.set(k * 0.06, 0.45, 0.37);
       string.scale.set(0.28, 0.48, 0.35);
       rig.outfitGroup.add(string);
     }
   } else if (top === 'cardigan') {
     const body = new THREE.Mesh(GEO.outfitTunic, mat1);
-    body.position.set(0, 0.35, 0);
-    body.scale.set(1.09, 0.82, 1.05);
+    body.position.set(0, 0.36, 0);
+    body.scale.set(1.1, 0.82, 1.06);
     body.castShadow = true;
     rig.outfitGroup.add(body);
 
     const shirt = new THREE.Mesh(GEO.outfitBib, whiteMat);
-    shirt.position.set(0, 0.4, 0.34);
+    shirt.position.set(0, 0.41, 0.34);
     shirt.scale.set(0.45, 0.85, 0.65);
     rig.outfitGroup.add(shirt);
 
     for (let b = 0; b < 3; b++) {
       const btn = new THREE.Mesh(GEO.pom, creamMat);
-      btn.position.set(0.05, 0.45 - b * 0.09, 0.39);
+      btn.position.set(0.05, 0.46 - b * 0.09, 0.39);
       btn.scale.set(0.35, 0.35, 0.22);
       rig.outfitGroup.add(btn);
     }
   } else if (top === 'blazer' || top === 'peacoat') {
     const jacket = new THREE.Mesh(GEO.outfitTunic, mat1);
-    jacket.position.set(0, 0.34, 0);
-    jacket.scale.set(1.11, 0.88, 1.06);
+    jacket.position.set(0, 0.35, 0);
+    jacket.scale.set(1.12, 0.88, 1.07);
     jacket.castShadow = true;
     rig.outfitGroup.add(jacket);
 
     const shirtV = new THREE.Mesh(GEO.outfitBib, whiteMat);
-    shirtV.position.set(0, 0.43, 0.345);
+    shirtV.position.set(0, 0.44, 0.345);
     shirtV.scale.set(0.44, 0.68, 0.72);
     rig.outfitGroup.add(shirtV);
 
     for (const k of [-1, 1]) {
       const lapel = new THREE.Mesh(GEO.outfitStrap, top === 'peacoat' ? mat1 : mat2);
-      lapel.position.set(k * 0.085, 0.45, 0.368);
+      lapel.position.set(k * 0.085, 0.46, 0.368);
       lapel.rotation.set(-0.2, 0, k * 0.42);
       lapel.scale.set(0.75, 0.72, 0.55);
       rig.outfitGroup.add(lapel);
@@ -2774,7 +2812,7 @@ function rebuildOutfitParts(
       if (top === 'peacoat') {
         for (let row = 0; row < 2; row++) {
           const brass = new THREE.Mesh(GEO.pom, goldMat);
-          brass.position.set(k * 0.09, 0.37 - row * 0.1, 0.4);
+          brass.position.set(k * 0.09, 0.38 - row * 0.1, 0.4);
           brass.scale.set(0.38, 0.38, 0.24);
           rig.outfitGroup.add(brass);
         }
@@ -2782,118 +2820,118 @@ function rebuildOutfitParts(
     }
   } else if (top === 'vest') {
     const shirt = new THREE.Mesh(GEO.outfitTunic, creamMat);
-    shirt.position.set(0, 0.36, 0);
-    shirt.scale.set(1.06, 0.76, 1.03);
+    shirt.position.set(0, hasBottom ? 0.38 : 0.36, 0);
+    shirt.scale.set(tuckedW, hasBottom ? 0.7 : 0.76, tuckedW - 0.02);
     rig.outfitGroup.add(shirt);
 
     for (const k of [-1, 1]) {
       const panel = new THREE.Mesh(GEO.outfitBib, mat1);
-      panel.position.set(k * 0.15, 0.37, 0.25);
+      panel.position.set(k * 0.15, 0.38, 0.25);
       panel.rotation.y = k * 0.42;
       panel.scale.set(0.55, 0.92, 1.3);
       rig.outfitGroup.add(panel);
     }
   } else if (top === 'varsity') {
     const jacket = new THREE.Mesh(GEO.outfitTunic, mat1);
-    jacket.position.set(0, 0.35, 0);
-    jacket.scale.set(1.11, 0.84, 1.06);
+    jacket.position.set(0, 0.36, 0);
+    jacket.scale.set(1.12, 0.84, 1.07);
     jacket.castShadow = true;
     rig.outfitGroup.add(jacket);
 
     const collarRib = new THREE.Mesh(GEO.outfitCollar, mat2);
-    collarRib.position.set(0, isSlime ? 0.45 : 0.53, 0);
+    collarRib.position.set(0, isSlime ? 0.45 : 0.545, 0);
     collarRib.rotation.x = Math.PI / 2;
     collarRib.scale.set(1.04, 1.0, 0.88);
     rig.outfitGroup.add(collarRib);
 
     const hemRib = new THREE.Mesh(GEO.outfitBelt, mat2);
-    hemRib.position.set(0, 0.22, 0);
+    hemRib.position.set(0, 0.23, 0);
     hemRib.rotation.x = Math.PI / 2;
-    hemRib.scale.set(1.1, 1.06, 0.95);
+    hemRib.scale.set(1.11, 1.07, 0.95);
     rig.outfitGroup.add(hemRib);
 
     const placket = new THREE.Mesh(GEO.outfitStrap, mat2);
-    placket.position.set(0, 0.36, 0.39);
+    placket.position.set(0, 0.37, 0.39);
     placket.scale.set(0.42, 0.95, 0.4);
     rig.outfitGroup.add(placket);
 
     const letterBadge = new THREE.Mesh(GEO.pom, goldMat);
-    letterBadge.position.set(-0.12, 0.42, 0.38);
+    letterBadge.position.set(-0.12, 0.43, 0.38);
     letterBadge.scale.set(0.65, 0.65, 0.28);
     rig.outfitGroup.add(letterBadge);
   } else if (top === 'tunic') {
     const tunic = new THREE.Mesh(GEO.outfitTunic, mat1);
-    tunic.position.set(0, 0.33, 0);
-    tunic.scale.set(1.11, 0.92, 1.06);
+    tunic.position.set(0, 0.34, 0);
+    tunic.scale.set(1.12, 0.92, 1.07);
     tunic.castShadow = true;
     rig.outfitGroup.add(tunic);
 
     const goldTrim = new THREE.Mesh(GEO.outfitCollar, goldMat);
-    goldTrim.position.set(0, isSlime ? 0.45 : 0.52, 0);
+    goldTrim.position.set(0, isSlime ? 0.45 : 0.535, 0);
     goldTrim.rotation.x = Math.PI / 2;
     goldTrim.scale.set(1.05, 1.0, 0.92);
     rig.outfitGroup.add(goldTrim);
 
     const belt = new THREE.Mesh(GEO.outfitBelt, mat2);
-    belt.position.set(0, 0.27, 0);
+    belt.position.set(0, 0.28, 0);
     belt.rotation.x = Math.PI / 2;
-    belt.scale.set(1.11, 1.06, 1.2);
+    belt.scale.set(1.12, 1.07, 1.2);
     rig.outfitGroup.add(belt);
 
     const clasp = new THREE.Mesh(GEO.pom, goldMat);
-    clasp.position.set(0, 0.27, 0.42);
+    clasp.position.set(0, 0.28, 0.42);
     clasp.scale.set(0.68, 0.58, 0.35);
     rig.outfitGroup.add(clasp);
   } else if (top === 'blouse') {
     const bodice = new THREE.Mesh(GEO.outfitTunic, mat1);
-    bodice.position.set(0, 0.37, 0);
-    bodice.scale.set(1.08, 0.74, 1.04);
+    bodice.position.set(0, hasBottom ? 0.39 : 0.37, 0);
+    bodice.scale.set(hasSkirt ? 1.0 : hasPants ? 1.04 : 1.08, hasBottom ? 0.68 : 0.74, hasSkirt ? 0.98 : 1.04);
     bodice.castShadow = true;
     rig.outfitGroup.add(bodice);
 
     const ruffleCollar = new THREE.Mesh(GEO.scarfTorus, whiteMat);
-    ruffleCollar.position.set(0, isSlime ? 0.46 : 0.54, 0);
+    ruffleCollar.position.set(0, isSlime ? 0.46 : 0.555, 0);
     ruffleCollar.rotation.x = Math.PI / 2;
     ruffleCollar.scale.set(1.06, 1.02, 0.85);
     rig.outfitGroup.add(ruffleCollar);
 
     const gem = new THREE.Mesh(GEO.pom, mat2);
-    gem.position.set(0, 0.44, 0.375);
+    gem.position.set(0, 0.45, 0.372);
     gem.scale.set(0.65, 0.65, 0.4);
     rig.outfitGroup.add(gem);
   } else if (top === 'corset_top') {
     const blouseUnder = new THREE.Mesh(GEO.outfitTunic, whiteMat);
-    blouseUnder.position.set(0, 0.38, 0);
-    blouseUnder.scale.set(1.05, 0.68, 1.02);
+    blouseUnder.position.set(0, 0.39, 0);
+    blouseUnder.scale.set(hasSkirt ? 0.98 : 1.04, 0.65, hasSkirt ? 0.96 : 1.01);
     rig.outfitGroup.add(blouseUnder);
 
     const corset = new THREE.Mesh(GEO.outfitTunic, mat1);
-    corset.position.set(0, 0.32, 0);
-    corset.scale.set(1.09, 0.62, 1.05);
+    corset.position.set(0, hasSkirt ? 0.35 : 0.33, 0);
+    corset.scale.set(hasSkirt ? 1.01 : 1.06, hasSkirt ? 0.56 : 0.62, hasSkirt ? 0.99 : 1.04);
     corset.castShadow = true;
     rig.outfitGroup.add(corset);
 
     for (let r = 0; r < 3; r++) {
       const lace = new THREE.Mesh(GEO.outfitStrap, mat2);
-      lace.position.set(0, 0.4 - r * 0.06, 0.385);
+      lace.position.set(0, 0.41 - r * 0.06, hasSkirt ? 0.365 : 0.382);
       lace.rotation.z = Math.PI / 2;
       lace.scale.set(0.28, 0.45, 0.35);
       rig.outfitGroup.add(lace);
     }
   } else if (top === 'sailor_top') {
     const shirt = new THREE.Mesh(GEO.outfitTunic, whiteMat);
-    shirt.position.set(0, 0.36, 0);
-    shirt.scale.set(1.07, 0.72, 1.04);
+    shirt.position.set(0, hasBottom ? 0.38 : 0.36, 0);
+    shirt.scale.set(tuckedW, hasBottom ? 0.66 : 0.72, tuckedW - 0.02);
     rig.outfitGroup.add(shirt);
 
     const backFlap = new THREE.Mesh(GEO.outfitFlap, mat1);
-    backFlap.position.set(0, isSlime ? 0.41 : 0.49, -0.28);
-    backFlap.rotation.x = 0.45;
+    backFlap.position.set(0, isSlime ? 0.41 : 0.495, -0.22);
+    backFlap.rotation.x = 0.24;
     rig.outfitGroup.add(backFlap);
 
     const backTrim = new THREE.Mesh(GEO.outfitFlap, whiteMat);
-    backTrim.position.set(0, isSlime ? 0.405 : 0.485, -0.295);
-    backTrim.rotation.x = 0.45;
+    backTrim.position.set(0, isSlime ? 0.405 : 0.49, -0.235);
+    backTrim.rotation.x = 0.24;
     backTrim.scale.set(1.07, 1.07, 0.75);
     rig.outfitGroup.add(backTrim);
 
@@ -2996,7 +3034,7 @@ function rebuildOutfitParts(
     rig.outfitGroup.add(bib);
 
     const halter = new THREE.Mesh(GEO.outfitCollar, mat2);
-    halter.position.set(0, isSlime ? 0.44 : 0.53, 0.02);
+    halter.position.set(0, isSlime ? 0.44 : 0.545, 0.02);
     halter.rotation.x = Math.PI / 2;
     halter.scale.set(0.98, 0.96, 0.85);
     rig.outfitGroup.add(halter);
@@ -3018,25 +3056,25 @@ function rebuildOutfitParts(
     rig.outfitGroup.add(badge);
   } else if (top === 'parka') {
     const coat = new THREE.Mesh(GEO.outfitTunic, mat1);
-    coat.position.set(0, 0.31, 0);
+    coat.position.set(0, 0.32, 0);
     coat.scale.set(1.14, 0.96, 1.08);
     coat.castShadow = true;
     rig.outfitGroup.add(coat);
 
     const furCollar = new THREE.Mesh(GEO.scarfTorus, whiteMat);
-    furCollar.position.set(0, isSlime ? 0.45 : 0.52, -0.01);
+    furCollar.position.set(0, isSlime ? 0.45 : 0.535, -0.01);
     furCollar.rotation.x = Math.PI / 2;
     furCollar.scale.set(1.14, 1.08, 1.12);
     rig.outfitGroup.add(furCollar);
 
     const furHem = new THREE.Mesh(GEO.outfitBelt, whiteMat);
-    furHem.position.set(0, 0.14, 0);
+    furHem.position.set(0, 0.15, 0);
     furHem.rotation.x = Math.PI / 2;
     furHem.scale.set(1.13, 1.08, 1.35);
     rig.outfitGroup.add(furHem);
 
     const zipper = new THREE.Mesh(GEO.outfitStrap, goldMat);
-    zipper.position.set(0, 0.32, 0.395);
+    zipper.position.set(0, 0.33, 0.395);
     zipper.scale.set(0.35, 1.15, 0.55);
     rig.outfitGroup.add(zipper);
   }
@@ -3045,31 +3083,31 @@ function rebuildOutfitParts(
   if (layer === 'scarf') {
     const scarfMat = top !== 'none' ? mat2 : mat1;
     const scarf = new THREE.Mesh(GEO.scarfTorus, scarfMat);
-    scarf.position.set(0, isSlime ? 0.44 : 0.56, 0);
+    scarf.position.set(0, isSlime ? 0.44 : 0.57, 0);
     scarf.rotation.x = Math.PI / 2;
     scarf.scale.set(1.06, 1.02, 1.08);
     rig.outfitGroup.add(scarf);
 
     const knot = new THREE.Mesh(GEO.pom, scarfMat);
-    knot.position.set(0.05, isSlime ? 0.41 : 0.52, 0.34);
+    knot.position.set(0.05, isSlime ? 0.41 : 0.53, 0.34);
     knot.scale.set(1.3, 0.95, 1.1);
     rig.outfitGroup.add(knot);
 
     const tail = new THREE.Mesh(GEO.outfitStrap, scarfMat);
-    tail.position.set(0.11, isSlime ? 0.27 : 0.36, 0.38);
+    tail.position.set(0.11, isSlime ? 0.27 : 0.37, 0.38);
     tail.rotation.set(-0.22, 0, 0.22);
     tail.scale.set(1.25, 0.98, 1.15);
     rig.outfitGroup.add(tail);
     rig.outfitTailMesh = tail;
 
     const fringe = new THREE.Mesh(GEO.outfitStrap, whiteMat);
-    fringe.position.set(0.145, isSlime ? 0.14 : 0.22, 0.405);
+    fringe.position.set(0.145, isSlime ? 0.14 : 0.23, 0.405);
     fringe.rotation.set(-0.22, 0, 0.22);
     fringe.scale.set(1.25, 0.18, 1.18);
     rig.outfitGroup.add(fringe);
 
     const shortTail = new THREE.Mesh(GEO.outfitStrap, scarfMat);
-    shortTail.position.set(-0.02, isSlime ? 0.3 : 0.4, 0.375);
+    shortTail.position.set(-0.02, isSlime ? 0.3 : 0.41, 0.375);
     shortTail.rotation.set(-0.2, 0, -0.18);
     shortTail.scale.set(1.05, 0.65, 1.0);
     rig.outfitGroup.add(shortTail);
@@ -3077,36 +3115,36 @@ function rebuildOutfitParts(
     const bowCol = top !== 'none' ? mat2 : mat1;
     for (const k of [-1, 1]) {
       const wing = new THREE.Mesh(GEO.earDisc, bowCol);
-      wing.position.set(k * 0.08, isSlime ? 0.39 : 0.49, 0.38);
+      wing.position.set(k * 0.08, isSlime ? 0.39 : 0.51, 0.38);
       wing.rotation.z = k * 0.22;
       wing.scale.set(0.68, 0.45, 0.32);
       rig.outfitGroup.add(wing);
     }
     const knot = new THREE.Mesh(GEO.pom, goldMat);
-    knot.position.set(0, isSlime ? 0.39 : 0.49, 0.395);
+    knot.position.set(0, isSlime ? 0.39 : 0.51, 0.395);
     knot.scale.setScalar(0.5);
     rig.outfitGroup.add(knot);
   } else if (layer === 'necktie') {
     const knot = new THREE.Mesh(GEO.pom, mat2);
-    knot.position.set(0, isSlime ? 0.41 : 0.5, 0.375);
+    knot.position.set(0, isSlime ? 0.41 : 0.52, 0.375);
     knot.scale.set(0.62, 0.55, 0.45);
     rig.outfitGroup.add(knot);
 
     const blade = new THREE.Mesh(GEO.tieBlade, mat2);
-    blade.position.set(0, isSlime ? 0.29 : 0.38, 0.39);
+    blade.position.set(0, isSlime ? 0.29 : 0.4, 0.39);
     blade.rotation.set(-0.18, 0, Math.PI);
     blade.scale.set(1.1, 1.0, 0.5);
     rig.outfitGroup.add(blade);
   } else if (layer === 'bell_collar') {
     const colMat = top !== 'none' ? mat2 : mat1;
     const band = new THREE.Mesh(GEO.outfitCollar, colMat);
-    band.position.set(0, isSlime ? 0.45 : 0.55, 0);
+    band.position.set(0, isSlime ? 0.45 : 0.56, 0);
     band.rotation.x = Math.PI / 2;
     band.scale.set(1.04, 1.0, 0.72);
     rig.outfitGroup.add(band);
 
     const bell = new THREE.Mesh(GEO.pom, goldMat);
-    bell.position.set(0, isSlime ? 0.4 : 0.49, 0.36);
+    bell.position.set(0, isSlime ? 0.4 : 0.505, 0.36);
     bell.scale.setScalar(0.88);
     rig.outfitGroup.add(bell);
   } else if (layer === 'cape' || layer === 'royal_cape' || layer === 'star_cloak') {
@@ -3114,7 +3152,7 @@ function rebuildOutfitParts(
     const isStar = layer === 'star_cloak';
     const capeMat = top !== 'none' ? mat2 : mat1;
     const cape = new THREE.Mesh(GEO.outfitCape, capeMat);
-    cape.position.set(0, 0.33, -0.04);
+    cape.position.set(0, 0.34, -0.04);
     cape.rotation.x = 0.18;
     cape.scale.set(isRoyal || isStar ? 1.12 : 1.04, isRoyal || isStar ? 1.08 : 1.0, 1.02);
     cape.castShadow = true;
@@ -3122,7 +3160,7 @@ function rebuildOutfitParts(
     rig.outfitCapeMesh = cape;
 
     const mantle = new THREE.Mesh(GEO.outfitCollar, isRoyal ? whiteMat : isStar ? goldMat : capeMat);
-    mantle.position.set(0, isSlime ? 0.45 : 0.54, -0.02);
+    mantle.position.set(0, isSlime ? 0.45 : 0.555, -0.02);
     mantle.rotation.x = Math.PI / 2 + 0.12;
     mantle.scale.set(1.18, 1.04, 0.92);
     rig.outfitGroup.add(mantle);
@@ -3137,14 +3175,14 @@ function rebuildOutfitParts(
     }
 
     const chestCord = new THREE.Mesh(GEO.outfitStrap, goldMat);
-    chestCord.position.set(0, isSlime ? 0.43 : 0.51, 0.31);
+    chestCord.position.set(0, isSlime ? 0.43 : 0.525, 0.31);
     chestCord.rotation.z = Math.PI / 2;
     chestCord.scale.set(0.45, 1.15, 0.55);
     rig.outfitGroup.add(chestCord);
 
     for (const k of [-1, 1]) {
       const clasp = new THREE.Mesh(GEO.pom, goldMat);
-      clasp.position.set(k * 0.16, isSlime ? 0.44 : 0.52, 0.28);
+      clasp.position.set(k * 0.16, isSlime ? 0.44 : 0.535, 0.28);
       clasp.scale.setScalar(0.75);
       rig.outfitGroup.add(clasp);
     }
@@ -3321,6 +3359,7 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     jumpVy = 0,
     weatherBehavior = 'idle',
     emoteAnim = 'idle',
+    housePose,
   } = opts;
   const sp = look.sp || 'cat';
   const isSlime = sp === 'slime';
@@ -3391,7 +3430,8 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     boostPlushColor(_hairCol, 0.14, -0.01);
   }
 
-  rig.mainMat.color.copy(_baseCol);
+  rig.mainMat.color.setHex(0xffffff);
+  rig.headMat.color.setHex(0xffffff);
   rig.bellyMat.color.copy(_c2Col);
   rig.accentMat.color.copy(_acCol);
   rig.hatMat.color.copy(_hatCol);
@@ -3416,9 +3456,13 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     rig.mainMat.roughnessMap = furMaps.roughnessMap;
     rig.mainMat.bumpScale =
       coatFinish === 'velvet' ? 0.006 : coatFinish === 'plush' ? 0.004 : coatFinish === 'silk' ? 0.0025 : 0.0015;
+    rig.headMat.bumpMap = furMaps.bumpMap;
+    rig.headMat.roughnessMap = furMaps.roughnessMap;
+    rig.headMat.bumpScale = rig.mainMat.bumpScale;
     rig.bellyMat.bumpMap = furMaps.bumpMap;
     rig.darkMat.bumpMap = furMaps.bumpMap;
     rig.mainMat.needsUpdate = true;
+    rig.headMat.needsUpdate = true;
     rig.bellyMat.needsUpdate = true;
     rig.darkMat.needsUpdate = true;
   }
@@ -3453,6 +3497,12 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
   }
   _sheenCol.copy(_baseCol).lerp(STATIC_MAT.white.color, 0.72);
   rig.mainMat.sheenColor.copy(_sheenCol);
+  rig.headMat.roughness = rig.mainMat.roughness;
+  rig.headMat.sheen = rig.mainMat.sheen;
+  rig.headMat.sheenRoughness = rig.mainMat.sheenRoughness;
+  rig.headMat.clearcoat = rig.mainMat.clearcoat;
+  rig.headMat.clearcoatRoughness = rig.mainMat.clearcoatRoughness;
+  rig.headMat.sheenColor.copy(_sheenCol);
 
   const isTranslucent = opacity < 0.99 || isSlime;
   const targetOpacity = isSlime ? Math.min(opacity, 0.84) : opacity;
@@ -3460,7 +3510,12 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     rig.mainMat.transparent = isTranslucent;
     rig.mainMat.needsUpdate = true;
   }
+  if (rig.headMat.transparent !== isTranslucent) {
+    rig.headMat.transparent = isTranslucent;
+    rig.headMat.needsUpdate = true;
+  }
   rig.mainMat.opacity = targetOpacity;
+  rig.headMat.opacity = targetOpacity;
   rig.faceMat.opacity = opacity;
   const subTrans = opacity < 0.99;
   for (const mat of [
@@ -3513,12 +3568,15 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
         ? 0.042
         : 0.028
       : 0;
-    rig.hatGroup.position.y = (isSlime ? 0.33 : 0.4) + hairTopLift;
+    rig.hatGroup.position.y = (isSlime ? 0.33 : 0.39) + hairTopLift;
     const hatScale = hasHairCrown && isFullDomeHat ? (hairId === 'fluffy_afro' ? 1.07 : 1.03) : 1.0;
     rig.hatGroup.scale.setScalar(hatScale);
   };
 
   const hasShoes = !isSlime && resolvedOut.shoes !== 'none';
+  const hasFullPants =
+    !isSlime &&
+    (resolvedOut.bottom === 'trousers' || resolvedOut.bottom === 'jeans' || resolvedOut.bottom === 'cargo_pants');
   const hasFullChestTop =
     !isSlime &&
     resolvedOut.top !== 'none' &&
@@ -3534,10 +3592,12 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     rig.leftArm.visible = !isSlime;
     rig.rightArm.visible = !isSlime;
     rig.headMesh.visible = !isSlime;
-    rig.torsoMesh.position.y = isSlime ? 0.38 : 0.36;
-    rig.headGroup.position.y = isSlime ? 0.44 : 0.81;
+    rig.torsoMesh.position.y = isSlime ? 0.38 : 0.37;
+    rig.headGroup.position.y = isSlime ? 0.44 : 0.875;
     syncHatPlacement();
   }
+  rig.leftLeg.visible = !isSlime && !hasFullPants;
+  rig.rightLeg.visible = !isSlime && !hasFullPants;
   rig.leftFoot.visible = !isSlime && !hasShoes;
   rig.rightFoot.visible = !isSlime && !hasShoes;
   rig.leftShoeGroup.visible = hasShoes;
@@ -3564,13 +3624,18 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     rebuildOutfitParts(rig, resolvedOut.top, resolvedOut.bottom, resolvedOut.layer, resolvedOut.shoes, isSlime);
   }
 
-  // Body Coat & Belly CanvasTextures
+  // Body Coat, Head Fur Mask & Belly CanvasTextures
   const bloomQ = Math.round(bloom * 4);
   const bodyTexKey = `${sp}|${patVal}|${colHex}|${look.c2 || ''}|${look.patCol || look.dye2 || ''}|${bloomQ}`;
   if (rig.lastBodyTexKey !== bodyTexKey) {
     rig.lastBodyTexKey = bodyTexKey;
     rig.mainMat.map = getOrCreateBodyTexture(look, bloomQ);
     rig.mainMat.needsUpdate = true;
+  }
+  if (rig.lastHeadTexKey !== bodyTexKey) {
+    rig.lastHeadTexKey = bodyTexKey;
+    rig.headMat.map = getOrCreateHeadTexture(look, bloomQ);
+    rig.headMat.needsUpdate = true;
   }
   if (rig.lastBellyTexKey !== sp) {
     rig.lastBellyTexKey = sp;
@@ -3579,8 +3644,16 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
   }
 
   // Face CanvasTexture
+  const isHouseBedSleep = housePose === 'sleep';
+  const isHouseBath = housePose === 'bath';
+  const isHouseStargaze = housePose === 'stargaze';
+  const isHouseSit = housePose === 'sit' || housePose === 'read';
   const effBlinking =
-    isBlinking || emoteAnim === 'sleep' || (emoteAnim === 'yawn' && Math.sin(time * 2.2) > 0.25);
+    isBlinking ||
+    isHouseBedSleep ||
+    emoteAnim === 'sleep' ||
+    (isHouseBath && Math.sin(time * 0.9 + bobOffset) > 0.72) ||
+    (emoteAnim === 'yawn' && Math.sin(time * 2.2) > 0.25);
   const eyesVal = look.eyes || 0;
   const mouthVal = look.mouth || 0;
   const cheeksVal = look.cheeks ?? 0;
@@ -3610,8 +3683,9 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
   const isFishingReel = emoteAnim === 'fish_reel';
   const isFishingCelebrate = emoteAnim === 'fish_celebrate';
   const isFishingMode = isFishingIdle || isFishingReel || isFishingCelebrate;
+  const isHousePoseMode = Boolean(housePose) && !isFishingMode;
   const fishProg = THREE.MathUtils.clamp(opts.fishingProgress ?? 0, 0, 1);
-  const isAirborne = !isFishingMode && jumpZ > 0.03;
+  const isAirborne = !isFishingMode && !isHousePoseMode && jumpZ > 0.03;
 
   // Frame-rate independent damped motion state & landing/ear springs
   const ms = rig.motionState;
@@ -3719,7 +3793,15 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
   const isSheltering = !isFishingMode && !isAirborne && !isSwimming && weatherBehavior === 'sheltering';
 
   let hop = 0;
-  if (isFishingCelebrate) {
+  if (isHouseBedSleep) {
+    hop = 0.2 + Math.sin(time * 1.6 + bobOffset) * 0.012;
+  } else if (isHouseBath) {
+    hop = -0.14 + Math.sin(time * 2.1 + bobOffset) * 0.02;
+  } else if (isHouseStargaze) {
+    hop = 0.02 + Math.sin(time * 2.0 + bobOffset) * 0.008;
+  } else if (isHouseSit) {
+    hop = -0.11 + Math.sin(time * 2.2 + bobOffset) * 0.008;
+  } else if (isFishingCelebrate) {
     hop = 0.22 + Math.abs(Math.sin(time * 7.8)) * 0.24;
   } else if (isFishingReel) {
     hop = 0.19 + Math.abs(Math.sin(time * 5.2)) * 0.025;
@@ -3751,7 +3833,11 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
   }
 
   const airStretch = isAirborne ? THREE.MathUtils.clamp(jumpVy * 0.032, -0.1, 0.16) : 0;
-  const squash = isFishingCelebrate
+  const squash = isHouseBedSleep
+    ? Math.sin(time * 1.6 + bobOffset) * 0.022
+    : isHouseBath || isHouseSit
+    ? Math.sin(time * 2.0 + bobOffset) * 0.014
+    : isFishingCelebrate
     ? Math.sin(time * 15.6) * 0.065
     : isFishingReel
     ? Math.sin(time * 10.4) * 0.035
@@ -3771,7 +3857,7 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
 
   const totalSquash = squash + ms.landSquash;
   const shiverX = isShivering ? Math.sin(time * 26 + bobOffset) * 0.025 : 0;
-  rig.bodyPivot.position.set(shiverX, jumpZ + hop, 0);
+  rig.bodyPivot.position.set(shiverX, (isHousePoseMode ? 0 : jumpZ) + hop, isHouseBedSleep ? 0.34 : 0);
   rig.bodyPivot.scale.set(1 + totalSquash * 0.85, 1 - totalSquash, 1 + totalSquash * 0.85);
   rig.bodyPivot.rotation.y =
     facingYaw +
@@ -3784,7 +3870,11 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
       : 0);
   rig.headGroup.rotation.y =
     headYaw +
-    (isFishingIdle
+    (isHouseBedSleep
+      ? Math.sin(time * 0.8 + bobOffset) * 0.06
+      : isHouseBath || isHouseSit
+      ? Math.sin(time * 1.1 + bobOffset) * 0.1
+      : isFishingIdle
       ? Math.sin(time * 0.95) * 0.11
       : isFishingReel
       ? Math.sin(time * 5.2) * 0.06
@@ -3800,17 +3890,91 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
   rig.leftArmPivot.position.x = -rig.armBaseX;
   rig.rightArmPivot.position.x = rig.armBaseX;
 
-  if (isFishingMode) {
+  if (isHouseBedSleep) {
+    const breathRoll = Math.sin(time * 1.6 + bobOffset) * 0.025;
+    rig.bodyPivot.rotation.x = -Math.PI / 2 + 0.06;
+    rig.bodyPivot.rotation.z = breathRoll;
+    rig.headGroup.rotation.x = 0.08;
+    rig.headGroup.rotation.z = Math.sin(time * 0.8 + bobOffset) * 0.09;
+    rig.leftFoot.position.set(-0.145, 0.09, 0.03);
+    rig.rightFoot.position.set(0.145, 0.09, 0.03);
+    rig.leftFoot.rotation.set(0.16, 0, 0);
+    rig.rightFoot.rotation.set(0.16, 0, 0);
+    rig.leftLeg.position.set(-0.145, 0.165, 0.02);
+    rig.rightLeg.position.set(0.145, 0.165, 0.02);
+    rig.leftLeg.rotation.set(0, 0, 0);
+    rig.rightLeg.rotation.set(0, 0, 0);
+    rig.leftArmPivot.rotation.set(-0.12, 0, -0.28 + Math.sin(time * 1.6) * 0.03);
+    rig.rightArmPivot.rotation.set(-0.12, 0, 0.28 - Math.sin(time * 1.6) * 0.03);
+  } else if (isHouseBath) {
+    const splash = Math.sin(time * 3.1 + bobOffset);
+    rig.bodyPivot.rotation.x = -0.08 + Math.sin(time * 1.5) * 0.02;
+    rig.bodyPivot.rotation.z = Math.sin(time * 1.2 + bobOffset) * 0.035;
+    rig.headGroup.rotation.x = -0.06 + Math.sin(time * 1.4) * 0.03;
+    rig.headGroup.rotation.z = Math.sin(time * 1.3 + bobOffset) * 0.07;
+    rig.leftFoot.position.set(-0.15, 0.04, 0.27);
+    rig.rightFoot.position.set(0.15, 0.04, 0.27);
+    rig.leftFoot.rotation.set(0.55 + splash * 0.08, 0, 0);
+    rig.rightFoot.rotation.set(0.55 - splash * 0.08, 0, 0);
+    rig.leftLeg.position.set(-0.15, 0.13, 0.16);
+    rig.rightLeg.position.set(0.15, 0.13, 0.16);
+    rig.leftLeg.rotation.set(-1.12, 0, 0.1);
+    rig.rightLeg.rotation.set(-1.12, 0, -0.1);
+    rig.leftArmPivot.rotation.set(-0.46 + splash * 0.12, 0.15, -0.58 + splash * 0.08);
+    rig.rightArmPivot.rotation.set(-0.46 - splash * 0.12, -0.15, 0.58 - splash * 0.08);
+  } else if (isHouseStargaze) {
+    const peer = Math.sin(time * 1.6 + bobOffset) * 0.025;
+    rig.bodyPivot.rotation.x = 0.16 + peer * 0.4;
+    rig.bodyPivot.rotation.z = Math.sin(time * 1.1 + bobOffset) * 0.02;
+    rig.headGroup.rotation.x = -0.34 + peer * 0.5;
+    rig.headGroup.rotation.z = 0.06;
+    rig.leftFoot.position.set(-0.145, 0.086, 0.05);
+    rig.rightFoot.position.set(0.145, 0.086, 0.07);
+    rig.leftFoot.rotation.set(0, 0, 0);
+    rig.rightFoot.rotation.set(0, 0, 0);
+    rig.leftLeg.position.set(-0.145, 0.165, 0.04);
+    rig.rightLeg.position.set(0.145, 0.165, 0.05);
+    rig.leftLeg.rotation.set(0, 0, 0);
+    rig.rightLeg.rotation.set(0, 0, 0);
+    rig.leftArmPivot.rotation.set(-1.12 + peer, 0.22, 0.18);
+    rig.rightArmPivot.rotation.set(-1.08 - peer, -0.22, -0.18);
+  } else if (isHouseSit) {
+    const isReading = housePose === 'read';
+    const sway = Math.sin(time * 2.0 + bobOffset) * 0.08;
+    rig.bodyPivot.rotation.x = isReading ? 0.09 : -0.03 + Math.sin(time * 1.5) * 0.015;
+    rig.bodyPivot.rotation.z = Math.sin(time * 1.2 + bobOffset) * 0.025;
+    rig.headGroup.rotation.x = isReading ? 0.16 : -0.02 + Math.sin(time * 1.4) * 0.025;
+    rig.headGroup.rotation.z = Math.sin(time * 1.1 + bobOffset) * 0.045;
+    rig.leftFoot.position.set(-0.145, 0.04 + Math.max(0, sway) * 0.02, 0.31);
+    rig.rightFoot.position.set(0.145, 0.04 + Math.max(0, -sway) * 0.02, 0.31);
+    rig.leftFoot.rotation.set(0.55 + sway, 0, 0);
+    rig.rightFoot.rotation.set(0.55 - sway, 0, 0);
+    rig.leftLeg.position.set(-0.145, 0.14, 0.17);
+    rig.rightLeg.position.set(0.145, 0.14, 0.17);
+    rig.leftLeg.rotation.set(-1.24 + sway * 0.4, 0, 0);
+    rig.rightLeg.rotation.set(-1.24 - sway * 0.4, 0, 0);
+    if (isReading) {
+      rig.leftArmPivot.rotation.set(-0.88, 0.25, 0.24);
+      rig.rightArmPivot.rotation.set(-0.88, -0.25, -0.24);
+    } else {
+      rig.leftArmPivot.rotation.set(-0.34, 0.1, -0.32 + Math.sin(time * 2.1) * 0.04);
+      rig.rightArmPivot.rotation.set(-0.34, -0.1, 0.32 - Math.sin(time * 2.1) * 0.04);
+    }
+  } else if (isFishingMode) {
     if (isFishingCelebrate) {
       const cheer = Math.sin(time * 9.5);
       rig.bodyPivot.rotation.x = -0.06;
       rig.bodyPivot.rotation.z = Math.sin(time * 6.5) * 0.08;
       rig.headGroup.rotation.x = -0.14 + Math.sin(time * 7.8) * 0.05;
       rig.headGroup.rotation.z = Math.sin(time * 6.5) * 0.11;
-      rig.leftFoot.position.set(-0.155, 0.095 + Math.max(0, cheer) * 0.04, 0.06);
-      rig.rightFoot.position.set(0.155, 0.095 + Math.max(0, -cheer) * 0.04, 0.06);
+      rig.leftFoot.position.set(-0.145, 0.086 + Math.max(0, cheer) * 0.04, 0.06);
+      rig.rightFoot.position.set(0.145, 0.086 + Math.max(0, -cheer) * 0.04, 0.06);
       rig.leftFoot.rotation.set(0, 0, 0);
       rig.rightFoot.rotation.set(0, 0, 0);
+      rig.leftLeg.position.set(-0.145, 0.165 + Math.max(0, cheer) * 0.03, 0.04);
+      rig.rightLeg.position.set(0.145, 0.165 + Math.max(0, -cheer) * 0.03, 0.04);
+      rig.leftLeg.rotation.set(0, 0, 0);
+      rig.rightLeg.rotation.set(0, 0, 0);
       rig.leftArmPivot.rotation.set(-0.36, 0, -(1.75 + cheer * 0.32));
       rig.rightArmPivot.rotation.set(-0.36, 0, 1.75 + cheer * 0.32);
     } else if (isFishingReel) {
@@ -3820,10 +3984,14 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
       rig.bodyPivot.rotation.z = Math.sin(time * 5.4) * 0.055;
       rig.headGroup.rotation.x = 0.09 - tugPump * 0.05;
       rig.headGroup.rotation.z = Math.sin(time * 5.4) * 0.04;
-      rig.leftFoot.position.set(-0.155, -0.02 + Math.sin(time * 8) * 0.025, 0.31);
-      rig.rightFoot.position.set(0.155, -0.02 - Math.sin(time * 8) * 0.025, 0.31);
+      rig.leftFoot.position.set(-0.145, -0.02 + Math.sin(time * 8) * 0.025, 0.31);
+      rig.rightFoot.position.set(0.145, -0.02 - Math.sin(time * 8) * 0.025, 0.31);
       rig.leftFoot.rotation.set(0.68 + Math.sin(time * 8) * 0.14, 0, 0);
       rig.rightFoot.rotation.set(0.68 - Math.sin(time * 8) * 0.14, 0, 0);
+      rig.leftLeg.position.set(-0.145, 0.115, 0.17);
+      rig.rightLeg.position.set(0.145, 0.115, 0.17);
+      rig.leftLeg.rotation.set(-0.78 + Math.sin(time * 8) * 0.08, 0, 0);
+      rig.rightLeg.rotation.set(-0.78 - Math.sin(time * 8) * 0.08, 0, 0);
       rig.leftArmPivot.rotation.set(-0.98 + tugPump * 0.12, 0.22, 0.22);
       rig.rightArmPivot.rotation.set(
         -0.94 + Math.sin(crank) * 0.26,
@@ -3837,10 +4005,14 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
       rig.bodyPivot.rotation.z = Math.sin(time * 1.3) * 0.025;
       rig.headGroup.rotation.x = -0.05 + Math.sin(time * 1.5) * 0.03;
       rig.headGroup.rotation.z = Math.sin(time * 1.1) * 0.04;
-      rig.leftFoot.position.set(-0.155, -0.03, 0.32);
-      rig.rightFoot.position.set(0.155, -0.03, 0.32);
+      rig.leftFoot.position.set(-0.145, -0.03, 0.32);
+      rig.rightFoot.position.set(0.145, -0.03, 0.32);
       rig.leftFoot.rotation.set(0.58 + dangleL, 0, 0);
       rig.rightFoot.rotation.set(0.58 + dangleR, 0, 0);
+      rig.leftLeg.position.set(-0.145, 0.11, 0.18);
+      rig.rightLeg.position.set(0.145, 0.11, 0.18);
+      rig.leftLeg.rotation.set(-0.82 + dangleL * 0.6, 0, 0);
+      rig.rightLeg.rotation.set(-0.82 + dangleR * 0.6, 0, 0);
       const calmHold = Math.sin(time * 2.1) * 0.04;
       rig.leftArmPivot.rotation.set(-0.78 + calmHold, 0.2, 0.24);
       rig.rightArmPivot.rotation.set(-0.78 + calmHold, -0.2, -0.24);
@@ -3852,10 +4024,14 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     rig.bodyPivot.rotation.z = 0;
     rig.headGroup.rotation.x = -0.12;
     rig.headGroup.rotation.z = 0;
-    rig.leftFoot.position.set(-0.155, 0.19, -0.05);
-    rig.rightFoot.position.set(0.155, 0.16, 0.07);
+    rig.leftFoot.position.set(-0.145, 0.185, -0.05);
+    rig.rightFoot.position.set(0.145, 0.155, 0.07);
     rig.leftFoot.rotation.set(0.18, 0, 0);
     rig.rightFoot.rotation.set(-0.14, 0, 0);
+    rig.leftLeg.position.set(-0.145, 0.22, -0.02);
+    rig.rightLeg.position.set(0.145, 0.205, 0.045);
+    rig.leftLeg.rotation.set(0.24, 0, 0);
+    rig.rightLeg.rotation.set(-0.22, 0, 0);
     rig.leftArmPivot.rotation.set(-0.42, 0, -0.92);
     rig.rightArmPivot.rotation.set(-0.42, 0, 0.92);
   } else if (isSwimming) {
@@ -3866,10 +4042,14 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     rig.headGroup.rotation.z = 0;
 
     const kick = isMoving ? Math.sin(time * swimFreq * 1.45) * 0.09 : Math.sin(time * 4.2 + bobOffset) * 0.03;
-    rig.leftFoot.position.set(-0.155, 0.14 + kick, -0.14);
-    rig.rightFoot.position.set(0.155, 0.14 - kick, -0.14);
+    rig.leftFoot.position.set(-0.145, 0.14 + kick, -0.14);
+    rig.rightFoot.position.set(0.145, 0.14 - kick, -0.14);
     rig.leftFoot.rotation.set(0.28, 0, 0);
     rig.rightFoot.rotation.set(0.28, 0, 0);
+    rig.leftLeg.position.set(-0.145, 0.185 + kick * 0.6, -0.07);
+    rig.rightLeg.position.set(0.145, 0.185 - kick * 0.6, -0.07);
+    rig.leftLeg.rotation.set(0.45, 0, 0);
+    rig.rightLeg.rotation.set(0.45, 0, 0);
 
     if (isMoving) {
       rig.leftArmPivot.rotation.set(-0.62 + paddle * 1.05, 0, -0.52);
@@ -3927,10 +4107,14 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
 
     const footLiftL = Math.max(0, stride) * (0.075 + ms.sprintBlend * 0.02);
     const footLiftR = Math.max(0, -stride) * (0.075 + ms.sprintBlend * 0.02);
-    rig.leftFoot.position.set(-0.155, 0.095 + footLiftL, 0.04 + stride * 0.12);
-    rig.rightFoot.position.set(0.155, 0.095 + footLiftR, 0.04 - stride * 0.12);
+    rig.leftFoot.position.set(-0.145, 0.086 + footLiftL, 0.04 + stride * 0.12);
+    rig.rightFoot.position.set(0.145, 0.086 + footLiftR, 0.04 - stride * 0.12);
     rig.leftFoot.rotation.set(-stride * 0.28, 0, 0);
     rig.rightFoot.rotation.set(stride * 0.28, 0, 0);
+    rig.leftLeg.position.set(-0.145, 0.165 + footLiftL * 0.55, 0.02 + stride * 0.065);
+    rig.rightLeg.position.set(0.145, 0.165 + footLiftR * 0.55, 0.02 - stride * 0.065);
+    rig.leftLeg.rotation.set(-stride * 0.45, 0, 0);
+    rig.rightLeg.rotation.set(stride * 0.45, 0, 0);
 
     if (isWaving && !isMoving) {
       rig.leftArmPivot.rotation.set(-0.12, 0, -0.36);
@@ -4227,7 +4411,7 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
       const bunLift = THREE.MathUtils.clamp(hs.bounce * 0.12, -0.025, 0.032);
       const bunTiltX = THREE.MathUtils.clamp(hs.pitch * 0.22, -0.06, 0.2);
       const bunTiltZ = THREE.MathUtils.clamp(hs.bounce * 0.2, -0.1, 0.14);
-      const bunY = rig.hairHasDomeHat ? 0.24 : 0.41;
+      const bunY = rig.hairHasDomeHat ? 0.22 : 0.35;
       if (rig.hairBunL) {
         rig.hairBunL.position.y = bunY + bunLift;
         rig.hairBunL.rotation.set(bunTiltX, 0, -bunTiltZ + hs.roll * 0.16);
@@ -4253,7 +4437,8 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
   rig.rightShoeGroup.rotation.copy(rig.rightFoot.rotation);
 
   const shadowScale = isFishingMode ? 0.78 : Math.max(0.42, 1 - jumpZ * 0.42 - hop * 0.95);
-  rig.shadowMesh.scale.setScalar(shadowScale);
+  rig.shadowMesh.visible = !isHouseBedSleep && !isHouseBath;
+  rig.shadowMesh.scale.setScalar(isHouseSit ? 0.72 : shadowScale);
   rig.shadowMesh.position.y = isFishingMode ? 0.2 : isSwimming && !isAirborne ? 0.14 : 0.02;
 
   rig.highlightRing.visible = highlighted;

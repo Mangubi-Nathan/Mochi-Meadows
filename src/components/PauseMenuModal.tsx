@@ -16,6 +16,7 @@ import {
 } from '../game/offlineStore';
 import { PWAInstallButton } from './PWAInstallButton';
 import { WeatherEffectBadges } from './WeatherEffectBadges';
+import { useDeviceProfile } from '../game/useDeviceProfile';
 
 interface PauseMenuModalProps {
   completionPercentage: number;
@@ -125,6 +126,8 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
   const [isDownloadingAll, setIsDownloadingAll] = useState<boolean>(false);
   const [trackDownloadMsg, setTrackDownloadMsg] = useState<string>('');
   const [confirmResetSlot, setConfirmResetSlot] = useState(false);
+  const device = useDeviceProfile();
+  const isCompact = device.isLandscapePhone || device.isPhone;
 
   const formatMinSec = (totalSec: number) => {
     const clamped = Math.max(0, Math.round(totalSec));
@@ -252,11 +255,15 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center p-modal-safe bg-[#160f24]/92 pointer-events-auto">
-      <div className="w-full max-w-3xl storybook-modal rounded-2xl sm:rounded-3xl p-3 sm:p-5 max-h-[94dvh] flex flex-col gap-2.5 sm:gap-3.5 animate-in fade-in zoom-in-95 duration-150 overflow-hidden">
+      <div
+        className={`w-full max-w-3xl lg:max-w-4xl storybook-modal rounded-2xl sm:rounded-3xl max-h-[95dvh] sm:max-h-[92dvh] flex flex-col animate-in fade-in zoom-in-95 duration-150 overflow-hidden ${
+          isCompact ? 'p-2.5 gap-2' : 'p-3.5 sm:p-5 gap-2.5 sm:gap-3.5'
+        }`}
+      >
         {/* Header Bar */}
-        <div className="flex items-center justify-between border-b border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 pb-2 shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="text-xl sm:text-2xl shrink-0">
+        <div className="flex items-center justify-between border-b border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 pb-2 shrink-0 gap-2">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+            <span className="text-lg sm:text-2xl shrink-0">
               {activeTab === 'settings'
                 ? '⚙️'
                 : activeTab === 'progress'
@@ -268,12 +275,12 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                 : '⏸'}
             </span>
             <div className="min-w-0">
-              <h2 className="text-base sm:text-lg font-black tracking-tight text-[#4a3550] dark:text-[#fdeeff] leading-none truncate">
+              <h2 className="text-sm sm:text-lg font-black tracking-tight text-[#4a3550] dark:text-[#fdeeff] leading-none truncate">
                 {isTitleScreen && activeTab === 'settings'
                   ? 'Game Settings'
                   : 'Mochi Meadows Menu'}
               </h2>
-              <span className="text-[10px] sm:text-[11px] font-bold text-[#d85784] dark:text-[#ff9ec0]">
+              <span className="text-[10px] sm:text-[11px] font-bold text-[#d85784] dark:text-[#ff9ec0] block truncate mt-0.5">
                 {activeTab === 'menu'
                   ? 'Adventure Overview & Actions'
                   : activeTab === 'progress'
@@ -294,7 +301,7 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
           <button
             onClick={onClose}
             title={showKeyboardHints ? 'Close Menu (Esc)' : 'Close Menu'}
-            className="w-8 h-8 rounded-full storybook-card hover:bg-[#ffd3e2]/50 text-[#4a3550] dark:text-[#fdeeff] font-black text-sm flex items-center justify-center transition-colors active:scale-95 cursor-pointer shrink-0"
+            className="w-9 h-9 sm:w-10 sm:h-10 rounded-full storybook-card hover:bg-[#ffd3e2]/50 text-[#4a3550] dark:text-[#fdeeff] font-black text-sm flex items-center justify-center transition-colors active:scale-95 cursor-pointer shrink-0"
           >
             ✕
           </button>
@@ -317,7 +324,7 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                   audio.noteSpeech(80);
                   setActiveTab(tabKey as any);
                 }}
-                className={`flex-1 py-1.5 px-2.5 rounded-lg sm:rounded-xl text-[11px] sm:text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`flex-1 min-h-[36px] sm:min-h-[40px] py-1.5 px-2.5 sm:px-3 rounded-lg sm:rounded-xl text-[11px] sm:text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
                   isActive
                     ? 'bg-[#ff7aa8] text-white shadow-xs'
                     : 'text-[#5a425f] dark:text-[#d4c3db] hover:text-[#ff7aa8] hover:bg-white/50 dark:hover:bg-black/25'
@@ -331,12 +338,12 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
         </div>
 
         {/* Tab Content Container */}
-        <div className="flex-1 min-h-0 overflow-y-auto space-y-3 sm:space-y-4 pr-1 text-[#4a3550] dark:text-[#fdeeff] overscroll-contain">
+        <div className="flex-1 min-h-0 overflow-y-auto space-y-2.5 sm:space-y-4 pr-1 text-[#4a3550] dark:text-[#fdeeff] overscroll-contain">
           {/* ================= 1. OVERVIEW TAB ================= */}
           {activeTab === 'menu' && (
-            <div className="space-y-3.5 py-1">
+            <div className="space-y-2.5 sm:space-y-3.5 py-0.5 sm:py-1">
               {/* Island Completion Card */}
-              <div className="storybook-card rounded-2xl p-4">
+              <div className={`storybook-card rounded-2xl ${isCompact ? 'p-3' : 'p-3.5 sm:p-4'}`}>
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-xs font-black uppercase tracking-wider text-[#ff7aa8]">
                     Island Journey Completion
@@ -364,33 +371,33 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
               </div>
 
               {/* Action Buttons Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 min-[500px]:grid-cols-2 gap-2 sm:gap-2.5">
                 {!isTitleScreen ? (
                   <button
                     onClick={onResume}
-                    className="p-3.5 bg-linear-to-r from-[#7bd88f] to-[#5ec474] hover:from-[#6fc47c] hover:to-[#53b266] text-white font-black text-sm rounded-2xl shadow-md transition-all hover:scale-[1.01] active:scale-95 flex items-center justify-between cursor-pointer"
+                    className={`${isCompact ? 'p-2.5' : 'p-3.5'} min-h-[52px] bg-linear-to-r from-[#7bd88f] to-[#5ec474] hover:from-[#6fc47c] hover:to-[#53b266] text-white font-black text-xs sm:text-sm rounded-2xl shadow-md transition-all hover:scale-[1.01] active:scale-95 flex items-center justify-between gap-2 cursor-pointer`}
                   >
-                    <div className="flex items-center gap-2.5">
-                      <span className="text-xl">▶</span>
-                      <div className="text-left">
-                        <div className="leading-tight">Resume Game</div>
-                        <div className="text-[10px] opacity-85 font-bold">Return to exploration</div>
+                    <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+                      <span className="text-lg sm:text-xl shrink-0">▶</span>
+                      <div className="text-left min-w-0">
+                        <div className="leading-tight truncate">Resume Game</div>
+                        <div className="text-[10px] opacity-85 font-bold truncate">Return to exploration</div>
                       </div>
                     </div>
-                    <span className="text-xs opacity-75">
+                    <span className="text-[11px] sm:text-xs opacity-75 shrink-0">
                       {useTouchUI ? (showKeyboardHints ? 'Tap · Esc' : 'Tap ▶') : 'Esc'}
                     </span>
                   </button>
                 ) : (
                   <button
                     onClick={onClose}
-                    className="p-3.5 bg-linear-to-r from-[#7bd88f] to-[#5ec474] text-white font-black text-sm rounded-2xl shadow-md transition-all active:scale-95 flex items-center justify-between cursor-pointer"
+                    className={`${isCompact ? 'p-2.5' : 'p-3.5'} min-h-[52px] bg-linear-to-r from-[#7bd88f] to-[#5ec474] text-white font-black text-xs sm:text-sm rounded-2xl shadow-md transition-all active:scale-95 flex items-center justify-between gap-2 cursor-pointer`}
                   >
-                    <div className="flex items-center gap-2.5">
-                      <span className="text-xl">🏠</span>
-                      <div className="text-left">
-                        <div className="leading-tight">Back to Title</div>
-                        <div className="text-[10px] opacity-85 font-bold">Return to main screen</div>
+                    <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+                      <span className="text-lg sm:text-xl shrink-0">🏠</span>
+                      <div className="text-left min-w-0">
+                        <div className="leading-tight truncate">Back to Title</div>
+                        <div className="text-[10px] opacity-85 font-bold truncate">Return to main screen</div>
                       </div>
                     </div>
                   </button>
@@ -398,20 +405,20 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
 
                 <button
                   onClick={handleQuickSave}
-                  className={`p-3.5 border-2 rounded-2xl font-black text-sm shadow-xs transition-all hover:scale-[1.01] active:scale-95 flex items-center justify-between cursor-pointer ${
+                  className={`${isCompact ? 'p-2.5' : 'p-3.5'} min-h-[52px] border-2 rounded-2xl font-black text-xs sm:text-sm shadow-xs transition-all hover:scale-[1.01] active:scale-95 flex items-center justify-between gap-2 cursor-pointer ${
                     savedFeedback
                       ? 'bg-[#7bd88f]/20 border-[#7bd88f] text-[#2d733d]'
                       : 'bg-white/70 dark:bg-black/25 border-[#ffd3e2] dark:border-[#6b4a7a] hover:border-[#ff7aa8]'
                   }`}
                 >
-                  <div className="flex items-center gap-2.5">
-                    <span className="text-xl">{savedFeedback ? '✨' : '💾'}</span>
-                    <div className="text-left">
-                      <div className="leading-tight">{savedFeedback ? 'Saved Successfully!' : 'Save Game'}</div>
-                      <div className="text-[10px] opacity-75 font-bold">Store progress in browser</div>
+                  <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+                    <span className="text-lg sm:text-xl shrink-0">{savedFeedback ? '✨' : '💾'}</span>
+                    <div className="text-left min-w-0">
+                      <div className="leading-tight truncate">{savedFeedback ? 'Saved Successfully!' : 'Save Game'}</div>
+                      <div className="text-[10px] opacity-75 font-bold truncate">Store progress in browser</div>
                     </div>
                   </div>
-                  <span className="text-xs opacity-75">Auto: 15s</span>
+                  <span className="text-[11px] sm:text-xs opacity-75 shrink-0">Auto: 15s</span>
                 </button>
 
                 <button
@@ -419,16 +426,16 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                     onClose();
                     onOpenJournal();
                   }}
-                  className="p-3.5 bg-white/70 dark:bg-black/25 border-2 border-[#ffd3e2] dark:border-[#6b4a7a] hover:border-[#ff7aa8] font-black text-sm rounded-2xl shadow-xs transition-all hover:scale-[1.01] active:scale-95 flex items-center justify-between cursor-pointer"
+                  className={`${isCompact ? 'p-2.5' : 'p-3.5'} min-h-[52px] bg-white/70 dark:bg-black/25 border-2 border-[#ffd3e2] dark:border-[#6b4a7a] hover:border-[#ff7aa8] font-black text-xs sm:text-sm rounded-2xl shadow-xs transition-all hover:scale-[1.01] active:scale-95 flex items-center justify-between gap-2 cursor-pointer`}
                 >
-                  <div className="flex items-center gap-2.5">
-                    <span className="text-xl">📖</span>
-                    <div className="text-left">
-                      <div className="leading-tight">Story Journal</div>
-                      <div className="text-[10px] opacity-75 font-bold">Quests, verses & cutscenes</div>
+                  <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+                    <span className="text-lg sm:text-xl shrink-0">📖</span>
+                    <div className="text-left min-w-0">
+                      <div className="leading-tight truncate">Story Journal</div>
+                      <div className="text-[10px] opacity-75 font-bold truncate">Quests, verses & cutscenes</div>
                     </div>
                   </div>
-                  <span className="text-xs font-black text-[#ff7aa8]">{questsDone}/{questsTotal}</span>
+                  <span className="text-[11px] sm:text-xs font-black text-[#ff7aa8] shrink-0">{questsDone}/{questsTotal}</span>
                 </button>
 
                 <button
@@ -436,16 +443,16 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                     onClose();
                     onOpenWardrobe();
                   }}
-                  className="p-3.5 bg-white/70 dark:bg-black/25 border-2 border-[#ffd3e2] dark:border-[#6b4a7a] hover:border-[#ff7aa8] font-black text-sm rounded-2xl shadow-xs transition-all hover:scale-[1.01] active:scale-95 flex items-center justify-between cursor-pointer"
+                  className={`${isCompact ? 'p-2.5' : 'p-3.5'} min-h-[52px] bg-white/70 dark:bg-black/25 border-2 border-[#ffd3e2] dark:border-[#6b4a7a] hover:border-[#ff7aa8] font-black text-xs sm:text-sm rounded-2xl shadow-xs transition-all hover:scale-[1.01] active:scale-95 flex items-center justify-between gap-2 cursor-pointer`}
                 >
-                  <div className="flex items-center gap-2.5">
-                    <span className="text-xl">👗</span>
-                    <div className="text-left">
-                      <div className="leading-tight">Customize Look</div>
-                      <div className="text-[10px] opacity-75 font-bold">Colors, hats & music tracks</div>
+                  <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+                    <span className="text-lg sm:text-xl shrink-0">👗</span>
+                    <div className="text-left min-w-0">
+                      <div className="leading-tight truncate">Customize Look</div>
+                      <div className="text-[10px] opacity-75 font-bold truncate">Colors, hats & music tracks</div>
                     </div>
                   </div>
-                  <span className="text-xs opacity-75">
+                  <span className="text-[11px] sm:text-xs opacity-75 shrink-0">
                     {useTouchUI ? (showKeyboardHints ? 'Tap · C' : 'Wardrobe ›') : 'Key C'}
                   </span>
                 </button>
@@ -456,16 +463,16 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                       onClose();
                       onOpenSongWeaver();
                     }}
-                    className="p-3.5 bg-white/70 dark:bg-black/25 border-2 border-[#b48cff] dark:border-[#8f7bff] hover:border-[#ff7aa8] font-black text-sm rounded-2xl shadow-xs transition-all hover:scale-[1.01] active:scale-95 flex items-center justify-between cursor-pointer"
+                    className={`${isCompact ? 'p-2.5' : 'p-3.5'} min-h-[52px] bg-white/70 dark:bg-black/25 border-2 border-[#b48cff] dark:border-[#8f7bff] hover:border-[#ff7aa8] font-black text-xs sm:text-sm rounded-2xl shadow-xs transition-all hover:scale-[1.01] active:scale-95 flex items-center justify-between gap-2 cursor-pointer`}
                   >
-                    <div className="flex items-center gap-2.5">
-                      <span className="text-xl">🎼</span>
-                      <div className="text-left">
-                        <div className="leading-tight">Song Weaver Composer</div>
-                        <div className="text-[10px] opacity-75 font-bold">Compose pentatonic melodies &amp; music boxes</div>
+                    <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+                      <span className="text-lg sm:text-xl shrink-0">🎼</span>
+                      <div className="text-left min-w-0">
+                        <div className="leading-tight truncate">Song Weaver Composer</div>
+                        <div className="text-[10px] opacity-75 font-bold truncate">Compose pentatonic melodies &amp; music boxes</div>
                       </div>
                     </div>
-                    <span className="text-xs opacity-75">
+                    <span className="text-[11px] sm:text-xs opacity-75 shrink-0">
                       {useTouchUI ? (showKeyboardHints ? 'Tap · K' : 'Composer ›') : 'Key K'}
                     </span>
                   </button>
@@ -477,16 +484,16 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                       onClose();
                       onOpenCottage();
                     }}
-                    className="p-3.5 bg-white/70 dark:bg-black/25 border-2 border-[#7bd88f] dark:border-[#5ec474] hover:border-[#ff7aa8] font-black text-sm rounded-2xl shadow-xs transition-all hover:scale-[1.01] active:scale-95 flex items-center justify-between cursor-pointer"
+                    className={`${isCompact ? 'p-2.5' : 'p-3.5'} min-h-[52px] bg-white/70 dark:bg-black/25 border-2 border-[#7bd88f] dark:border-[#5ec474] hover:border-[#ff7aa8] font-black text-xs sm:text-sm rounded-2xl shadow-xs transition-all hover:scale-[1.01] active:scale-95 flex items-center justify-between gap-2 cursor-pointer`}
                   >
-                    <div className="flex items-center gap-2.5">
-                      <span className="text-xl">🏡</span>
-                      <div className="text-left">
-                        <div className="leading-tight">Moonlit Cottage &amp; Hamlet</div>
-                        <div className="text-[10px] opacity-75 font-bold">Decorate room, garden, aquarium &amp; hamlet</div>
+                    <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+                      <span className="text-lg sm:text-xl shrink-0">🏡</span>
+                      <div className="text-left min-w-0">
+                        <div className="leading-tight truncate">Moonlit Cottage &amp; Hamlet</div>
+                        <div className="text-[10px] opacity-75 font-bold truncate">Decorate room, garden, aquarium &amp; hamlet</div>
                       </div>
                     </div>
-                    <span className="text-xs opacity-75">
+                    <span className="text-[11px] sm:text-xs opacity-75 shrink-0">
                       {useTouchUI ? (showKeyboardHints ? 'Tap · H' : 'Hamlet ›') : 'Key H'}
                     </span>
                   </button>
@@ -498,13 +505,13 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                       onClose();
                       onOpenBottles();
                     }}
-                    className="p-3.5 bg-white/70 dark:bg-black/25 border-2 border-[#6cc4e8] dark:border-[#4b92b5] hover:border-[#ff7aa8] font-black text-sm rounded-2xl shadow-xs transition-all hover:scale-[1.01] active:scale-95 flex items-center justify-between cursor-pointer"
+                    className={`${isCompact ? 'p-2.5' : 'p-3.5'} min-h-[52px] bg-white/70 dark:bg-black/25 border-2 border-[#6cc4e8] dark:border-[#4b92b5] hover:border-[#ff7aa8] font-black text-xs sm:text-sm rounded-2xl shadow-xs transition-all hover:scale-[1.01] active:scale-95 flex items-center justify-between gap-2 cursor-pointer`}
                   >
-                    <div className="flex items-center gap-2.5">
-                      <span className="text-xl">🍾</span>
-                      <div className="text-left">
-                        <div className="leading-tight">Messages in a Bottle</div>
-                        <div className="text-[10px] opacity-75 font-bold">Read &amp; float seaside postcards</div>
+                    <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+                      <span className="text-lg sm:text-xl shrink-0">🍾</span>
+                      <div className="text-left min-w-0">
+                        <div className="leading-tight truncate">Messages in a Bottle</div>
+                        <div className="text-[10px] opacity-75 font-bold truncate">Read &amp; float seaside postcards</div>
                       </div>
                     </div>
                   </button>
@@ -516,16 +523,16 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                       onClose();
                       onOpenMap();
                     }}
-                    className={`${onOpenBottles ? '' : 'col-span-1 sm:col-span-2 '}p-3.5 bg-linear-to-r from-[#ffd23f]/25 to-[#ff9ebb]/25 dark:bg-white/5 border-2 border-[#ffd23f] dark:border-[#8f7bff] hover:border-[#ff7aa8] font-black text-sm rounded-2xl shadow-xs transition-all hover:scale-[1.01] active:scale-95 flex items-center justify-between cursor-pointer`}
+                    className={`${onOpenBottles ? '' : 'col-span-1 min-[500px]:col-span-2 '}${isCompact ? 'p-2.5' : 'p-3.5'} min-h-[52px] bg-linear-to-r from-[#ffd23f]/25 to-[#ff9ebb]/25 dark:bg-white/5 border-2 border-[#ffd23f] dark:border-[#8f7bff] hover:border-[#ff7aa8] font-black text-xs sm:text-sm rounded-2xl shadow-xs transition-all hover:scale-[1.01] active:scale-95 flex items-center justify-between gap-2 cursor-pointer`}
                   >
-                    <div className="flex items-center gap-2.5">
-                      <span className="text-xl">🗺️</span>
-                      <div className="text-left">
-                        <div className="leading-tight">Interactive World Atlas</div>
-                        <div className="text-[10px] opacity-75 font-bold">Inspect all 8 islands &amp; 5 layers</div>
+                    <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+                      <span className="text-lg sm:text-xl shrink-0">🗺️</span>
+                      <div className="text-left min-w-0">
+                        <div className="leading-tight truncate">Interactive World Atlas</div>
+                        <div className="text-[10px] opacity-75 font-bold truncate">Inspect all 8 islands &amp; 5 layers</div>
                       </div>
                     </div>
-                    <span className="text-xs opacity-75">
+                    <span className="text-[11px] sm:text-xs opacity-75 shrink-0">
                       {useTouchUI ? (showKeyboardHints ? 'Tap · M' : 'Atlas ›') : 'Key M'}
                     </span>
                   </button>
@@ -533,7 +540,7 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
               </div>
 
               {/* Weather Forecast Planner Card */}
-              <div className="storybook-card rounded-2xl p-3.5 space-y-2.5">
+              <div className={`storybook-card rounded-2xl space-y-2.5 ${isCompact ? 'p-3' : 'p-3.5'}`}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div className="text-xs font-black flex items-center gap-1.5 text-[var(--ac)]">
@@ -548,13 +555,13 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                       audio.noteSpeech(80);
                       setActiveTab('settings');
                     }}
-                    className="px-2 py-1 rounded-lg bg-[var(--bd)]/35 hover:bg-[var(--ac)] hover:text-white text-[10px] font-black transition-colors cursor-pointer whitespace-nowrap"
+                    className="px-2.5 py-1.5 rounded-lg bg-[var(--bd)]/35 hover:bg-[var(--ac)] hover:text-white text-[10px] font-black transition-colors cursor-pointer whitespace-nowrap"
                   >
                     Full Almanac →
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 min-[560px]:grid-cols-3 gap-2">
                   {/* Current Active Weather */}
                   <div
                     className="p-2.5 rounded-xl bg-[var(--card)] border-2 space-y-1.5"
@@ -706,7 +713,7 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                     {unlockedAchievements.length} / {ACHIEVEMENTS.length}
                   </span>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 min-[520px]:grid-cols-2 gap-2">
                   {ACHIEVEMENTS.map((ach) => {
                     const unlocked = unlockedAchievements.includes(ach.id);
                     return (
@@ -741,7 +748,7 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                     {Object.keys(fishLog).length} / {FISH_SPECIES.length} species
                   </span>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
                   {FISH_SPECIES.map((fish) => {
                     const count = fishLog[fish.name] || 0;
                     const caught = count > 0;
@@ -843,7 +850,7 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="grid grid-cols-1 min-[560px]:grid-cols-2 gap-2.5">
                       {/* Active Season Read-Only Card */}
                       <div className="p-3 rounded-2xl bg-[var(--card)] border border-[var(--bd)] space-y-2">
                         <div className="flex items-center justify-between gap-2">
@@ -937,7 +944,7 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                           Deterministic archipelago cycle
                         </span>
                       </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <div className="grid grid-cols-1 min-[560px]:grid-cols-3 gap-2">
                         {weatherForecast.map((entry, idx) => {
                           const entryMood = WEATHER_UI_THEMES[entry.weather.id];
                           return (
@@ -997,14 +1004,14 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                         handleDownloadSoundtrack(currentTrackIndex >= 1 && currentTrackIndex <= 14 ? currentTrackIndex : 1)
                       }
                       disabled={downloadingTrackIdx !== null || isDownloadingAll}
-                      className="px-3 py-1.5 rounded-xl bg-linear-to-r from-[#ff7aa8] to-[#b48cff] hover:brightness-105 text-white text-xs font-black shadow-xs transition-transform active:scale-95 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+                      className="px-3 py-2 rounded-xl bg-linear-to-r from-[#ff7aa8] to-[#b48cff] hover:brightness-105 text-white text-xs font-black shadow-xs transition-transform active:scale-95 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
                     >
                       {downloadingTrackIdx !== null ? '⏳ Rendering...' : '⬇️ Download Selected (.wav)'}
                     </button>
                     <button
                       onClick={handleDownloadAllSoundtracks}
                       disabled={downloadingTrackIdx !== null || isDownloadingAll}
-                      className="px-3 py-1.5 rounded-xl bg-linear-to-r from-[#f59e0b] to-[#ec4899] hover:brightness-105 text-white text-xs font-black shadow-xs transition-transform active:scale-95 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+                      className="px-3 py-2 rounded-xl bg-linear-to-r from-[#f59e0b] to-[#ec4899] hover:brightness-105 text-white text-xs font-black shadow-xs transition-transform active:scale-95 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
                       title="Render and download all 14 game songs together inside one ZIP archive"
                     >
                       {isDownloadingAll ? '⏳ Bundling All 14...' : '📦 Download All Songs (.zip)'}
@@ -1018,7 +1025,7 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                   </div>
                 )}
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-1.5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-1.5">
                   {MUSIC_TRACKS.slice(0, 16).map(([icon, name], idx) => (
                     <button
                       key={name}
@@ -1026,7 +1033,7 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                         audio.init();
                         onSelectTrack?.(idx);
                       }}
-                      className={`px-2 py-1.5 rounded-xl border text-[11px] font-black transition-all cursor-pointer truncate text-left ${
+                      className={`min-h-[36px] px-2.5 py-1.5 rounded-xl border text-[11px] font-black transition-all cursor-pointer truncate text-left ${
                         currentTrackIndex === idx
                           ? 'bg-[#ff7aa8] text-white border-[#ff7aa8] shadow-xs'
                           : 'bg-white/85 dark:bg-[#1f1629] border-[#f0c7d8] dark:border-[#6b4a7a] hover:border-[#ff7aa8]'
@@ -1072,7 +1079,7 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                         <button
                           key={cam.val}
                           onClick={() => onUpdateSettings('camPreset', cam.val)}
-                          className={`px-2.5 py-1 rounded-xl border text-[10.5px] font-black transition-all cursor-pointer ${
+                          className={`min-h-[36px] px-3 py-1.5 rounded-xl border text-[10.5px] sm:text-[11px] font-black transition-all cursor-pointer ${
                             active
                               ? 'bg-[var(--ac)] text-white border-[var(--ac)] shadow-xs'
                               : 'bg-white/75 dark:bg-[#1f1629] border-[var(--bd)] hover:border-[var(--ac)]'
@@ -1129,7 +1136,7 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
               </div>
 
               {/* Game Toggles (iOS-style tactile switches) */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 min-[520px]:grid-cols-2 gap-2 sm:gap-2.5">
                 {[
                   ['low', 'Low Graphics Mode', 'Reduces particle density for battery saving', '⚡'],
                   ['night', 'Day & Night Cycle', '7-minute ambient lighting with evening stars', '🌙'],
@@ -1182,14 +1189,14 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
           {/* ================= 4. CLOUD SAVES TAB ================= */}
           {activeTab === 'cloud' && (
             <div className="space-y-3 py-1">
-              <div className="bg-white/70 dark:bg-black/25 border-2 border-[#ffd3e2] dark:border-[#6b4a7a] rounded-2xl p-3 text-xs font-bold leading-relaxed flex items-center justify-between gap-3">
+              <div className="bg-white/70 dark:bg-black/25 border-2 border-[#ffd3e2] dark:border-[#6b4a7a] rounded-2xl p-3 text-xs font-bold leading-relaxed flex flex-col min-[480px]:flex-row items-start min-[480px]:items-center justify-between gap-2.5 sm:gap-3">
                 <div>
                   <span className="font-black text-[#ff7aa8]">Cloud &amp; Offline Vault Saves:</span> Save anytime — stored in this device&apos;s persistent vault offline and synced to server backup slots when online.
                 </div>
                 <button
                   onClick={fetchCloudSlots}
                   disabled={isLoadingCloud}
-                  className="px-2.5 py-1 rounded-xl bg-[#ffd3e2]/40 hover:bg-[#ffd3e2] text-xs font-bold whitespace-nowrap cursor-pointer"
+                  className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#ffd3e2]/40 hover:bg-[#ffd3e2] text-xs font-bold whitespace-nowrap cursor-pointer shrink-0"
                 >
                   🔄 Refresh
                 </button>
@@ -1207,7 +1214,7 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                   return (
                     <div
                       key={slotId}
-                      className="flex flex-wrap items-center justify-between gap-2 p-3.5 bg-white/70 dark:bg-black/25 border-2 border-[#ffd3e2] dark:border-[#6b4a7a] rounded-2xl"
+                      className="flex flex-wrap items-center justify-between gap-2 p-3 sm:p-3.5 bg-white/70 dark:bg-black/25 border-2 border-[#ffd3e2] dark:border-[#6b4a7a] rounded-2xl"
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <div className="w-10 h-10 shrink-0 rounded-xl bg-[#ffd3e2]/40 dark:bg-[#6b4a7a]/40 flex items-center justify-center text-xl">
@@ -1246,7 +1253,7 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                         <button
                           disabled={isLoadingCloud}
                           onClick={() => handleCloudUpload(slotId)}
-                          className="px-3 py-1.5 rounded-xl bg-[#ff7aa8] hover:bg-[#ff6b6b] text-white text-xs font-black transition-transform active:scale-95 shadow-xs cursor-pointer"
+                          className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#ff7aa8] hover:bg-[#ff6b6b] text-white text-xs font-black transition-transform active:scale-95 shadow-xs cursor-pointer"
                         >
                           Save Backup
                         </button>
@@ -1254,7 +1261,7 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                           <button
                             disabled={isLoadingCloud}
                             onClick={() => handleCloudDownload(slotId)}
-                            className="px-3 py-1.5 rounded-xl bg-[#7bd88f] hover:bg-[#6fc47c] text-white text-xs font-black transition-transform active:scale-95 shadow-xs cursor-pointer"
+                            className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#7bd88f] hover:bg-[#6fc47c] text-white text-xs font-black transition-transform active:scale-95 shadow-xs cursor-pointer"
                           >
                             Load
                           </button>
@@ -1294,7 +1301,7 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
             );
 
             const keyboardGrid = (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <div className="grid grid-cols-1 min-[520px]:grid-cols-2 gap-2 text-xs">
                 <div className="flex items-center justify-between p-1.5 bg-black/5 dark:bg-white/5 rounded-xl">
                   <span>Move Mochi</span>
                   <div className="flex gap-1 font-mono text-[11px]">
@@ -1422,6 +1429,7 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                       {showKeyboardHints ? '(Key 2)' : '(☁️ in Spells)'} once unlocked in Chapter 4!
                     </li>
                     <li>Villagers react to the changing weather—talk to them or watch them dance and shelter!</li>
+                    <li>Inside Moonlit Cottage, soak in the cedar tub, nap in bed, sit on chairs &amp; benches, or read storybooks.</li>
                   </ul>
                 </div>
               </div>
@@ -1430,8 +1438,8 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
         </div>
 
         {/* Footer Bar */}
-        <div className="pt-2 border-t border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 flex items-center justify-between text-xs shrink-0">
-          <span className="text-[11px] font-bold opacity-60">
+        <div className="pt-2 border-t border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 flex items-center justify-between text-xs shrink-0 gap-2">
+          <span className="text-[11px] font-bold opacity-60 truncate">
             {useTouchUI
               ? showKeyboardHints
                 ? 'Esc or tap Close Menu'
@@ -1440,7 +1448,7 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
           </span>
           <button
             onClick={onClose}
-            className="px-4 py-2 rounded-xl bg-linear-to-r from-[#ff7aa8] to-[#f46496] hover:brightness-105 text-white text-xs font-black shadow-xs transition-transform active:scale-95 cursor-pointer"
+            className="min-h-[40px] px-4 py-2 rounded-xl bg-linear-to-r from-[#ff7aa8] to-[#f46496] hover:brightness-105 text-white text-xs font-black shadow-xs transition-transform active:scale-95 cursor-pointer shrink-0"
           >
             ✕ Close Menu
           </button>

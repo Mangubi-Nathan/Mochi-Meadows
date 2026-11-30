@@ -21,6 +21,7 @@ import { getSeasonalBiomeColor } from '../game/seasons';
 import { MEMORY_ECHOES, MOON_DIARY_PAGES, TOWNS_DATA_MM2 } from '../game/worldData';
 import { distToSegment, getGlowdeepCell, getMoonRoadCell } from '../game/realmCells';
 import { WORLD_ANCHORS } from '../game/worldAnchors';
+import { useDeviceProfile } from '../game/useDeviceProfile';
 
 export type MapLayerId = 0 | 1 | 2 | 3 | 4;
 
@@ -822,6 +823,9 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   onTeleportToTown,
   onClose,
 }) => {
+  const device = useDeviceProfile();
+  const isLandscapePhone = device.isLandscapePhone;
+  const isPhone = device.isPhone;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const insetCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -831,9 +835,10 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     playerPos.sky ? 2 : playerPos.dive ? 1 : playerPos.glowdeep ? 3 : playerPos.moonroad ? 4 : 0
   );
 
-  // Filters & Search
+  // Filters & Search (auto-compact on landscape phones so map canvas stays generous)
   const [filterType, setFilterType] = useState<'all' | 'towns' | 'npcs' | 'treasures' | 'quests'>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [mobileToolsOpen, setMobileToolsOpen] = useState(() => !device.isLandscapePhone);
 
   // Camera state managed in refs for 60fps smooth animation, synced cleanly to React UI state
   const camRef = useRef({ x: 0, y: 0, zoom: 1.05 });
@@ -3165,32 +3170,40 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   const activePhase = PHASE_META[selectedLayer];
   const zoomPercent = Math.round(zoomUi * 100);
 
+  const showToolbarRows = !isLandscapePhone || mobileToolsOpen;
+
   return (
-    <div className="fixed inset-0 z-50 bg-[#160f22]/94 flex flex-col items-center justify-center p-modal-safe select-none animate-in fade-in duration-200">
-      <div className="relative w-full max-w-5xl h-[94dvh] storybook-modal rounded-2xl sm:rounded-3xl flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-[#160f22]/94 flex flex-col items-center justify-center p-1.5 sm:p-modal-safe select-none animate-in fade-in duration-200">
+      <div className="relative w-full max-w-6xl h-[96dvh] sm:h-[94dvh] storybook-modal rounded-2xl sm:rounded-3xl flex flex-col overflow-hidden">
         {/* Top Header Bar */}
-        <div className="p-2.5 sm:p-3.5 border-b border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 flex flex-wrap items-center justify-between gap-2 bg-white/55 dark:bg-black/20 shrink-0">
+        <div
+          className={`${
+            isLandscapePhone ? 'px-2.5 py-1.5 gap-1.5' : 'p-2.5 sm:p-3.5 gap-2'
+          } border-b border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 flex flex-wrap items-center justify-between bg-white/55 dark:bg-black/20 shrink-0`}
+        >
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-            <span className="text-xl sm:text-2xl shrink-0">🗺️</span>
+            <span className={`${isLandscapePhone ? 'text-lg' : 'text-xl sm:text-2xl'} shrink-0`}>🗺️</span>
             <div className="min-w-0">
-              <h2 className="text-sm sm:text-lg font-black text-[#4a3550] dark:text-[#fdeeff] leading-tight truncate">
-                Mochi Meadows 2: Five-Phase Atlas
+              <h2 className="text-xs sm:text-lg font-black text-[#4a3550] dark:text-[#fdeeff] leading-tight truncate">
+                {isPhone ? 'Five-Phase Atlas' : 'Mochi Meadows 2: Five-Phase Atlas'}
               </h2>
-              <p className="text-[10px] sm:text-xs text-[#5a425f] dark:text-[#c4b3cc] font-bold truncate">
-                Now in: <span className="text-[#d85784] dark:text-[#ff9ec0]">{currentBiomeName}</span> · Viewing{' '}
-                <span className="font-black" style={{ color: activePhase.accent }}>
-                  {activePhase.title}
-                </span>
-              </p>
+              {!isLandscapePhone && (
+                <p className="text-[10px] sm:text-xs text-[#5a425f] dark:text-[#c4b3cc] font-bold truncate">
+                  Now in: <span className="text-[#d85784] dark:text-[#ff9ec0]">{currentBiomeName}</span> · Viewing{' '}
+                  <span className="font-black" style={{ color: activePhase.accent }}>
+                    {activePhase.title}
+                  </span>
+                </p>
+              )}
             </div>
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 max-w-full">
             {/* Layer / Phase Selector Segmented Controls */}
-            <div className="flex storybook-well p-0.5 sm:p-1 rounded-xl sm:rounded-2xl gap-0.5 sm:gap-1 overflow-x-auto touch-pan-x scrollbar-none max-w-[74vw] sm:max-w-none">
+            <div className="flex storybook-well p-0.5 sm:p-1 rounded-xl sm:rounded-2xl gap-0.5 sm:gap-1 overflow-x-auto touch-pan-x scrollbar-none max-w-[66vw] sm:max-w-none">
               <button
                 onClick={() => handleSelectLayer(0)}
-                className={`px-2 sm:px-2.5 py-1 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`min-h-[30px] px-2 sm:px-2.5 py-1 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                   selectedLayer === 0
                     ? 'bg-[#ff7aa8] text-white shadow-xs'
                     : 'text-[#4a3550] dark:text-[#d4c3db] hover:text-[#ff7aa8]'
@@ -3200,7 +3213,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               </button>
               <button
                 onClick={() => handleSelectLayer(1)}
-                className={`px-2 sm:px-2.5 py-1 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`min-h-[30px] px-2 sm:px-2.5 py-1 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                   selectedLayer === 1
                     ? 'bg-[#52d6c6] text-white shadow-xs'
                     : 'text-[#4a3550] dark:text-[#d4c3db] hover:text-[#52d6c6]'
@@ -3210,7 +3223,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               </button>
               <button
                 onClick={() => handleSelectLayer(2)}
-                className={`px-2 sm:px-2.5 py-1 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`min-h-[30px] px-2 sm:px-2.5 py-1 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                   selectedLayer === 2
                     ? 'bg-[#8fd5ff] text-[#2b2340] shadow-xs'
                     : 'text-[#4a3550] dark:text-[#d4c3db] hover:text-[#8fd5ff]'
@@ -3220,7 +3233,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               </button>
               <button
                 onClick={() => handleSelectLayer(3)}
-                className={`px-2 sm:px-2.5 py-1 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`min-h-[30px] px-2 sm:px-2.5 py-1 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                   selectedLayer === 3
                     ? 'bg-[#b48cff] text-white shadow-xs'
                     : 'text-[#4a3550] dark:text-[#d4c3db] hover:text-[#b48cff]'
@@ -3230,7 +3243,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               </button>
               <button
                 onClick={() => handleSelectLayer(4)}
-                className={`px-2 sm:px-2.5 py-1 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`min-h-[30px] px-2 sm:px-2.5 py-1 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                   selectedLayer === 4
                     ? 'bg-[#ffd23f] text-[#2b2340] shadow-xs'
                     : 'text-[#4a3550] dark:text-[#d4c3db] hover:text-[#ffd23f]'
@@ -3240,10 +3253,25 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               </button>
             </div>
 
+            {isLandscapePhone && (
+              <button
+                onClick={() => setMobileToolsOpen((v) => !v)}
+                className={`h-8 px-2 rounded-xl text-[11px] font-black flex items-center gap-1 transition-colors cursor-pointer shrink-0 ${
+                  mobileToolsOpen
+                    ? 'bg-[#ffd23f] text-[#4a3550]'
+                    : 'bg-[#f3e4ee] dark:bg-[#1b1424] text-[#4a3550] dark:text-[#fdeeff]'
+                }`}
+                title="Toggle filters, search & quick zoom hubs"
+              >
+                <span>🔎</span>
+                <span className="hidden xs:inline">Filter</span>
+              </button>
+            )}
+
             {/* Close Button */}
             <button
               onClick={onClose}
-              className="w-8 h-8 rounded-full bg-[#f3e4ee] dark:bg-[#1b1424] hover:bg-[#ff7aa8] hover:text-white text-[#4a3550] dark:text-[#fdeeff] font-black flex items-center justify-center transition-all cursor-pointer shadow-xs active:scale-95 text-sm shrink-0"
+              className="w-9 h-9 rounded-full bg-[#f3e4ee] dark:bg-[#1b1424] hover:bg-[#ff7aa8] hover:text-white text-[#4a3550] dark:text-[#fdeeff] font-black flex items-center justify-center transition-all cursor-pointer shadow-xs active:scale-95 text-sm shrink-0"
               title={showKeyboardHints ? 'Close Map (Esc)' : 'Close Map'}
             >
               ✕
@@ -3252,98 +3280,102 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         </div>
 
         {/* Second Utility Row: Filter Chips & Search Bar */}
-        <div className="px-2.5 sm:px-3 py-1.5 border-b border-[#ffd3e2]/40 dark:border-[#5a3a6b]/40 flex items-center justify-between gap-2 bg-[#fffaf2]/80 dark:bg-[#20152b]/80 overflow-visible">
-          <div className="flex items-center gap-1 overflow-x-auto touch-pan-x text-xs font-black py-0.5 scrollbar-none flex-nowrap shrink min-w-0">
-            <span className="text-[10px] sm:text-[11px] opacity-60 mr-0.5 hidden xs:inline">Show:</span>
-            {[
-              ['all', 'All'],
-              ['towns', '🏘️ Landmarks'],
-              ['npcs', '👥 Islanders'],
-              ['treasures', '✨ Loot & Echoes'],
-              ['quests', '📜 Quests'],
-            ].map(([fKey, label]) => (
-              <button
-                key={fKey}
-                onClick={() => setFilterType(fKey as 'all' | 'towns' | 'npcs' | 'treasures' | 'quests')}
-                className={`px-2 sm:px-2.5 py-1 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                  filterType === fKey
-                    ? 'bg-[#ffd23f] text-[#4a3550] shadow-xs scale-102 font-black'
-                    : 'bg-white/50 dark:bg-white/5 hover:bg-white text-[#5a425f] dark:text-[#d4c3db]'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+        {showToolbarRows && (
+          <div className="px-2 sm:px-3 py-1.5 border-b border-[#ffd3e2]/40 dark:border-[#5a3a6b]/40 flex items-center justify-between gap-2 bg-[#fffaf2]/80 dark:bg-[#20152b]/80 overflow-visible shrink-0">
+            <div className="flex items-center gap-1 overflow-x-auto touch-pan-x text-xs font-black py-0.5 scrollbar-none flex-nowrap shrink min-w-0">
+              <span className="text-[10px] sm:text-[11px] opacity-60 mr-0.5 hidden md:inline">Show:</span>
+              {[
+                ['all', 'All'],
+                ['towns', '🏘️ Landmarks'],
+                ['npcs', '👥 Islanders'],
+                ['treasures', '✨ Loot & Echoes'],
+                ['quests', '📜 Quests'],
+              ].map(([fKey, label]) => (
+                <button
+                  key={fKey}
+                  onClick={() => setFilterType(fKey as 'all' | 'towns' | 'npcs' | 'treasures' | 'quests')}
+                  className={`min-h-[30px] px-2 sm:px-2.5 py-1 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                    filterType === fKey
+                      ? 'bg-[#ffd23f] text-[#4a3550] shadow-xs scale-102 font-black'
+                      : 'bg-white/50 dark:bg-white/5 hover:bg-white text-[#5a425f] dark:text-[#d4c3db]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
 
-          <div className="relative w-32 xs:w-44 sm:w-56 shrink-0">
-            <input
-              type="text"
-              placeholder="🔍 Search & Fly..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full text-xs bg-white dark:bg-[#1c1326] border border-[#ffd3e2] dark:border-[#5a3a6b] rounded-xl px-2 py-1 text-[#4a3550] dark:text-[#fdeeff] placeholder:text-[#5a425f]/50 outline-none focus:border-[#ff7aa8]"
-            />
-            {searchResults.length > 0 && (
-              <div className="absolute right-0 top-8 w-64 bg-white dark:bg-[#271d31] border-2 border-[#ffd3e2] dark:border-[#5a3a6b] rounded-2xl shadow-xl z-40 p-1 flex flex-col gap-1">
-                {searchResults.map((res, idx) => (
-                  <button
-                    key={`${res.title}-${idx}`}
-                    onClick={() => {
-                      flyToWorld(res.x, res.y, 2.75, res.layer);
-                      setSearchQuery('');
-                    }}
-                    className="w-full text-left p-2 rounded-xl hover:bg-[#ffd3e2]/40 dark:hover:bg-[#5a3a6b]/40 text-xs flex items-center justify-between cursor-pointer"
-                  >
-                    <div className="min-w-0 pr-2">
-                      <p className="font-black text-[#4a3550] dark:text-[#fdeeff] truncate">{res.title}</p>
-                      <p className="text-[10px] text-[#ff7aa8] truncate">{res.subtitle}</p>
-                    </div>
-                    <span className="text-xs shrink-0 font-bold">🔎 Zoom</span>
-                  </button>
-                ))}
-              </div>
-            )}
+            <div className="relative w-32 xs:w-44 sm:w-56 shrink-0">
+              <input
+                type="text"
+                placeholder="🔍 Search & Fly..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full text-xs bg-white dark:bg-[#1c1326] border border-[#ffd3e2] dark:border-[#5a3a6b] rounded-xl px-2.5 py-1.5 text-[#4a3550] dark:text-[#fdeeff] placeholder:text-[#5a425f]/50 outline-none focus:border-[#ff7aa8]"
+              />
+              {searchResults.length > 0 && (
+                <div className="absolute right-0 top-9 w-64 bg-white dark:bg-[#271d31] border-2 border-[#ffd3e2] dark:border-[#5a3a6b] rounded-2xl shadow-xl z-40 p-1 flex flex-col gap-1 max-h-[45dvh] overflow-y-auto">
+                  {searchResults.map((res, idx) => (
+                    <button
+                      key={`${res.title}-${idx}`}
+                      onClick={() => {
+                        flyToWorld(res.x, res.y, 2.75, res.layer);
+                        setSearchQuery('');
+                      }}
+                      className="w-full text-left p-2 rounded-xl hover:bg-[#ffd3e2]/40 dark:hover:bg-[#5a3a6b]/40 text-xs flex items-center justify-between cursor-pointer"
+                    >
+                      <div className="min-w-0 pr-2">
+                        <p className="font-black text-[#4a3550] dark:text-[#fdeeff] truncate">{res.title}</p>
+                        <p className="text-[10px] text-[#ff7aa8] truncate">{res.subtitle}</p>
+                      </div>
+                      <span className="text-xs shrink-0 font-bold">🔎 Zoom</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Third Row: Layer Quick-Focus Hubs for Instant Detail Zoom */}
-        <div className="px-2.5 sm:px-3 py-1.5 border-b border-[#ffd3e2]/40 dark:border-[#5a3a6b]/40 flex items-center gap-1.5 overflow-x-auto touch-pan-x scrollbar-none bg-[#fdf3f9]/85 dark:bg-[#1a1124]/90">
-          <span className="text-[10px] font-black text-[#5a425f] dark:text-[#c4b3cc] uppercase tracking-wide whitespace-nowrap shrink-0">
-            Zoom Into:
-          </span>
-          <button
-            onClick={handleFitAll}
-            className="px-2 py-0.5 rounded-lg bg-white/80 dark:bg-white/10 hover:bg-[#ffd23f] hover:text-[#4a3550] text-[10px] sm:text-[11px] font-black text-[#4a3550] dark:text-[#fdeeff] border border-[#ffd3e2]/80 dark:border-[#5a3a6b] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-          >
-            🗺️ Full {activePhase.shortLabel}
-          </button>
-          {activeFocusHubs.map((hub) => {
-            const isActive = selectedArea?.id === hub.detail.id;
-            return (
-              <button
-                key={hub.id}
-                onClick={() => {
-                  flyToWorld(hub.tx * T, hub.ty * T, hub.zoom);
-                  const { paces, dir } = getNavInfo(hub.tx * T, hub.ty * T);
-                  setSelectedArea({
-                    ...hub.detail,
-                    distancePaces: paces,
-                    direction: dir,
-                  });
-                }}
-                className={`px-2 py-0.5 rounded-lg text-[10px] sm:text-[11px] font-black whitespace-nowrap shrink-0 cursor-pointer transition-all flex items-center gap-1 border ${
-                  isActive
-                    ? 'bg-[#ff7aa8] text-white border-[#ff7aa8] shadow-xs'
-                    : 'bg-white/70 dark:bg-white/5 hover:bg-white dark:hover:bg-white/15 text-[#4a3550] dark:text-[#e7d8f0] border-[#ffd3e2]/70 dark:border-[#5a3a6b]/70'
-                }`}
-              >
-                <span>{hub.icon}</span>
-                <span>{hub.label}</span>
-              </button>
-            );
-          })}
-        </div>
+        {showToolbarRows && (
+          <div className="px-2 sm:px-3 py-1 border-b border-[#ffd3e2]/40 dark:border-[#5a3a6b]/40 flex items-center gap-1.5 overflow-x-auto touch-pan-x scrollbar-none bg-[#fdf3f9]/85 dark:bg-[#1a1124]/90 shrink-0">
+            <span className="text-[10px] font-black text-[#5a425f] dark:text-[#c4b3cc] uppercase tracking-wide whitespace-nowrap shrink-0">
+              Zoom Into:
+            </span>
+            <button
+              onClick={handleFitAll}
+              className="min-h-[28px] px-2 py-0.5 rounded-lg bg-white/80 dark:bg-white/10 hover:bg-[#ffd23f] hover:text-[#4a3550] text-[10px] sm:text-[11px] font-black text-[#4a3550] dark:text-[#fdeeff] border border-[#ffd3e2]/80 dark:border-[#5a3a6b] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            >
+              🗺️ Full {activePhase.shortLabel}
+            </button>
+            {activeFocusHubs.map((hub) => {
+              const isActive = selectedArea?.id === hub.detail.id;
+              return (
+                <button
+                  key={hub.id}
+                  onClick={() => {
+                    flyToWorld(hub.tx * T, hub.ty * T, hub.zoom);
+                    const { paces, dir } = getNavInfo(hub.tx * T, hub.ty * T);
+                    setSelectedArea({
+                      ...hub.detail,
+                      distancePaces: paces,
+                      direction: dir,
+                    });
+                  }}
+                  className={`min-h-[28px] px-2 py-0.5 rounded-lg text-[10px] sm:text-[11px] font-black whitespace-nowrap shrink-0 cursor-pointer transition-all flex items-center gap-1 border ${
+                    isActive
+                      ? 'bg-[#ff7aa8] text-white border-[#ff7aa8] shadow-xs'
+                      : 'bg-white/70 dark:bg-white/5 hover:bg-white dark:hover:bg-white/15 text-[#4a3550] dark:text-[#e7d8f0] border-[#ffd3e2]/70 dark:border-[#5a3a6b]/70'
+                  }`}
+                >
+                  <span>{hub.icon}</span>
+                  <span>{hub.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Map Viewport Area */}
         <div
@@ -3374,7 +3406,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     : activePhase.howToReach}
                 </span>
               </div>
-              <div className="hidden xs:flex items-center flex-wrap gap-x-2.5 gap-y-0.5 text-[9.5px] sm:text-[10px] font-bold opacity-90">
+              <div className={`${isLandscapePhone ? 'hidden' : 'hidden xs:flex'} items-center flex-wrap gap-x-2.5 gap-y-0.5 text-[9.5px] sm:text-[10px] font-bold opacity-90`}>
                 {activePhase.legend.map((item) => (
                   <span key={item.label} className="flex items-center gap-1">
                     <span
@@ -3540,7 +3572,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                 ref={insetCanvasRef}
                 width={96}
                 height={96}
-                className="block w-[72px] h-[72px] sm:w-[96px] sm:h-[96px]"
+                className={`block ${isLandscapePhone ? 'w-[58px] h-[58px]' : 'w-[72px] h-[72px] sm:w-[96px] sm:h-[96px]'}`}
               />
               <div className="bg-black/70 text-[8.5px] font-black text-center text-[#ffd23f] py-0.5 tracking-wide">
                 OVERVIEW · {zoomPercent}%
@@ -3552,7 +3584,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
           <div className="absolute left-2 bottom-2 sm:left-3 sm:bottom-3 max-w-[calc(100%-1rem)] overflow-x-auto touch-pan-x scrollbar-none flex items-center gap-1 sm:gap-1.5 bg-[#fffaf2fa] dark:bg-[#271d31fa] border-2 border-[#ffd3e2] dark:border-[#5a3a6b] p-1 sm:p-1.5 rounded-xl sm:rounded-2xl shadow-xl select-none z-10">
             <button
               onClick={() => handleStepZoom(0.75)}
-              className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl bg-white/75 dark:bg-black/25 hover:bg-[#ffd3e2] text-xs sm:text-sm font-black flex items-center justify-center cursor-pointer shadow-xs active:scale-95 shrink-0"
+              className="w-8 h-8 rounded-lg sm:rounded-xl bg-white/75 dark:bg-black/25 hover:bg-[#ffd3e2] text-xs sm:text-sm font-black flex items-center justify-center cursor-pointer shadow-xs active:scale-95 shrink-0"
               title={showKeyboardHints ? 'Zoom Out (-)' : 'Zoom Out'}
             >
               ➖
@@ -3582,7 +3614,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
             <button
               onClick={() => handleStepZoom(1.35)}
-              className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl bg-white/75 dark:bg-black/25 hover:bg-[#ffd3e2] text-xs sm:text-sm font-black flex items-center justify-center cursor-pointer shadow-xs active:scale-95 shrink-0"
+              className="w-8 h-8 rounded-lg sm:rounded-xl bg-white/75 dark:bg-black/25 hover:bg-[#ffd3e2] text-xs sm:text-sm font-black flex items-center justify-center cursor-pointer shadow-xs active:scale-95 shrink-0"
               title={showKeyboardHints ? 'Zoom In (+)' : 'Zoom In'}
             >
               ➕
@@ -3592,7 +3624,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
             <button
               onClick={handleCenterOnPlayer}
-              className="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg sm:rounded-xl bg-[#ff7aa8] hover:bg-[#ff6b6b] text-white text-[10px] sm:text-xs font-black flex items-center gap-1 cursor-pointer shadow-xs active:scale-95 whitespace-nowrap shrink-0"
+              className="min-h-[32px] px-2.5 py-1 sm:py-1.5 rounded-lg sm:rounded-xl bg-[#ff7aa8] hover:bg-[#ff6b6b] text-white text-[10px] sm:text-xs font-black flex items-center gap-1 cursor-pointer shadow-xs active:scale-95 whitespace-nowrap shrink-0"
               title={showKeyboardHints ? 'Recenter on Mochi (C)' : 'Recenter on Mochi'}
             >
               <span>📍</span>
@@ -3600,7 +3632,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
             </button>
             <button
               onClick={handleFitAll}
-              className="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg sm:rounded-xl bg-white/75 dark:bg-black/25 hover:bg-[#ffd3e2] text-[#4a3550] dark:text-[#fdeeff] text-[10px] sm:text-xs font-black flex items-center gap-1 cursor-pointer shadow-xs active:scale-95 whitespace-nowrap shrink-0"
+              className="min-h-[32px] px-2.5 py-1 sm:py-1.5 rounded-lg sm:rounded-xl bg-white/75 dark:bg-black/25 hover:bg-[#ffd3e2] text-[#4a3550] dark:text-[#fdeeff] text-[10px] sm:text-xs font-black flex items-center gap-1 cursor-pointer shadow-xs active:scale-95 whitespace-nowrap shrink-0"
               title={showKeyboardHints ? 'Fit Entire Phase Map (F)' : 'Fit Entire Phase Map'}
             >
               <span>🔄</span>
@@ -3610,7 +3642,13 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
           {/* Floating Area Details Inspection Card */}
           {selectedArea && (
-            <div className="absolute left-2 right-2 bottom-14 sm:left-auto sm:right-3 sm:bottom-3 sm:max-w-sm max-h-[34dvh] sm:max-h-[58dvh] overflow-y-auto overscroll-contain storybook-modal p-3 sm:p-3.5 rounded-2xl z-20 animate-in fade-in slide-in-from-bottom-2 duration-150">
+            <div
+              className={`absolute ${
+                isPhone
+                  ? 'left-2 right-2 bottom-13 max-h-[42dvh]'
+                  : 'left-2 right-2 bottom-14 sm:left-auto sm:right-3 sm:bottom-3 sm:max-w-sm max-h-[38dvh] sm:max-h-[58dvh]'
+              } overflow-y-auto overscroll-contain storybook-modal p-3 sm:p-3.5 rounded-2xl z-20 animate-in fade-in slide-in-from-bottom-2 duration-150`}
+            >
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <span className="text-xl sm:text-2xl p-1 bg-white dark:bg-[#3d274c] rounded-xl border border-[#ffd3e2] dark:border-[#5a3a6b]">

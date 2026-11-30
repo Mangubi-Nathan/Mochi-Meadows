@@ -62,7 +62,7 @@ import { FishingMinigame, FishingLiveState } from './components/FishingMinigame'
 import { SongWeaverModal } from './components/SongWeaverModal';
 import { CottageModal } from './components/CottageModal';
 import { CutsceneSlide } from './game/cutscenes';
-import { WeatherSystem } from './game/weather';
+import { WeatherSystem, getWeatherForecast } from './game/weather';
 import {
   ACHIEVEMENTS,
   WeatherConfig,
@@ -98,10 +98,11 @@ import { TouchControls } from './components/TouchControls';
 import { WorldMapModal } from './components/WorldMapModal';
 import { multiTouchTap } from './utils/touchTap';
 import { TeleportModal } from './components/TeleportModal';
-import { CottageState, HamletResident, HollowCreature, HouseRoomId } from './game/engine';
+import { CottageState, HamletResident, HollowCreature, HouseLiveEffects, HousePoseState, HouseRoomId } from './game/engine';
 import { WORLD_ANCHORS } from './game/worldAnchors';
 import {
   HOUSE_DOOR_POS,
+  HOUSE_INTERACTABLES,
   HOUSE_ORIGIN_TX,
   HOUSE_ORIGIN_TZ,
   HOUSE_SPAWN_POS,
@@ -109,6 +110,7 @@ import {
   HouseInteractionAction,
   getHouseRoomAt,
   getHouseRoomCenterWorld,
+  getNearbyHouseInteractables,
   getNearestHouseInteractable,
   isHouseInteriorBlocked,
 } from './game/houseInterior3D';
@@ -481,6 +483,17 @@ export default function App() {
     house: false,
   });
   const [activeHouseInteractable, setActiveHouseInteractable] = useState<HouseInteractable | null>(null);
+  const [houseNearbyItems, setHouseNearbyItems] = useState<HouseInteractable[]>([]);
+  const [housePose, setHousePose] = useState<HousePoseState | null>(null);
+  const [housePanelMode, setHousePanelMode] = useState<'none' | 'telescope' | 'kitchen' | 'bookshelf'>('none');
+  const [housePanelIndex, setHousePanelIndex] = useState<number>(0);
+  const pendingHouseTargetRef = useRef<{
+    action: HouseInteractionAction;
+    x: number;
+    y: number;
+    radius: number;
+  } | null>(null);
+  const housePoseEnteredAtRef = useRef<number>(0);
   const is3DActiveRef = useRef(true);
   const [stamina, setStamina] = useState(100);
   const [air, setAir] = useState(100);
@@ -559,6 +572,7 @@ export default function App() {
   const evalStoryFnRef = useRef<() => void>(() => {});
   const checkAchFnRef = useRef<() => void>(() => {});
   const houseActionFnRef = useRef<(action: HouseInteractionAction) => void>(() => {});
+  const standUpHouseFnRef = useRef<() => void>(() => {});
   const hudSyncRef = useRef({
     st: 100,
     o2: 100,
@@ -566,6 +580,7 @@ export default function App() {
     biome: 'Sunny Meadow',
     npc: null as NPC | null,
     houseItemId: null as string | null,
+    houseNearbyKey: '',
     townActionKey: '',
     pxQuant: -999,
     pyQuant: -999,
@@ -744,9 +759,11 @@ export default function App() {
       glowdeep: boolean;
       moonroad: boolean;
       house: boolean;
+      housePose: HousePoseState | null;
       isMoving: boolean;
       moveTarget: { x: number; y: number } | null;
     };
+    houseLiveEffects: HouseLiveEffects;
     companionPos: { x: number; y: number };
     keys: Set<string>;
     touchJoystick: { active: boolean; startX: number; startY: number; curX: number; curY: number };
@@ -836,8 +853,19 @@ export default function App() {
       glowdeep: false,
       moonroad: false,
       house: false,
+      housePose: null,
       isMoving: false,
       moveTarget: null,
+    },
+    houseLiveEffects: {
+      iceboxOpenUntil: 0,
+      kettleSteamUntil: 0,
+      ovenBakeUntil: 0,
+      mirrorSplashUntil: 0,
+      aquariumFeedUntil: 0,
+      wateringCanUntil: 0,
+      musicNotesUntil: 0,
+      telescopeGazeUntil: 0,
     },
     companionPos: { x: 0, y: 0 },
     keys: new Set(),
@@ -2632,11 +2660,17 @@ export default function App() {
           activeNpcRef.current.met = true;
           setActiveModal('dialog');
         } else if (W.player.house) {
-          const nearItem = getNearestHouseInteractable(W.player.x, W.player.y);
-          if (nearItem) {
+          if (W.player.housePose) {
             e.preventDefault();
             audio.init();
-            houseActionFnRef.current(nearItem.id);
+            standUpHouseFnRef.current();
+          } else {
+            const nearItem = getNearestHouseInteractable(W.player.x, W.player.y);
+            if (nearItem) {
+              e.preventDefault();
+              audio.init();
+              houseActionFnRef.current(nearItem.id);
+            }
           }
         } else if (nearbyTownActionRef.current) {
           e.preventDefault();
@@ -2804,6 +2838,11 @@ export default function App() {
       return;
     }
 
+    if (W.player.house && W.player.housePose) {
+      standUpFromHousePose();
+      return;
+    }
+
     // Land / Sky / Glowdeep / Moonroad Jump + Flutter Double-Hop
     const frogHopMult = (playerLookRef.current.companion ?? 'gloom') === 'frog' ? 1.1 : 1.0;
     const canPrimaryJump = W.player.z <= 2 || W.player.coyoteTimer > 0 || (W.player.jumpCount === 0 && W.player.vz <= 0);
@@ -2961,6 +3000,61 @@ export default function App() {
     return null;
   };
 
+  const standUpFromHousePose = (silent = false) => {
+    const W = worldRef.current;
+    const pose = W.player.housePose;
+    if (!pose) return;
+    W.player.x = pose.exitX;
+    W.player.y = pose.exitY;
+    W.player.vx = 0;
+    W.player.vy = 0;
+    W.player.z = 0;
+    W.player.vz = 0;
+    W.player.moveTarget = null;
+    W.player.housePose = null;
+    pendingHouseTargetRef.current = null;
+    hudSyncRef.current.houseItemId = null;
+    setHousePose(null);
+    setHousePanelMode((prev) => (prev === 'telescope' ? 'none' : prev));
+    if (!silent) {
+      audio.pop();
+    }
+  };
+  standUpHouseFnRef.current = () => standUpFromHousePose(false);
+
+  const enterHousePoseFromItem = (item: HouseInteractable) => {
+    if (!item.poseSpot) return;
+    const W = worldRef.current;
+    const ps = item.poseSpot;
+    const nextPose: HousePoseState = {
+      mode: ps.mode,
+      spotId: item.id,
+      label: item.label,
+      icon: item.icon,
+      x: (HOUSE_ORIGIN_TX + ps.localX) * T,
+      y: (HOUSE_ORIGIN_TZ + ps.localZ) * T,
+      elevationY: ps.elevationY,
+      facingYaw: ps.facingYaw,
+      exitX: (HOUSE_ORIGIN_TX + ps.exitLocalX) * T,
+      exitY: (HOUSE_ORIGIN_TZ + ps.exitLocalZ) * T,
+    };
+    W.player.housePose = nextPose;
+    W.player.x = nextPose.x;
+    W.player.y = nextPose.y;
+    W.player.vx = 0;
+    W.player.vy = 0;
+    W.player.z = 0;
+    W.player.vz = 0;
+    W.player.dash = 0;
+    W.player.moveTarget = null;
+    W.player.isMoving = false;
+    W.player.dx = -Math.sin(ps.facingYaw);
+    W.player.dy = -Math.cos(ps.facingYaw);
+    if (Math.abs(W.player.dx) > 0.12) W.player.face = W.player.dx > 0 ? 1 : -1;
+    housePoseEnteredAtRef.current = performance.now();
+    setHousePose(nextPose);
+  };
+
   // Enter / Exit Full 3D Mochi House Interior (6 connected rooms)
   const enterHouse3D = (initialRoom?: HouseRoomId) => {
     const W = worldRef.current;
@@ -2973,6 +3067,7 @@ export default function App() {
     W.player.dy = -1;
     W.player.dash = 0;
     W.player.moveTarget = null;
+    pendingHouseTargetRef.current = null;
     W.player.sky = false;
     W.player.dive = false;
     W.player.swim = false;
@@ -2980,12 +3075,15 @@ export default function App() {
     W.player.glowdeep = false;
     W.player.moonroad = false;
     W.player.house = true;
+    W.player.housePose = null;
     W.player.z = 0;
     W.player.vz = 0;
     W.player.jumpCount = 0;
     W.companionPos.x = dest.x - 24;
     W.companionPos.y = dest.y + 8;
     W.touchJoystick.active = false;
+    setHousePose(null);
+    setHousePanelMode('none');
     snapCamera();
     triggerRealmFlash('#ffe6b8', 0.34);
     setPlayerPos({
@@ -3007,6 +3105,7 @@ export default function App() {
     const doorX = W.playerHomePortal?.doorX ?? 136 * T + T / 2;
     const doorY = (W.playerHomePortal?.doorY ?? 133 * T + 12) + 14;
     W.player.house = false;
+    W.player.housePose = null;
     W.player.sky = false;
     W.player.dive = false;
     W.player.glowdeep = false;
@@ -3018,13 +3117,18 @@ export default function App() {
     W.player.vx = 0;
     W.player.vy = 0;
     W.player.moveTarget = null;
+    pendingHouseTargetRef.current = null;
     W.player.z = 0;
     W.player.vz = 0;
     W.player.jumpCount = 0;
     W.companionPos.x = doorX - 24;
     W.companionPos.y = doorY + 4;
+    setHousePose(null);
+    setHousePanelMode('none');
     setActiveHouseInteractable(null);
+    setHouseNearbyItems([]);
     hudSyncRef.current.houseItemId = null;
+    hudSyncRef.current.houseNearbyKey = '';
     snapCamera();
     triggerRealmFlash('#fff5e6', 0.3);
     spawnWorldPopup(doorX, doorY - 22, '🏡 Home Porch', '#ffe875');
@@ -3049,6 +3153,10 @@ export default function App() {
       return;
     }
     const dest = getHouseRoomCenterWorld(room);
+    W.player.housePose = null;
+    setHousePose(null);
+    setHousePanelMode('none');
+    pendingHouseTargetRef.current = null;
     W.player.x = dest.x;
     W.player.y = dest.y;
     W.player.vx = 0;
@@ -3066,9 +3174,184 @@ export default function App() {
     audio.pop();
   };
 
+  const HOUSE_STARGAZE_READINGS = [
+    'The Lantern Constellation tilts east — lucky breezes carry drifted bottle notes toward Pearl Reef.',
+    'The Silver Harp gleams above Cirrus Castle, inspiring golden melodies on your Song Weaver desk.',
+    'Dewdrop Crescent shimmers warmly; newly misted blooms in your Sunroom will flourish quickly.',
+    'Comet Whisker arcs past Aurora Reach, heralding bright skies for overland island journeys.',
+  ];
+
+  const HOUSE_BOOKSHELF_CHAPTERS = [
+    {
+      title: 'I. Song of the Cedar Roof',
+      body: 'Every fireplace log and patchwork quilt inside Mochi House remembers the songs hummed beneath Lantern Isle’s twilight.',
+    },
+    {
+      title: 'II. Almanac of Sky & Reef',
+      body: 'Brew chamomile when stardust falls to double focus; tend Sunroom daisies after rain to harvest sparkling island coins.',
+    },
+    {
+      title: 'III. Kitchen Notes of Pip',
+      body: 'Honey cloud muffins rise highest beside a humming copper kettle, while chilled berry parfaits keep a traveler nimble on icy trails.',
+    },
+    {
+      title: 'IV. Coral Tank Chronicles',
+      body: 'Every rare fish caught across the five realms swims peacefully inside your saltwater wall reef — sprinkle kelp flakes anytime to watch them dart.',
+    },
+  ];
+
+  const handleHouseCookItem = (recipe: 'muffin' | 'tart' | 'tea' | 'cocoa' | 'parfait') => {
+    const W = worldRef.current;
+    const nowMs = Date.now();
+    if (recipe === 'muffin') {
+      W.houseLiveEffects.ovenBakeUntil = nowMs + 7000;
+      setCottageState((prev) => {
+        const next = { ...prev, ovenWarm: true };
+        cottageStateRef.current = next;
+        return next;
+      });
+      W.player.st = Math.min(100, W.player.st + 25);
+      setStamina(Math.round(W.player.st));
+      audio.chime();
+      showToast('🧁 Baked warm Honey Cloud Muffins (+25% ⚡ Stamina)!');
+    } else if (recipe === 'tart') {
+      W.houseLiveEffects.ovenBakeUntil = nowMs + 7000;
+      setCottageState((prev) => {
+        const next = { ...prev, ovenWarm: true };
+        cottageStateRef.current = next;
+        return next;
+      });
+      W.player.st = Math.min(100, W.player.st + 20);
+      W.player.mp = Math.min(100, W.player.mp + 10);
+      setStamina(Math.round(W.player.st));
+      setMana(Math.round(W.player.mp));
+      audio.chime();
+      showToast('🫐 Baked Meadow Berry Tart (+20% ⚡, +10% ✨)!');
+    } else if (recipe === 'tea') {
+      W.houseLiveEffects.kettleSteamUntil = nowMs + 7000;
+      W.player.mp = Math.min(100, W.player.mp + 30);
+      setMana(Math.round(W.player.mp));
+      audio.chime();
+      showToast('🫖 Steeped Starlight Chamomile Tea (+30% ✨ Mana)!');
+    } else if (recipe === 'cocoa') {
+      W.houseLiveEffects.kettleSteamUntil = nowMs + 7000;
+      W.player.st = Math.min(100, W.player.st + 15);
+      W.player.mp = Math.min(100, W.player.mp + 20);
+      setStamina(Math.round(W.player.st));
+      setMana(Math.round(W.player.mp));
+      audio.chime();
+      showToast('☕ Whisked Spiced Starlight Cocoa (+15% ⚡, +20% ✨)!');
+    } else {
+      W.houseLiveEffects.iceboxOpenUntil = nowMs + 6500;
+      W.player.st = Math.min(100, W.player.st + 15);
+      W.player.mp = Math.min(100, W.player.mp + 15);
+      setStamina(Math.round(W.player.st));
+      setMana(Math.round(W.player.mp));
+      audio.pop();
+      showToast('🍓 Enjoyed a Chilled Icebox Berry Parfait (+15% ⚡ & +15% ✨)!');
+    }
+  };
+
+  const handleHouseFeedAquarium = () => {
+    const W = worldRef.current;
+    W.houseLiveEffects.aquariumFeedUntil = Date.now() + 7500;
+    W.player.mp = Math.min(100, W.player.mp + 8);
+    setMana(Math.round(W.player.mp));
+    audio.chime();
+    showToast('✨ Sprinkled kelp flakes into the Reef Tank — the fish are darting happily! (+8% ✨)');
+  };
+
+  const handleHousePlantSunroom = () => {
+    const plots = cottageStateRef.current.gardenPlots || [];
+    if (plots.length >= 6) {
+      showToast('🌱 All 6 cedar planter pots are full — mist or harvest ready blooms!');
+      return;
+    }
+    const seedPool = ['daisy', 'sky_seed', 'glow_spore', 'ember_blossom'];
+    const seedType = seedPool[plots.length % seedPool.length];
+    const seedLabel =
+      seedType === 'sky_seed'
+        ? 'Cirrus Sky Flower'
+        : seedType === 'glow_spore'
+        ? 'Glowcap Lantern'
+        : seedType === 'ember_blossom'
+        ? 'Ember Rose'
+        : 'Sunny Daisy';
+    setCottageState((prev) => {
+      const next = {
+        ...prev,
+        gardenPlots: [...(prev.gardenPlots || []), { seedType, stage: 1, plantedAt: Date.now() }],
+      };
+      cottageStateRef.current = next;
+      return next;
+    });
+    audio.pop();
+    showToast(`🌼 Planted ${seedLabel} in Sunroom pot #${plots.length + 1}!`);
+  };
+
+  const handleHouseHarvestSunroom = () => {
+    const plots = cottageStateRef.current.gardenPlots || [];
+    const readyCount = plots.filter((p) => (p.stage || 1) >= 3).length;
+    if (readyCount === 0) {
+      showToast('🌱 No blooms are ready yet — mist sprouts with the copper watering can!');
+      return;
+    }
+    let earned = 0;
+    for (const p of plots) {
+      if ((p.stage || 1) >= 3) {
+        earned += p.seedType === 'ember_blossom' ? 16 : p.seedType === 'glow_spore' ? 14 : p.seedType === 'sky_seed' ? 12 : 8;
+      }
+    }
+    setCottageState((prev) => {
+      const next = {
+        ...prev,
+        gardenPlots: (prev.gardenPlots || []).filter((p) => (p.stage || 1) < 3),
+      };
+      cottageStateRef.current = next;
+      return next;
+    });
+    setCoins((c) => c + earned);
+    setTotalCoins((c) => c + earned);
+    audio.chime();
+    showToast(`🌸 Harvested ${readyCount} radiant Sunroom bloom${readyCount > 1 ? 's' : ''} (+${earned} 🪙)!`);
+  };
+
+  const handleHouseDecoClick = (decoId: string) => {
+    const target = (cottageStateRef.current.decorationsPlaced || []).find((d) => d.id === decoId);
+    if (!target) return;
+    const nowMs = Date.now();
+    setCottageState((prev) => {
+      const next = {
+        ...prev,
+        lastInteractedFurnitureId: decoId,
+        furnitureInteractCount: (prev.furnitureInteractCount || 0) + 1,
+        decorationsPlaced: (prev.decorationsPlaced || []).map((d) =>
+          d.id === decoId
+            ? { ...d, lastInteractedAt: nowMs, interactionCount: (d.interactionCount || 0) + 1 }
+            : d
+        ),
+      };
+      cottageStateRef.current = next;
+      return next;
+    });
+    audio.pop();
+    showToast(`${target.icon} Admired your ${target.name}!`);
+  };
+
   const handleHouseAction = (action: HouseInteractionAction) => {
     const W = worldRef.current;
     const curCottage = cottageStateRef.current;
+    const nowMs = Date.now();
+    const poseSpotItem = HOUSE_INTERACTABLES.find((item) => item.id === action && item.poseSpot);
+
+    if (poseSpotItem && W.player.house) {
+      if (W.player.housePose?.spotId === action) {
+        standUpFromHousePose();
+        return;
+      }
+      enterHousePoseFromItem(poseSpotItem);
+    }
+
     switch (action) {
       case 'exit_house':
         exitHouse3D();
@@ -3085,6 +3368,7 @@ export default function App() {
         return;
       }
       case 'play_music_box': {
+        W.houseLiveEffects.musicNotesUntil = nowMs + 6500;
         audio.playMusicBox(curCottage.musicBoxSong);
         setCottageState((prev) => {
           const next = { ...prev, furnitureInteractCount: (prev.furnitureInteractCount || 0) + 1 };
@@ -3100,32 +3384,35 @@ export default function App() {
         setStamina(Math.round(W.player.st));
         setMana(Math.round(W.player.mp));
         audio.pop();
-        showToast('🛋️ Lounged on the Cloud Sofa (+15% ⚡ Stamina, +10% ✨ Mana)');
+        showToast('🛋️ Seated on the Cloud Sofa (+⚡ & +✨ regenerating) — move to stand up!');
         return;
-      case 'bake_muffin':
-        setCottageState((prev) => {
-          const next = { ...prev, ovenWarm: true };
-          cottageStateRef.current = next;
-          return next;
-        });
-        W.player.st = Math.min(100, W.player.st + 25);
-        setStamina(Math.round(W.player.st));
-        audio.chime();
-        showToast('🧁 Baked warm honey muffins in the Cloud Oven (+25% ⚡ Stamina)!');
-        return;
-      case 'brew_tea':
-        W.player.mp = Math.min(100, W.player.mp + 30);
-        setMana(Math.round(W.player.mp));
-        audio.chime();
-        showToast('🫖 Steeped Starlight Chamomile Tea (+30% ✨ Mana)!');
-        return;
-      case 'icebox_snack':
-        W.player.st = Math.min(100, W.player.st + 15);
-        W.player.mp = Math.min(100, W.player.mp + 15);
+      case 'sit_hearth_chair':
+        W.player.st = Math.min(100, W.player.st + 12);
+        W.player.mp = Math.min(100, W.player.mp + 10);
         setStamina(Math.round(W.player.st));
         setMana(Math.round(W.player.mp));
         audio.pop();
-        showToast('🍓 Shared a chilled Berry Parfait from the icebox (+15% ⚡ & +15% ✨)!');
+        showToast('🪑 Curled up by the warm brick hearth (+⚡ & +✨)!');
+        return;
+      case 'bake_muffin':
+        handleHouseCookItem('muffin');
+        setHousePanelMode('kitchen');
+        return;
+      case 'brew_tea':
+        handleHouseCookItem('tea');
+        setHousePanelMode('kitchen');
+        return;
+      case 'icebox_snack':
+        handleHouseCookItem('parfait');
+        setHousePanelMode('kitchen');
+        return;
+      case 'sit_kitchen':
+        W.player.st = Math.min(100, W.player.st + 12);
+        W.player.mp = Math.min(100, W.player.mp + 8);
+        setStamina(Math.round(W.player.st));
+        setMana(Math.round(W.player.mp));
+        audio.pop();
+        showToast('🥐 Seated at the Cedar Breakfast Table (+12% ⚡, +8% ✨)!');
         return;
       case 'rest_bed':
         W.player.st = 100;
@@ -3135,7 +3422,7 @@ export default function App() {
         setMana(100);
         setAir(100);
         audio.chime();
-        showToast('🛏️ Rested in your Patchwork Bed — Stamina, Mana & Air 100% restored!');
+        showToast('🛏️ Tucked into the Patchwork Bed — sleeping soundly (100% ⚡ ✨ 🫧)! Move to wake up.');
         return;
       case 'toggle_lamp': {
         const nextLamp = !(curCottage.lampOn !== false);
@@ -3154,13 +3441,67 @@ export default function App() {
       case 'open_songweaver':
         setActiveModal('songweaver');
         return;
-      case 'stargaze': {
-        W.player.mp = Math.min(100, W.player.mp + 12);
+      case 'sit_study':
+        W.player.st = Math.min(100, W.player.st + 8);
+        W.player.mp = Math.min(100, W.player.mp + 14);
+        setStamina(Math.round(W.player.st));
         setMana(Math.round(W.player.mp));
+        audio.pop();
+        showToast('📖 Seated at the Study Writing Desk — reading storybook lore (+14% ✨ Mana)!');
+        return;
+      case 'read_book': {
+        W.player.mp = Math.min(100, W.player.mp + 8);
+        setMana(Math.round(W.player.mp));
+        setHousePanelIndex((prev) => (prev + 1) % HOUSE_BOOKSHELF_CHAPTERS.length);
+        setHousePanelMode('bookshelf');
         audio.chime();
-        showToast('🔭 Gazed through the brass telescope toward Aurora Reach (+12% ✨ Mana)!');
+        showToast('📚 Pulled a gilded Archipelago folio from the study shelf (+8% ✨)!');
         return;
       }
+      case 'stargaze': {
+        W.houseLiveEffects.telescopeGazeUntil = nowMs + 10000;
+        W.player.mp = Math.min(100, W.player.mp + 12);
+        setMana(Math.round(W.player.mp));
+        setHousePanelIndex(Math.floor(Math.random() * HOUSE_STARGAZE_READINGS.length));
+        setHousePanelMode('telescope');
+        audio.chime();
+        showToast('🔭 Peering through the Brass Observatory Telescope (+12% ✨ Mana)!');
+        return;
+      }
+      case 'water_sunroom': {
+        W.houseLiveEffects.wateringCanUntil = nowMs + 4800;
+        if (!curCottage.gardenPlots || curCottage.gardenPlots.length === 0) {
+          handleHousePlantSunroom();
+          return;
+        }
+        const grownCount = curCottage.gardenPlots.filter((p) => (p.stage || 1) < 3).length;
+        if (grownCount > 0) {
+          setCottageState((prev) => {
+            const next = {
+              ...prev,
+              gardenPlots: prev.gardenPlots.map((p) => ({
+                ...p,
+                stage: Math.min(3, (p.stage || 1) + 1),
+              })),
+            };
+            cottageStateRef.current = next;
+            return next;
+          });
+          audio.chime();
+          showToast('🚿 Copper watering can misted every 3D sunroom sprout!');
+        } else {
+          handleHouseHarvestSunroom();
+        }
+        return;
+      }
+      case 'sit_sunroom':
+        W.player.st = Math.min(100, W.player.st + 12);
+        W.player.mp = Math.min(100, W.player.mp + 12);
+        setStamina(Math.round(W.player.st));
+        setMana(Math.round(W.player.mp));
+        audio.pop();
+        showToast('🌿 Resting on the sunlit Conservatory Bench (+12% ⚡ & +12% ✨)!');
+        return;
       case 'open_sunroom':
       case 'open_aquarium':
         setActiveModal('cottage');
@@ -3178,9 +3519,51 @@ export default function App() {
         setStamina(Math.round(W.player.st));
         setMana(Math.round(W.player.mp));
         audio.chime();
-        showToast('🛁 Soaked in warm lavender cedar water (+35% ⚡ Stamina, +10% ✨ Mana)!');
+        showToast('🛁 Stepped into steaming lavender cedar bathwater! (+35% ⚡ & +10% ✨)');
         return;
       }
+      case 'toggle_bubbles': {
+        const nextBubbles = !curCottage.bubbleBath;
+        setCottageState((prev) => {
+          const next = { ...prev, tubFilled: true, bubbleBath: nextBubbles };
+          cottageStateRef.current = next;
+          return next;
+        });
+        audio.pop();
+        showToast(nextBubbles ? '🫧 Swirled iridescent lavender bubbles into the tub!' : '🛁 Cleared the bubble foam.');
+        return;
+      }
+      case 'toggle_tub': {
+        const nextFilled = !(curCottage.tubFilled !== false);
+        if (!nextFilled && W.player.housePose?.spotId === 'soak_tub') {
+          standUpFromHousePose(true);
+        }
+        setCottageState((prev) => {
+          const next = { ...prev, tubFilled: nextFilled };
+          cottageStateRef.current = next;
+          return next;
+        });
+        audio.pop();
+        showToast(nextFilled ? '🚿 Filled the cedar soaking tub with warm lavender water!' : '🚿 Drained the cedar tub.');
+        return;
+      }
+      case 'sit_bath':
+        W.player.st = Math.min(100, W.player.st + 10);
+        W.player.mp = Math.min(100, W.player.mp + 8);
+        setStamina(Math.round(W.player.st));
+        setMana(Math.round(W.player.mp));
+        audio.pop();
+        showToast('🪑 Resting on the warm Cedar Bath Stool (+10% ⚡, +8% ✨)!');
+        return;
+      case 'freshen_mirror':
+        W.houseLiveEffects.mirrorSplashUntil = nowMs + 4200;
+        W.player.st = Math.min(100, W.player.st + 10);
+        W.player.mp = Math.min(100, W.player.mp + 5);
+        setStamina(Math.round(W.player.st));
+        setMana(Math.round(W.player.mp));
+        audio.chime();
+        showToast('🪞 Splashed fresh spring water at the pearl mirror (+10% ⚡, +5% ✨)!');
+        return;
     }
   };
   houseActionFnRef.current = handleHouseAction;
@@ -5137,6 +5520,8 @@ export default function App() {
       W.player.glowdeep = town.w === 3;
       W.player.moonroad = town.w === 4;
       W.player.house = false;
+      W.player.housePose = null;
+      setHousePose(null);
       W.companionPos.x = destX - 24;
       W.companionPos.y = destY + 4;
       const warpSeason = currentSeasonRef.current;
@@ -5503,6 +5888,11 @@ export default function App() {
       W.player.glowdeep = false;
       W.player.moonroad = false;
       W.player.house = false;
+      W.player.housePose = null;
+      pendingHouseTargetRef.current = null;
+      setHousePose(null);
+      setHousePanelMode('none');
+      setHouseNearbyItems([]);
       W.player.isMoving = false;
       W.player.moveTarget = null;
       W.companionPos.x = spawn.x - 26;
@@ -5518,6 +5908,7 @@ export default function App() {
         biome: 'Sunny Meadow',
         npc: null,
         houseItemId: null,
+        houseNearbyKey: '',
         townActionKey: '',
         pxQuant: -999,
         pyQuant: -999,
@@ -6309,6 +6700,7 @@ export default function App() {
             sync.nightCycleEnabled = Boolean(liveSettings.night);
             sync.lullabyDone = lullabyDoneRef.current;
             sync.fireplaceLit = cottageStateRef.current.fireplaceLit !== false;
+            sync.houseLiveEffects = null;
             sync.nearestNpc = null;
             sync.activeSpellTimers.frostShieldTimer = 0;
             sync.activeSpellTimers.hugTimer = 0;
@@ -6516,15 +6908,37 @@ export default function App() {
           iy = ry;
         }
 
-        // Manual directional input overrides click-to-move destination
-        if (Math.hypot(ix, iy) > 0.05) {
+        const manualInputMag = Math.hypot(ix, iy);
+        if (W.player.house && W.player.housePose) {
+          if (manualInputMag > 0.25 && now - housePoseEnteredAtRef.current > 220) {
+            standUpHouseFnRef.current();
+          } else {
+            ix = 0;
+            iy = 0;
+            W.player.moveTarget = null;
+          }
+        } else if (manualInputMag > 0.05) {
+          // Manual directional input overrides click-to-move destination
           W.player.moveTarget = null;
+          pendingHouseTargetRef.current = null;
+          if (W.player.house && manualInputMag > 0.25) {
+            setHousePanelMode((prev) => (prev !== 'none' ? 'none' : prev));
+          }
         } else if (W.player.moveTarget) {
           const tx = W.player.moveTarget.x - W.player.x;
           const ty = W.player.moveTarget.y - W.player.y;
           const tDist = Math.hypot(tx, ty);
-          if (tDist < 9) {
+          const pending = W.player.house ? pendingHouseTargetRef.current : null;
+          if (pending && Math.hypot(pending.x - W.player.x, pending.y - W.player.y) <= Math.max(T * 1.15, pending.radius * T * 0.94)) {
             W.player.moveTarget = null;
+            pendingHouseTargetRef.current = null;
+            houseActionFnRef.current(pending.action);
+          } else if (tDist < 9) {
+            W.player.moveTarget = null;
+            if (pending) {
+              pendingHouseTargetRef.current = null;
+              houseActionFnRef.current(pending.action);
+            }
           } else {
             ix = tx / tDist;
             iy = ty / tDist;
@@ -6848,8 +7262,27 @@ export default function App() {
         );
       };
 
+      const activeHousePose = W.player.house ? W.player.housePose : null;
+      if (activeHousePose) {
+        W.player.x = activeHousePose.x;
+        W.player.y = activeHousePose.y;
+        W.player.vx = 0;
+        W.player.vy = 0;
+        W.player.moveTarget = null;
+        W.player.isMoving = false;
+        const regenRates =
+          activeHousePose.mode === 'sleep'
+            ? { st: 22, mp: 18, o2: 30 }
+            : activeHousePose.mode === 'bath'
+            ? { st: 14, mp: 10, o2: 20 }
+            : { st: 8, mp: 6, o2: 15 };
+        W.player.st = Math.min(100, W.player.st + regenRates.st * dt);
+        W.player.mp = Math.min(100, W.player.mp + regenRates.mp * dt);
+        W.player.o2 = Math.min(100, W.player.o2 + regenRates.o2 * dt);
+      }
+
       // Gently push player to nearest unblocked offset if trapped on a solid edge instead of walking through walls
-      if (W.dreamwalkTimer <= 0 && isPosBlocked(W.player.x, W.player.y)) {
+      if (!activeHousePose && W.dreamwalkTimer <= 0 && isPosBlocked(W.player.x, W.player.y)) {
         const pushDirs: [number, number][] = [
           [1, 0], [-1, 0], [0, 1], [0, -1],
           [1, 1], [-1, 1], [1, -1], [-1, -1],
@@ -6877,9 +7310,9 @@ export default function App() {
 
       const preMoveX = W.player.x;
       const preMoveY = W.player.y;
-      const moveDeltaMag = Math.hypot(W.player.vx * dt, W.player.vy * dt);
-      const subSteps = Math.min(5, Math.max(1, Math.ceil(moveDeltaMag / 6)));
-      const subDt = dt / subSteps;
+      const moveDeltaMag = activeHousePose ? 0 : Math.hypot(W.player.vx * dt, W.player.vy * dt);
+      const subSteps = activeHousePose ? 0 : Math.min(5, Math.max(1, Math.ceil(moveDeltaMag / 6)));
+      const subDt = subSteps > 0 ? dt / subSteps : 0;
 
       for (let s = 0; s < subSteps; s++) {
         const stepX = Math.max(T, Math.min((N - 1) * T, W.player.x + W.player.vx * subDt));
@@ -7535,6 +7968,12 @@ export default function App() {
         hudSyncRef.current.houseItemId = nextHouseItemId;
         setActiveHouseInteractable(nearHouseItem);
       }
+      const nearbyHouseList = W.player.house ? getNearbyHouseInteractables(px0, py0) : [];
+      const nearbyHouseKey = nearbyHouseList.map((i) => i.id).join(',');
+      if (nearbyHouseKey !== hudSyncRef.current.houseNearbyKey) {
+        hudSyncRef.current.houseNearbyKey = nearbyHouseKey;
+        setHouseNearbyItems(nearbyHouseList);
+      }
 
       // Check nearby interactive Town Market Stalls (dk === 17), Noticeboards (dk === 23), or Sky Bazaars
       let nextTownAction: { kind: 'market' | 'board'; townName: string; label: string; icon: string } | null = null;
@@ -7860,6 +8299,7 @@ export default function App() {
                 fireplaceLit: liveCottage.fireplaceLit !== false,
                 cottage: liveCottage,
                 aquariumFishList: liveAquariumFish,
+                houseLiveEffects: W.houseLiveEffects,
                 nearestNpc: nearest,
                 activeSpellTimers: {
                   frostShieldTimer: W.frostShieldTimer,
@@ -7927,6 +8367,7 @@ export default function App() {
               sync.fireplaceLit = liveCottage.fireplaceLit !== false;
               sync.cottage = liveCottage;
               sync.aquariumFishList = liveAquariumFish;
+              sync.houseLiveEffects = W.houseLiveEffects;
               sync.nearestNpc = nearest;
               sync.activeSpellTimers.frostShieldTimer = W.frostShieldTimer;
               sync.activeSpellTimers.hugTimer = W.hugTimer;
@@ -10245,15 +10686,52 @@ export default function App() {
                     : W.player.moonroad
                     ? 'moonroad'
                     : 'surface';
+                  if (W.player.house) {
+                    const hitObj = renderer3DRef.current.raycastHouseInteractable(
+                      endedTouch.clientX,
+                      endedTouch.clientY,
+                      rect
+                    );
+                    if (hitObj?.decoId) {
+                      handleHouseDecoClick(hitObj.decoId);
+                      return;
+                    }
+                    if (hitObj?.action) {
+                      const targetItem = HOUSE_INTERACTABLES.find((x) => x.id === hitObj.action);
+                      if (targetItem) {
+                        const tx = (HOUSE_ORIGIN_TX + targetItem.localX) * T;
+                        const ty = (HOUSE_ORIGIN_TZ + targetItem.localZ) * T;
+                        if (
+                          W.player.housePose?.spotId === targetItem.id ||
+                          Math.hypot(W.player.x - tx, W.player.y - ty) <= targetItem.radius * T * 1.15
+                        ) {
+                          handleHouseAction(targetItem.id);
+                        } else {
+                          if (W.player.housePose) standUpFromHousePose(true);
+                          pendingHouseTargetRef.current = {
+                            action: targetItem.id,
+                            x: tx,
+                            y: ty,
+                            radius: targetItem.radius,
+                          };
+                          W.player.moveTarget = { x: tx, y: ty };
+                        }
+                        return;
+                      }
+                    }
+                  }
                   const planeY = getTerrainHeight3D(W.player.x / T, W.player.y / T, layerName3D, W.B, W.SB, W.iceMap, W.lilyMap);
                   const hit = { x: W.player.x, y: W.player.y };
                   if (renderer3DRef.current.raycastGroundPoint(endedTouch.clientX, endedTouch.clientY, rect, planeY, hit)) {
+                    if (W.player.house && W.player.housePose) standUpFromHousePose(true);
+                    pendingHouseTargetRef.current = null;
                     W.player.moveTarget = hit;
                   }
                 } else {
                   const z = device.viewScale || 1;
                   const wx = (W.camera.initialized ? W.camera.x : W.player.x) + (endedTouch.clientX - rect.left - rect.width / 2) / z;
                   const wy = (W.camera.initialized ? W.camera.y : W.player.y) + (endedTouch.clientY - rect.top - rect.height / 2) / z;
+                  if (W.player.house && W.player.housePose) standUpFromHousePose(true);
                   W.player.moveTarget = {
                     x: Math.max(T * 1.5, Math.min((N - 1.5) * T, wx)),
                     y: Math.max(T * 1.5, Math.min((N - 1.5) * T, wy)),
@@ -10302,9 +10780,41 @@ export default function App() {
               : W.player.moonroad
               ? 'moonroad'
               : 'surface';
+            if (W.player.house) {
+              const hitObj = renderer3DRef.current.raycastHouseInteractable(e.clientX, e.clientY, rect);
+              if (hitObj?.decoId) {
+                handleHouseDecoClick(hitObj.decoId);
+                return;
+              }
+              if (hitObj?.action) {
+                const targetItem = HOUSE_INTERACTABLES.find((x) => x.id === hitObj.action);
+                if (targetItem) {
+                  const tx = (HOUSE_ORIGIN_TX + targetItem.localX) * T;
+                  const ty = (HOUSE_ORIGIN_TZ + targetItem.localZ) * T;
+                  if (
+                    W.player.housePose?.spotId === targetItem.id ||
+                    Math.hypot(W.player.x - tx, W.player.y - ty) <= targetItem.radius * T * 1.15
+                  ) {
+                    handleHouseAction(targetItem.id);
+                  } else {
+                    if (W.player.housePose) standUpFromHousePose(true);
+                    pendingHouseTargetRef.current = {
+                      action: targetItem.id,
+                      x: tx,
+                      y: ty,
+                      radius: targetItem.radius,
+                    };
+                    W.player.moveTarget = { x: tx, y: ty };
+                  }
+                  return;
+                }
+              }
+            }
             const planeY = getTerrainHeight3D(W.player.x / T, W.player.y / T, layerName3D, W.B, W.SB, W.iceMap, W.lilyMap);
             const hit = { x: W.player.x, y: W.player.y };
             if (renderer3DRef.current.raycastGroundPoint(e.clientX, e.clientY, rect, planeY, hit)) {
+              if (W.player.house && W.player.housePose) standUpFromHousePose(true);
+              pendingHouseTargetRef.current = null;
               W.player.moveTarget = hit;
             }
             return;
@@ -10313,6 +10823,7 @@ export default function App() {
           const z = device.viewScale || 1;
           const wx = (W.camera.initialized ? W.camera.x : W.player.x) + (e.clientX - rect.left - rect.width / 2) / z;
           const wy = (W.camera.initialized ? W.camera.y : W.player.y) + (e.clientY - rect.top - rect.height / 2) / z;
+          if (W.player.house && W.player.housePose) standUpFromHousePose(true);
           W.player.moveTarget = {
             x: Math.max(T * 1.5, Math.min((N - 1.5) * T, wx)),
             y: Math.max(T * 1.5, Math.min((N - 1.5) * T, wy)),
@@ -10471,77 +10982,576 @@ export default function App() {
         />
       )}
 
-      {/* 3D Mochi House Interior Room Navigator & Quick Controls */}
+      {/* 3D Mochi House Interior Room Navigator & Interactive Controls */}
       {gameState === 'playing' && playerPos.house && !device.isPortraitViewport && activeModal === 'none' && !activeCutscene && (
-        <div
-          className={`fixed left-1/2 -translate-x-1/2 z-30 pointer-events-auto flex flex-col items-center gap-1.5 max-w-[94vw] ${
-            resolvedUseTouchUI ? 'top-2 pt-safe' : 'bottom-[max(4.75rem,calc(env(safe-area-inset-bottom,0px)+4.75rem))]'
-          }`}
-        >
-          {activeHouseInteractable && (
-            <button
-              type="button"
-              {...multiTouchTap(() => handleHouseAction(activeHouseInteractable.id))}
-              className="px-3.5 py-1.5 rounded-2xl touch-none bg-linear-to-r from-[#ff7aa8] to-[#f46496] text-white font-black text-xs shadow-lg border border-white/60 flex items-center gap-1.5 cursor-pointer hover:brightness-105 active:scale-95 transition-transform"
+        <>
+          {/* Integrated Translucent In-House 3D Observatory, Kitchen & Bookshelf Overlay */}
+          {housePanelMode !== 'none' && (
+            <div
+              className={`fixed z-30 pointer-events-auto ${
+                device.isLandscapePhone
+                  ? 'right-3 bottom-[4.6rem] w-[min(46vw,310px)]'
+                  : resolvedUseTouchUI
+                  ? 'left-1/2 -translate-x-1/2 bottom-[max(8.8rem,calc(env(safe-area-inset-bottom,0px)+8.8rem))] w-[min(92vw,370px)]'
+                  : 'right-4 bottom-[max(4.9rem,calc(env(safe-area-inset-bottom,0px)+4.9rem))] w-[min(92vw,360px)]'
+              }`}
             >
-              <span>{activeHouseInteractable.icon}</span>
-              <span>
-                {resolvedShowKeyboardHints
-                  ? `[${activeHouseInteractable.id === 'exit_house' ? 'F / E' : 'E'}] ${activeHouseInteractable.label}`
-                  : activeHouseInteractable.label}
-              </span>
-            </button>
+              {housePanelMode === 'telescope' && (() => {
+                const forecasts = getWeatherForecast(currentWeather.id, weatherRemainingSec, 2);
+                const reading = HOUSE_STARGAZE_READINGS[housePanelIndex % HOUSE_STARGAZE_READINGS.length];
+                const isFirstPersonNow = (settings.camPreset ?? 0) === 3;
+                return (
+                  <div className="storybook-modal border-2 border-[#a88bff] rounded-2xl p-3 shadow-2xl space-y-2 backdrop-blur-md">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-lg">🔭</span>
+                        <span className="text-xs sm:text-sm font-black text-[#4a3550] dark:text-[#fdeeff] truncate">
+                          Brass Observatory
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        {...multiTouchTap(() => {
+                          setHousePanelMode('none');
+                          if (housePose?.mode === 'stargaze') standUpFromHousePose(false);
+                        })}
+                        className="w-7 h-7 rounded-lg storybook-well text-xs font-black text-[#4a3550] dark:text-[#fdeeff] cursor-pointer"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    <div className="storybook-well rounded-xl p-2 flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-black text-[#4a3550] dark:text-[#fdeeff]">
+                        {currentWeather.icon} {currentWeather.name}
+                      </span>
+                      <span className="font-bold text-[#7a6380] dark:text-[#d5bce0] capitalize">
+                        {currentSeason} · {Math.ceil(weatherRemainingSec)}s
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {forecasts.map((f, idx) => (
+                        <div key={idx} className="storybook-well rounded-xl px-2 py-1.5 text-[10px]">
+                          <div className="font-black text-[#4a3550] dark:text-[#fdeeff] truncate">
+                            {f.weather.icon} {f.weather.name}
+                          </div>
+                          <div className="text-[#7a6380] dark:text-[#d5bce0] font-bold">
+                            In ~{Math.max(1, Math.round(f.startsInSec))}s
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <p className="text-[11px] font-bold leading-snug text-[#5b4462] dark:text-[#e9daf2]">
+                      ✨ {reading}
+                    </p>
+                    <div className="flex items-center gap-1.5 pt-0.5">
+                      <button
+                        type="button"
+                        {...multiTouchTap(() => selectCameraPreset(isFirstPersonNow ? 0 : 3))}
+                        className="flex-1 py-1.5 px-2.5 rounded-xl bg-linear-to-r from-[#7c6bff] to-[#a855f7] text-white text-[11px] font-black shadow-sm cursor-pointer active:scale-95"
+                      >
+                        {isFirstPersonNow ? '🎥 Cozy 3D View' : '👁️ 1st-Person Starview'}
+                      </button>
+                      <button
+                        type="button"
+                        {...multiTouchTap(() =>
+                          setHousePanelIndex((i) => (i + 1) % HOUSE_STARGAZE_READINGS.length)
+                        )}
+                        className="py-1.5 px-2.5 rounded-xl storybook-well text-[#4a3550] dark:text-[#fdeeff] text-[11px] font-black cursor-pointer active:scale-95"
+                      >
+                        ✨ Next Star
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {housePanelMode === 'kitchen' && (
+                <div className="storybook-modal border-2 border-[#ffb28a] rounded-2xl p-3 shadow-2xl space-y-2 backdrop-blur-md">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-lg">🍳</span>
+                      <span className="text-xs sm:text-sm font-black text-[#4a3550] dark:text-[#fdeeff]">
+                        Kitchen Oven, Kettle & Icebox
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      {...multiTouchTap(() => setHousePanelMode('none'))}
+                      className="w-7 h-7 rounded-lg storybook-well text-xs font-black text-[#4a3550] dark:text-[#fdeeff] cursor-pointer"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      {...multiTouchTap(() => handleHouseCookItem('muffin'))}
+                      className="py-1.5 px-2 rounded-xl bg-linear-to-r from-[#ff8fb1] to-[#ff6b98] text-white text-[11px] font-black cursor-pointer active:scale-95 text-left"
+                    >
+                      🧁 Cloud Muffin (+25% ⚡)
+                    </button>
+                    <button
+                      type="button"
+                      {...multiTouchTap(() => handleHouseCookItem('tart'))}
+                      className="py-1.5 px-2 rounded-xl storybook-well text-[#4a3550] dark:text-[#fdeeff] text-[11px] font-black cursor-pointer active:scale-95 text-left"
+                    >
+                      🫐 Berry Tart (+20⚡ +10✨)
+                    </button>
+                    <button
+                      type="button"
+                      {...multiTouchTap(() => handleHouseCookItem('tea'))}
+                      className="py-1.5 px-2 rounded-xl bg-linear-to-r from-[#f6a96b] to-[#d97706] text-white text-[11px] font-black cursor-pointer active:scale-95 text-left"
+                    >
+                      🫖 Chamomile Tea (+30% ✨)
+                    </button>
+                    <button
+                      type="button"
+                      {...multiTouchTap(() => handleHouseCookItem('cocoa'))}
+                      className="py-1.5 px-2 rounded-xl storybook-well text-[#4a3550] dark:text-[#fdeeff] text-[11px] font-black cursor-pointer active:scale-95 text-left"
+                    >
+                      ☕ Cocoa (+15⚡ +20✨)
+                    </button>
+                    <button
+                      type="button"
+                      {...multiTouchTap(() => handleHouseCookItem('parfait'))}
+                      className="col-span-2 py-1.5 px-2 rounded-xl bg-linear-to-r from-[#4cc9f0] to-[#3b82f6] text-white text-[11px] font-black cursor-pointer active:scale-95 text-center"
+                    >
+                      🍓 Open Cold-Mist Icebox · Berry Parfait (+15% ⚡ & +15% ✨)
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {housePanelMode === 'bookshelf' && (() => {
+                const ch = HOUSE_BOOKSHELF_CHAPTERS[housePanelIndex % HOUSE_BOOKSHELF_CHAPTERS.length];
+                return (
+                  <div className="storybook-modal border-2 border-[#f4c06d] rounded-2xl p-3 shadow-2xl space-y-2 backdrop-blur-md">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs sm:text-sm font-black text-[#4a3550] dark:text-[#fdeeff] truncate">
+                        📚 {ch.title}
+                      </span>
+                      <button
+                        type="button"
+                        {...multiTouchTap(() => setHousePanelMode('none'))}
+                        className="w-7 h-7 rounded-lg storybook-well text-xs font-black text-[#4a3550] dark:text-[#fdeeff] cursor-pointer"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    <p className="text-[11px] font-bold leading-snug text-[#5b4462] dark:text-[#e9daf2]">
+                      {ch.body}
+                    </p>
+                    <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        {...multiTouchTap(() =>
+                          setHousePanelIndex((i) => (i + 1) % HOUSE_BOOKSHELF_CHAPTERS.length)
+                        )}
+                        className="py-1.5 px-3 rounded-xl bg-linear-to-r from-[#f59e0b] to-[#d97706] text-white text-[11px] font-black cursor-pointer active:scale-95"
+                      >
+                        📖 Next Page
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
           )}
-          <div className="storybook-panel border border-[#ffd3e2] dark:border-[#6b4a7a] rounded-2xl p-1 flex items-center gap-1 overflow-x-auto touch-pan-x scrollbar-none shadow-lg max-w-full">
-            {(
-              [
-                { id: 'living', icon: '🛋️', label: 'Living' },
-                { id: 'kitchen', icon: '🍳', label: 'Kitchen' },
-                { id: 'bedroom', icon: '🛏️', label: 'Bedroom' },
-                { id: 'study', icon: '📚', label: 'Study' },
-                { id: 'conservatory', icon: '🌿', label: 'Sunroom' },
-                { id: 'bath', icon: '🛁', label: 'Bath' },
-              ] as { id: HouseRoomId; icon: string; label: string }[]
-            ).map((rm) => {
-              const curRoom = getHouseRoomAt(playerPos.x, playerPos.y);
-              const active = curRoom === rm.id;
-              return (
-                <button
-                  key={rm.id}
-                  type="button"
-                  {...multiTouchTap(() => jumpToHouseRoom3D(rm.id))}
-                  className={`px-2 py-1 rounded-xl touch-none text-[11px] font-black whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer transition-colors ${
-                    active
-                      ? 'bg-[#ff7aa8] text-white shadow-xs'
-                      : 'text-[#4a3550] dark:text-[#fdeeff] hover:bg-[#ffd3e2]/55 dark:hover:bg-[#5a3a6b]/60'
-                  }`}
-                >
-                  <span>{rm.icon}</span>
-                  <span className="hidden sm:inline">{rm.label}</span>
-                </button>
-              );
-            })}
-            <span className="w-px h-5 bg-[#e4b8ca] dark:bg-[#5f4070] shrink-0 mx-0.5" />
-            <button
-              type="button"
-              {...multiTouchTap(() => setActiveModal('cottage'))}
-              className="px-2.5 py-1 rounded-xl touch-none bg-[#ffd23f] hover:brightness-105 text-[#4a3550] text-[11px] font-black whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer"
-              title={resolvedShowKeyboardHints ? 'Open House Decorator & Hamlet (Key H)' : 'Open House Decorator & Hamlet'}
-            >
-              <span>🎨</span>
-              <span>Decorate</span>
-            </button>
-            <button
-              type="button"
-              {...multiTouchTap(exitHouse3D)}
-              className="px-2.5 py-1 rounded-xl touch-none storybook-well hover:border-[#ff7aa8] border border-transparent text-[#4a3550] dark:text-[#fdeeff] text-[11px] font-black whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer"
-              title="Step Outside onto Lantern Isle"
-            >
-              <span>🚪</span>
-              <span className="hidden sm:inline">Exit</span>
-            </button>
+
+          <div
+            className={`fixed left-1/2 -translate-x-1/2 z-30 pointer-events-auto flex flex-col items-center gap-1.5 ${
+              device.isLandscapePhone
+                ? 'top-2 pt-safe max-w-[min(52vw,420px)]'
+                : resolvedUseTouchUI
+                ? 'top-2 pt-safe max-w-[min(64vw,540px)]'
+                : 'bottom-[max(4.75rem,calc(env(safe-area-inset-bottom,0px)+4.75rem))] max-w-[94vw]'
+            }`}
+          >
+            {!resolvedUseTouchUI && (
+              housePose ? (
+                <div className="storybook-modal border-2 border-[#ff9ebb] rounded-2xl px-3 py-1.5 shadow-xl flex flex-wrap items-center justify-center gap-1.5">
+                  <span className="text-xs font-black text-[#4a3550] dark:text-[#fdeeff] flex items-center gap-1">
+                    <span>{housePose.icon}</span>
+                    <span>
+                      {housePose.mode === 'sleep'
+                        ? 'Sleeping in Bed'
+                        : housePose.mode === 'bath'
+                        ? 'Bathing in Cedar Water'
+                        : housePose.mode === 'read'
+                        ? 'Reading Storybook Lore'
+                        : housePose.mode === 'stargaze'
+                        ? 'Stargazing at Telescope'
+                        : housePose.label}
+                    </span>
+                  </span>
+                  {housePose.mode === 'bath' && (
+                    <>
+                      <button
+                        type="button"
+                        {...multiTouchTap(() => handleHouseAction('toggle_bubbles'))}
+                        className={`px-2.5 py-1 rounded-xl text-[11px] font-black cursor-pointer transition-transform active:scale-95 ${
+                          cottageState.bubbleBath
+                            ? 'bg-[#b48cff] text-white'
+                            : 'storybook-well text-[#4a3550] dark:text-[#fdeeff]'
+                        }`}
+                      >
+                        🫧 {cottageState.bubbleBath ? 'Bubbles On' : 'Add Bubbles'}
+                      </button>
+                      <button
+                        type="button"
+                        {...multiTouchTap(() => handleHouseAction('toggle_tub'))}
+                        className="px-2.5 py-1 rounded-xl storybook-well text-[#4a3550] dark:text-[#fdeeff] text-[11px] font-black cursor-pointer"
+                      >
+                        🚿 Drain Tub
+                      </button>
+                    </>
+                  )}
+                  {housePose.mode === 'sleep' && (
+                    <button
+                      type="button"
+                      {...multiTouchTap(() => handleHouseAction('toggle_lamp'))}
+                      className="px-2.5 py-1 rounded-xl storybook-well text-[#4a3550] dark:text-[#fdeeff] text-[11px] font-black cursor-pointer"
+                    >
+                      💡 {cottageState.lampOn !== false ? 'Dim Lamp' : 'Lamp On'}
+                    </button>
+                  )}
+                  {housePose.mode === 'read' && (
+                    <button
+                      type="button"
+                      {...multiTouchTap(() => handleHouseAction('open_songweaver'))}
+                      className="px-2.5 py-1 rounded-xl bg-[#b48cff] text-white text-[11px] font-black cursor-pointer"
+                    >
+                      🎼 Composer
+                    </button>
+                  )}
+                  {housePose.mode === 'stargaze' && (
+                    <button
+                      type="button"
+                      {...multiTouchTap(() => selectCameraPreset((settings.camPreset ?? 0) === 3 ? 0 : 3))}
+                      className="px-2.5 py-1 rounded-xl bg-[#7c6bff] text-white text-[11px] font-black cursor-pointer"
+                    >
+                      👁️ {(settings.camPreset ?? 0) === 3 ? 'Cozy View' : '1st-Person'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    {...multiTouchTap(() => standUpFromHousePose())}
+                    className="px-3 py-1 rounded-xl bg-linear-to-r from-[#ff7aa8] to-[#f46496] text-white font-black text-xs shadow-sm cursor-pointer hover:brightness-105 active:scale-95 transition-transform"
+                  >
+                    {resolvedShowKeyboardHints
+                      ? `[Space / E] ${housePose.mode === 'sleep' ? 'Wake Up' : housePose.mode === 'bath' ? 'Step Out' : 'Stand Up'}`
+                      : housePose.mode === 'sleep'
+                      ? 'Wake Up'
+                      : housePose.mode === 'bath'
+                      ? 'Step Out'
+                      : 'Stand Up'}
+                  </button>
+                </div>
+              ) : (
+                activeHouseInteractable && (
+                  <div className="flex flex-wrap items-center justify-center gap-1.5">
+                    <button
+                      type="button"
+                      {...multiTouchTap(() => handleHouseAction(activeHouseInteractable.id))}
+                      className="px-3.5 py-1.5 rounded-2xl touch-none bg-linear-to-r from-[#ff7aa8] to-[#f46496] text-white font-black text-xs shadow-lg border border-white/60 flex items-center gap-1.5 cursor-pointer hover:brightness-105 active:scale-95 transition-transform"
+                    >
+                      <span>{activeHouseInteractable.icon}</span>
+                      <span>
+                        {resolvedShowKeyboardHints
+                          ? `[${activeHouseInteractable.id === 'exit_house' ? 'F / E' : 'E'}] ${activeHouseInteractable.label}`
+                          : activeHouseInteractable.label}
+                      </span>
+                    </button>
+                    {activeHouseInteractable.id === 'soak_tub' && (
+                      <>
+                        <button
+                          type="button"
+                          {...multiTouchTap(() => handleHouseAction('toggle_bubbles'))}
+                          className="px-2.5 py-1.5 rounded-2xl touch-none storybook-modal text-[#4a3550] dark:text-[#fdeeff] font-black text-xs shadow-md border border-[#ffd3e2] cursor-pointer hover:brightness-105 active:scale-95"
+                        >
+                          🫧 {cottageState.bubbleBath ? 'Bubbles On' : 'Add Bubbles'}
+                        </button>
+                        <button
+                          type="button"
+                          {...multiTouchTap(() => handleHouseAction('toggle_tub'))}
+                          className="px-2.5 py-1.5 rounded-2xl touch-none storybook-modal text-[#4a3550] dark:text-[#fdeeff] font-black text-xs shadow-md border border-[#ffd3e2] cursor-pointer hover:brightness-105 active:scale-95"
+                        >
+                          🚿 {cottageState.tubFilled !== false ? 'Drain' : 'Fill Water'}
+                        </button>
+                      </>
+                    )}
+                    {activeHouseInteractable.id === 'open_aquarium' && (
+                      <button
+                        type="button"
+                        {...multiTouchTap(handleHouseFeedAquarium)}
+                        className="px-2.5 py-1.5 rounded-2xl touch-none storybook-modal text-[#4a3550] dark:text-[#fdeeff] font-black text-xs shadow-md border border-[#9ce2ff] cursor-pointer hover:brightness-105 active:scale-95"
+                      >
+                        ✨ Feed Fish
+                      </button>
+                    )}
+                    {activeHouseInteractable.id === 'freshen_mirror' && (
+                      <button
+                        type="button"
+                        {...multiTouchTap(() => handleHouseAction('open_wardrobe'))}
+                        className="px-2.5 py-1.5 rounded-2xl touch-none storybook-modal text-[#4a3550] dark:text-[#fdeeff] font-black text-xs shadow-md border border-[#ffd3e2] cursor-pointer hover:brightness-105 active:scale-95"
+                      >
+                        👒 Wardrobe
+                      </button>
+                    )}
+                    {(activeHouseInteractable.id === 'open_sunroom' || activeHouseInteractable.id === 'water_sunroom') && (
+                      <>
+                        {(cottageState.gardenPlots?.length || 0) < 6 && (
+                          <button
+                            type="button"
+                            {...multiTouchTap(handleHousePlantSunroom)}
+                            className="px-2.5 py-1.5 rounded-2xl touch-none storybook-modal text-[#4a3550] dark:text-[#fdeeff] font-black text-xs shadow-md border border-[#b4e8be] cursor-pointer hover:brightness-105 active:scale-95"
+                          >
+                            🌼 Plant
+                          </button>
+                        )}
+                        {(cottageState.gardenPlots || []).some((p) => (p.stage || 1) >= 3) && (
+                          <button
+                            type="button"
+                            {...multiTouchTap(handleHouseHarvestSunroom)}
+                            className="px-2.5 py-1.5 rounded-2xl touch-none bg-[#ffd23f] text-[#4a3550] font-black text-xs shadow-md border border-white/60 cursor-pointer hover:brightness-105 active:scale-95"
+                          >
+                            🌸 Harvest
+                          </button>
+                        )}
+                      </>
+                    )}
+                    {houseNearbyItems
+                      .filter((it) => it.id !== activeHouseInteractable.id && it.id !== 'exit_house')
+                      .slice(0, 2)
+                      .map((sec) => (
+                        <button
+                          key={sec.id}
+                          type="button"
+                          {...multiTouchTap(() => handleHouseAction(sec.id))}
+                          className="px-2.5 py-1.5 rounded-2xl touch-none storybook-modal text-[#4a3550] dark:text-[#fdeeff] font-black text-xs shadow-md border border-[#ffd3e2] cursor-pointer hover:brightness-105 active:scale-95 flex items-center gap-1"
+                        >
+                          <span>{sec.icon}</span>
+                          <span>{sec.label}</span>
+                        </button>
+                      ))}
+                  </div>
+                )
+              )
+            )}
+
+            <div className="storybook-panel border border-[#ffd3e2] dark:border-[#6b4a7a] rounded-2xl p-1 flex items-center gap-1 overflow-x-auto touch-pan-x scrollbar-none shadow-lg max-w-full">
+              {(
+                [
+                  { id: 'living', icon: '🛋️', label: 'Living' },
+                  { id: 'kitchen', icon: '🍳', label: 'Kitchen' },
+                  { id: 'bedroom', icon: '🛏️', label: 'Bedroom' },
+                  { id: 'study', icon: '📚', label: 'Study' },
+                  { id: 'conservatory', icon: '🌿', label: 'Sunroom' },
+                  { id: 'bath', icon: '🛁', label: 'Bath' },
+                ] as { id: HouseRoomId; icon: string; label: string }[]
+              ).map((rm) => {
+                const curRoom = getHouseRoomAt(playerPos.x, playerPos.y);
+                const active = curRoom === rm.id;
+                return (
+                  <button
+                    key={rm.id}
+                    type="button"
+                    {...multiTouchTap(() => jumpToHouseRoom3D(rm.id))}
+                    className={`min-h-[32px] px-2 py-1 rounded-xl touch-none text-[11px] font-black whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-[#ff7aa8] text-white shadow-xs'
+                        : 'text-[#4a3550] dark:text-[#fdeeff] hover:bg-[#ffd3e2]/55 dark:hover:bg-[#5a3a6b]/60'
+                    }`}
+                  >
+                    <span>{rm.icon}</span>
+                    <span className="hidden md:inline">{rm.label}</span>
+                  </button>
+                );
+              })}
+              <span className="w-px h-5 bg-[#e4b8ca] dark:bg-[#5f4070] shrink-0 mx-0.5" />
+              <button
+                type="button"
+                {...multiTouchTap(() => setActiveModal('cottage'))}
+                className="min-h-[32px] px-2.5 py-1 rounded-xl touch-none bg-[#ffd23f] hover:brightness-105 text-[#4a3550] text-[11px] font-black whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer"
+                title={resolvedShowKeyboardHints ? 'Open House Decorator & Hamlet (Key H)' : 'Open House Decorator & Hamlet'}
+              >
+                <span>🎨</span>
+                <span className={device.isLandscapePhone ? 'hidden sm:inline' : ''}>Decorate</span>
+              </button>
+              <button
+                type="button"
+                {...multiTouchTap(exitHouse3D)}
+                className="min-h-[32px] px-2.5 py-1 rounded-xl touch-none storybook-well hover:border-[#ff7aa8] border border-transparent text-[#4a3550] dark:text-[#fdeeff] text-[11px] font-black whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer"
+                title="Step Outside onto Lantern Isle"
+              >
+                <span>🚪</span>
+                <span className="hidden sm:inline">Exit</span>
+              </button>
+            </div>
           </div>
-        </div>
+
+          {/* Touch-Friendly Bottom-Center Pose & Object Action Prompt (Phones & Tablets) */}
+          {resolvedUseTouchUI && (housePose || activeHouseInteractable) && (
+            <div
+              className={`fixed left-1/2 -translate-x-1/2 z-30 pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 max-w-[66vw] ${
+                device.isLandscapePhone
+                  ? 'bottom-[max(4.4rem,calc(env(safe-area-inset-bottom,0px)+4.4rem))]'
+                  : 'bottom-[max(5.5rem,calc(env(safe-area-inset-bottom,0px)+5.5rem))]'
+              }`}
+            >
+              {housePose ? (
+                <div className="storybook-modal border-2 border-[#ff9ebb] rounded-2xl p-1.5 shadow-xl flex flex-wrap items-center justify-center gap-1.5">
+                  <span className="text-[11px] font-black text-[#4a3550] dark:text-[#fdeeff] px-1 flex items-center gap-1">
+                    <span>{housePose.icon}</span>
+                    <span className="truncate max-w-[140px]">
+                      {housePose.mode === 'sleep'
+                        ? 'Sleeping'
+                        : housePose.mode === 'bath'
+                        ? 'Soaking'
+                        : housePose.mode === 'read'
+                        ? 'Reading'
+                        : housePose.mode === 'stargaze'
+                        ? 'Stargazing'
+                        : 'Relaxing'}
+                    </span>
+                  </span>
+                  {housePose.mode === 'bath' && (
+                    <>
+                      <button
+                        type="button"
+                        {...multiTouchTap(() => handleHouseAction('toggle_bubbles'))}
+                        className={`min-h-[38px] px-2.5 py-1 rounded-xl touch-none text-[11px] font-black cursor-pointer active:scale-95 ${
+                          cottageState.bubbleBath
+                            ? 'bg-[#b48cff] text-white'
+                            : 'storybook-well text-[#4a3550] dark:text-[#fdeeff]'
+                        }`}
+                      >
+                        🫧 {cottageState.bubbleBath ? 'Bubbles' : '+Bubbles'}
+                      </button>
+                      <button
+                        type="button"
+                        {...multiTouchTap(() => handleHouseAction('toggle_tub'))}
+                        className="min-h-[38px] px-2.5 py-1 rounded-xl touch-none storybook-well text-[#4a3550] dark:text-[#fdeeff] text-[11px] font-black cursor-pointer active:scale-95"
+                      >
+                        🚿 Drain
+                      </button>
+                    </>
+                  )}
+                  {housePose.mode === 'sleep' && (
+                    <button
+                      type="button"
+                      {...multiTouchTap(() => handleHouseAction('toggle_lamp'))}
+                      className="min-h-[38px] px-2.5 py-1 rounded-xl touch-none storybook-well text-[#4a3550] dark:text-[#fdeeff] text-[11px] font-black cursor-pointer active:scale-95"
+                    >
+                      💡 Lamp
+                    </button>
+                  )}
+                  {housePose.mode === 'stargaze' && (
+                    <button
+                      type="button"
+                      {...multiTouchTap(() => selectCameraPreset((settings.camPreset ?? 0) === 3 ? 0 : 3))}
+                      className="min-h-[38px] px-2.5 py-1 rounded-xl touch-none bg-[#7c6bff] text-white text-[11px] font-black cursor-pointer active:scale-95"
+                    >
+                      👁️ {(settings.camPreset ?? 0) === 3 ? 'Cozy' : '1st-Person'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    {...multiTouchTap(() => standUpFromHousePose())}
+                    className="min-h-[40px] px-3.5 py-1.5 rounded-xl touch-none bg-linear-to-r from-[#ff7aa8] to-[#f46496] text-white font-black text-xs shadow-md cursor-pointer active:scale-95"
+                  >
+                    {housePose.mode === 'sleep' ? '☀️ Wake Up' : housePose.mode === 'bath' ? '🪜 Step Out' : '⬆️ Stand Up'}
+                  </button>
+                </div>
+              ) : (
+                activeHouseInteractable && (
+                  <div className="flex flex-wrap items-center justify-center gap-1.5">
+                    <button
+                      type="button"
+                      {...multiTouchTap(() => handleHouseAction(activeHouseInteractable.id))}
+                      className="min-h-[42px] px-4 py-1.5 rounded-2xl touch-none bg-linear-to-r from-[#ff7aa8] to-[#f46496] text-white font-black text-xs shadow-xl border-2 border-white/75 flex items-center gap-1.5 cursor-pointer active:scale-95"
+                    >
+                      <span className="text-base">{activeHouseInteractable.icon}</span>
+                      <span>{activeHouseInteractable.label}</span>
+                    </button>
+                    {activeHouseInteractable.id === 'soak_tub' && (
+                      <>
+                        <button
+                          type="button"
+                          {...multiTouchTap(() => handleHouseAction('toggle_bubbles'))}
+                          className="min-h-[40px] px-3 py-1.5 rounded-2xl touch-none storybook-modal text-[#4a3550] dark:text-[#fdeeff] font-black text-xs shadow-lg border border-[#ffd3e2] cursor-pointer active:scale-95"
+                        >
+                          🫧 {cottageState.bubbleBath ? 'Bubbles' : '+Bubbles'}
+                        </button>
+                        <button
+                          type="button"
+                          {...multiTouchTap(() => handleHouseAction('toggle_tub'))}
+                          className="min-h-[40px] px-3 py-1.5 rounded-2xl touch-none storybook-modal text-[#4a3550] dark:text-[#fdeeff] font-black text-xs shadow-lg border border-[#ffd3e2] cursor-pointer active:scale-95"
+                        >
+                          🚿 {cottageState.tubFilled !== false ? 'Drain' : 'Fill'}
+                        </button>
+                      </>
+                    )}
+                    {activeHouseInteractable.id === 'open_aquarium' && (
+                      <button
+                        type="button"
+                        {...multiTouchTap(handleHouseFeedAquarium)}
+                        className="min-h-[40px] px-3 py-1.5 rounded-2xl touch-none storybook-modal text-[#4a3550] dark:text-[#fdeeff] font-black text-xs shadow-lg border border-[#9ce2ff] cursor-pointer active:scale-95"
+                      >
+                        ✨ Feed Fish
+                      </button>
+                    )}
+                    {activeHouseInteractable.id === 'freshen_mirror' && (
+                      <button
+                        type="button"
+                        {...multiTouchTap(() => handleHouseAction('open_wardrobe'))}
+                        className="min-h-[40px] px-3 py-1.5 rounded-2xl touch-none storybook-modal text-[#4a3550] dark:text-[#fdeeff] font-black text-xs shadow-lg border border-[#ffd3e2] cursor-pointer active:scale-95"
+                      >
+                        👒 Wardrobe
+                      </button>
+                    )}
+                    {(activeHouseInteractable.id === 'open_sunroom' || activeHouseInteractable.id === 'water_sunroom') && (
+                      <>
+                        {(cottageState.gardenPlots?.length || 0) < 6 && (
+                          <button
+                            type="button"
+                            {...multiTouchTap(handleHousePlantSunroom)}
+                            className="min-h-[40px] px-3 py-1.5 rounded-2xl touch-none storybook-modal text-[#4a3550] dark:text-[#fdeeff] font-black text-xs shadow-lg border border-[#b4e8be] cursor-pointer active:scale-95"
+                          >
+                            🌼 Plant
+                          </button>
+                        )}
+                        {(cottageState.gardenPlots || []).some((p) => (p.stage || 1) >= 3) && (
+                          <button
+                            type="button"
+                            {...multiTouchTap(handleHouseHarvestSunroom)}
+                            className="min-h-[40px] px-3 py-1.5 rounded-2xl touch-none bg-[#ffd23f] text-[#4a3550] font-black text-xs shadow-lg border border-white/75 cursor-pointer active:scale-95"
+                          >
+                            🌸 Harvest
+                          </button>
+                        )}
+                      </>
+                    )}
+                    {houseNearbyItems
+                      .filter((it) => it.id !== activeHouseInteractable.id && it.id !== 'exit_house')
+                      .slice(0, 1)
+                      .map((sec) => (
+                        <button
+                          key={sec.id}
+                          type="button"
+                          {...multiTouchTap(() => handleHouseAction(sec.id))}
+                          className="min-h-[40px] px-3 py-1.5 rounded-2xl touch-none storybook-modal text-[#4a3550] dark:text-[#fdeeff] font-black text-xs shadow-lg border border-[#ffd3e2] cursor-pointer active:scale-95 flex items-center gap-1"
+                        >
+                          <span>{sec.icon}</span>
+                          <span className="truncate max-w-[120px]">{sec.label}</span>
+                        </button>
+                      ))}
+                  </div>
+                )
+              )}
+            </div>
+          )}
+        </>
       )}
 
       {/* Celebratory Chapter & Achievement Milestone Banner (Queued, Non-Overwriting) */}
@@ -11286,6 +12296,8 @@ export default function App() {
             showToast('Music box is chiming your melody! 🎶');
           }}
           onStepOutside={exitHouse3D}
+          onTriggerHouseAction={handleHouseAction}
+          activeHousePoseMode={housePose?.mode ?? null}
           showKeyboardHints={resolvedShowKeyboardHints}
           useTouchUI={resolvedUseTouchUI}
           onClose={() => setActiveModal('none')}

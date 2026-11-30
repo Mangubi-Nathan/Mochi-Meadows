@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createArchMaterialPack } from './architecturePack3D';
 import { SharedWorldShaderUniforms, applyArchitectureShader } from './worldShaders3D';
 import { WORLD_ANCHORS } from './worldAnchors';
+import { getWorldTextureSet } from './worldTextures3D';
 
 export interface WorldLandmark3D {
   id: string;
@@ -44,13 +45,33 @@ export function buildAllLandmarks3D(
   const woodMat = pack.timber;
   const goldMat = pack.gold;
 
+  const sailTex = getWorldTextureSet('wovenSail');
+  const flowerTex = getWorldTextureSet('flower');
+  const rockTex = getWorldTextureSet('rock');
+
   // Helper for shader-backed landmark accent materials
   const mkArchMat = (
     color: number,
     style: 'plaster' | 'shingles' | 'masonry' | 'timber' | 'marble' | 'crystal',
     extra: Partial<THREE.MeshStandardMaterialParameters> = {}
   ) => {
-    const m = new THREE.MeshStandardMaterial({ color, roughness: 0.65, ...extra });
+    const texKind =
+      style === 'shingles'
+        ? 'shingle'
+        : style === 'timber'
+        ? 'woodPlank'
+        : style === 'crystal'
+        ? 'ice'
+        : style;
+    const tSet = getWorldTextureSet(texKind);
+    const m = new THREE.MeshStandardMaterial({
+      color,
+      roughness: 0.65,
+      map: tSet.map,
+      bumpMap: tSet.bumpMap,
+      bumpScale: style === 'masonry' ? 0.032 : style === 'shingles' ? 0.028 : 0.018,
+      ...extra,
+    });
     applyArchitectureShader(m, uniforms, style);
     return trackMat(m);
   };
@@ -62,8 +83,19 @@ export function buildAllLandmarks3D(
     const g = new THREE.Group();
     const creamMat = mkArchMat(0xfff1cf, 'plaster', { roughness: 0.78 });
     const roofMat = pack.shingleCoral;
-    const sailMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xfffaf0, roughness: 0.55, side: THREE.DoubleSide }));
-    const flowerMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xffc64d, roughness: 0.5 }));
+    const sailMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xfffaf0,
+        roughness: 0.58,
+        map: sailTex.map,
+        bumpMap: sailTex.bumpMap,
+        bumpScale: 0.016,
+        side: THREE.DoubleSide,
+      })
+    );
+    const flowerMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xffc64d, roughness: 0.5, map: flowerTex.map })
+    );
 
     const apron = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(1.58, 1.72, 0.16, 12)), stoneMat);
     apron.position.y = 0.08;
@@ -233,7 +265,10 @@ export function buildAllLandmarks3D(
         color: 0xff8b4d,
         emissive: 0xff5a26,
         emissiveIntensity: 0.98,
-        roughness: 0.22,
+        roughness: 0.28,
+        map: rockTex.map,
+        bumpMap: rockTex.bumpMap,
+        bumpScale: 0.03,
       })
     );
     const steamMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.42 }));

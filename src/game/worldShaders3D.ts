@@ -8,6 +8,7 @@
 
 import * as THREE from 'three';
 import { WORLD_GRID_SIZE } from './worldAnchors';
+import { getTerrainDetailTexture } from './worldTextures3D';
 
 export interface SharedWorldShaderUniforms {
   uTime: { value: number };
@@ -27,6 +28,7 @@ export interface SharedWorldShaderUniforms {
   uWeatherMode: { value: number }; // 0=clear, 1=drizzle, 2=snow, 3=stardust, 4=aurora
   uWorldMapTex: { value: THREE.DataTexture };
   uWorldMapSize: { value: number };
+  uDetailTex: { value: THREE.Texture };
   uLowQuality: { value: number }; // 0=full, 1=mobile/low-end fast path
 }
 
@@ -58,6 +60,7 @@ export function createWorldShaderUniforms(): SharedWorldShaderUniforms {
     uWeatherMode: { value: 0 },
     uWorldMapTex: { value: createFallbackWorldMapTex() },
     uWorldMapSize: { value: WORLD_GRID_SIZE },
+    uDetailTex: { value: getTerrainDetailTexture() },
     uLowQuality: { value: 0 },
   };
 }
@@ -275,7 +278,7 @@ export function applyTerrainShader(
   mat: THREE.MeshStandardMaterial,
   uniforms: SharedWorldShaderUniforms
 ): void {
-  mat.customProgramCacheKey = () => 'mochi_terrain_pbr_v6';
+  mat.customProgramCacheKey = () => 'mochi_terrain_pbr_v7';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = uniforms.uTime;
     shader.uniforms.uLayer = uniforms.uLayer;
@@ -287,6 +290,7 @@ export function applyTerrainShader(
     shader.uniforms.uSunColor = uniforms.uSunColor;
     shader.uniforms.uWorldMapTex = uniforms.uWorldMapTex;
     shader.uniforms.uWorldMapSize = uniforms.uWorldMapSize;
+    shader.uniforms.uDetailTex = uniforms.uDetailTex;
     shader.uniforms.uLowQuality = uniforms.uLowQuality;
 
     shader.vertexShader = shader.vertexShader
@@ -325,6 +329,7 @@ export function applyTerrainShader(
         uniform vec3 uSunColor;
         uniform sampler2D uWorldMapTex;
         uniform float uWorldMapSize;
+        uniform sampler2D uDetailTex;
         uniform float uLowQuality;
         varying vec3 vMochiWorldPos;
         varying vec3 vMochiWorldNorm;
@@ -435,13 +440,15 @@ export function applyTerrainShader(
         float triRock = mochiTriFbm(vMochiWorldPos, wNorm, 1.35);
 
         vec4 worldMapSample = texture2D(uWorldMapTex, clamp(wp / uWorldMapSize, vec2(0.002), vec2(0.998)));
+        vec4 detailTexSample = texture2D(uDetailTex, wp * 0.48 + warp * 0.08);
         float biomeCode = vTerrainMeta.x;
         float roadW = clamp(max(vTerrainMeta.y, worldMapSample.b), 0.0, 1.0);
         // Organic FBM edge breakup on roads & biome transitions
         float roadEdgeMask = smoothstep(0.16, 0.62, roadW + (nMed - 0.5) * 0.28);
 
-        // Natural macro ground dapple, micro organic grain & drifting cloud shadows
-        diffuseColor.rgb *= mix(0.88, 1.13, nBroad * 0.52 + nMed * 0.48) * mix(0.94, 1.06, mix(0.5, nFine, detailFade));
+        // Natural macro ground dapple, hardware-filtered organic detail grain & drifting cloud shadows
+        float texGrain = mix(0.91, 1.09, detailTexSample.b);
+        diffuseColor.rgb *= mix(0.88, 1.13, nBroad * 0.52 + nMed * 0.48) * mix(0.94, 1.06, mix(0.5, nFine, detailFade)) * mix(1.0, texGrain, 0.45 + 0.55 * detailFade);
         if (uLayer < 0.5) {
           float cloudDrift = mochiFbm2(wp * 0.048 - vec2(uTime * 0.082, uTime * 0.044));
           float cloudShadow = mix(0.83, 1.06, smoothstep(0.28, 0.72, cloudDrift));
@@ -623,59 +630,52 @@ export function applyTerrainShader(
         '#include <normal_fragment_maps>',
         /* glsl */ `
         #include <normal_fragment_maps>
-        // Rich world-space tactile multi-scale relief across near & mid terrain (skipped on low-quality mobile fast path)
+        // Rich world-space tactile micro-relief on ALL devices (1-tap uDetailTex base + desktop finite-difference strata)
         vec2 bWp = vMochiWorldPos.xz;
         float bumpDist = length(bWp - uFocusPos.xz);
-        float bumpFade = uLowQuality > 0.5 ? 0.0 : (1.0 - smoothstep(16.0, 32.0, bumpDist));
-        if (bumpFade > 0.01) {
+        float texBumpFade = 1.0 - smoothstep(18.0, 36.0, bumpDist);
+        if (texBumpFade > 0.01) {
           vec3 wn = normalize(vMochiWorldNorm + vec3(0.0, 1e-5, 0.0));
           float sl = 1.0 - clamp(wn.y, 0.0, 1.0);
-          float bumpDx = 0.0;
-          float bumpDz = 0.0;
-          float bumpScale = 0.24;
+          vec2 dUV = abs(wn.y) > 0.6 ? bWp * 0.48 : (abs(wn.x) > abs(wn.z) ? vMochiWorldPos.zy : vMochiWorldPos.xy) * 0.52;
+          vec4 dSample = texture2D(uDetailTex, dUV);
+          float bumpDx = (dSample.r - 0.5) * 2.2;
+          float bumpDz = (dSample.g - 0.5) * 2.2;
+          float bumpScale = mix(0.22, 0.34, clamp(sl * 2.0, 0.0, 1.0));
 
-          if (uLayer < 0.5) {
-            float rW = clamp(max(vTerrainMeta.y, texture2D(uWorldMapTex, clamp(bWp / uWorldMapSize, vec2(0.002), vec2(0.998))).b), 0.0, 1.0);
-            if (rW > 0.22) {
-              // Beveled stone normal from Voronoi edges + micro grit
-              float c0 = mochiVoronoiBevel(bWp * 2.55).y;
-              float cx = mochiVoronoiBevel((bWp + vec2(0.04, 0.0)) * 2.55).y;
-              float cz = mochiVoronoiBevel((bWp + vec2(0.0, 0.04)) * 2.55).y;
-              bumpDx = (cx - c0) * 3.8;
-              bumpDz = (cz - c0) * 3.8;
-              bumpScale = 0.42;
-            } else if (sl > 0.14) {
-              // Stratified cliff rock relief
-              float e = 0.05;
-              float r0 = mochiTriFbm(vMochiWorldPos, wn, 1.65) + 0.15 * sin(vMochiWorldPos.y * 13.5);
-              float rx = mochiTriFbm(vMochiWorldPos + vec3(e, 0.0, 0.0), wn, 1.65);
-              float rz = mochiTriFbm(vMochiWorldPos + vec3(0.0, 0.0, e), wn, 1.65);
-              bumpDx = (rx - r0) * 4.2;
-              bumpDz = (rz - r0) * 4.2;
-              bumpScale = 0.38;
+          float hiFade = uLowQuality > 0.5 ? 0.0 : (1.0 - smoothstep(14.0, 28.0, bumpDist));
+          if (hiFade > 0.01) {
+            if (uLayer < 0.5) {
+              float rW = clamp(max(vTerrainMeta.y, texture2D(uWorldMapTex, clamp(bWp / uWorldMapSize, vec2(0.002), vec2(0.998))).b), 0.0, 1.0);
+              if (rW > 0.22) {
+                float c0 = mochiVoronoiBevel(bWp * 2.55).y;
+                float cx = mochiVoronoiBevel((bWp + vec2(0.04, 0.0)) * 2.55).y;
+                float cz = mochiVoronoiBevel((bWp + vec2(0.0, 0.04)) * 2.55).y;
+                bumpDx += (cx - c0) * 3.4 * hiFade;
+                bumpDz += (cz - c0) * 3.4 * hiFade;
+                bumpScale = mix(bumpScale, 0.42, hiFade);
+              } else if (sl > 0.14) {
+                float e = 0.05;
+                float r0 = mochiTriFbm(vMochiWorldPos, wn, 1.65) + 0.15 * sin(vMochiWorldPos.y * 13.5);
+                float rx = mochiTriFbm(vMochiWorldPos + vec3(e, 0.0, 0.0), wn, 1.65);
+                float rz = mochiTriFbm(vMochiWorldPos + vec3(0.0, 0.0, e), wn, 1.65);
+                bumpDx += (rx - r0) * 3.8 * hiFade;
+                bumpDz += (rz - r0) * 3.8 * hiFade;
+                bumpScale = mix(bumpScale, 0.38, hiFade);
+              }
             } else {
-              // Tactile meadow turf & sand ripple micro-relief
-              float freq = 3.8;
-              float f0 = mochiFbm2(bWp * freq);
-              float fx = mochiFbm2((bWp + vec2(0.05, 0.0)) * freq);
-              float fz = mochiFbm2((bWp + vec2(0.0, 0.05)) * freq);
-              bumpDx = (fx - f0) * 2.6;
-              bumpDz = (fz - f0) * 2.6;
-              bumpScale = 0.26;
+              float e = 0.05;
+              float f0 = mochiTriFbm(vMochiWorldPos, wn, 2.2);
+              float fx = mochiTriFbm(vMochiWorldPos + vec3(e, 0.0, 0.0), wn, 2.2);
+              float fz = mochiTriFbm(vMochiWorldPos + vec3(0.0, 0.0, e), wn, 2.2);
+              bumpDx += (fx - f0) * 2.4 * hiFade;
+              bumpDz += (fz - f0) * 2.4 * hiFade;
             }
-          } else {
-            float e = 0.05;
-            float f0 = mochiTriFbm(vMochiWorldPos, wn, 2.2);
-            float fx = mochiTriFbm(vMochiWorldPos + vec3(e, 0.0, 0.0), wn, 2.2);
-            float fz = mochiTriFbm(vMochiWorldPos + vec3(0.0, 0.0, e), wn, 2.2);
-            bumpDx = (fx - f0) * 2.8;
-            bumpDz = (fz - f0) * 2.8;
-            bumpScale = 0.28;
           }
 
           vec3 wPerturb = normalize(vec3(-bumpDx, 1.0, -bumpDz));
           vec3 vPerturb = normalize((viewMatrix * vec4(wPerturb, 0.0)).xyz + vec3(0.0, 0.0, 1e-5));
-          normal = normalize(mix(normal, vPerturb, bumpScale * bumpFade));
+          normal = normalize(mix(normal, vPerturb, bumpScale * texBumpFade));
         }
         `
       )
@@ -685,6 +685,7 @@ export function applyTerrainShader(
         #include <roughnessmap_fragment>
         vec3 wnR = normalize(vMochiWorldNorm + vec3(0.0, 1e-5, 0.0));
         float slR = 1.0 - clamp(wnR.y, 0.0, 1.0);
+        vec4 roughDetailSample = texture2D(uDetailTex, vMochiWorldPos.xz * 0.48);
         if (uLayer < 0.5) {
           float wetBand = 1.0 - smoothstep(-0.08, 0.20, vMochiWorldPos.y);
           roughnessFactor = mix(roughnessFactor, 0.06, wetBand * 0.92);
@@ -703,7 +704,7 @@ export function applyTerrainShader(
           // Cavern wet basalt & starlight obsidian reflections
           roughnessFactor = mix(roughnessFactor, 0.34, 0.6);
         }
-        roughnessFactor = clamp(roughnessFactor + (mochiNoise2(vMochiWorldPos.xz * 2.8) - 0.5) * 0.16, 0.06, 0.96);
+        roughnessFactor = clamp(roughnessFactor + (roughDetailSample.a - 0.5) * 0.22, 0.06, 0.96);
         `
       )
       .replace(
@@ -946,11 +947,12 @@ export function applyArchitectureShader(
       ? 4
       : 5;
 
-  mat.customProgramCacheKey = () => `mochi_arch_${style}_v2`;
+  mat.customProgramCacheKey = () => `mochi_arch_${style}_v3`;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = uniforms.uTime;
     shader.uniforms.uVibrant = uniforms.uVibrant;
     shader.uniforms.uLowQuality = uniforms.uLowQuality;
+    shader.uniforms.uDetailTex = uniforms.uDetailTex;
     shader.uniforms.uArchStyle = { value: styleCode };
 
     shader.vertexShader = shader.vertexShader
@@ -986,6 +988,7 @@ export function applyArchitectureShader(
         uniform float uTime;
         uniform float uVibrant;
         uniform float uLowQuality;
+        uniform sampler2D uDetailTex;
         uniform float uArchStyle;
         varying vec3 vArchWorldPos;
         varying vec3 vArchLocalPos;
@@ -1082,16 +1085,16 @@ export function applyArchitectureShader(
         '#include <normal_fragment_maps>',
         /* glsl */ `
         #include <normal_fragment_maps>
-        if (uLowQuality < 0.5 && uArchStyle > 0.5 && uArchStyle < 3.5) {
-          float bumpFade = 1.0 - smoothstep(10.0, 22.0, length(cameraPosition - vArchWorldPos));
+        // Single-tap surface relief on ALL devices (PC, Tablet & Phone)
+        if (uArchStyle < 4.5) {
+          float bumpFade = 1.0 - smoothstep(12.0, 26.0, length(cameraPosition - vArchWorldPos));
           if (bumpFade > 0.01) {
             vec2 bUV = archPlanarUV(vArchWorldPos, vArchWorldNorm);
-            float n0 = archNoise2(bUV * 4.2);
-            float nx = archNoise2((bUV + vec2(0.06, 0.0)) * 4.2);
-            float ny = archNoise2((bUV + vec2(0.0, 0.06)) * 4.2);
-            vec3 pert = normalize(vec3((n0 - nx) * 0.9, 1.0, (n0 - ny) * 0.9));
+            vec4 archD = texture2D(uDetailTex, bUV * 0.85);
+            vec3 pert = normalize(vec3((archD.r - 0.5) * 1.4, 1.0, (archD.g - 0.5) * 1.4));
             vec3 vPert = normalize((viewMatrix * vec4(pert, 0.0)).xyz + vec3(0.0, 0.0, 1e-5));
-            normal = normalize(mix(normal, vPert, (uArchStyle > 1.5 && uArchStyle < 2.5 ? 0.16 : 0.11) * bumpFade));
+            float strength = uArchStyle > 1.5 && uArchStyle < 2.5 ? 0.22 : uArchStyle > 0.5 && uArchStyle < 3.5 ? 0.16 : 0.10;
+            normal = normalize(mix(normal, vPert, strength * bumpFade));
           }
         }
         `

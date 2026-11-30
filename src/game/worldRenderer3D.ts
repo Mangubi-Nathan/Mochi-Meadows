@@ -31,6 +31,8 @@ import {
   MagicRing,
   Particle,
   CottageState,
+  HousePoseState,
+  HouseLiveEffects,
   getNpcLayer,
   getPlayerLayer,
 } from './engine';
@@ -38,6 +40,7 @@ import {
   HOUSE_ORIGIN_TX,
   HOUSE_ORIGIN_TZ,
   HouseInteriorHandle,
+  HouseInteractionAction,
   buildHouseInterior3D,
 } from './houseInterior3D';
 import type { SeasonId, WeatherId } from './constants';
@@ -105,6 +108,12 @@ import {
   createWeatherCrystalGeometry,
   createLilyPadGeometry,
 } from './worldShaders3D';
+import {
+  configureWorldTextureAnisotropy,
+  getWorldCausticTexture,
+  getWorldTextureSet,
+  disposeAllWorldTextures,
+} from './worldTextures3D';
 import {
   evaluateReefFishPose,
   ReefFishSampleOut,
@@ -189,6 +198,7 @@ export interface World3DSyncState {
     vy?: number;
     swim?: boolean;
     isSprinting?: boolean;
+    housePose?: HousePoseState | null;
   };
   companionPos: { x: number; y: number };
   playerLook: PlayerLook;
@@ -202,6 +212,7 @@ export interface World3DSyncState {
   fireplaceLit: boolean;
   cottage?: CottageState;
   aquariumFishList?: string[];
+  houseLiveEffects?: HouseLiveEffects | null;
   nearestNpc: NPC | null;
   activeSpellTimers: {
     frostShieldTimer: number;
@@ -1347,6 +1358,11 @@ export class WorldRenderer3D {
 
     container.appendChild(renderer.domElement);
     this.renderer = renderer;
+    configureWorldTextureAnisotropy(
+      renderer.capabilities.getMaxAnisotropy(),
+      isMobile,
+      isTablet
+    );
 
     const buildEnvRT = () => {
       const outdoorEnv = createOutdoorEnvScene();
@@ -1486,9 +1502,8 @@ export class WorldRenderer3D {
     this.terrainMesh.receiveShadow = true;
     this.scene.add(this.terrainMesh);
 
-    // Procedural Scrolling Water Caustic & Wave Shimmer Texture
-    this.causticTex = this.createCausticTexture();
-    this.ownedTextures.push(this.causticTex);
+    // Shared Procedural Scrolling Water Caustic & Wave Shimmer Texture
+    this.causticTex = getWorldCausticTexture();
 
     // Wide Animated Translucent Ocean / Glowdeep Canal Water Plane (extends cleanly to sky dome horizon)
     const waterSegs = isMobile ? 32 : 56;
@@ -1731,7 +1746,17 @@ export class WorldRenderer3D {
     const gunwaleGeo = trackGeo(new THREE.BoxGeometry(0.42, 0.04, 0.72));
     const mastGeo = trackGeo(new THREE.CylinderGeometry(0.028, 0.038, 0.94, 7));
     const sailGeo = trackGeo(new THREE.PlaneGeometry(0.46, 0.62));
-    const sailMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xfff8ef, roughness: 0.55, side: THREE.DoubleSide }));
+    const sailTex = getWorldTextureSet('wovenSail');
+    const sailMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xfff8ef,
+        map: sailTex.map,
+        bumpMap: sailTex.bumpMap,
+        bumpScale: 0.014,
+        roughness: 0.58,
+        side: THREE.DoubleSide,
+      })
+    );
     const benchGeo = trackGeo(new THREE.BoxGeometry(0.36, 0.045, 0.14));
     const lanternGeo = trackGeo(new THREE.SphereGeometry(0.068, 8, 6));
     for (let i = 0; i < 7; i++) {
@@ -2080,9 +2105,13 @@ export class WorldRenderer3D {
       opacity: 0.72,
       depthWrite: false,
     });
+    const springStoneTex = getWorldTextureSet('rock', 2, 1);
     const springRimMat = new THREE.MeshStandardMaterial({
-      color: 0x9b8c80,
-      roughness: 0.75,
+      color: 0xa69688,
+      map: springStoneTex.map,
+      bumpMap: springStoneTex.bumpMap,
+      bumpScale: 0.032,
+      roughness: 0.78,
     });
     const steamMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
@@ -2155,7 +2184,12 @@ export class WorldRenderer3D {
 
     // Dynamic Spell Blooms, Expanding Magic Toruses & Particle Sparkles
     const blGeo = new THREE.ConeGeometry(0.18, 0.14, 5);
-    const blMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 });
+    const blFlowerTex = getWorldTextureSet('flower');
+    const blMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: blFlowerTex.map,
+      roughness: 0.48,
+    });
     this.ownedGeos.push(blGeo);
     this.ownedMats.push(blMat);
     const blMesh = new THREE.InstancedMesh(blGeo, blMat, 80);
@@ -2210,10 +2244,37 @@ export class WorldRenderer3D {
     this.scene.add(this.fishingStageGroup);
 
     this.fishingLedgeGroup = new THREE.Group();
-    const plankMat = new THREE.MeshStandardMaterial({ color: 0xa46b3e, roughness: 0.72 });
-    const postMat = new THREE.MeshStandardMaterial({ color: 0x6b4326, roughness: 0.78 });
-    const cushionMat = new THREE.MeshStandardMaterial({ color: 0xff8fb1, roughness: 0.56 });
-    const cushionTrimMat = new THREE.MeshStandardMaterial({ color: 0xfff5e4, roughness: 0.5 });
+    const dockPlankTex = getWorldTextureSet('woodPlank');
+    const dockCushionTex = getWorldTextureSet('cushionFabric');
+    const plankMat = new THREE.MeshStandardMaterial({
+      color: 0xb57b4a,
+      map: dockPlankTex.map,
+      bumpMap: dockPlankTex.bumpMap,
+      bumpScale: 0.024,
+      roughnessMap: dockPlankTex.roughnessMap,
+      roughness: 0.76,
+    });
+    const postMat = new THREE.MeshStandardMaterial({
+      color: 0x7b4f2f,
+      map: dockPlankTex.map,
+      bumpMap: dockPlankTex.bumpMap,
+      bumpScale: 0.028,
+      roughness: 0.8,
+    });
+    const cushionMat = new THREE.MeshStandardMaterial({
+      color: 0xff8fb1,
+      map: dockCushionTex.map,
+      bumpMap: dockCushionTex.bumpMap,
+      bumpScale: 0.018,
+      roughness: 0.58,
+    });
+    const cushionTrimMat = new THREE.MeshStandardMaterial({
+      color: 0xfff5e4,
+      map: dockCushionTex.map,
+      bumpMap: dockCushionTex.bumpMap,
+      bumpScale: 0.012,
+      roughness: 0.52,
+    });
     const lanternGlowMat = new THREE.MeshStandardMaterial({
       color: 0xffdf7a,
       emissive: 0xffb830,
@@ -2305,10 +2366,15 @@ export class WorldRenderer3D {
 
     // Sculpted 3D Leaping Fish + Celebration Sparkles
     this.caughtFishGroup = new THREE.Group();
+    const caughtFishTex = getWorldTextureSet('fishScale');
     this.caughtFishBodyMat = new THREE.MeshStandardMaterial({
       color: 0xff9f43,
-      roughness: 0.24,
-      metalness: 0.12,
+      map: caughtFishTex.map,
+      bumpMap: caughtFishTex.bumpMap,
+      bumpScale: 0.02,
+      roughnessMap: caughtFishTex.roughnessMap,
+      roughness: 0.26,
+      metalness: 0.14,
       emissive: 0x442200,
       emissiveIntensity: 0.18,
     });
@@ -2389,53 +2455,6 @@ export class WorldRenderer3D {
     this.renderer.compile(this.scene, this.camera);
   }
 
-  private createCausticTexture(): THREE.CanvasTexture {
-    const size = 128;
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      ctx.fillStyle = '#072438';
-      ctx.fillRect(0, 0, size, size);
-      // Draw wrap-around overlapping sunlit ripple rings so texture tiles seamlessly
-      const rings = [
-        [24, 30, 28],
-        [78, 22, 26],
-        [48, 84, 32],
-        [106, 94, 24],
-        [16, 108, 22],
-        [98, 52, 20],
-      ];
-      ctx.lineWidth = 2.6;
-      for (const [cx, cy, r] of rings) {
-        for (const ox of [-size, 0, size]) {
-          for (const oy of [-size, 0, size]) {
-            const x = cx + ox;
-            const y = cy + oy;
-            if (x < -r - 8 || x > size + r + 8 || y < -r - 8 || y > size + r + 8) continue;
-            const grad = ctx.createRadialGradient(x, y, r * 0.55, x, y, r);
-            grad.addColorStop(0, 'rgba(90, 235, 255, 0)');
-            grad.addColorStop(0.75, 'rgba(130, 245, 255, 0.28)');
-            grad.addColorStop(0.92, 'rgba(225, 255, 255, 0.58)');
-            grad.addColorStop(1, 'rgba(90, 235, 255, 0)');
-            ctx.fillStyle = grad;
-            ctx.beginPath();
-            ctx.arc(x, y, r, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-      }
-    }
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(16, 16);
-    tex.needsUpdate = true;
-    return tex;
-  }
-
   private createTerrainChunkGeometry(): THREE.BufferGeometry {
     const stepsPerSide = CHUNK_SIZE * TERRAIN_SUBDIV;
     const vertsPerSide = stepsPerSide + 1;
@@ -2485,13 +2504,30 @@ export class WorldRenderer3D {
   }
 
   private initPropBatches(): void {
+    const barkTex = getWorldTextureSet('bark');
+    const foliageTex = getWorldTextureSet('foliage');
+    const pineTex = getWorldTextureSet('pine');
+    const rockTex = getWorldTextureSet('rock');
+    const plankTex = getWorldTextureSet('woodPlank');
+    const toadTex = getWorldTextureSet('toadstool');
+    const flowerTex = getWorldTextureSet('flower');
+    const fishTex = getWorldTextureSet('fishScale');
+    const iceTex = getWorldTextureSet('ice');
+    const lilyTex = getWorldTextureSet('lilyPad');
+
     // 1. Simple Stalks / Cactus Stems / Logs / Mushrooms
     const trunkGeo = new THREE.CylinderGeometry(0.11, 0.19, 0.85, 8);
     trunkGeo.translate(0, 0.425, 0);
     this.makeBatch(
       'trunks',
       trunkGeo,
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 }),
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: barkTex.map,
+        bumpMap: barkTex.bumpMap,
+        bumpScale: 0.032,
+        roughness: 0.88,
+      }),
       620,
       false,
       true
@@ -2502,19 +2538,37 @@ export class WorldRenderer3D {
     this.makeBatch(
       'treeTrunks',
       treeTrunkGeo,
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 }),
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: barkTex.map,
+        bumpMap: barkTex.bumpMap,
+        bumpScale: 0.038,
+        roughness: 0.9,
+      }),
       760
     );
 
     // 2. Scalloped Multi-Lobe Foliage Canopy Clusters (Wind-Sway + Subsurface Glow Shader)
     const canopyGeo = createOrganicLeafClusterGeometry();
-    const canopyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.72 });
+    const canopyMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: foliageTex.map,
+      bumpMap: foliageTex.bumpMap,
+      bumpScale: 0.024,
+      roughness: 0.72,
+    });
     applyFoliageShader(canopyMat, this.shaderUniforms);
     this.makeBatch('canopies', canopyGeo, canopyMat, 3100);
 
     // 2b. Fluted Evergreen Pine Bough Skirts (Wind-Sway Foliage Shader)
     const pineBoughGeo = createFlutedPineBoughGeometry();
-    const pineBoughMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.74 });
+    const pineBoughMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: pineTex.map,
+      bumpMap: pineTex.bumpMap,
+      bumpScale: 0.028,
+      roughness: 0.74,
+    });
     applyFoliageShader(pineBoughMat, this.shaderUniforms);
     this.makeBatch('pineBoughs', pineBoughGeo, pineBoughMat, 920);
 
@@ -2524,7 +2578,12 @@ export class WorldRenderer3D {
     this.makeBatch(
       'cones',
       coneGeo,
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.65 }),
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        bumpMap: rockTex.bumpMap,
+        bumpScale: 0.022,
+        roughness: 0.65,
+      }),
       1500,
       false,
       true
@@ -2533,7 +2592,12 @@ export class WorldRenderer3D {
     // 3b. Swaying Underwater Reef Kelp & Sea Anemone Plumes (Ocean Current Shader)
     const seaFloraGeo = new THREE.ConeGeometry(0.42, 0.9, 8, 4);
     seaFloraGeo.translate(0, 0.45, 0);
-    const seaFloraMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.54 });
+    const seaFloraMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      bumpMap: foliageTex.bumpMap,
+      bumpScale: 0.022,
+      roughness: 0.54,
+    });
     applyUnderwaterSwayShader(seaFloraMat, this.shaderUniforms);
     this.makeBatch('seaFlora', seaFloraGeo, seaFloraMat, 1100, false, true);
 
@@ -2542,7 +2606,14 @@ export class WorldRenderer3D {
     this.makeBatch(
       'rocks',
       rockGeo,
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82, flatShading: true }),
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: rockTex.map,
+        bumpMap: rockTex.bumpMap,
+        bumpScale: 0.032,
+        roughness: 0.84,
+        flatShading: true,
+      }),
       820,
       false,
       true
@@ -2553,7 +2624,12 @@ export class WorldRenderer3D {
     this.makeBatch(
       'boxes',
       boxGeo,
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.66 }),
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        bumpMap: plankTex.bumpMap,
+        bumpScale: 0.02,
+        roughness: 0.68,
+      }),
       900
     );
 
@@ -2580,6 +2656,9 @@ export class WorldRenderer3D {
       capGeo,
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
+        map: toadTex.map,
+        bumpMap: toadTex.bumpMap,
+        bumpScale: 0.024,
         emissive: 0xffffff,
         emissiveIntensity: 0.24,
         roughness: 0.44,
@@ -2596,6 +2675,7 @@ export class WorldRenderer3D {
       flowerGeo,
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
+        map: flowerTex.map,
         emissive: 0xffffff,
         emissiveIntensity: 0.14,
         roughness: 0.46,
@@ -2669,6 +2749,10 @@ export class WorldRenderer3D {
       fishGeo,
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
+        map: fishTex.map,
+        bumpMap: fishTex.bumpMap,
+        bumpScale: 0.018,
+        roughnessMap: fishTex.roughnessMap,
         roughness: 0.28,
         metalness: 0.08,
         emissive: 0xffffff,
@@ -2687,6 +2771,9 @@ export class WorldRenderer3D {
       fishTailGeo,
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
+        map: fishTex.map,
+        bumpMap: fishTex.bumpMap,
+        bumpScale: 0.014,
         roughness: 0.32,
         emissive: 0xffffff,
         emissiveIntensity: 0.16,
@@ -2703,9 +2790,13 @@ export class WorldRenderer3D {
       iceGeo,
       new THREE.MeshStandardMaterial({
         color: 0xb9eeff,
+        map: iceTex.map,
+        bumpMap: iceTex.bumpMap,
+        bumpScale: 0.024,
+        roughnessMap: iceTex.roughnessMap,
         emissive: 0x4fb8e8,
         emissiveIntensity: 0.25,
-        roughness: 0.14,
+        roughness: 0.16,
         metalness: 0.18,
         transparent: true,
         opacity: 0.88,
@@ -2722,6 +2813,9 @@ export class WorldRenderer3D {
       lilyGeo,
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
+        map: lilyTex.map,
+        bumpMap: lilyTex.bumpMap,
+        bumpScale: 0.022,
         roughness: 0.36,
         metalness: 0.04,
       }),
@@ -5058,7 +5152,14 @@ export class WorldRenderer3D {
       this.houseInterior.group.visible = isHouse;
       if (isHouse) {
         this.houseInterior.setCutaway(camPresetActive !== 'first_person');
-        this.houseInterior.update(t, W.cottage, W.weatherId, W.aquariumFishList || []);
+        this.houseInterior.update(
+          t,
+          W.cottage,
+          W.weatherId,
+          W.aquariumFishList || [],
+          W.player.housePose,
+          W.houseLiveEffects
+        );
       }
     }
 
@@ -5545,34 +5646,56 @@ export class WorldRenderer3D {
       this.companionRig.root.position.set(compX, Math.max(ledgeGroundY - 0.1, compY), compZ);
       updateCompanionRig(this.companionRig, W.companionId, t, fs.facingYaw, fs.mode === 'celebrate');
     } else {
-      this.playerRig.root.position.set(W.player.x / T, pY, W.player.y / T);
-      if (!isFirstPerson) {
-        const playerMoveSpeed =
-          W.player.vx !== undefined || W.player.vy !== undefined
-            ? Math.min(2.2, Math.hypot(W.player.vx || 0, W.player.vy || 0) / 185)
-            : W.player.isMoving
-            ? W.player.isSprinting
-              ? 1.55
-              : 1.0
-            : 0;
-        updateMochiRig(this.playerRig, {
-          look: W.playerLook,
-          time: t,
-          isMoving: W.player.isMoving,
-          isBlinking: t % 4 < 0.12,
-          facingYaw: this.playerSmoothYaw,
-          headYaw: this.playerHeadTurn,
-          scale: 0.92,
-          opacity: dreamOpacity,
-          isSwimming: Boolean(W.player.swim),
-          isSprinting: Boolean(W.player.isSprinting),
-          jumpZ: (W.player.z || 0) / T,
-          jumpVy: (W.player.vz || 0) / T,
-          dt,
-          moveSpeed: playerMoveSpeed,
-          cloudWings: Boolean(W.player.sky) || (W.activeSpellTimers.thermalGlideTimer ?? 0) > 0,
-          thermalWings: (W.activeSpellTimers.thermalGlideTimer ?? 0) > 0,
-        });
+      const activePose = isHouse ? W.player.housePose ?? null : null;
+      if (activePose) {
+        this.playerSmoothYaw = activePose.facingYaw;
+        this.playerHeadTurn = 0;
+        this.playerRig.root.position.set(activePose.x / T, pY + activePose.elevationY, activePose.y / T);
+        if (!isFirstPerson) {
+          updateMochiRig(this.playerRig, {
+            look: W.playerLook,
+            time: t,
+            isMoving: false,
+            isBlinking: activePose.mode === 'sleep' ? true : t % 4 < 0.12,
+            facingYaw: activePose.facingYaw,
+            headYaw: 0,
+            scale: 0.92,
+            opacity: dreamOpacity,
+            dt,
+            moveSpeed: 0,
+            housePose: activePose.mode,
+          });
+        }
+      } else {
+        this.playerRig.root.position.set(W.player.x / T, pY, W.player.y / T);
+        if (!isFirstPerson) {
+          const playerMoveSpeed =
+            W.player.vx !== undefined || W.player.vy !== undefined
+              ? Math.min(2.2, Math.hypot(W.player.vx || 0, W.player.vy || 0) / 185)
+              : W.player.isMoving
+              ? W.player.isSprinting
+                ? 1.55
+                : 1.0
+              : 0;
+          updateMochiRig(this.playerRig, {
+            look: W.playerLook,
+            time: t,
+            isMoving: W.player.isMoving,
+            isBlinking: t % 4 < 0.12,
+            facingYaw: this.playerSmoothYaw,
+            headYaw: this.playerHeadTurn,
+            scale: 0.92,
+            opacity: dreamOpacity,
+            isSwimming: Boolean(W.player.swim),
+            isSprinting: Boolean(W.player.isSprinting),
+            jumpZ: (W.player.z || 0) / T,
+            jumpVy: (W.player.vz || 0) / T,
+            dt,
+            moveSpeed: playerMoveSpeed,
+            cloudWings: Boolean(W.player.sky) || (W.activeSpellTimers.thermalGlideTimer ?? 0) > 0,
+            thermalWings: (W.activeSpellTimers.thermalGlideTimer ?? 0) > 0,
+          });
+        }
       }
 
       if (!fishingActive) {
@@ -6179,16 +6302,31 @@ export class WorldRenderer3D {
         dampTargetLambda = 9.5;
       }
     } else if (camPresetActive === 'first_person') {
-      const headBob = isPlayerMoving ? Math.sin(t * 9.5) * 0.028 : Math.sin(t * 2.4) * 0.008;
-      const eyeHeight = (W.player.swim && jumpZWorld < 0.08 ? 0.54 : 0.88) + headBob;
+      const housePoseCam = isHouse ? W.player.housePose : null;
+      const headBob = housePoseCam
+        ? Math.sin(t * 2.0) * 0.006
+        : isPlayerMoving
+        ? Math.sin(t * 9.5) * 0.028
+        : Math.sin(t * 2.4) * 0.008;
+      const eyeHeight = housePoseCam
+        ? housePoseCam.elevationY +
+          (housePoseCam.mode === 'sleep'
+            ? 0.35
+            : housePoseCam.mode === 'bath'
+            ? 0.62
+            : housePoseCam.mode === 'stargaze'
+            ? 0.96
+            : 0.72) +
+          headBob
+        : (W.player.swim && jumpZWorld < 0.08 ? 0.54 : 0.88) + headBob;
       const cosP = Math.cos(pitch);
       const lookX = -Math.sin(yaw) * cosP;
       const lookY = Math.sin(pitch);
       const lookZ = -Math.cos(yaw) * cosP;
 
-      desiredCamX = focusX - Math.sin(yaw) * 0.12;
+      desiredCamX = (housePoseCam ? housePoseCam.x / T : focusX) - Math.sin(yaw) * 0.12;
       desiredCamY = playerFeetY + eyeHeight;
-      desiredCamZ = focusZ - Math.cos(yaw) * 0.12;
+      desiredCamZ = (housePoseCam ? housePoseCam.y / T : focusZ) - Math.cos(yaw) * 0.12;
       desiredTargetX = desiredCamX + lookX * 9;
       desiredTargetY = desiredCamY + lookY * 9;
       desiredTargetZ = desiredCamZ + lookZ * 9;
@@ -6244,9 +6382,10 @@ export class WorldRenderer3D {
       const cfg = dioramaCfg[camPresetActive] || dioramaCfg.cozy;
       const dist = cfg.dist * zMul;
       const height = Math.max(2.6, cfg.height * zMul * (1 + pitch * 0.45));
-      desiredTargetX = focusX;
-      desiredTargetY = focusY + cfg.lookAheadY;
-      desiredTargetZ = focusZ;
+      const housePoseCam = isHouse ? W.player.housePose : null;
+      desiredTargetX = housePoseCam ? housePoseCam.x / T : focusX;
+      desiredTargetY = focusY + cfg.lookAheadY + (housePoseCam ? housePoseCam.elevationY * 0.65 : 0);
+      desiredTargetZ = housePoseCam ? housePoseCam.y / T : focusZ;
       desiredCamX = desiredTargetX + Math.sin(yaw) * dist;
       desiredCamY = desiredTargetY + height;
       desiredCamZ = desiredTargetZ + Math.cos(yaw) * dist;
@@ -6454,6 +6593,35 @@ export class WorldRenderer3D {
     return true;
   }
 
+  public raycastHouseInteractable(
+    clientX: number,
+    clientY: number,
+    rect: DOMRect
+  ): { action?: HouseInteractionAction; decoId?: string } | null {
+    if (!this.houseInterior || !this.houseInterior.group.visible || rect.width <= 0 || rect.height <= 0) {
+      return null;
+    }
+    const targets = this.houseInterior.getRaycastTargets();
+    if (!targets || targets.length === 0) return null;
+    _ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    _ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    _raycaster.setFromCamera(_ndc, this.camera);
+    const hits = _raycaster.intersectObjects(targets, true);
+    for (let i = 0; i < hits.length; i++) {
+      let cur: THREE.Object3D | null = hits[i].object;
+      while (cur && cur !== this.houseInterior.group) {
+        if (cur.userData?.houseDecoId) {
+          return { decoId: String(cur.userData.houseDecoId) };
+        }
+        if (cur.userData?.houseAction) {
+          return { action: cur.userData.houseAction as HouseInteractionAction };
+        }
+        cur = cur.parent;
+      }
+    }
+    return null;
+  }
+
   public snapCameraNextFrame(): void {
     this.camInitialized = false;
   }
@@ -6470,6 +6638,7 @@ export class WorldRenderer3D {
     this.ownedGeos = [];
     this.ownedMats = [];
     this.ownedTextures = [];
+    disposeAllWorldTextures();
     this.houseInterior?.dispose();
     this.houseInterior = null;
     disposeMochiRig(this.playerRig);

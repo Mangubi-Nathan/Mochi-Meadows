@@ -5,6 +5,7 @@ import {
   CottageState,
   FurnitureAnimationKind,
   HamletResident,
+  HousePoseMode,
   HouseRoomId,
   PlayerLook,
 } from '../game/engine';
@@ -14,11 +15,13 @@ import { createArchMaterialPack } from '../game/architecturePack3D';
 import { createWorldShaderUniforms } from '../game/worldShaders3D';
 import {
   HOUSE_ROOM_LOCAL_CENTERS,
+  HouseInteractionAction,
   buildHouseInterior3D,
   mapRoomPercentToHouseWorld,
   unmapHouseWorldToRoomPercent,
 } from '../game/houseInterior3D';
 import { createMochiRig, updateMochiRig, disposeMochiRig } from '../game/mochiModel3D';
+import { useDeviceProfile } from '../game/useDeviceProfile';
 
 type TabKey = HouseRoomId | 'hamlet';
 
@@ -54,6 +57,8 @@ interface CottageModalProps {
   onOpenWardrobe: () => void;
   onPlayMusicBox: () => void;
   onStepOutside?: () => void;
+  onTriggerHouseAction?: (action: HouseInteractionAction) => void;
+  activeHousePoseMode?: HousePoseMode | null;
   showKeyboardHints?: boolean;
   useTouchUI?: boolean;
   onClose: () => void;
@@ -756,10 +761,13 @@ export const CottageModal: React.FC<CottageModalProps> = ({
   onOpenWardrobe,
   onPlayMusicBox,
   onStepOutside,
+  onTriggerHouseAction,
+  activeHousePoseMode = null,
   showKeyboardHints = true,
   useTouchUI = false,
   onClose,
 }) => {
+  const device = useDeviceProfile();
   const [activeTab, setActiveTab] = useState<TabKey>(currentRoom3D || 'living');
   const [feedback, setFeedback] = useState<string>('');
   const [isArrangeMode, setIsArrangeMode] = useState(false);
@@ -789,6 +797,7 @@ export const CottageModal: React.FC<CottageModalProps> = ({
   const fireplaceLit = cottage.fireplaceLit !== false;
   const lampOn = cottage.lampOn !== false;
   const tubFilled = cottage.tubFilled !== false;
+  const bubbleBath = Boolean(cottage.bubbleBath);
   const ovenWarm = Boolean(cottage.ovenWarm);
 
   const showRoomFeedback = (msg: string) => setFeedback(msg);
@@ -995,13 +1004,29 @@ export const CottageModal: React.FC<CottageModalProps> = ({
 
             <button
               onClick={() => {
-                audio.pop();
-                onRestoreVitals(15, 10, 'Lounged on the Cloud Sofa (+15% ⚡ Stamina, +10% ✨ Mana)');
+                if (inHouse3D && onTriggerHouseAction) {
+                  onTriggerHouseAction('lounge_sofa');
+                  onClose();
+                } else {
+                  audio.pop();
+                  onRestoreVitals(15, 10, 'Lounged on the Cloud Sofa (+15% ⚡ Stamina, +10% ✨ Mana)');
+                }
               }}
               className="col-span-2 min-h-[42px] p-2.5 rounded-xl bg-linear-to-r from-[#ff7aa8] to-[#f46496] text-white font-black text-xs shadow-xs cursor-pointer transition-transform active:scale-98"
             >
-              🛋️ Curl Up on Cloud Sofa (+15% ⚡ · +10% ✨)
+              🛋️ {inHouse3D ? 'Sit on Cloud Sofa in 3D' : 'Curl Up on Cloud Sofa'} (+15% ⚡ · +10% ✨)
             </button>
+            {inHouse3D && onTriggerHouseAction && (
+              <button
+                onClick={() => {
+                  onTriggerHouseAction('sit_hearth_chair');
+                  onClose();
+                }}
+                className="col-span-2 min-h-[40px] p-2.5 rounded-xl storybook-well hover:border-[#ff7aa8] border border-transparent font-black text-xs text-[#4a3550] dark:text-[#fdeeff] cursor-pointer"
+              >
+                🪑 Sit in Hearth Reading Armchair (+12% ⚡ · +10% ✨)
+              </button>
+            )}
           </div>
         )}
 
@@ -1035,10 +1060,21 @@ export const CottageModal: React.FC<CottageModalProps> = ({
                 audio.pop();
                 onRestoreVitals(15, 15, 'Shared a chilled Berry Parfait from the icebox (+15% ⚡ & +15% ✨)!');
               }}
-              className="sm:col-span-2 min-h-[40px] p-2.5 rounded-xl storybook-well hover:border-[#ff7aa8] border border-transparent font-black text-xs text-[#4a3550] dark:text-[#fdeeff] cursor-pointer"
+              className={`${inHouse3D && onTriggerHouseAction ? '' : 'sm:col-span-2 '}min-h-[40px] p-2.5 rounded-xl storybook-well hover:border-[#ff7aa8] border border-transparent font-black text-xs text-[#4a3550] dark:text-[#fdeeff] cursor-pointer`}
             >
               🍓 Cold-Mist Icebox Snack (+15% ⚡ &amp; +15% ✨)
             </button>
+            {inHouse3D && onTriggerHouseAction && (
+              <button
+                onClick={() => {
+                  onTriggerHouseAction('sit_kitchen');
+                  onClose();
+                }}
+                className="min-h-[40px] p-2.5 rounded-xl storybook-well hover:border-[#ff7aa8] border border-transparent font-black text-xs text-[#4a3550] dark:text-[#fdeeff] cursor-pointer"
+              >
+                🥐 Sit at Breakfast Table
+              </button>
+            )}
           </div>
         )}
 
@@ -1046,12 +1082,17 @@ export const CottageModal: React.FC<CottageModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <button
               onClick={() => {
-                onRestRestore();
-                showRoomFeedback('Took a cozy patchwork nap — Stamina & Mana 100% restored!');
+                if (inHouse3D && onTriggerHouseAction) {
+                  onTriggerHouseAction('rest_bed');
+                  onClose();
+                } else {
+                  onRestRestore();
+                  showRoomFeedback('Took a cozy patchwork nap — Stamina & Mana 100% restored!');
+                }
               }}
               className="sm:col-span-2 min-h-[44px] p-3 rounded-xl bg-linear-to-r from-[#8d74e8] to-[#b57be8] text-white font-black text-xs shadow-xs cursor-pointer transition-transform active:scale-98"
             >
-              🛏️ Rest in Patchwork Bed (Restore 100% ⚡ Stamina &amp; ✨ Mana)
+              🛏️ {inHouse3D ? 'Sleep in Patchwork Bed (3D)' : 'Rest in Patchwork Bed'} (Restore 100% ⚡ &amp; ✨)
             </button>
 
             <button
@@ -1094,6 +1135,28 @@ export const CottageModal: React.FC<CottageModalProps> = ({
               >
                 🔭 Gaze at Stars
               </button>
+              <button
+                onClick={() => {
+                  const reading =
+                    STARGAZE_READINGS[Math.floor(Math.random() * STARGAZE_READINGS.length)];
+                  setStargazeNote(reading);
+                  onRestoreVitals(0, 8, 'Read Archipelago Atlas Lore (+8% ✨ Mana)!');
+                }}
+                className="min-h-[40px] p-2.5 rounded-xl storybook-well hover:border-[#ff7aa8] border border-transparent font-black text-xs text-[#4a3550] dark:text-[#fdeeff] cursor-pointer"
+              >
+                📚 Read Lore Tome
+              </button>
+              {inHouse3D && onTriggerHouseAction && (
+                <button
+                  onClick={() => {
+                    onTriggerHouseAction('sit_study');
+                    onClose();
+                  }}
+                  className="min-h-[40px] p-2.5 rounded-xl storybook-well hover:border-[#ff7aa8] border border-transparent font-black text-xs text-[#4a3550] dark:text-[#fdeeff] cursor-pointer"
+                >
+                  📖 Sit at Desk (3D)
+                </button>
+              )}
             </div>
             {stargazeNote && (
               <p className="text-[11px] italic text-[#5a425f] dark:text-[#e6d7ec] bg-white/60 dark:bg-black/25 p-2.5 rounded-xl">
@@ -1183,12 +1246,17 @@ export const CottageModal: React.FC<CottageModalProps> = ({
             <div className="grid grid-cols-2 gap-2">
               <button
                 onClick={() => {
-                  if (!tubFilled) onUpdateCottage({ tubFilled: true });
-                  onRestoreVitals(35, 10, 'Soaked in warm lavender cedar water (+35% ⚡ Stamina, +10% ✨ Mana)!');
+                  if (inHouse3D && onTriggerHouseAction) {
+                    onTriggerHouseAction('soak_tub');
+                    onClose();
+                  } else {
+                    if (!tubFilled) onUpdateCottage({ tubFilled: true });
+                    onRestoreVitals(35, 10, 'Soaked in warm lavender cedar water (+35% ⚡ Stamina, +10% ✨ Mana)!');
+                  }
                 }}
                 className="min-h-[42px] p-2.5 rounded-xl bg-[#4eaec4] hover:brightness-105 text-white font-black text-xs cursor-pointer shadow-xs"
               >
-                🛁 Herbal Cedar Soak
+                🛁 {inHouse3D ? (activeHousePoseMode === 'bath' ? 'Step Out of Bath' : 'Bathe in Tub (3D)') : 'Herbal Cedar Soak'}
                 <span className="block text-[10px] font-bold opacity-90">+35% ⚡ · +10% ✨</span>
               </button>
 
@@ -1202,8 +1270,42 @@ export const CottageModal: React.FC<CottageModalProps> = ({
               >
                 🚿 {tubFilled ? 'Drain Tub' : 'Fill Warm Bath'}
               </button>
+
+              <button
+                onClick={() => {
+                  onUpdateCottage({ tubFilled: true, bubbleBath: !bubbleBath });
+                  audio.pop();
+                  showRoomFeedback(!bubbleBath ? 'Swirled lavender bubble foam into the bathwater!' : 'Cleared the bubble bath foam.');
+                }}
+                className={`min-h-[40px] p-2 rounded-xl border font-black text-xs cursor-pointer ${
+                  bubbleBath
+                    ? 'bg-[#b48cff] text-white border-[#b48cff]'
+                    : 'storybook-well border-transparent text-[#4a3550] dark:text-[#fdeeff] hover:border-[#b48cff]'
+                }`}
+              >
+                🫧 {bubbleBath ? 'Bubbles: On' : 'Add Bubble Bath'}
+              </button>
+
+              <button
+                onClick={() => {
+                  onRestoreVitals(10, 5, 'Freshened up at the ceramic vanity & mirror (+10% ⚡, +5% ✨)!');
+                }}
+                className="min-h-[40px] p-2 rounded-xl storybook-well hover:border-[#ff7aa8] border border-transparent font-black text-xs text-[#4a3550] dark:text-[#fdeeff] cursor-pointer"
+              >
+                🪞 Vanity Mirror
+              </button>
             </div>
-            <div className="flex flex-wrap gap-1">
+            <div className="flex flex-wrap items-center gap-1">
+              <button
+                onClick={() => {
+                  audio.chime();
+                  onRestoreVitals(4, 6, 'Fed the saltwater reef fish a pinch of star-kelp flakes (+4% ⚡, +6% ✨)!');
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-linear-to-r from-[#2e9eb8] to-[#52d6c6] text-white text-[10px] font-black cursor-pointer hover:brightness-105"
+              >
+                <span>✨</span>
+                <span>Feed Reef Tank</span>
+              </button>
               {aquariumRoster.slice(0, 6).map((fish) => (
                 <span
                   key={fish.name}
@@ -1408,8 +1510,12 @@ export const CottageModal: React.FC<CottageModalProps> = ({
   // Side-Drawer UI when standing inside the live 3D House so player sees their 3D rooms updating in real time
   if (inHouse3D) {
     return (
-      <div className="fixed inset-y-0 right-0 z-50 w-full max-w-[430px] p-2 sm:p-3 pointer-events-auto select-none flex flex-col animate-in fade-in slide-in-from-right-4 duration-200">
-        <div className="flex-1 min-h-0 storybook-modal rounded-2xl sm:rounded-3xl p-3 sm:p-4 flex flex-col gap-2.5 shadow-2xl border-2 border-[#f2c4d7] dark:border-[#6a447c] overflow-hidden">
+      <div
+        className={`fixed inset-y-0 right-0 z-50 w-full ${
+          device.isLandscapePhone ? 'max-w-[330px]' : 'max-w-[430px]'
+        } p-2 sm:p-3 pointer-events-auto select-none flex flex-col animate-in fade-in slide-in-from-right-4 duration-200`}
+      >
+        <div className="flex-1 min-h-0 storybook-modal rounded-2xl sm:rounded-3xl p-2.5 sm:p-4 flex flex-col gap-2 shadow-2xl border-2 border-[#f2c4d7] dark:border-[#6a447c] overflow-hidden">
           <div className="flex items-center justify-between gap-2 border-b border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 pb-2 shrink-0">
             <div className="flex items-center gap-2 min-w-0">
               <div className="w-9 h-9 rounded-xl bg-[#ffe6f0] dark:bg-[#492c56] border border-[#f5bfd6] dark:border-[#6a447c] flex items-center justify-center text-xl shrink-0">

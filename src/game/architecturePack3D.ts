@@ -12,6 +12,7 @@ import {
   applyFoliageShader,
   createOrganicLeafClusterGeometry,
 } from './worldShaders3D';
+import { getWorldCausticTexture, getWorldTextureSet } from './worldTextures3D';
 
 export type TrackGeoFn = <T extends THREE.BufferGeometry>(g: T) => T;
 export type TrackMatFn = <T extends THREE.Material>(m: T) => T;
@@ -38,6 +39,16 @@ export function createArchMaterialPack(
   uniforms: SharedWorldShaderUniforms,
   trackMat: TrackMatFn
 ): ArchMaterialPack {
+  const plasterTex = getWorldTextureSet('plaster');
+  const masonryTex = getWorldTextureSet('masonry');
+  const basaltTex = getWorldTextureSet('rock');
+  const marbleTex = getWorldTextureSet('marble');
+  const timberTex = getWorldTextureSet('woodPlank');
+  const shingleTex = getWorldTextureSet('shingle');
+  const copperTex = getWorldTextureSet('copperBrushed');
+  const iceTex = getWorldTextureSet('ice');
+  const causticTex = getWorldCausticTexture();
+
   const mk = (
     color: number,
     style: 'plaster' | 'shingles' | 'masonry' | 'timber' | 'marble' | 'crystal',
@@ -49,12 +60,44 @@ export function createArchMaterialPack(
   };
 
   return {
-    plaster: mk(0xfff5e6, 'plaster', { roughness: 0.84 }),
-    masonry: mk(0xcbc4d8, 'masonry', { roughness: 0.88 }),
-    basalt: mk(0x473c4f, 'masonry', { roughness: 0.92 }),
-    marble: mk(0xfbf7ff, 'marble', { roughness: 0.36, metalness: 0.04 }),
-    darkSlate: mk(0x3a4059, 'masonry', { roughness: 0.68, metalness: 0.14 }),
-    timber: mk(0x7c4e3a, 'timber', { roughness: 0.76 }),
+    plaster: mk(0xfff5e6, 'plaster', {
+      roughness: 0.84,
+      map: plasterTex.map,
+      bumpMap: plasterTex.bumpMap,
+      bumpScale: 0.015,
+    }),
+    masonry: mk(0xcbc4d8, 'masonry', {
+      roughness: 0.88,
+      map: masonryTex.map,
+      bumpMap: masonryTex.bumpMap,
+      bumpScale: 0.035,
+    }),
+    basalt: mk(0x473c4f, 'masonry', {
+      roughness: 0.92,
+      map: basaltTex.map,
+      bumpMap: basaltTex.bumpMap,
+      bumpScale: 0.04,
+    }),
+    marble: mk(0xfbf7ff, 'marble', {
+      roughness: 0.36,
+      metalness: 0.04,
+      map: marbleTex.map,
+      bumpMap: marbleTex.bumpMap,
+      bumpScale: 0.012,
+    }),
+    darkSlate: mk(0x3a4059, 'masonry', {
+      roughness: 0.68,
+      metalness: 0.14,
+      map: basaltTex.map,
+      bumpMap: basaltTex.bumpMap,
+      bumpScale: 0.025,
+    }),
+    timber: mk(0x7c4e3a, 'timber', {
+      roughness: 0.76,
+      map: timberTex.map,
+      bumpMap: timberTex.bumpMap,
+      bumpScale: 0.028,
+    }),
     gold: trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xffd23f,
@@ -62,19 +105,28 @@ export function createArchMaterialPack(
         emissiveIntensity: 0.52,
         roughness: 0.24,
         metalness: 0.62,
+        bumpMap: copperTex.bumpMap,
+        bumpScale: 0.01,
+        roughnessMap: copperTex.roughnessMap,
       })
     ),
     copper: trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xd98657,
-        roughness: 0.38,
+        roughness: 0.42,
         metalness: 0.55,
+        bumpMap: copperTex.bumpMap,
+        bumpScale: 0.014,
+        roughnessMap: copperTex.roughnessMap,
       })
     ),
     crystalCyan: mk(0x6ff2ff, 'crystal', {
       emissive: 0x26c7e8,
       emissiveIntensity: 0.72,
       roughness: 0.16,
+      map: iceTex.map,
+      bumpMap: iceTex.bumpMap,
+      bumpScale: 0.022,
       transparent: true,
       opacity: 0.9,
     }),
@@ -82,12 +134,30 @@ export function createArchMaterialPack(
       emissive: 0x7e4dff,
       emissiveIntensity: 0.62,
       roughness: 0.18,
+      map: iceTex.map,
+      bumpMap: iceTex.bumpMap,
+      bumpScale: 0.022,
       transparent: true,
       opacity: 0.9,
     }),
-    shingleCoral: mk(0xe86c58, 'shingles', { roughness: 0.64 }),
-    shingleTeal: mk(0x4bb39a, 'shingles', { roughness: 0.64 }),
-    shinglePlum: mk(0x8b67d1, 'shingles', { roughness: 0.62 }),
+    shingleCoral: mk(0xe86c58, 'shingles', {
+      roughness: 0.64,
+      map: shingleTex.map,
+      bumpMap: shingleTex.bumpMap,
+      bumpScale: 0.032,
+    }),
+    shingleTeal: mk(0x4bb39a, 'shingles', {
+      roughness: 0.64,
+      map: shingleTex.map,
+      bumpMap: shingleTex.bumpMap,
+      bumpScale: 0.032,
+    }),
+    shinglePlum: mk(0x8b67d1, 'shingles', {
+      roughness: 0.62,
+      map: shingleTex.map,
+      bumpMap: shingleTex.bumpMap,
+      bumpScale: 0.032,
+    }),
     warmWindow: trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xffe896,
@@ -100,7 +170,8 @@ export function createArchMaterialPack(
       new THREE.MeshStandardMaterial({
         color: 0x62ebff,
         emissive: 0x24bee6,
-        emissiveIntensity: 0.62,
+        emissiveMap: causticTex,
+        emissiveIntensity: 0.68,
         roughness: 0.12,
         metalness: 0.15,
       })
@@ -124,16 +195,47 @@ export function buildDetailedCottage(
   archStyle: TownArchStyle = 'meadow'
 ): { group: THREE.Group; roofMat: THREE.MeshStandardMaterial; smokePuffs: THREE.Mesh[] } {
   const group = new THREE.Group();
-  const roofMat = trackMat(new THREE.MeshStandardMaterial({ color: roofHex, roughness: 0.64 }));
+  const shingleTex = getWorldTextureSet('shingle');
+  const flowerTex = getWorldTextureSet('flower');
+  const leafTex = getWorldTextureSet('foliage');
+  const timberTex = getWorldTextureSet('woodPlank');
+  const plasterTex = getWorldTextureSet('plaster');
+
+  const roofMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: roofHex,
+      roughness: 0.64,
+      map: shingleTex.map,
+      bumpMap: shingleTex.bumpMap,
+      bumpScale: 0.032,
+    })
+  );
   applyArchitectureShader(roofMat, uniforms, 'shingles');
 
   const chimneyMat = archStyle === 'coastal' ? pack.timber : pack.masonry;
-  const flowerMat = trackMat(new THREE.MeshStandardMaterial({ color: archStyle === 'blossom' ? 0xff82bc : 0xff5a96, roughness: 0.56 }));
-  const leafMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x3ea664, roughness: 0.72 }));
+  const flowerMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: archStyle === 'blossom' ? 0xff82bc : 0xff5a96,
+      roughness: 0.56,
+      map: flowerTex.map,
+    })
+  );
+  const leafMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x3ea664,
+      roughness: 0.72,
+      map: leafTex.map,
+      bumpMap: leafTex.bumpMap,
+      bumpScale: 0.02,
+    })
+  );
   const shutterMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: archStyle === 'coastal' ? 0x3b96b8 : archStyle === 'desert' ? 0xc7773c : 0x5288a8,
       roughness: 0.68,
+      map: timberTex.map,
+      bumpMap: timberTex.bumpMap,
+      bumpScale: 0.022,
     })
   );
   const brassMat = pack.gold;
@@ -141,11 +243,35 @@ export function buildDetailedCottage(
 
   const wallMat =
     archStyle === 'desert'
-      ? trackMat(new THREE.MeshStandardMaterial({ color: 0xf4d8af, roughness: 0.9 }))
+      ? trackMat(
+          new THREE.MeshStandardMaterial({
+            color: 0xf4d8af,
+            roughness: 0.9,
+            map: plasterTex.map,
+            bumpMap: plasterTex.bumpMap,
+            bumpScale: 0.02,
+          })
+        )
       : archStyle === 'nordic'
-      ? trackMat(new THREE.MeshStandardMaterial({ color: 0x9c6b4b, roughness: 0.82 }))
+      ? trackMat(
+          new THREE.MeshStandardMaterial({
+            color: 0x9c6b4b,
+            roughness: 0.82,
+            map: timberTex.map,
+            bumpMap: timberTex.bumpMap,
+            bumpScale: 0.03,
+          })
+        )
       : archStyle === 'coastal'
-      ? trackMat(new THREE.MeshStandardMaterial({ color: 0xf4f9fc, roughness: 0.78 }))
+      ? trackMat(
+          new THREE.MeshStandardMaterial({
+            color: 0xf4f9fc,
+            roughness: 0.78,
+            map: timberTex.map,
+            bumpMap: timberTex.bumpMap,
+            bumpScale: 0.016,
+          })
+        )
       : pack.plaster;
 
   if (archStyle === 'desert') {
@@ -403,10 +529,31 @@ export function buildDetailedHeroMochiHouse(
       depthWrite: false,
     })
   );
-  const fenceMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xfff8ef, roughness: 0.7 }));
+  const fenceTex = getWorldTextureSet('woodPlank');
+  const heroLeafTex = getWorldTextureSet('foliage');
+  const heroFlowerTex = getWorldTextureSet('flower');
+  const fenceMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xfff8ef,
+      roughness: 0.7,
+      map: fenceTex.map,
+      bumpMap: fenceTex.bumpMap,
+      bumpScale: 0.015,
+    })
+  );
   const mailBoxMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x5ea0de, roughness: 0.45 }));
-  const herbLeafMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x3ea664, roughness: 0.68 }));
-  const blossomMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xff80b0, roughness: 0.52 }));
+  const herbLeafMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x3ea664,
+      roughness: 0.68,
+      map: heroLeafTex.map,
+      bumpMap: heroLeafTex.bumpMap,
+      bumpScale: 0.02,
+    })
+  );
+  const blossomMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xff80b0, roughness: 0.52, map: heroFlowerTex.map })
+  );
   const reefGlowMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x5be8ff,
@@ -686,18 +833,44 @@ export function buildDetailedBubbleDome(
   const glassMat = trackMat(
     new THREE.MeshPhysicalMaterial({
       color: 0xaaf5ff,
-      roughness: 0.06,
-      metalness: 0.05,
-      transmission: 0.52,
+      roughness: 0.08,
+      metalness: 0.04,
+      clearcoat: 0.88,
+      clearcoatRoughness: 0.08,
       transparent: true,
-      opacity: 0.32,
+      opacity: 0.34,
       depthWrite: false,
     })
   );
-  const innerWallMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xffb3cf, roughness: 0.56 }));
+  const coralTex = getWorldTextureSet('rock');
+  const innerWallMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffb3cf,
+      roughness: 0.56,
+      map: pack.plaster.map,
+      bumpMap: pack.plaster.bumpMap,
+      bumpScale: 0.014,
+    })
+  );
   const shellRoofMat = pack.shingleTeal;
-  const coralMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xff7da8, roughness: 0.52 }));
-  const goldCoralMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xffb26b, roughness: 0.54 }));
+  const coralMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xff7da8,
+      roughness: 0.52,
+      map: coralTex.map,
+      bumpMap: coralTex.bumpMap,
+      bumpScale: 0.026,
+    })
+  );
+  const goldCoralMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffb26b,
+      roughness: 0.54,
+      map: coralTex.map,
+      bumpMap: coralTex.bumpMap,
+      bumpScale: 0.026,
+    })
+  );
 
   const stoneRing = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(1.38, 1.48, 0.18, 20)), pack.masonry);
   stoneRing.position.y = 0.09;
@@ -757,10 +930,36 @@ export function buildDetailedGreatLanternTree(
   lanternOrbs: THREE.Mesh[];
 } {
   const ltGroup = new THREE.Group();
-  const barkMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x66392c, roughness: 0.88 }));
+  const barkTex = getWorldTextureSet('bark', 2, 2);
+  const leafTex = getWorldTextureSet('foliage', 2, 2);
+  const barkMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x804f3d,
+      roughness: 0.88,
+      map: barkTex.map,
+      bumpMap: barkTex.bumpMap,
+      bumpScale: 0.042,
+    })
+  );
   applyArchitectureShader(barkMat, uniforms, 'timber');
-  const crownMat1 = trackMat(new THREE.MeshStandardMaterial({ color: 0x268f56, roughness: 0.66 }));
-  const crownMat2 = trackMat(new THREE.MeshStandardMaterial({ color: 0x52d97b, roughness: 0.6 }));
+  const crownMat1 = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x2ca062,
+      roughness: 0.66,
+      map: leafTex.map,
+      bumpMap: leafTex.bumpMap,
+      bumpScale: 0.025,
+    })
+  );
+  const crownMat2 = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x58e282,
+      roughness: 0.6,
+      map: leafTex.map,
+      bumpMap: leafTex.bumpMap,
+      bumpScale: 0.025,
+    })
+  );
   applyFoliageShader(crownMat1, uniforms);
   applyFoliageShader(crownMat2, uniforms);
   const orbMat = trackMat(
@@ -1047,8 +1246,25 @@ export function buildDetailedMarketStall(
       : variant === 'alchemy'
       ? 0x8e66e6
       : 0x3baad9;
-  const stripeMat = trackMat(new THREE.MeshStandardMaterial({ color: stripeHex, roughness: 0.56 }));
-  const creamMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xfff9ee, roughness: 0.62 }));
+  const fabricTex = getWorldTextureSet('cushionFabric', 2, 1);
+  const stripeMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: stripeHex,
+      roughness: 0.58,
+      map: fabricTex.map,
+      bumpMap: fabricTex.bumpMap,
+      bumpScale: 0.016,
+    })
+  );
+  const creamMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xfff9ee,
+      roughness: 0.62,
+      map: fabricTex.map,
+      bumpMap: fabricTex.bumpMap,
+      bumpScale: 0.014,
+    })
+  );
   applyArchitectureShader(stripeMat, uniforms, 'shingles');
 
   const basePlinth = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.56, 0.08, 1.02)), pack.masonry);
@@ -1317,8 +1533,26 @@ export function buildDetailedBistroSet(
   trackMat: TrackMatFn
 ): THREE.Group {
   const g = new THREE.Group();
-  const parasolMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xff8ab4, roughness: 0.55, side: THREE.DoubleSide }));
-  const linenMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xfff8ef, roughness: 0.65 }));
+  const fabricTex = getWorldTextureSet('cushionFabric', 2, 2);
+  const parasolMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xff8ab4,
+      roughness: 0.58,
+      map: fabricTex.map,
+      bumpMap: fabricTex.bumpMap,
+      bumpScale: 0.016,
+      side: THREE.DoubleSide,
+    })
+  );
+  const linenMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xfff8ef,
+      roughness: 0.66,
+      map: fabricTex.map,
+      bumpMap: fabricTex.bumpMap,
+      bumpScale: 0.014,
+    })
+  );
 
   const tableBase = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.14, 0.24, 0.12, 8)), pack.darkSlate);
   tableBase.position.y = 0.06;
@@ -1367,7 +1601,16 @@ export function buildDetailedHarborPierCluster(
   trackMat: TrackMatFn
 ): THREE.Group {
   const g = new THREE.Group();
-  const ropeMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xd9be8a, roughness: 0.85 }));
+  const ropeTex = getWorldTextureSet('rope', 2, 1);
+  const ropeMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xd9be8a,
+      roughness: 0.85,
+      map: ropeTex.map,
+      bumpMap: ropeTex.bumpMap,
+      bumpScale: 0.03,
+    })
+  );
 
   const bollard = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.12, 0.15, 0.56, 8)), pack.timber);
   bollard.position.set(-0.26, 0.28, -0.18);
@@ -1403,8 +1646,26 @@ export function buildDetailedNoticeboard(
   trackMat: TrackMatFn
 ): THREE.Group {
   const g = new THREE.Group();
-  const corkMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xb98253, roughness: 0.86 }));
-  const paperMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xfff7e2, roughness: 0.6 }));
+  const corkTex = getWorldTextureSet('cork', 2, 1);
+  const paperTex = getWorldTextureSet('parchment');
+  const corkMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xc28a59,
+      roughness: 0.86,
+      map: corkTex.map,
+      bumpMap: corkTex.bumpMap,
+      bumpScale: 0.025,
+    })
+  );
+  const paperMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xfff8e6,
+      roughness: 0.64,
+      map: paperTex.map,
+      bumpMap: paperTex.bumpMap,
+      bumpScale: 0.01,
+    })
+  );
 
   const plinth = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.18, 0.14, 0.42)), pack.masonry);
   plinth.position.y = 0.07;
