@@ -1,5 +1,6 @@
 // Offline-first asset warming, bottle message syncing, and cloud/vault save mirroring
 // Ensures 100% feature parity when Mochi Meadows 2 is downloaded & played offline.
+import { isNativeApp, resolveApiUrl } from './nativePlatform';
 
 export interface BottleMessage {
   id: string;
@@ -114,7 +115,9 @@ export async function warmOfflineBundle(): Promise<{
   }
 
   try {
-    if ('serviceWorker' in navigator) {
+    if (isNativeApp()) {
+      swActive = true;
+    } else if ('serviceWorker' in navigator) {
       const reg = await Promise.race([
         navigator.serviceWorker.ready,
         new Promise<null>((resolve) => setTimeout(() => resolve(null), 1800)),
@@ -122,7 +125,7 @@ export async function warmOfflineBundle(): Promise<{
       swActive = Boolean(reg && (reg.active || navigator.serviceWorker.controller));
     }
   } catch {
-    swActive = false;
+    swActive = isNativeApp();
   }
 
   // Explicitly prefetch & cache Google Fonts CSS and referenced woff2 font assets
@@ -176,7 +179,8 @@ export async function fetchBottlesOfflineFirst(): Promise<{
   offline: boolean;
 }> {
   const local = getCachedBottles();
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+  const bottlesUrl = resolveApiUrl('/api/bottles');
+  if (!bottlesUrl || (typeof navigator !== 'undefined' && !navigator.onLine)) {
     return { bottles: local, offline: true };
   }
 
@@ -186,7 +190,7 @@ export async function fetchBottlesOfflineFirst(): Promise<{
 
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 3000);
-    const res = await fetch('/api/bottles', { signal: controller.signal });
+    const res = await fetch(bottlesUrl, { signal: controller.signal });
     window.clearTimeout(timer);
 
     if (res.ok) {
@@ -224,11 +228,12 @@ export async function castBottleOfflineFirst(payload: {
     pendingSync: true,
   };
 
-  if (typeof navigator !== 'undefined' && navigator.onLine) {
+  const postBottlesUrl = resolveApiUrl('/api/bottles');
+  if (postBottlesUrl && typeof navigator !== 'undefined' && navigator.onLine) {
     try {
       const controller = new AbortController();
       const timer = window.setTimeout(() => controller.abort(), 3000);
-      const res = await fetch('/api/bottles', {
+      const res = await fetch(postBottlesUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -265,9 +270,10 @@ export async function likeBottleOfflineFirst(id: string): Promise<number> {
   });
   writeJson(BOTTLES_CACHE_KEY, updated);
 
-  if (typeof navigator !== 'undefined' && navigator.onLine && !id.startsWith('b-local-') && !id.startsWith('b-seed-')) {
+  const likeUrl = resolveApiUrl(`/api/bottles/${id}/like`);
+  if (likeUrl && typeof navigator !== 'undefined' && navigator.onLine && !id.startsWith('b-local-') && !id.startsWith('b-seed-')) {
     try {
-      const res = await fetch(`/api/bottles/${id}/like`, { method: 'POST' });
+      const res = await fetch(likeUrl, { method: 'POST' });
       if (res.ok) {
         const data = await res.json();
         if (typeof data.likes === 'number') {
@@ -293,7 +299,8 @@ export async function likeBottleOfflineFirst(id: string): Promise<number> {
 }
 
 export async function syncPendingBottles(): Promise<number> {
-  if (typeof navigator !== 'undefined' && !navigator.onLine) return 0;
+  const syncBottlesUrl = resolveApiUrl('/api/bottles');
+  if (!syncBottlesUrl || (typeof navigator !== 'undefined' && !navigator.onLine)) return 0;
   let syncedCount = 0;
 
   const current = getCachedBottles();
@@ -306,7 +313,7 @@ export async function syncPendingBottles(): Promise<number> {
         continue;
       }
       try {
-        const res = await fetch('/api/bottles', {
+        const res = await fetch(syncBottlesUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -333,8 +340,13 @@ export async function syncPendingBottles(): Promise<number> {
   if (pendingLikes.length > 0) {
     const failedLikes: string[] = [];
     for (const id of pendingLikes) {
+      const likeUrl = resolveApiUrl(`/api/bottles/${id}/like`);
+      if (!likeUrl) {
+        failedLikes.push(id);
+        continue;
+      }
       try {
-        const res = await fetch(`/api/bottles/${id}/like`, { method: 'POST' });
+        const res = await fetch(likeUrl, { method: 'POST' });
         if (!res.ok && res.status !== 404) failedLikes.push(id);
       } catch {
         failedLikes.push(id);
@@ -371,7 +383,8 @@ export async function listBackupSlotsOfflineFirst(): Promise<{
     source: 'offline-vault',
   }));
 
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+  const savesUrl = resolveApiUrl('/api/saves');
+  if (!savesUrl || (typeof navigator !== 'undefined' && !navigator.onLine)) {
     return { slots: localMetas, offline: true };
   }
 
@@ -379,7 +392,7 @@ export async function listBackupSlotsOfflineFirst(): Promise<{
     await syncPendingCloudSaves();
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 3000);
-    const res = await fetch('/api/saves', { signal: controller.signal });
+    const res = await fetch(savesUrl, { signal: controller.signal });
     window.clearTimeout(timer);
 
     if (res.ok) {
@@ -425,11 +438,12 @@ export async function uploadBackupSlotOfflineFirst(
   };
   writeCloudMirror(mirror);
 
-  if (typeof navigator !== 'undefined' && navigator.onLine) {
+  const uploadSaveUrl = resolveApiUrl(`/api/saves/${slotName}`);
+  if (uploadSaveUrl && typeof navigator !== 'undefined' && navigator.onLine) {
     try {
       const controller = new AbortController();
       const timer = window.setTimeout(() => controller.abort(), 3500);
-      const res = await fetch(`/api/saves/${slotName}`, {
+      const res = await fetch(uploadSaveUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ playerName, data }),
@@ -462,11 +476,12 @@ export async function downloadBackupSlotOfflineFirst(slotName: string): Promise<
   const mirror = readCloudMirror();
   const localSlot = mirror[slotName];
 
-  if (typeof navigator !== 'undefined' && navigator.onLine && !localSlot?.pendingSync) {
+  const downloadSaveUrl = resolveApiUrl(`/api/saves/${slotName}`);
+  if (downloadSaveUrl && typeof navigator !== 'undefined' && navigator.onLine && !localSlot?.pendingSync) {
     try {
       const controller = new AbortController();
       const timer = window.setTimeout(() => controller.abort(), 3500);
-      const res = await fetch(`/api/saves/${slotName}`, { signal: controller.signal });
+      const res = await fetch(downloadSaveUrl, { signal: controller.signal });
       window.clearTimeout(timer);
 
       if (res.ok) {
@@ -503,8 +518,10 @@ export async function syncPendingCloudSaves(): Promise<number> {
   for (const key of Object.keys(mirror)) {
     const slot = mirror[key];
     if (!slot.pendingSync || !slot.data) continue;
+    const slotUrl = resolveApiUrl(`/api/saves/${slot.slot}`);
+    if (!slotUrl) continue;
     try {
-      const res = await fetch(`/api/saves/${slot.slot}`, {
+      const res = await fetch(slotUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ playerName: slot.playerName, data: slot.data }),

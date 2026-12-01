@@ -4,8 +4,9 @@ import App from './App.tsx';
 import { AppErrorBoundary } from './components/AppErrorBoundary.tsx';
 import './index.css';
 import { warmOfflineBundle } from './game/offlineStore';
+import { isNativeApp } from './game/nativePlatform';
 
-if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+if (typeof window !== 'undefined' && 'serviceWorker' in navigator && !isNativeApp()) {
   registerSW({
     immediate: true,
     onOfflineReady() {

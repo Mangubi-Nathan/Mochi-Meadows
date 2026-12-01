@@ -4,6 +4,7 @@ import { drawMochi } from '../game/characterRenderer';
 import { audio } from '../game/audio';
 import { SHOP_ITEMS, WeatherConfig } from '../game/constants';
 import { getNPCWeatherDialogue } from '../game/npcWeatherBehavior';
+import { resolveApiUrl } from '../game/nativePlatform';
 
 interface DialogModalProps {
   npc: NPC;
@@ -199,7 +200,8 @@ export const DialogModal: React.FC<DialogModalProps> = ({
     setIsTypingAI(true);
     setDisplayedText('…');
 
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    const chatUrl = resolveApiUrl('/api/chat');
+    if (!chatUrl || (typeof navigator !== 'undefined' && !navigator.onLine)) {
       const offlineReply = keywordFallback(msg);
       npc.hist.push([msg, offlineReply]);
       animateText(offlineReply);
@@ -210,7 +212,7 @@ export const DialogModal: React.FC<DialogModalProps> = ({
     try {
       const controller = new AbortController();
       const timeoutId = window.setTimeout(() => controller.abort(), 2500);
-      const res = await fetch('/api/chat', {
+      const res = await fetch(chatUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,

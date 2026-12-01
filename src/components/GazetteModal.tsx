@@ -14,6 +14,7 @@ import {
   markTriviaSlotClaimed,
 } from '../game/gazetteData';
 import { ComicStripRenderer } from './ComicStripRenderer';
+import { resolveApiUrl } from '../game/nativePlatform';
 
 interface GazetteModalProps {
   onClose: () => void;
@@ -125,10 +126,12 @@ export const GazetteModal: React.FC<GazetteModalProps> = ({
     let active = true;
     setServerDispatch(null);
     const loadServerWire = async () => {
+      const gazetteUrl = resolveApiUrl(
+        `/api/gazette?date=${encodeURIComponent(todayKey)}&slot=${encodeURIComponent(String(realSlot + editionOffset))}`
+      );
+      if (!gazetteUrl) return;
       try {
-        const res = await fetch(
-          `/api/gazette?date=${encodeURIComponent(todayKey)}&slot=${encodeURIComponent(String(realSlot + editionOffset))}`
-        );
+        const res = await fetch(gazetteUrl);
         if (!res.ok) return;
         const data = await res.json();
         if (!active) return;

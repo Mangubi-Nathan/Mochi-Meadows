@@ -9,11 +9,14 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 export default defineConfig(() => {
+  const isStandaloneNative = process.env.STANDALONE_BUILD === 'true';
   return {
     plugins: [
       react(),
       tailwindcss(),
-      VitePWA({
+      ...(!isStandaloneNative
+        ? [
+            VitePWA({
         registerType: 'autoUpdate',
         includeAssets: [
           'icon.svg',
@@ -101,6 +104,20 @@ export default defineConfig(() => {
           navigateFallback: 'index.html',
         },
       }),
+          ]
+        : [
+            {
+              name: 'standalone-pwa-stub',
+              resolveId(id: string) {
+                if (id === 'virtual:pwa-register') return '\0virtual:pwa-register';
+              },
+              load(id: string) {
+                if (id === '\0virtual:pwa-register') {
+                  return 'export function registerSW() { return () => Promise.resolve(); }';
+                }
+              },
+            },
+          ]),
     ],
     resolve: {
       alias: {

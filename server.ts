@@ -2,6 +2,7 @@ import express, { Request, Response } from 'express';
 import http from 'http';
 import { createServer as createViteServer } from 'vite';
 import path from 'path';
+import fs from 'fs';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { GoogleGenAI } from '@google/genai';
@@ -15,6 +16,17 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
 app.use(express.json({ limit: '10mb' }));
+
+// Allow cross-origin API access from installed native wrappers (Electron app://, Tauri, Capacitor)
+app.use('/api', (req: Request, res: Response, next) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  if (req.method === 'OPTIONS') {
+    return res.sendStatus(204);
+  }
+  next();
+});
 
 // In-memory Cloud Saves and Community Bottles store
 interface CloudSave {
@@ -278,6 +290,63 @@ app.get('/api/gazette', async (req: Request, res: Response) => {
   res.json({
     date: targetDate.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' }),
     headline: aiNews || '',
+  });
+});
+
+// 5. API: Native Desktop & Mobile Download Catalog + Local Release File Serving
+const RELEASE_DIR = path.resolve(__dirname, 'release');
+
+function findReleaseFile(matcher: (filename: string) => boolean): string {
+  try {
+    if (!fs.existsSync(RELEASE_DIR)) return '';
+    const entries = fs.readdirSync(RELEASE_DIR, { withFileTypes: true });
+    const match = entries.find((entry) => entry.isFile() && matcher(entry.name));
+    return match ? `/downloads/${encodeURIComponent(match.name)}` : '';
+  } catch {
+    return '';
+  }
+}
+
+app.get('/downloads/:filename', (req: Request, res: Response) => {
+  const safeName = path.basename(req.params.filename || '');
+  if (!safeName || safeName.startsWith('.')) {
+    return res.status(404).send('Not found');
+  }
+  const fullPath = path.resolve(RELEASE_DIR, safeName);
+  if (!fullPath.startsWith(RELEASE_DIR + path.sep)) {
+    return res.status(403).send('Forbidden');
+  }
+  if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
+    return res.status(404).send('Installer not found');
+  }
+  return res.download(fullPath, safeName);
+});
+
+app.get('/api/downloads', (_req: Request, res: Response) => {
+  const windowsUrl =
+    process.env.DOWNLOAD_WINDOWS_URL ||
+    findReleaseFile((f) => /\.exe$/i.test(f));
+  const macUrl =
+    process.env.DOWNLOAD_MAC_URL ||
+    findReleaseFile((f) => /\.(dmg|pkg)$/i.test(f) || /mac.*\.zip$/i.test(f));
+  const linuxUrl =
+    process.env.DOWNLOAD_LINUX_URL ||
+    findReleaseFile((f) => /\.AppImage$/i.test(f)) ||
+    findReleaseFile((f) => /\.deb$/i.test(f));
+  const androidUrl =
+    process.env.DOWNLOAD_ANDROID_URL ||
+    findReleaseFile((f) => /\.apk$/i.test(f));
+  const iosUrl =
+    process.env.DOWNLOAD_IOS_URL ||
+    findReleaseFile((f) => /\.ipa$/i.test(f));
+
+  res.json({
+    windowsUrl,
+    macUrl,
+    linuxUrl,
+    androidUrl,
+    iosUrl,
+    releasesPageUrl: process.env.RELEASES_PAGE_URL || '',
   });
 });
 
