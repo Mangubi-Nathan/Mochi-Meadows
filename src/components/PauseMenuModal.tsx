@@ -127,7 +127,7 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
   const [trackDownloadMsg, setTrackDownloadMsg] = useState<string>('');
   const [confirmResetSlot, setConfirmResetSlot] = useState(false);
   const device = useDeviceProfile();
-  const isCompact = device.isLandscapePhone || device.isPhone;
+  const isCompact = device.isLandscapePhone || device.isPhone || device.isShortHeight;
 
   const formatMinSec = (totalSec: number) => {
     const clamped = Math.max(0, Math.round(totalSec));
@@ -256,14 +256,18 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center p-modal-safe bg-[#160f24]/92 pointer-events-auto">
       <div
-        className={`w-full max-w-3xl lg:max-w-4xl storybook-modal rounded-2xl sm:rounded-3xl max-h-[95dvh] sm:max-h-[92dvh] flex flex-col animate-in fade-in zoom-in-95 duration-150 overflow-hidden ${
-          isCompact ? 'p-2.5 gap-2' : 'p-3.5 sm:p-5 gap-2.5 sm:gap-3.5'
+        className={`w-full max-w-3xl lg:max-w-4xl storybook-modal rounded-2xl sm:rounded-3xl max-h-[97dvh] sm:max-h-[93dvh] flex flex-col animate-in fade-in zoom-in-95 duration-150 overflow-hidden ${
+          isCompact ? 'p-2 sm:p-2.5 gap-1.5' : 'p-3.5 sm:p-5 gap-2.5 sm:gap-3.5'
         }`}
       >
         {/* Header Bar */}
-        <div className="flex items-center justify-between border-b border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 pb-2 shrink-0 gap-2">
-          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-            <span className="text-lg sm:text-2xl shrink-0">
+        <div
+          className={`flex items-center justify-between border-b border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 shrink-0 gap-2 ${
+            isCompact ? 'pb-1.5' : 'pb-2'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <span className={`${isCompact ? 'text-lg' : 'text-lg sm:text-2xl'} shrink-0`}>
               {activeTab === 'settings'
                 ? '⚙️'
                 : activeTab === 'progress'
@@ -280,7 +284,8 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                   ? 'Game Settings'
                   : 'Mochi Meadows Menu'}
               </h2>
-              <span className="text-[10px] sm:text-[11px] font-bold text-[#d85784] dark:text-[#ff9ec0] block truncate mt-0.5">
+              {!isCompact && (
+                <span className="text-[10px] sm:text-[11px] font-bold text-[#d85784] dark:text-[#ff9ec0] block truncate mt-0.5">
                 {activeTab === 'menu'
                   ? 'Adventure Overview & Actions'
                   : activeTab === 'progress'
@@ -294,21 +299,22 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                     ? 'Touch & Keyboard Guide'
                     : 'Touch & Gesture Controls'
                   : 'Keyboard & Mouse Guide'}
-              </span>
+                </span>
+              )}
             </div>
           </div>
 
           <button
             onClick={onClose}
             title={showKeyboardHints ? 'Close Menu (Esc)' : 'Close Menu'}
-            className="w-9 h-9 sm:w-10 sm:h-10 rounded-full storybook-card hover:bg-[#ffd3e2]/50 text-[#4a3550] dark:text-[#fdeeff] font-black text-sm flex items-center justify-center transition-colors active:scale-95 cursor-pointer shrink-0"
+            className="w-8 h-8 sm:w-9 sm:h-9 rounded-full storybook-card hover:bg-[#ffd3e2]/50 text-[#4a3550] dark:text-[#fdeeff] font-black text-sm flex items-center justify-center transition-colors active:scale-95 cursor-pointer shrink-0"
           >
             ✕
           </button>
         </div>
 
         {/* Unified Segmented Navigation Control */}
-        <div className="flex storybook-well p-1 rounded-xl sm:rounded-2xl gap-1 w-full overflow-x-auto touch-pan-x select-none scrollbar-none shrink-0">
+        <div className={`flex storybook-well rounded-xl sm:rounded-2xl gap-1 w-full overflow-x-auto touch-pan-x select-none scrollbar-none shrink-0 ${isCompact ? 'p-0.5' : 'p-1'}`}>
           {[
             ['menu', 'Overview', '📋'],
             ['progress', 'Progress', '🏆'],

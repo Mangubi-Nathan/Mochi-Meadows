@@ -37,6 +37,7 @@ import {
   StudioEmote,
   StudioLightingMood,
 } from './MochiStudioPreview3D';
+import { useDeviceProfile } from '../game/useDeviceProfile';
 
 interface SavedLookSlot {
   id: string;
@@ -80,6 +81,10 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
   currentTrackIndex,
   onSelectTrack,
 }) => {
+  const device = useDeviceProfile();
+  const isCompact = device.isPhone || device.isLandscapePhone || device.isShortHeight;
+  const useSidePreview = isCompact ? device.width >= 540 : device.width >= 768;
+
   const [activeTab, setActiveTab] = useState<
     'body' | 'hair' | 'colors' | 'face' | 'outfits' | 'style' | 'companions' | 'music'
   >('body');
@@ -304,23 +309,39 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center p-modal-safe bg-[#160f24]/92 pointer-events-auto">
-      <div className="relative w-full max-w-5xl storybook-modal rounded-2xl sm:rounded-3xl p-3 sm:p-5 max-h-[95dvh] flex flex-col gap-2.5 sm:gap-3 animate-in fade-in zoom-in-95 duration-150 overflow-hidden">
+      <div
+        className={`relative w-full max-w-5xl storybook-modal rounded-2xl sm:rounded-3xl flex flex-col animate-in fade-in zoom-in-95 duration-150 overflow-hidden ${
+          isCompact ? 'p-2 sm:p-2.5 max-h-[97dvh] gap-1.5' : 'p-3 sm:p-5 max-h-[95dvh] gap-2.5 sm:gap-3'
+        }`}
+      >
         {/* Header Bar */}
-        <div className="flex items-center justify-between border-b border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 pb-2 shrink-0 gap-2">
+        <div
+          className={`flex items-center justify-between border-b border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 shrink-0 gap-2 ${
+            isCompact ? 'pb-1.5' : 'pb-2'
+          }`}
+        >
           <div className="min-w-0">
-            <h2 className="text-base sm:text-xl font-black text-[#4a3550] dark:text-[#fdeeff] leading-none truncate">
+            <h2
+              className={`font-black text-[#4a3550] dark:text-[#fdeeff] leading-none truncate ${
+                isCompact ? 'text-sm sm:text-base' : 'text-base sm:text-xl'
+              }`}
+            >
               ✨ Mochi Character Studio
             </h2>
-            <p className="text-[11px] sm:text-xs font-bold text-[#d85784] dark:text-[#ff9ec0] mt-1 truncate">
-              360° 3D turntable · Fur finishes · Custom dyes · Proportions · Outfits · Soundtrack
-            </p>
+            {!isCompact && (
+              <p className="text-[11px] sm:text-xs font-bold text-[#d85784] dark:text-[#ff9ec0] mt-1 truncate">
+                360° 3D turntable · Fur finishes · Custom dyes · Proportions · Outfits · Soundtrack
+              </p>
+            )}
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               onClick={handleUndo}
               disabled={undoDepth === 0}
               title="Undo last change"
-              className="px-2.5 py-1.5 rounded-xl storybook-card hover:border-[#ff7aa8] text-[#4a3550] dark:text-[#fdeeff] font-black text-xs transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap"
+              className={`rounded-xl storybook-card hover:border-[#ff7aa8] text-[#4a3550] dark:text-[#fdeeff] font-black transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap ${
+                isCompact ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1.5 text-xs'
+              }`}
             >
               ↩ Undo{undoDepth > 0 ? ` (${undoDepth})` : ''}
             </button>
@@ -335,17 +356,35 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
         </div>
 
         {/* Responsive Content: 3D Turntable Studio & Customization Tabs */}
-        <div className="flex-1 min-h-0 flex flex-col md:flex-row gap-3 overflow-hidden">
+        <div className={`flex-1 min-h-0 flex overflow-hidden ${useSidePreview ? 'flex-row gap-2.5' : 'flex-col gap-2 sm:gap-3'}`}>
           {/* Left Column: Interactive 3D Character Studio */}
-          <div className="flex flex-col gap-2 md:w-72 shrink-0 storybook-well p-2.5 rounded-2xl overflow-y-auto md:overflow-visible">
-            <div className="flex flex-row md:flex-col gap-2.5 items-stretch">
+          <div
+            className={`flex flex-col shrink-0 storybook-well rounded-2xl overflow-y-auto overscroll-contain ${
+              useSidePreview
+                ? isCompact
+                  ? 'w-52 sm:w-60 p-2 gap-1.5'
+                  : 'w-72 p-2.5 gap-2 lg:overflow-visible'
+                : isCompact
+                ? 'p-2 gap-1.5 max-h-[34dvh]'
+                : 'p-2.5 gap-2'
+            }`}
+          >
+            <div className={`flex items-stretch ${useSidePreview ? 'flex-col gap-2' : 'flex-row gap-2'}`}>
               <MochiStudioPreview3D
                 look={look}
                 emote={studioEmote}
                 lightingMood={lightingMood}
                 cameraPreset={cameraPreset}
                 presetTrigger={presetTrigger}
-                className="w-36 h-36 sm:w-44 sm:h-44 md:w-full md:h-56 rounded-xl sm:rounded-2xl border border-[#f0c7d8] dark:border-[#6b4a7a] shadow-inner shrink-0"
+                className={`rounded-xl sm:rounded-2xl border border-[#f0c7d8] dark:border-[#6b4a7a] shadow-inner shrink-0 ${
+                  useSidePreview
+                    ? isCompact
+                      ? 'w-full h-32 sm:h-36'
+                      : 'w-full h-52'
+                    : isCompact
+                    ? 'w-24 h-24 sm:w-28 sm:h-28'
+                    : 'w-32 h-32 sm:w-40 sm:h-40'
+                }`}
               />
 
               <div className="flex-1 flex flex-col gap-1.5 min-w-0">

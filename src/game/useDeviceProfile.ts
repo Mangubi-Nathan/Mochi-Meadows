@@ -10,6 +10,7 @@ export interface DeviceProfile {
   isDesktop: boolean;
   isLandscapePhone: boolean;
   isCompactPhone: boolean;
+  isShortHeight: boolean;
   isPortraitViewport: boolean;
   isLowEnd: boolean;
   isTouch: boolean;
@@ -61,7 +62,8 @@ function computeProfile(): DeviceProfile {
   const effW = Math.max(width, height);
   const effH = Math.min(width, height);
   const orientation = 'landscape' as const;
-  const isLandscapePhone = effH <= 540 && (isTouch || effW < 980);
+  const isLandscapePhone = effH <= 540 && (isTouch || effW < 1050);
+  const isShortHeight = effH <= 620;
 
   let screenType: ScreenType = 'desktop';
   if (effW < 640 || isLandscapePhone) {
@@ -116,6 +118,7 @@ function computeProfile(): DeviceProfile {
     isDesktop: screenType === 'desktop',
     isLandscapePhone,
     isCompactPhone,
+    isShortHeight,
     isPortraitViewport,
     isLowEnd,
     isTouch,

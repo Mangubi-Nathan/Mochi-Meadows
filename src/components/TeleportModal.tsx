@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { T, Town } from '../game/engine';
+import { useDeviceProfile } from '../game/useDeviceProfile';
 
 interface TeleportModalProps {
   towns: Town[];
@@ -48,6 +49,8 @@ export const TeleportModal: React.FC<TeleportModalProps> = ({
   onTeleport,
   onClose,
 }) => {
+  const device = useDeviceProfile();
+  const isCompact = device.isPhone || device.isLandscapePhone || device.isShortHeight;
   const [filterMode, setFilterMode] = useState<'all' | 'unlocked' | 'ground' | 'realms'>('all');
 
   useEffect(() => {
@@ -85,26 +88,42 @@ export const TeleportModal: React.FC<TeleportModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-[#160f22]/92 flex items-center justify-center p-modal-safe select-none animate-in fade-in duration-150">
-      <div className="w-full max-w-2xl max-h-[94dvh] storybook-modal rounded-2xl sm:rounded-3xl flex flex-col overflow-hidden">
+      <div
+        className={`w-full max-w-2xl storybook-modal rounded-2xl sm:rounded-3xl flex flex-col overflow-hidden ${
+          isCompact ? 'max-h-[97dvh]' : 'max-h-[94dvh]'
+        }`}
+      >
         {/* Header */}
-        <div className="p-3.5 sm:p-4 border-b border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 bg-linear-to-r from-[#ffedf5] via-[#fff8ea] to-[#efe8ff] dark:from-[#322140] dark:via-[#271d31] dark:to-[#241b38] flex items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-linear-to-tr from-[#9b6bff] to-[#ff7aa8] text-white flex items-center justify-center text-xl sm:text-2xl shadow-md shrink-0">
+        <div
+          className={`border-b border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 bg-linear-to-r from-[#ffedf5] via-[#fff8ea] to-[#efe8ff] dark:from-[#322140] dark:via-[#271d31] dark:to-[#241b38] flex items-center justify-between gap-2 shrink-0 ${
+            isCompact ? 'p-2.5' : 'p-3.5 sm:p-4'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <div
+              className={`rounded-xl sm:rounded-2xl bg-linear-to-tr from-[#9b6bff] to-[#ff7aa8] text-white flex items-center justify-center shadow-md shrink-0 ${
+                isCompact ? 'w-8 h-8 text-base' : 'w-10 h-10 sm:w-11 sm:h-11 text-xl sm:text-2xl'
+              }`}
+            >
               🌀
             </div>
             <div className="min-w-0">
-              <h2 className="text-base sm:text-lg font-black text-[#4a3550] dark:text-[#fdeeff] leading-tight truncate">
+              <h2
+                className={`font-black text-[#4a3550] dark:text-[#fdeeff] leading-tight truncate ${
+                  isCompact ? 'text-sm sm:text-base' : 'text-base sm:text-lg'
+                }`}
+              >
                 Song of Teleportation
               </h2>
-              <p className="text-[11px] sm:text-xs font-bold text-[#6e5474] dark:text-[#c9b7d4] truncate">
-                {unlockedCount} / {towns.length} Town Centers Unlocked · Costs {spellCost} MP
+              <p className="text-[10.5px] sm:text-xs font-bold text-[#6e5474] dark:text-[#c9b7d4] truncate">
+                {unlockedCount}/{towns.length} Unlocked · {spellCost} MP
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <div
-              className={`px-2.5 py-1 rounded-xl text-[11px] sm:text-xs font-black border ${
+              className={`px-2 py-1 rounded-xl text-[11px] sm:text-xs font-black border ${
                 hasEnoughMana
                   ? 'bg-[#8ed0ff]/25 border-[#5aa9ff]/40 text-[#2563a8] dark:text-[#9bd7ff]'
                   : 'bg-[#ff6b6b]/20 border-[#ff6b6b]/40 text-[#c93434] dark:text-[#ff9c9c]'
@@ -123,7 +142,11 @@ export const TeleportModal: React.FC<TeleportModalProps> = ({
         </div>
 
         {/* Filter Tabs */}
-        <div className="px-3 sm:px-4 py-2 border-b border-[#ffd3e2]/50 dark:border-[#5a3a6b]/50 flex items-center gap-1.5 overflow-x-auto touch-pan-x scrollbar-none bg-white/40 dark:bg-black/15">
+        <div
+          className={`border-b border-[#ffd3e2]/50 dark:border-[#5a3a6b]/50 flex items-center gap-1.5 overflow-x-auto touch-pan-x scrollbar-none bg-white/40 dark:bg-black/15 shrink-0 ${
+            isCompact ? 'px-2.5 py-1.5' : 'px-3 sm:px-4 py-2'
+          }`}
+        >
           {(
             [
               ['all', 'All Towns'],

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { audio } from '../game/audio';
+import { useDeviceProfile } from '../game/useDeviceProfile';
 
 interface SongWeaverModalProps {
   onClose: () => void;
@@ -32,6 +33,8 @@ export const SongWeaverModal: React.FC<SongWeaverModalProps> = ({
   onSaveToMusicBox,
   initialNotes = [],
 }) => {
+  const device = useDeviceProfile();
+  const isCompact = device.isPhone || device.isLandscapePhone || device.isShortHeight;
   const TOTAL_STEPS = 16; // 8 bars (2 beats per bar or 16 steps)
   // Grid state: stepIndex -> midi note or null
   const [grid, setGrid] = useState<(number | null)[]>(() => {
@@ -144,18 +147,32 @@ export const SongWeaverModal: React.FC<SongWeaverModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-modal-safe bg-[#160f24]/92 pointer-events-auto select-none animate-in fade-in duration-200">
-      <div className="w-full max-w-3xl storybook-modal rounded-2xl sm:rounded-3xl p-3 sm:p-5 flex flex-col gap-2 sm:gap-3 max-h-[94dvh] overflow-hidden">
+      <div
+        className={`w-full max-w-3xl storybook-modal rounded-2xl sm:rounded-3xl flex flex-col overflow-hidden ${
+          isCompact ? 'p-2 sm:p-3 gap-1.5 max-h-[97dvh]' : 'p-3 sm:p-5 gap-2 sm:gap-3 max-h-[94dvh]'
+        }`}
+      >
         {/* Header Bar */}
-        <div className="flex items-center justify-between border-b border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 pb-2 shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="text-2xl shrink-0">🎼</span>
+        <div
+          className={`flex items-center justify-between border-b border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 shrink-0 ${
+            isCompact ? 'pb-1.5' : 'pb-2'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <span className={`${isCompact ? 'text-lg' : 'text-2xl'} shrink-0`}>🎼</span>
             <div className="min-w-0">
-              <h2 className="text-base sm:text-xl font-black text-[#4a3550] dark:text-[#fdeeff] leading-tight truncate">
+              <h2
+                className={`font-black text-[#4a3550] dark:text-[#fdeeff] leading-tight truncate ${
+                  isCompact ? 'text-sm sm:text-base' : 'text-base sm:text-xl'
+                }`}
+              >
                 The Song Weaver
               </h2>
-              <p className="text-[10px] sm:text-xs font-bold text-[#d85784] dark:text-[#ff9ec0]">
-                Pentatonic Lullaby Composer · Every note is in harmony
-              </p>
+              {!isCompact && (
+                <p className="text-[10px] sm:text-xs font-bold text-[#d85784] dark:text-[#ff9ec0]">
+                  Pentatonic Lullaby Composer · Every note is in harmony
+                </p>
+              )}
             </div>
           </div>
           <button
@@ -167,7 +184,11 @@ export const SongWeaverModal: React.FC<SongWeaverModalProps> = ({
         </div>
 
         {/* Balanced Toolbar Controls */}
-        <div className="flex flex-col gap-2 storybook-well p-2.5 rounded-2xl shrink-0">
+        <div
+          className={`flex flex-col storybook-well rounded-2xl shrink-0 ${
+            isCompact ? 'gap-1.5 p-1.5' : 'gap-2 p-2.5'
+          }`}
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             {/* Play / Pause / Clear */}
             <div className="flex items-center gap-2">

@@ -6,6 +6,7 @@ import {
   getCachedBottles,
   likeBottleOfflineFirst,
 } from '../game/offlineStore';
+import { useDeviceProfile } from '../game/useDeviceProfile';
 
 interface BottleModalProps {
   playerName: string;
@@ -13,6 +14,8 @@ interface BottleModalProps {
 }
 
 export const BottleModal: React.FC<BottleModalProps> = ({ playerName, onClose }) => {
+  const device = useDeviceProfile();
+  const isCompact = device.isPhone || device.isLandscapePhone || device.isShortHeight;
   const [bottles, setBottles] = useState<BottleMessage[]>(() => getCachedBottles());
   const [newMessage, setNewMessage] = useState('');
   const [locationType, setLocationType] = useState<'sea' | 'sky' | 'meadow'>('sea');
@@ -60,18 +63,32 @@ export const BottleModal: React.FC<BottleModalProps> = ({ playerName, onClose })
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center p-modal-safe bg-[#160f24]/92 pointer-events-auto">
-      <div className="w-full max-w-lg storybook-modal rounded-2xl sm:rounded-3xl p-3 sm:p-5 max-h-[94dvh] flex flex-col gap-2.5 sm:gap-3 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+      <div
+        className={`w-full max-w-lg storybook-modal rounded-2xl sm:rounded-3xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150 ${
+          isCompact ? 'p-2.5 gap-1.5 max-h-[97dvh]' : 'p-3 sm:p-5 gap-2.5 sm:gap-3 max-h-[94dvh]'
+        }`}
+      >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 pb-2 shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="text-xl sm:text-2xl shrink-0">🍾</span>
+        <div
+          className={`flex items-center justify-between border-b border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 shrink-0 ${
+            isCompact ? 'pb-1.5' : 'pb-2'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <span className={`${isCompact ? 'text-lg' : 'text-xl sm:text-2xl'} shrink-0`}>🍾</span>
             <div className="min-w-0">
-              <h2 className="text-base sm:text-lg font-black text-[#4a3550] dark:text-[#fdeeff] leading-tight truncate">
+              <h2
+                className={`font-black text-[#4a3550] dark:text-[#fdeeff] leading-tight truncate ${
+                  isCompact ? 'text-sm sm:text-base' : 'text-base sm:text-lg'
+                }`}
+              >
                 Message in a Bottle & Sky Letters
               </h2>
-              <p className="text-[10px] sm:text-[11px] font-bold text-[#d85784] dark:text-[#ff9ec0] truncate">
-                Notes washed ashore or carried by Cirrus winds
-              </p>
+              {!isCompact && (
+                <p className="text-[10px] sm:text-[11px] font-bold text-[#d85784] dark:text-[#ff9ec0] truncate">
+                  Notes washed ashore or carried by Cirrus winds
+                </p>
+              )}
             </div>
           </div>
           <button
@@ -83,8 +100,8 @@ export const BottleModal: React.FC<BottleModalProps> = ({ playerName, onClose })
         </div>
 
         {/* Compose Form */}
-        <div className="storybook-card rounded-2xl p-3 space-y-2 shrink-0">
-          <div className="flex flex-wrap justify-between items-center gap-2 text-xs font-black">
+        <div className={`storybook-card rounded-2xl shrink-0 ${isCompact ? 'p-2 space-y-1.5' : 'p-3 space-y-2'}`}>
+          <div className="flex flex-wrap justify-between items-center gap-1.5 text-xs font-black">
             <span>Write a cozy note:</span>
             <div className="flex gap-1">
               {[
@@ -110,7 +127,7 @@ export const BottleModal: React.FC<BottleModalProps> = ({ playerName, onClose })
             value={newMessage}
             onChange={(e) => setNewMessage(e.target.value.slice(0, 140))}
             placeholder="Cast your warm wishes or cozy secrets into the island breeze…"
-            rows={2}
+            rows={isCompact ? 1 : 2}
             className="w-full bg-white dark:bg-[#2b2137] border border-[#f0c7d8] dark:border-[#6b4a7a] focus:border-[#ff7aa8] rounded-xl p-2 text-xs font-bold text-[#4a3550] dark:text-[#fdeeff] outline-none resize-none"
           />
           <div className="flex justify-between items-center gap-2">

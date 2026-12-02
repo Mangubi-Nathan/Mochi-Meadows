@@ -6,6 +6,7 @@ import { SHOP_ITEMS, WeatherConfig } from '../game/constants';
 import { getNPCWeatherDialogue } from '../game/npcWeatherBehavior';
 import { getTownCulture } from '../game/townCulture';
 import { resolveApiUrl } from '../game/nativePlatform';
+import { useDeviceProfile } from '../game/useDeviceProfile';
 
 interface DialogModalProps {
   npc: NPC;
@@ -48,6 +49,8 @@ export const DialogModal: React.FC<DialogModalProps> = ({
   canSingDawnDuet = false,
   onSingDawnDuet,
 }) => {
+  const device = useDeviceProfile();
+  const isCompact = device.isPhone || device.isLandscapePhone || device.isShortHeight;
   const [displayedText, setDisplayedText] = useState('');
   const [chatInput, setChatInput] = useState('');
   const [isTypingAI, setIsTypingAI] = useState(false);
@@ -336,17 +339,28 @@ export const DialogModal: React.FC<DialogModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-30 flex items-end justify-center p-modal-safe sm:pb-6 pointer-events-auto bg-[#160f24]/45">
-      <div className="w-full max-w-2xl storybook-modal rounded-2xl sm:rounded-3xl p-3 sm:p-5 flex flex-col gap-2.5 sm:gap-3 max-h-[92dvh] overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-200">
+    <div className={`fixed inset-0 z-30 flex items-end justify-center p-modal-safe pointer-events-auto bg-[#160f24]/45 ${isCompact ? 'pb-1.5' : 'sm:pb-6'}`}>
+      <div
+        className={`w-full max-w-2xl storybook-modal rounded-2xl sm:rounded-3xl flex flex-col max-h-[96dvh] sm:max-h-[92dvh] overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-200 ${
+          isCompact ? 'p-2.5 gap-2' : 'p-3 sm:p-5 gap-2.5 sm:gap-3'
+        }`}
+      >
         {/* Header: Portrait, Name & Role, Close */}
-        <div className="flex items-center gap-3 border-b border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 pb-2 shrink-0">
-          <canvas ref={portraitRef} width={88} height={88} className="w-11 h-11 sm:w-13 sm:h-13 rounded-xl sm:rounded-2xl storybook-well shrink-0" />
+        <div className={`flex items-center gap-2.5 sm:gap-3 border-b border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 shrink-0 ${isCompact ? 'pb-1.5' : 'pb-2'}`}>
+          <canvas
+            ref={portraitRef}
+            width={88}
+            height={88}
+            className={`${isCompact ? 'w-9 h-9 rounded-xl' : 'w-11 h-11 sm:w-13 sm:h-13 rounded-xl sm:rounded-2xl'} storybook-well shrink-0`}
+          />
           <div className="flex flex-col min-w-0 flex-1">
             <div className="flex items-center gap-1.5 truncate">
-              <span className="font-black text-base sm:text-lg text-[#4a3550] dark:text-[#fdeeff] truncate">{npc.n}</span>
+              <span className={`font-black text-[#4a3550] dark:text-[#fdeeff] truncate ${isCompact ? 'text-sm sm:text-base' : 'text-base sm:text-lg'}`}>
+                {npc.n}
+              </span>
               {isFriend && <span className="text-xs sm:text-sm text-[#ff6fa0] shrink-0" title="Heart Friend">❤️</span>}
             </div>
-            <span className="text-[11px] sm:text-xs text-[#4a3550]/75 dark:text-[#fdeeff]/75 font-bold truncate">{npc.r}</span>
+            <span className="text-[10.5px] sm:text-xs text-[#4a3550]/75 dark:text-[#fdeeff]/75 font-bold truncate">{npc.r}</span>
           </div>
           <button
             onClick={onClose}
@@ -357,7 +371,11 @@ export const DialogModal: React.FC<DialogModalProps> = ({
         </div>
 
         {/* Speech Bubble */}
-        <div className="min-h-[64px] max-h-[28dvh] overflow-y-auto storybook-card rounded-2xl p-3 sm:p-3.5 text-xs sm:text-sm font-bold text-[#4a3550] dark:text-[#fdeeff] leading-relaxed whitespace-pre-wrap overscroll-contain shrink-0">
+        <div
+          className={`${
+            isCompact ? 'min-h-[48px] max-h-[24dvh] p-2.5 text-xs' : 'min-h-[64px] max-h-[28dvh] p-3 sm:p-3.5 text-xs sm:text-sm'
+          } overflow-y-auto storybook-card rounded-2xl font-bold text-[#4a3550] dark:text-[#fdeeff] leading-relaxed whitespace-pre-wrap overscroll-contain shrink-0`}
+        >
           {displayedText}
         </div>
 

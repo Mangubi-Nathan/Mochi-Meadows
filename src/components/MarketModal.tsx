@@ -7,6 +7,7 @@ import {
   TownCommunityRequest,
 } from '../game/constants';
 import { getTownCulture } from '../game/townCulture';
+import { useDeviceProfile } from '../game/useDeviceProfile';
 
 interface MarketModalProps {
   townName: string;
@@ -146,35 +147,48 @@ export const MarketModal: React.FC<MarketModalProps> = ({
     setStatusNote(`Sold ${countSold} fish for +${totalEarned} coins!`);
   };
 
+  const device = useDeviceProfile();
+  const isCompact = device.isPhone || device.isLandscapePhone || device.isShortHeight;
+
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center p-modal-safe pointer-events-auto bg-[#160f24]/90">
-      <div className="w-full max-w-3xl storybook-modal rounded-2xl sm:rounded-3xl p-4 sm:p-6 flex flex-col gap-3 max-h-[90dvh] overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+      <div
+        className={`w-full max-w-3xl storybook-modal rounded-2xl sm:rounded-3xl flex flex-col max-h-[97dvh] sm:max-h-[92dvh] overflow-hidden animate-in fade-in zoom-in-95 duration-200 ${
+          isCompact ? 'p-2.5 gap-2' : 'p-4 sm:p-6 gap-3'
+        }`}
+      >
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 pb-3 shrink-0">
+        <div
+          className={`flex items-start justify-between gap-2 sm:gap-3 border-b border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 shrink-0 ${
+            isCompact ? 'pb-2' : 'pb-3'
+          }`}
+        >
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xl sm:text-2xl">🏮</span>
-              <h2 className="text-base sm:text-xl font-black text-[#4a3550] dark:text-[#fdeeff] truncate">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+              <span className={`${isCompact ? 'text-lg' : 'text-xl sm:text-2xl'}`}>🏮</span>
+              <h2 className={`${isCompact ? 'text-sm sm:text-base' : 'text-base sm:text-xl'} font-black text-[#4a3550] dark:text-[#fdeeff] truncate`}>
                 {profile.bazaarTitle}
               </h2>
             </div>
-            <p className="text-xs font-bold text-[#4a3550]/75 dark:text-[#fdeeff]/75 mt-0.5">
-              Keeper: {profile.merchantName} — {profile.tagline}
-            </p>
-            <div className="flex flex-wrap items-center gap-2 mt-2">
-              <span className="text-[11px] font-black px-2.5 py-0.5 rounded-lg bg-[#fff2c6] dark:bg-[#493860] border border-[#f5c86b] dark:border-[#8a6ab0] text-[#5e3e12] dark:text-[#ffe89e]">
+            {!isCompact && (
+              <p className="text-xs font-bold text-[#4a3550]/75 dark:text-[#fdeeff]/75 mt-0.5 truncate">
+                Keeper: {profile.merchantName} — {profile.tagline}
+              </p>
+            )}
+            <div className={`flex flex-wrap items-center gap-1.5 ${isCompact ? 'mt-1' : 'mt-2 gap-2'}`}>
+              <span className="text-[10.5px] sm:text-[11px] font-black px-2 py-0.5 rounded-lg bg-[#fff2c6] dark:bg-[#493860] border border-[#f5c86b] dark:border-[#8a6ab0] text-[#5e3e12] dark:text-[#ffe89e]">
                 ⭐ {prosperityLabel}
               </span>
               {hasBellDiscount && (
-                <span className="text-[11px] font-black px-2.5 py-0.5 rounded-lg bg-[#e2f9ea] dark:bg-[#234a3a] border border-[#73d296] text-[#1f5c39] dark:text-[#b4f5cb]">
-                  🛎️ Market Bell Active (15% Off & +20% Catch Value)
+                <span className="text-[10.5px] sm:text-[11px] font-black px-2 py-0.5 rounded-lg bg-[#e2f9ea] dark:bg-[#234a3a] border border-[#73d296] text-[#1f5c39] dark:text-[#b4f5cb]">
+                  🛎️ {isCompact ? '15% Off / +20%' : 'Market Bell Active (15% Off & +20% Catch Value)'}
                 </span>
               )}
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="storybook-card rounded-xl px-3 py-1.5 text-xs sm:text-sm font-black text-[#4a3550] dark:text-[#fdeeff] border border-[#ffd3e2] dark:border-[#6b4a7a]">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <div className="storybook-card rounded-xl px-2.5 sm:px-3 py-1 sm:py-1.5 text-xs sm:text-sm font-black text-[#4a3550] dark:text-[#fdeeff] border border-[#ffd3e2] dark:border-[#6b4a7a] whitespace-nowrap">
               🪙 {coins}
             </div>
             <button
@@ -188,20 +202,20 @@ export const MarketModal: React.FC<MarketModalProps> = ({
         </div>
 
         {/* Navigation Tabs */}
-        <div className="flex items-center gap-2 shrink-0 overflow-x-auto touch-pan-x scrollbar-none">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 overflow-x-auto touch-pan-x scrollbar-none">
           <button
             onClick={() => setTab('market')}
-            className={`px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-black border-2 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+            className={`${isCompact ? 'px-2.5 py-1 text-xs' : 'px-3.5 py-1.5 text-xs sm:text-sm'} rounded-xl font-black border-2 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
               tab === 'market'
                 ? 'bg-[#ff7aa8] border-[#ff7aa8] text-white shadow-xs'
                 : 'storybook-card border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff] hover:border-[#ff7aa8]'
             }`}
           >
-            🛍️ Bazaar Stalls & Fish Scales
+            🛍️ Bazaar Stalls &amp; Fish Scales
           </button>
           <button
             onClick={() => setTab('board')}
-            className={`px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-black border-2 transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+            className={`${isCompact ? 'px-2.5 py-1 text-xs' : 'px-3.5 py-1.5 text-xs sm:text-sm'} rounded-xl font-black border-2 transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
               tab === 'board'
                 ? 'bg-[#8f5cff] border-[#8f5cff] text-white shadow-xs'
                 : 'storybook-card border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff] hover:border-[#8f5cff]'

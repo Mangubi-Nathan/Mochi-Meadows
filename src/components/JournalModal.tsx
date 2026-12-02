@@ -11,6 +11,7 @@ import { getSeasonalSpellVariant } from '../game/seasonalSpells';
 import { VERSES_OF_REVEILLE, UNSUNG_VERSE, MOON_DIARY_PAGES, MEMORY_ECHOES, STORY_CHAPTERS } from '../game/worldData';
 import { TOWN_CULTURE_LIST, CultureRealmId } from '../game/townCulture';
 import { audio } from '../game/audio';
+import { useDeviceProfile } from '../game/useDeviceProfile';
 
 type JournalTab = 'quests' | 'chapters' | 'reveille' | 'cultures' | 'achievements' | 'diary' | 'harmonies' | 'theater';
 
@@ -63,22 +64,34 @@ export const JournalModal: React.FC<JournalModalProps> = ({
     credits: 'Credits Roll & Dawn Chorus',
   };
 
+  const device = useDeviceProfile();
+  const isCompact = device.isPhone || device.isLandscapePhone || device.isShortHeight;
   const completedQuestsCount = quests.filter((q) => q.st === 3).length;
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center p-modal-safe bg-[#160f24]/92 pointer-events-auto">
-      <div className="w-full max-w-3xl storybook-modal rounded-2xl sm:rounded-3xl p-3 sm:p-5 max-h-[94dvh] flex flex-col gap-2.5 sm:gap-3.5 animate-in fade-in zoom-in-95 duration-150 overflow-hidden">
+      <div
+        className={`w-full max-w-3xl storybook-modal rounded-2xl sm:rounded-3xl max-h-[97dvh] sm:max-h-[94dvh] flex flex-col animate-in fade-in zoom-in-95 duration-150 overflow-hidden ${
+          isCompact ? 'p-2 sm:p-3 gap-1.5' : 'p-3 sm:p-5 gap-2.5 sm:gap-3.5'
+        }`}
+      >
         {/* Header Bar */}
-        <div className="flex items-center justify-between border-b border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 pb-2 shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="text-xl sm:text-2xl shrink-0">📖</span>
+        <div
+          className={`flex items-center justify-between border-b border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 shrink-0 ${
+            isCompact ? 'pb-1.5' : 'pb-2'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <span className={`${isCompact ? 'text-lg' : 'text-xl sm:text-2xl'} shrink-0`}>📖</span>
             <div className="min-w-0">
-              <h2 className="text-base sm:text-lg font-black tracking-tight text-[#4a3550] dark:text-[#fdeeff] leading-none truncate">
-                Dream Journal & Reveille
+              <h2 className="text-sm sm:text-lg font-black tracking-tight text-[#4a3550] dark:text-[#fdeeff] leading-none truncate">
+                Dream Journal &amp; Reveille
               </h2>
-              <span className="text-[10px] sm:text-[11px] font-bold text-[#d85784] dark:text-[#ff9ec0]">
-                Chapter {currentChapter} · Verses, Moon’s Diary, Harmonies & Lore
-              </span>
+              {!isCompact && (
+                <span className="text-[10px] sm:text-[11px] font-bold text-[#d85784] dark:text-[#ff9ec0]">
+                  Chapter {currentChapter} · Verses, Moon’s Diary, Harmonies &amp; Lore
+                </span>
+              )}
             </div>
           </div>
           <button
@@ -91,7 +104,11 @@ export const JournalModal: React.FC<JournalModalProps> = ({
         </div>
 
         {/* Segmented Tab Controls */}
-        <div className="flex storybook-well p-1 rounded-xl sm:rounded-2xl gap-1 w-full overflow-x-auto touch-pan-x select-none scrollbar-none shrink-0">
+        <div
+          className={`flex storybook-well rounded-xl sm:rounded-2xl gap-1 w-full overflow-x-auto touch-pan-x select-none scrollbar-none shrink-0 ${
+            isCompact ? 'p-0.5' : 'p-1'
+          }`}
+        >
           {[
             ['quests', 'Quests', '🎯', `${completedQuestsCount}/${quests.length}`],
             ['chapters', 'Story Acts', '📜', lullabyDone ? '12/12 ✨' : `Ch. ${currentChapter}/12`],
@@ -110,7 +127,9 @@ export const JournalModal: React.FC<JournalModalProps> = ({
                   audio.noteSpeech?.(80);
                   setActiveTab(tabKey as any);
                 }}
-                className={`py-1.5 px-2.5 sm:px-3 rounded-lg sm:rounded-xl text-[11px] sm:text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`${
+                  isCompact ? 'py-1 px-2 text-[10.5px]' : 'py-1.5 px-2.5 sm:px-3 text-[11px] sm:text-xs'
+                } rounded-lg sm:rounded-xl font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
                   isActive
                     ? 'bg-[#ff7aa8] text-white shadow-xs'
                     : 'text-[#5a425f] dark:text-[#d4c3db] hover:text-[#ff7aa8] hover:bg-white/50 dark:hover:bg-black/25'

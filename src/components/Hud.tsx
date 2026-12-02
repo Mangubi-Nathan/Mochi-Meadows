@@ -83,6 +83,7 @@ interface HudProps {
   isTablet?: boolean;
   isLandscapePhone?: boolean;
   isCompactPhone?: boolean;
+  isShortHeight?: boolean;
   useTouchUI?: boolean;
   showKeyboardHints?: boolean;
   activeSpells?: Record<string, boolean>;
@@ -152,6 +153,7 @@ export const Hud: React.FC<HudProps> = React.memo(({
   isTablet = false,
   isLandscapePhone = false,
   isCompactPhone = false,
+  isShortHeight = false,
   useTouchUI: useTouchUIProp,
   showKeyboardHints: showKeyboardHintsProp,
   activeSpells = {},
@@ -176,11 +178,12 @@ export const Hud: React.FC<HudProps> = React.memo(({
 }) => {
   const useTouchUI = useTouchUIProp ?? isTouch;
   const showKeyboardHints = showKeyboardHintsProp ?? !useTouchUI;
-  // Collapse minimap & quest tracker automatically on landscape phones to keep center viewport open
-  const [minimapCollapsed, setMinimapCollapsed] = useState(() => isLandscapePhone);
-  const [trackerCollapsed, setTrackerCollapsed] = useState(() => isLandscapePhone);
-  const [statusCollapsed, setStatusCollapsed] = useState(false);
-  const [spellsCollapsed, setSpellsCollapsed] = useState(false);
+  const isCompactHud = isLandscapePhone || isPhone || isShortHeight;
+  // Collapse secondary HUD panels automatically on phones & tablets so gameplay remains clear
+  const [minimapCollapsed, setMinimapCollapsed] = useState(() => isPhone || isLandscapePhone || (isTablet && isShortHeight));
+  const [trackerCollapsed, setTrackerCollapsed] = useState(() => isPhone || isLandscapePhone || isTablet);
+  const [statusCollapsed, setStatusCollapsed] = useState(() => isCompactPhone);
+  const [spellsCollapsed, setSpellsCollapsed] = useState(() => isTablet && isShortHeight);
   const [camMenuOpen, setCamMenuOpen] = useState(false);
 
   const camShortBadge =
@@ -197,9 +200,11 @@ export const Hud: React.FC<HudProps> = React.memo(({
       : '3/4';
 
   useEffect(() => {
-    setMinimapCollapsed(isLandscapePhone);
-    setTrackerCollapsed(isLandscapePhone);
-  }, [isLandscapePhone]);
+    setMinimapCollapsed(isPhone || isLandscapePhone || (isTablet && isShortHeight));
+    setTrackerCollapsed(isPhone || isLandscapePhone || isTablet);
+    if (isCompactPhone) setStatusCollapsed(true);
+    setSpellsCollapsed(isTablet && isShortHeight);
+  }, [isPhone, isLandscapePhone, isCompactPhone, isTablet, isShortHeight]);
 
   const renderGazetteButton = (sizeClass: string) => (
     <button
@@ -246,15 +251,15 @@ export const Hud: React.FC<HudProps> = React.memo(({
     <div className="fixed inset-0 pointer-events-none select-none z-10">
       {/* Top Left: Adaptive Status & Vitals Card with Safe Area */}
       <div
-        className={`absolute left-2 sm:left-3 top-2 sm:top-3 pt-safe pl-safe flex flex-col gap-1 pointer-events-auto ${
+        className={`absolute left-1.5 sm:left-3 top-1.5 sm:top-3 pt-safe pl-safe flex flex-col gap-1 pointer-events-auto ${
           isLandscapePhone
             ? 'max-w-[44vw]'
             : isCompactPhone
-            ? 'max-w-[calc(100vw-8.75rem)]'
+            ? 'max-w-[calc(100vw-8.5rem)]'
             : isPhone
-            ? 'max-w-[calc(100vw-9.5rem)]'
+            ? 'max-w-[calc(100vw-9rem)]'
             : isTablet
-            ? 'max-w-[295px]'
+            ? 'max-w-[268px]'
             : 'max-w-sm'
         }`}
       >
@@ -270,6 +275,8 @@ export const Hud: React.FC<HudProps> = React.memo(({
               <span className="shrink-0">📍</span>
               <span className="truncate font-display text-[var(--fg)]">{biomeName}</span>
               <span aria-hidden="true" className="opacity-35">·</span>
+              <span className="text-[#d9841c] dark:text-[#ffd23f] shrink-0 tabular-nums">🪙{coins}</span>
+              <span aria-hidden="true" className="opacity-35">·</span>
               <span className="text-[#3ca856] dark:text-[#7bd88f] shrink-0 tabular-nums">⚡{Math.round(stamina)}%</span>
               {(isDiving || air < 100) && (
                 <span className="text-[#2b8be0] dark:text-[#7de0ff] shrink-0 tabular-nums">🫧{Math.round(air)}%</span>
@@ -281,7 +288,7 @@ export const Hud: React.FC<HudProps> = React.memo(({
         ) : (
         <div
           className={`storybook-panel border border-[#ffd3e2] dark:border-[#6b4a7a] rounded-2xl text-[#4a3550] dark:text-[#fdeeff] ${
-            isLandscapePhone ? 'px-2.5 py-1.5 flex flex-col gap-1' : 'p-2 sm:p-3 flex flex-col gap-1.5 sm:gap-2'
+            isCompactHud ? 'px-2.5 py-1.5 flex flex-col gap-1' : 'p-2 sm:p-3 flex flex-col gap-1.5 sm:gap-2'
           }`}
         >
           {/* Header Row: Location, Season Theme & Minimize Toggle */}
@@ -328,8 +335,8 @@ export const Hud: React.FC<HudProps> = React.memo(({
             </div>
           </div>
 
-          {/* Current Weather Message + Small Gameplay Effect Reference Icons */}
-          {weather && (() => {
+          {/* Current Weather Message + Small Gameplay Effect Reference Icons (Hidden in compact phone view to reduce HUD height) */}
+          {weather && !isLandscapePhone && !isPhone && (() => {
             const rawMsg = (weather.ambientMessage || weather.name).trim();
             const cleanMsg =
               rawMsg.endsWith(weather.icon)
@@ -351,14 +358,14 @@ export const Hud: React.FC<HudProps> = React.memo(({
                 </div>
                 <WeatherEffectBadges
                   badges={weather.effectBadges}
-                  compact={isLandscapePhone || isPhone}
+                  compact={isTablet || isShortHeight}
                 />
               </div>
             );
           })()}
 
           {/* Stats Row */}
-          {isLandscapePhone ? (
+          {isCompactHud ? (
             <div className="flex items-center gap-2 text-[10.5px] font-black opacity-95 overflow-x-auto scrollbar-none tabular-nums">
               <span title="Star Gems">✨{starsGot}/{starsTotal}</span>
               <span title="Sea Pearls">🐚{pearlsGot}/{pearlsTotal}</span>
@@ -398,8 +405,8 @@ export const Hud: React.FC<HudProps> = React.memo(({
             </div>
           )}
 
-          {/* Vitals Bars (Inline on Compact Landscape Phones, Stacked on Larger Landscape Screens) */}
-          {isLandscapePhone ? (
+          {/* Vitals Bars (Inline on Compact Phones/Tablets, Stacked on Larger Screens) */}
+          {isCompactHud ? (
             <div className="flex items-center gap-2 pt-0.5">
               <div className="flex items-center gap-1 flex-1 min-w-0">
                 <span className="text-[9px] font-black opacity-75">⚡</span>
@@ -676,7 +683,7 @@ export const Hud: React.FC<HudProps> = React.memo(({
       </div>
 
       {/* Top Right: Minimap & Responsive Quick Action Menu Dock */}
-      <div className="absolute right-2 sm:right-3 top-2 sm:top-3 pt-safe pr-safe flex flex-col items-end gap-1.5 sm:gap-2 pointer-events-auto">
+      <div className="absolute right-1.5 sm:right-3 top-1.5 sm:top-3 pt-safe pr-safe flex flex-col items-end gap-1 sm:gap-1.5 pointer-events-auto">
         {/* Minimap Card with Collapse Toggle */}
         <div className="relative group flex items-center gap-1.5">
           {minimapCollapsed ? (
@@ -722,11 +729,11 @@ export const Hud: React.FC<HudProps> = React.memo(({
                   height={128}
                   className={`rounded-2xl border-2 border-[#fffaf2]/90 dark:border-[#8e6bb5]/90 ring-1 ring-[#ff7aa8]/45 bg-[#271d31] transition-all duration-200 group-hover:border-[#ffd23f] ${
                     isLandscapePhone
-                      ? 'w-16 h-16'
+                      ? 'w-14 h-14'
                       : isPhone
-                      ? 'w-[72px] h-[72px]'
+                      ? 'w-16 h-16'
                       : isTablet
-                      ? 'w-24 h-24'
+                      ? 'w-20 h-20'
                       : 'w-28 h-28'
                   }`}
                 />
@@ -842,7 +849,7 @@ export const Hud: React.FC<HudProps> = React.memo(({
             useTouchUI
               ? isPhone
                 ? 'hidden'
-                : 'hidden sm:flex bottom-[max(1.25rem,env(safe-area-inset-bottom,0px))]'
+                : 'hidden sm:flex bottom-[max(0.85rem,env(safe-area-inset-bottom,0px))]'
               : 'flex bottom-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:bottom-[max(1rem,env(safe-area-inset-bottom,0px))]'
           }`}
         >
@@ -859,7 +866,7 @@ export const Hud: React.FC<HudProps> = React.memo(({
           useTouchUI
             ? isPhone
               ? 'hidden'
-              : 'hidden sm:flex bottom-[max(1.25rem,env(safe-area-inset-bottom,0px))] max-w-[calc(100vw-28rem)] lg:max-w-[min(600px,calc(100vw-28rem))]'
+              : 'hidden sm:flex bottom-[max(0.85rem,env(safe-area-inset-bottom,0px))] max-w-[calc(100vw-24rem)] lg:max-w-[min(600px,calc(100vw-26rem))]'
             : 'flex bottom-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:bottom-[max(1rem,env(safe-area-inset-bottom,0px))] max-w-[calc(100vw-18.5rem)] md:max-w-[calc(100vw-21rem)] lg:max-w-fit'
         }`}
       >

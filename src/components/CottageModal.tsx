@@ -666,7 +666,7 @@ const RoomInterior3DCanvas: React.FC<{
 
   return (
     <div
-      className={`relative w-full aspect-16/10 min-h-[200px] sm:min-h-[265px] max-h-[42dvh] sm:max-h-none rounded-2xl border-2 border-[#e8bfd1] dark:border-[#5d3d70] overflow-hidden shadow-inner select-none ${
+      className={`relative w-full aspect-16/10 min-h-[160px] sm:min-h-[210px] max-h-[38dvh] lg:max-h-[420px] rounded-2xl border-2 border-[#e8bfd1] dark:border-[#5d3d70] overflow-hidden shadow-inner select-none ${
         movingDecoId ? 'cursor-crosshair ring-2 ring-[#ffd23f]' : 'cursor-grab active:cursor-grabbing'
       }`}
       onPointerDown={handlePointerDown}
@@ -768,6 +768,7 @@ export const CottageModal: React.FC<CottageModalProps> = ({
   onClose,
 }) => {
   const device = useDeviceProfile();
+  const isCompact = device.isPhone || device.isLandscapePhone || device.isShortHeight;
   const [activeTab, setActiveTab] = useState<TabKey>(currentRoom3D || 'living');
   const [feedback, setFeedback] = useState<string>('');
   const [isArrangeMode, setIsArrangeMode] = useState(false);
@@ -1597,19 +1598,35 @@ export const CottageModal: React.FC<CottageModalProps> = ({
   // Full Centered Modal with Real Interactive Three.js 3D Architectural Preview
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-modal-safe bg-[#160f24]/92 pointer-events-auto select-none animate-in fade-in duration-200">
-      <div className="w-full max-w-5xl storybook-modal rounded-2xl sm:rounded-3xl p-3 sm:p-5 flex flex-col gap-2.5 sm:gap-3 max-h-[94dvh] overflow-hidden">
+      <div
+        className={`w-full max-w-5xl storybook-modal rounded-2xl sm:rounded-3xl flex flex-col overflow-hidden ${
+          isCompact ? 'p-2 sm:p-3 gap-1.5 max-h-[97dvh]' : 'p-3 sm:p-5 gap-2.5 sm:gap-3 max-h-[94dvh]'
+        }`}
+      >
         {/* Top Header */}
-        <div className="flex items-center justify-between gap-2 sm:gap-3 border-b border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 pb-2 shrink-0">
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-[#ffe6f0] dark:bg-[#492c56] border border-[#f5bfd6] dark:border-[#6a447c] flex items-center justify-center text-xl sm:text-2xl shrink-0">
+        <div
+          className={`flex items-center justify-between gap-2 sm:gap-3 border-b border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 shrink-0 ${
+            isCompact ? 'pb-1.5' : 'pb-2'
+          }`}
+        >
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <div
+              className={`rounded-xl sm:rounded-2xl bg-[#ffe6f0] dark:bg-[#492c56] border border-[#f5bfd6] dark:border-[#6a447c] flex items-center justify-center shrink-0 ${
+                isCompact ? 'w-8 h-8 text-lg' : 'w-9 h-9 sm:w-10 sm:h-10 text-xl sm:text-2xl'
+              }`}
+            >
               🏡
             </div>
             <div className="min-w-0">
-              <h2 className="text-sm xs:text-base sm:text-xl font-black text-[#4a3550] dark:text-[#fdeeff] leading-tight truncate">
+              <h2
+                className={`font-black text-[#4a3550] dark:text-[#fdeeff] leading-tight truncate ${
+                  isCompact ? 'text-sm sm:text-base' : 'text-sm xs:text-base sm:text-xl'
+                }`}
+              >
                 {playerLook.name || 'Mochi'}&apos;s 3D Home &amp; Hamlet
               </h2>
               <p className="text-[10px] sm:text-xs font-bold text-[#7c5c75] dark:text-[#d5bddb] truncate tabular-nums">
-                {ROOM_META[activeTab].roleTitle} · ⚡ {Math.round(stamina)}% · ✨ {Math.round(mana)}% · 🪙 {coins} Coins
+                {ROOM_META[activeTab].shortLabel} · ⚡{Math.round(stamina)}% · ✨{Math.round(mana)}% · 🪙{coins}
               </p>
             </div>
           </div>
@@ -1622,7 +1639,9 @@ export const CottageModal: React.FC<CottageModalProps> = ({
                   onClose();
                 }}
                 title="Walk inside the full 3D house"
-                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 min-h-[36px] rounded-xl bg-linear-to-r from-[#ff7aa8] to-[#f46496] text-white text-xs font-black cursor-pointer whitespace-nowrap shadow-xs hover:brightness-105"
+                className={`inline-flex items-center gap-1 rounded-xl bg-linear-to-r from-[#ff7aa8] to-[#f46496] text-white text-xs font-black cursor-pointer whitespace-nowrap shadow-xs hover:brightness-105 ${
+                  isCompact ? 'px-2 py-1 min-h-[32px]' : 'px-2.5 sm:px-3 py-1.5 min-h-[36px]'
+                }`}
               >
                 <span>🚶</span>
                 <span className="hidden sm:inline">Walk Inside 3D</span>
@@ -1635,7 +1654,9 @@ export const CottageModal: React.FC<CottageModalProps> = ({
                   onClose();
                 }}
                 title="Teleport to Front Porch"
-                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 min-h-[36px] rounded-xl storybook-card hover:border-[#ff7aa8] text-xs font-black text-[#4a3550] dark:text-[#fdeeff] cursor-pointer whitespace-nowrap transition-colors"
+                className={`inline-flex items-center gap-1 rounded-xl storybook-card hover:border-[#ff7aa8] text-xs font-black text-[#4a3550] dark:text-[#fdeeff] cursor-pointer whitespace-nowrap transition-colors ${
+                  isCompact ? 'px-2 py-1 min-h-[32px]' : 'px-2.5 sm:px-3 py-1.5 min-h-[36px]'
+                }`}
               >
                 <span>🚪</span>
                 <span className="hidden sm:inline">Front Porch</span>
@@ -1644,7 +1665,7 @@ export const CottageModal: React.FC<CottageModalProps> = ({
             <button
               onClick={onClose}
               aria-label="Close house"
-              className="w-9 h-9 rounded-full storybook-card hover:bg-[#ff7aa8] hover:text-white text-[#4a3550] dark:text-[#fdeeff] font-black text-sm flex items-center justify-center transition-all cursor-pointer shrink-0"
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full storybook-card hover:bg-[#ff7aa8] hover:text-white text-[#4a3550] dark:text-[#fdeeff] font-black text-sm flex items-center justify-center transition-all cursor-pointer shrink-0"
             >
               ✕
             </button>
@@ -1660,7 +1681,9 @@ export const CottageModal: React.FC<CottageModalProps> = ({
               <button
                 key={key}
                 onClick={() => handleTabSwitch(key)}
-                className={`flex-1 min-w-fit min-h-[38px] py-1.5 px-3 rounded-lg sm:rounded-xl text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5 ${
+                className={`flex-1 min-w-fit rounded-lg sm:rounded-xl text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5 ${
+                  isCompact ? 'min-h-[32px] py-1 px-2.5' : 'min-h-[38px] py-1.5 px-3'
+                } ${
                   active
                     ? 'bg-[#ff7aa8] text-white shadow-xs'
                     : 'text-[#5a425f] dark:text-[#d8c7df] hover:bg-white/60 dark:hover:bg-black/25'

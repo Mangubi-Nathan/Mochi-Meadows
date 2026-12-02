@@ -26,7 +26,7 @@ import { useDeviceProfile } from '../game/useDeviceProfile';
 
 export type MapLayerId = 0 | 1 | 2 | 3 | 4;
 
-const MIN_ZOOM = 0.35;
+const MIN_ZOOM = 0.14;
 const MAX_ZOOM = 10.0;
 const BASE_MAP_SIZE = N * 4; // 1680px base coordinate canvas
 
@@ -827,6 +827,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   const device = useDeviceProfile();
   const isLandscapePhone = device.isLandscapePhone;
   const isPhone = device.isPhone;
+  const isCompactMap = isPhone || isLandscapePhone || device.isTablet || device.isShortHeight;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const insetCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -836,10 +837,11 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     playerPos.sky ? 2 : playerPos.dive ? 1 : playerPos.glowdeep ? 3 : playerPos.moonroad ? 4 : 0
   );
 
-  // Filters & Search (auto-compact on landscape phones so map canvas stays generous)
+  // Filters, Legend & Search (collapsed by default on phones & tablets so map stays 85%+ visible)
   const [filterType, setFilterType] = useState<'all' | 'towns' | 'npcs' | 'treasures' | 'quests'>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [mobileToolsOpen, setMobileToolsOpen] = useState(() => !device.isLandscapePhone);
+  const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
+  const [legendExpanded, setLegendExpanded] = useState(() => !device.isPhone && !device.isTablet && !device.isShortHeight);
 
   // Camera state managed in refs for 60fps smooth animation, synced cleanly to React UI state
   const camRef = useRef({ x: 0, y: 0, zoom: 1.05 });
@@ -926,12 +928,12 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     [allTowns, selectedLayer]
   );
 
-  // Active town to display in the anchored floating map tooltip (hovered town takes precedence over pinned town)
+  // Active town to display in the anchored floating map tooltip (avoid duplicate popup on compact touch devices when side/bottom card is open)
   const activeTooltipTown = useMemo(() => {
     if (hoveredTown && hoveredTown.town.w === selectedLayer) {
       return hoveredTown;
     }
-    if (selectedArea?.townObj && selectedArea.townObj.w === selectedLayer) {
+    if (!isCompactMap && selectedArea?.townObj && selectedArea.townObj.w === selectedLayer) {
       return {
         town: selectedArea.townObj,
         title: selectedArea.title,
@@ -940,7 +942,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       };
     }
     return null;
-  }, [hoveredTown, selectedArea, selectedLayer]);
+  }, [hoveredTown, selectedArea, selectedLayer, isCompactMap]);
 
   const activeTooltipTownRef = useRef(activeTooltipTown);
   activeTooltipTownRef.current = activeTooltipTown;
@@ -1319,13 +1321,20 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     });
   }, [terrain, underwaterDecor, townMap, skyTerrain, skyDecor, season]);
 
-  // Center on player on initial load
+  // Center on player on initial load with viewport-proportionate zoom
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
     const w = container.clientWidth;
     const h = container.clientHeight;
-    const initZoom = w < 640 ? 0.85 : 1.1;
+    const minSide = Math.min(w, h);
+    const fitRatio = minSide / BASE_MAP_SIZE;
+    const initZoom =
+      w < 640 || h < 540
+        ? Math.max(MIN_ZOOM, Math.min(0.68, fitRatio * 1.85))
+        : minSide < 780
+        ? Math.max(0.45, Math.min(0.95, fitRatio * 2.0))
+        : 1.05;
 
     const playerNormX = (playerPos.x / (N * T)) * BASE_MAP_SIZE;
     const playerNormY = (playerPos.y / (N * T)) * BASE_MAP_SIZE;
@@ -3171,25 +3180,153 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   const activePhase = PHASE_META[selectedLayer];
   const zoomPercent = Math.round(zoomUi * 100);
 
-  const showToolbarRows = !isLandscapePhone || mobileToolsOpen;
+  const showDesktopToolbarRows = !isCompactMap;
+  const showFloatingToolsDrawer = isCompactMap && mobileToolsOpen;
+
+  const renderFiltersAndSearchRow = (isDrawer: boolean) => (
+    <div
+      className={`${
+        isDrawer
+          ? 'px-2.5 py-1.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-1.5'
+          : 'px-2 sm:px-3 py-1.5 border-b border-[#ffd3e2]/40 dark:border-[#5a3a6b]/40 flex items-center justify-between gap-2 bg-[#fffaf2]/80 dark:bg-[#20152b]/80 shrink-0'
+      } overflow-visible`}
+    >
+      <div className="flex items-center gap-1 overflow-x-auto touch-pan-x text-xs font-black py-0.5 scrollbar-none flex-nowrap shrink min-w-0">
+        <span className="text-[10px] sm:text-[11px] opacity-60 mr-0.5 hidden md:inline">Show:</span>
+        {[
+          ['all', 'All'],
+          ['towns', '🏘️ Landmarks'],
+          ['npcs', '👥 Islanders'],
+          ['treasures', '✨ Loot & Echoes'],
+          ['quests', '📜 Quests'],
+        ].map(([fKey, label]) => (
+          <button
+            key={fKey}
+            onClick={() => setFilterType(fKey as 'all' | 'towns' | 'npcs' | 'treasures' | 'quests')}
+            className={`min-h-[30px] px-2 sm:px-2.5 py-1 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+              filterType === fKey
+                ? 'bg-[#ffd23f] text-[#4a3550] shadow-xs font-black'
+                : 'bg-white/60 dark:bg-white/10 hover:bg-white text-[#5a425f] dark:text-[#d4c3db]'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      <div className="relative w-36 xs:w-44 sm:w-52 shrink-0">
+        <input
+          type="text"
+          placeholder="🔍 Search & Fly..."
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          className="w-full text-xs bg-white dark:bg-[#1c1326] border border-[#ffd3e2] dark:border-[#5a3a6b] rounded-xl px-2.5 py-1 text-[#4a3550] dark:text-[#fdeeff] placeholder:text-[#5a425f]/50 outline-none focus:border-[#ff7aa8]"
+        />
+        {searchResults.length > 0 && (
+          <div className="absolute right-0 top-8 w-64 bg-white dark:bg-[#271d31] border-2 border-[#ffd3e2] dark:border-[#5a3a6b] rounded-2xl shadow-xl z-50 p-1 flex flex-col gap-1 max-h-[45dvh] overflow-y-auto">
+            {searchResults.map((res, idx) => (
+              <button
+                key={`${res.title}-${idx}`}
+                onClick={() => {
+                  flyToWorld(res.x, res.y, 2.75, res.layer);
+                  setSearchQuery('');
+                  if (isCompactMap) setMobileToolsOpen(false);
+                }}
+                className="w-full text-left p-2 rounded-xl hover:bg-[#ffd3e2]/40 dark:hover:bg-[#5a3a6b]/40 text-xs flex items-center justify-between cursor-pointer"
+              >
+                <div className="min-w-0 pr-2">
+                  <p className="font-black text-[#4a3550] dark:text-[#fdeeff] truncate">{res.title}</p>
+                  <p className="text-[10px] text-[#ff7aa8] truncate">{res.subtitle}</p>
+                </div>
+                <span className="text-xs shrink-0 font-bold">🔎 Zoom</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  const renderQuickHubsRow = (isDrawer: boolean) => (
+    <div
+      className={`${
+        isDrawer
+          ? 'px-2.5 pb-2 pt-0.5 flex items-center gap-1.5 overflow-x-auto touch-pan-x scrollbar-none'
+          : 'px-2 sm:px-3 py-1 border-b border-[#ffd3e2]/40 dark:border-[#5a3a6b]/40 flex items-center gap-1.5 overflow-x-auto touch-pan-x scrollbar-none bg-[#fdf3f9]/85 dark:bg-[#1a1124]/90 shrink-0'
+      }`}
+    >
+      <span className="text-[10px] font-black text-[#5a425f] dark:text-[#c4b3cc] uppercase tracking-wide whitespace-nowrap shrink-0">
+        Zoom Into:
+      </span>
+      <button
+        onClick={() => {
+          handleFitAll();
+          if (isCompactMap) setMobileToolsOpen(false);
+        }}
+        className="min-h-[28px] px-2 py-0.5 rounded-lg bg-white/80 dark:bg-white/10 hover:bg-[#ffd23f] hover:text-[#4a3550] text-[10px] sm:text-[11px] font-black text-[#4a3550] dark:text-[#fdeeff] border border-[#ffd3e2]/80 dark:border-[#5a3a6b] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+      >
+        🗺️ Full {activePhase.shortLabel}
+      </button>
+      {activeFocusHubs.map((hub) => {
+        const isActive = selectedArea?.id === hub.detail.id;
+        return (
+          <button
+            key={hub.id}
+            onClick={() => {
+              flyToWorld(hub.tx * T, hub.ty * T, hub.zoom);
+              const { paces, dir } = getNavInfo(hub.tx * T, hub.ty * T);
+              setSelectedArea({
+                ...hub.detail,
+                distancePaces: paces,
+                direction: dir,
+              });
+              if (isCompactMap) setMobileToolsOpen(false);
+            }}
+            className={`min-h-[28px] px-2 py-0.5 rounded-lg text-[10px] sm:text-[11px] font-black whitespace-nowrap shrink-0 cursor-pointer transition-all flex items-center gap-1 border ${
+              isActive
+                ? 'bg-[#ff7aa8] text-white border-[#ff7aa8] shadow-xs'
+                : 'bg-white/70 dark:bg-white/5 hover:bg-white dark:hover:bg-white/15 text-[#4a3550] dark:text-[#e7d8f0] border-[#ffd3e2]/70 dark:border-[#5a3a6b]/70'
+            }`}
+          >
+            <span>{hub.icon}</span>
+            <span>{hub.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#160f22]/94 flex flex-col items-center justify-center p-1.5 sm:p-modal-safe select-none animate-in fade-in duration-200">
-      <div className="relative w-full max-w-6xl h-[96dvh] sm:h-[94dvh] storybook-modal rounded-2xl sm:rounded-3xl flex flex-col overflow-hidden">
-        {/* Top Header Bar */}
+    <div
+      className={`fixed inset-0 z-50 bg-[#160f22]/94 flex flex-col items-center justify-center select-none animate-in fade-in duration-200 ${
+        isCompactMap ? 'p-0.5 sm:p-1.5 pt-safe pb-safe pl-safe pr-safe' : 'p-modal-safe'
+      }`}
+    >
+      <div
+        className={`relative w-full storybook-modal flex flex-col overflow-hidden ${
+          isCompactMap
+            ? 'h-full rounded-xl sm:rounded-2xl max-w-none'
+            : 'max-w-6xl h-[94dvh] rounded-3xl'
+        }`}
+      >
+        {/* Top Header Bar: Always Strictly Single-Line on Compact Devices */}
         <div
           className={`${
-            isLandscapePhone ? 'px-2.5 py-1.5 gap-1.5' : 'p-2.5 sm:p-3.5 gap-2'
-          } border-b border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 flex flex-wrap items-center justify-between bg-white/55 dark:bg-black/20 shrink-0`}
+            isCompactMap ? 'px-2 py-1 gap-1.5' : 'px-3.5 py-2.5 gap-2'
+          } border-b border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 flex flex-nowrap items-center justify-between bg-white/55 dark:bg-black/20 shrink-0`}
         >
-          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-            <span className={`${isLandscapePhone ? 'text-lg' : 'text-xl sm:text-2xl'} shrink-0`}>🗺️</span>
+          <div className="flex items-center gap-1.5 min-w-0 shrink-0">
+            <span className={`${isCompactMap ? 'text-base' : 'text-xl sm:text-2xl'} shrink-0`}>🗺️</span>
             <div className="min-w-0">
-              <h2 className="text-xs sm:text-lg font-black text-[#4a3550] dark:text-[#fdeeff] leading-tight truncate">
-                {isPhone ? 'Five-Phase Atlas' : 'Mochi Meadows 2: Five-Phase Atlas'}
+              <h2
+                className={`font-black text-[#4a3550] dark:text-[#fdeeff] leading-tight truncate ${
+                  isLandscapePhone ? 'text-xs hidden xs:block' : isPhone ? 'text-xs' : 'text-sm sm:text-lg'
+                }`}
+              >
+                {isCompactMap ? 'World Atlas' : 'Mochi Meadows 2: Five-Phase Atlas'}
               </h2>
-              {!isLandscapePhone && (
-                <p className="text-[10px] sm:text-xs text-[#5a425f] dark:text-[#c4b3cc] font-bold truncate">
+              {!isCompactMap && (
+                <p className="text-[11px] text-[#5a425f] dark:text-[#c4b3cc] font-bold truncate">
                   Now in: <span className="text-[#d85784] dark:text-[#ff9ec0]">{currentBiomeName}</span> · Viewing{' '}
                   <span className="font-black" style={{ color: activePhase.accent }}>
                     {activePhase.title}
@@ -3199,12 +3336,12 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 max-w-full">
+          <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 flex-1 justify-end">
             {/* Layer / Phase Selector Segmented Controls */}
-            <div className="flex storybook-well p-0.5 sm:p-1 rounded-xl sm:rounded-2xl gap-0.5 sm:gap-1 overflow-x-auto touch-pan-x scrollbar-none max-w-[66vw] sm:max-w-none">
+            <div className="flex storybook-well p-0.5 rounded-xl gap-0.5 overflow-x-auto touch-pan-x scrollbar-none min-w-0">
               <button
                 onClick={() => handleSelectLayer(0)}
-                className={`min-h-[30px] px-2 sm:px-2.5 py-1 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`min-h-[30px] px-2 sm:px-2.5 py-1 rounded-lg text-[10.5px] sm:text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                   selectedLayer === 0
                     ? 'bg-[#ff7aa8] text-white shadow-xs'
                     : 'text-[#4a3550] dark:text-[#d4c3db] hover:text-[#ff7aa8]'
@@ -3214,7 +3351,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               </button>
               <button
                 onClick={() => handleSelectLayer(1)}
-                className={`min-h-[30px] px-2 sm:px-2.5 py-1 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`min-h-[30px] px-2 sm:px-2.5 py-1 rounded-lg text-[10.5px] sm:text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                   selectedLayer === 1
                     ? 'bg-[#52d6c6] text-white shadow-xs'
                     : 'text-[#4a3550] dark:text-[#d4c3db] hover:text-[#52d6c6]'
@@ -3224,7 +3361,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               </button>
               <button
                 onClick={() => handleSelectLayer(2)}
-                className={`min-h-[30px] px-2 sm:px-2.5 py-1 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`min-h-[30px] px-2 sm:px-2.5 py-1 rounded-lg text-[10.5px] sm:text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                   selectedLayer === 2
                     ? 'bg-[#8fd5ff] text-[#2b2340] shadow-xs'
                     : 'text-[#4a3550] dark:text-[#d4c3db] hover:text-[#8fd5ff]'
@@ -3234,7 +3371,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               </button>
               <button
                 onClick={() => handleSelectLayer(3)}
-                className={`min-h-[30px] px-2 sm:px-2.5 py-1 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`min-h-[30px] px-2 sm:px-2.5 py-1 rounded-lg text-[10.5px] sm:text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                   selectedLayer === 3
                     ? 'bg-[#b48cff] text-white shadow-xs'
                     : 'text-[#4a3550] dark:text-[#d4c3db] hover:text-[#b48cff]'
@@ -3244,7 +3381,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               </button>
               <button
                 onClick={() => handleSelectLayer(4)}
-                className={`min-h-[30px] px-2 sm:px-2.5 py-1 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`min-h-[30px] px-2 sm:px-2.5 py-1 rounded-lg text-[10.5px] sm:text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                   selectedLayer === 4
                     ? 'bg-[#ffd23f] text-[#2b2340] shadow-xs'
                     : 'text-[#4a3550] dark:text-[#d4c3db] hover:text-[#ffd23f]'
@@ -3254,25 +3391,25 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               </button>
             </div>
 
-            {isLandscapePhone && (
+            {isCompactMap && (
               <button
                 onClick={() => setMobileToolsOpen((v) => !v)}
-                className={`h-8 px-2 rounded-xl text-[11px] font-black flex items-center gap-1 transition-colors cursor-pointer shrink-0 ${
-                  mobileToolsOpen
+                className={`h-8 sm:h-9 px-2 sm:px-2.5 rounded-xl text-[11px] font-black flex items-center gap-1 transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
+                  mobileToolsOpen || filterType !== 'all'
                     ? 'bg-[#ffd23f] text-[#4a3550]'
                     : 'bg-[#f3e4ee] dark:bg-[#1b1424] text-[#4a3550] dark:text-[#fdeeff]'
                 }`}
                 title="Toggle filters, search & quick zoom hubs"
               >
                 <span>🔎</span>
-                <span className="hidden xs:inline">Filter</span>
+                <span className="hidden sm:inline">Search / Filter</span>
               </button>
             )}
 
             {/* Close Button */}
             <button
               onClick={onClose}
-              className="w-9 h-9 rounded-full bg-[#f3e4ee] dark:bg-[#1b1424] hover:bg-[#ff7aa8] hover:text-white text-[#4a3550] dark:text-[#fdeeff] font-black flex items-center justify-center transition-all cursor-pointer shadow-xs active:scale-95 text-sm shrink-0"
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[#f3e4ee] dark:bg-[#1b1424] hover:bg-[#ff7aa8] hover:text-white text-[#4a3550] dark:text-[#fdeeff] font-black flex items-center justify-center transition-all cursor-pointer shadow-xs active:scale-95 text-sm shrink-0"
               title={showKeyboardHints ? 'Close Map (Esc)' : 'Close Map'}
             >
               ✕
@@ -3280,102 +3417,12 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
           </div>
         </div>
 
-        {/* Second Utility Row: Filter Chips & Search Bar */}
-        {showToolbarRows && (
-          <div className="px-2 sm:px-3 py-1.5 border-b border-[#ffd3e2]/40 dark:border-[#5a3a6b]/40 flex items-center justify-between gap-2 bg-[#fffaf2]/80 dark:bg-[#20152b]/80 overflow-visible shrink-0">
-            <div className="flex items-center gap-1 overflow-x-auto touch-pan-x text-xs font-black py-0.5 scrollbar-none flex-nowrap shrink min-w-0">
-              <span className="text-[10px] sm:text-[11px] opacity-60 mr-0.5 hidden md:inline">Show:</span>
-              {[
-                ['all', 'All'],
-                ['towns', '🏘️ Landmarks'],
-                ['npcs', '👥 Islanders'],
-                ['treasures', '✨ Loot & Echoes'],
-                ['quests', '📜 Quests'],
-              ].map(([fKey, label]) => (
-                <button
-                  key={fKey}
-                  onClick={() => setFilterType(fKey as 'all' | 'towns' | 'npcs' | 'treasures' | 'quests')}
-                  className={`min-h-[30px] px-2 sm:px-2.5 py-1 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                    filterType === fKey
-                      ? 'bg-[#ffd23f] text-[#4a3550] shadow-xs scale-102 font-black'
-                      : 'bg-white/50 dark:bg-white/5 hover:bg-white text-[#5a425f] dark:text-[#d4c3db]'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-
-            <div className="relative w-32 xs:w-44 sm:w-56 shrink-0">
-              <input
-                type="text"
-                placeholder="🔍 Search & Fly..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full text-xs bg-white dark:bg-[#1c1326] border border-[#ffd3e2] dark:border-[#5a3a6b] rounded-xl px-2.5 py-1.5 text-[#4a3550] dark:text-[#fdeeff] placeholder:text-[#5a425f]/50 outline-none focus:border-[#ff7aa8]"
-              />
-              {searchResults.length > 0 && (
-                <div className="absolute right-0 top-9 w-64 bg-white dark:bg-[#271d31] border-2 border-[#ffd3e2] dark:border-[#5a3a6b] rounded-2xl shadow-xl z-40 p-1 flex flex-col gap-1 max-h-[45dvh] overflow-y-auto">
-                  {searchResults.map((res, idx) => (
-                    <button
-                      key={`${res.title}-${idx}`}
-                      onClick={() => {
-                        flyToWorld(res.x, res.y, 2.75, res.layer);
-                        setSearchQuery('');
-                      }}
-                      className="w-full text-left p-2 rounded-xl hover:bg-[#ffd3e2]/40 dark:hover:bg-[#5a3a6b]/40 text-xs flex items-center justify-between cursor-pointer"
-                    >
-                      <div className="min-w-0 pr-2">
-                        <p className="font-black text-[#4a3550] dark:text-[#fdeeff] truncate">{res.title}</p>
-                        <p className="text-[10px] text-[#ff7aa8] truncate">{res.subtitle}</p>
-                      </div>
-                      <span className="text-xs shrink-0 font-bold">🔎 Zoom</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Third Row: Layer Quick-Focus Hubs for Instant Detail Zoom */}
-        {showToolbarRows && (
-          <div className="px-2 sm:px-3 py-1 border-b border-[#ffd3e2]/40 dark:border-[#5a3a6b]/40 flex items-center gap-1.5 overflow-x-auto touch-pan-x scrollbar-none bg-[#fdf3f9]/85 dark:bg-[#1a1124]/90 shrink-0">
-            <span className="text-[10px] font-black text-[#5a425f] dark:text-[#c4b3cc] uppercase tracking-wide whitespace-nowrap shrink-0">
-              Zoom Into:
-            </span>
-            <button
-              onClick={handleFitAll}
-              className="min-h-[28px] px-2 py-0.5 rounded-lg bg-white/80 dark:bg-white/10 hover:bg-[#ffd23f] hover:text-[#4a3550] text-[10px] sm:text-[11px] font-black text-[#4a3550] dark:text-[#fdeeff] border border-[#ffd3e2]/80 dark:border-[#5a3a6b] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-            >
-              🗺️ Full {activePhase.shortLabel}
-            </button>
-            {activeFocusHubs.map((hub) => {
-              const isActive = selectedArea?.id === hub.detail.id;
-              return (
-                <button
-                  key={hub.id}
-                  onClick={() => {
-                    flyToWorld(hub.tx * T, hub.ty * T, hub.zoom);
-                    const { paces, dir } = getNavInfo(hub.tx * T, hub.ty * T);
-                    setSelectedArea({
-                      ...hub.detail,
-                      distancePaces: paces,
-                      direction: dir,
-                    });
-                  }}
-                  className={`min-h-[28px] px-2 py-0.5 rounded-lg text-[10px] sm:text-[11px] font-black whitespace-nowrap shrink-0 cursor-pointer transition-all flex items-center gap-1 border ${
-                    isActive
-                      ? 'bg-[#ff7aa8] text-white border-[#ff7aa8] shadow-xs'
-                      : 'bg-white/70 dark:bg-white/5 hover:bg-white dark:hover:bg-white/15 text-[#4a3550] dark:text-[#e7d8f0] border-[#ffd3e2]/70 dark:border-[#5a3a6b]/70'
-                  }`}
-                >
-                  <span>{hub.icon}</span>
-                  <span>{hub.label}</span>
-                </button>
-              );
-            })}
-          </div>
+        {/* Desktop Fixed Toolbars */}
+        {showDesktopToolbarRows && (
+          <>
+            {renderFiltersAndSearchRow(false)}
+            {renderQuickHubsRow(false)}
+          </>
         )}
 
         {/* Map Viewport Area */}
@@ -3391,40 +3438,90 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         >
           <canvas ref={canvasRef} onClick={handleCanvasClick} className="block w-full h-full" />
 
-          {/* Active Phase Legend & Access Pill */}
-          <div className="absolute left-2 top-2 sm:left-3 sm:top-3 pointer-events-none z-10 max-w-[78vw] sm:max-w-md flex flex-col gap-1">
-            <div className="bg-[#1b1228]/92 text-white border border-white/15 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl shadow-lg flex flex-col gap-0.5 sm:gap-1">
-              <div className="flex items-center gap-1.5 text-[10px] sm:text-xs font-black">
-                <span className="truncate">{activePhase.label}</span>
-                <span className="hidden sm:inline opacity-40">·</span>
-                <span className="hidden sm:inline opacity-85 font-bold truncate">
-                  {selectedLayer === 1 && useTouchUI && !showKeyboardHints
-                    ? 'Swim in water and tap 🤿 Dive'
-                    : selectedLayer === 2 && useTouchUI && !showKeyboardHints
-                    ? 'Cast Cloud Wings (☁️ in Spells) to soar'
-                    : selectedLayer === 4 && useTouchUI && !showKeyboardHints
-                    ? 'Cast Dreamwalk (🌙 in Spells) on starry nights'
-                    : activePhase.howToReach}
-                </span>
-              </div>
-              <div className={`${isLandscapePhone ? 'hidden' : 'hidden xs:flex'} items-center flex-wrap gap-x-2.5 gap-y-0.5 text-[9.5px] sm:text-[10px] font-bold opacity-90`}>
-                {activePhase.legend.map((item) => (
-                  <span key={item.label} className="flex items-center gap-1">
-                    <span
-                      className="w-2 h-2 rounded-full inline-block border border-white/60"
-                      style={{ backgroundColor: item.dot }}
-                    />
-                    <span>{item.label}</span>
-                  </span>
-                ))}
-                {visitedTownsOnLayer.length >= 2 && (
-                  <span className="flex items-center gap-1 text-[#ffd23f] font-black">
-                    <span className="w-3 h-0.5 border-t-2 border-dashed border-[#ffd23f] inline-block" />
-                    <span>Visited Routes ({visitedTownsOnLayer.length})</span>
-                  </span>
+          {/* Floating Overlay Drawer for Filters/Search/Quick-Hubs on Phones & Tablets */}
+          {showFloatingToolsDrawer && (
+            <div
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
+              className="absolute inset-x-1.5 top-1.5 z-30 rounded-2xl bg-[#fffaf2]/96 dark:bg-[#221730]/96 border-2 border-[#ffd3e2] dark:border-[#6b4a7a] shadow-2xl overflow-visible"
+            >
+              {renderFiltersAndSearchRow(true)}
+              {renderQuickHubsRow(true)}
+            </div>
+          )}
+
+          {/* Active Phase Legend & Access Pill (Compact Toggle Chip on Phones & Tablets) */}
+          <div className="absolute left-2 top-2 sm:left-3 sm:top-3 z-10 max-w-[78vw] sm:max-w-md flex flex-col gap-1 pointer-events-none">
+            {isCompactMap ? (
+              <div className="pointer-events-auto flex flex-col items-start gap-1">
+                <button
+                  type="button"
+                  onClick={() => setLegendExpanded((v) => !v)}
+                  className="bg-[#1b1228]/90 text-white border border-white/20 px-2.5 py-1 rounded-xl shadow-md flex items-center gap-1.5 text-[10.5px] font-black cursor-pointer hover:border-[#ffd23f]"
+                >
+                  <span>{activePhase.label}</span>
+                  <span className="opacity-70">· {legendExpanded ? 'Hide Legend ▴' : 'Legend ▾'}</span>
+                </button>
+                {legendExpanded && (
+                  <div className="bg-[#1b1228]/94 text-white border border-white/15 px-2.5 py-1.5 rounded-xl shadow-xl flex flex-col gap-1 max-w-[72vw]">
+                    <div className="text-[10px] font-bold opacity-85">
+                      {selectedLayer === 1 && useTouchUI && !showKeyboardHints
+                        ? 'Swim in water and tap 🤿 Dive'
+                        : selectedLayer === 2 && useTouchUI && !showKeyboardHints
+                        ? 'Cast Cloud Wings (☁️ in Spells) to soar'
+                        : selectedLayer === 4 && useTouchUI && !showKeyboardHints
+                        ? 'Cast Dreamwalk (🌙 in Spells) on starry nights'
+                        : activePhase.howToReach}
+                    </div>
+                    <div className="flex items-center flex-wrap gap-x-2.5 gap-y-0.5 text-[9.5px] font-bold">
+                      {activePhase.legend.map((item) => (
+                        <span key={item.label} className="flex items-center gap-1">
+                          <span
+                            className="w-2 h-2 rounded-full inline-block border border-white/60"
+                            style={{ backgroundColor: item.dot }}
+                          />
+                          <span>{item.label}</span>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
                 )}
               </div>
-            </div>
+            ) : (
+              <div className="bg-[#1b1228]/92 text-white border border-white/15 px-2.5 py-1.5 rounded-xl shadow-lg flex flex-col gap-1">
+                <div className="flex items-center gap-1.5 text-xs font-black">
+                  <span className="truncate">{activePhase.label}</span>
+                  <span className="opacity-40">·</span>
+                  <span className="opacity-85 font-bold truncate">
+                    {selectedLayer === 1 && useTouchUI && !showKeyboardHints
+                      ? 'Swim in water and tap 🤿 Dive'
+                      : selectedLayer === 2 && useTouchUI && !showKeyboardHints
+                      ? 'Cast Cloud Wings (☁️ in Spells) to soar'
+                      : selectedLayer === 4 && useTouchUI && !showKeyboardHints
+                      ? 'Cast Dreamwalk (🌙 in Spells) on starry nights'
+                      : activePhase.howToReach}
+                  </span>
+                </div>
+                <div className="flex items-center flex-wrap gap-x-2.5 gap-y-0.5 text-[10px] font-bold opacity-90">
+                  {activePhase.legend.map((item) => (
+                    <span key={item.label} className="flex items-center gap-1">
+                      <span
+                        className="w-2 h-2 rounded-full inline-block border border-white/60"
+                        style={{ backgroundColor: item.dot }}
+                      />
+                      <span>{item.label}</span>
+                    </span>
+                  ))}
+                  {visitedTownsOnLayer.length >= 2 && (
+                    <span className="flex items-center gap-1 text-[#ffd23f] font-black">
+                      <span className="w-3 h-0.5 border-t-2 border-dashed border-[#ffd23f] inline-block" />
+                      <span>Visited Routes ({visitedTownsOnLayer.length})</span>
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Live Hover Coordinate & Micro-Terrain Badge */}
             {hoverInfo && (
@@ -3538,10 +3635,10 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
             </div>
           )}
 
-          {/* Interactive Overview Minimap Inset (shows automatically when zoomed >= 155%) */}
-          {zoomUi >= 1.55 && (
+          {/* Interactive Overview Minimap Inset (shows automatically when zoomed >= 155%, hides while compact side inspector is open) */}
+          {zoomUi >= 1.55 && !(isCompactMap && selectedArea) && (
             <div
-              className="absolute right-2.5 top-2.5 sm:right-3 sm:top-3 z-10 rounded-xl overflow-hidden border-2 border-[#ffd23f]/80 bg-[#140d21]/90 shadow-xl cursor-crosshair touch-none"
+              className="absolute right-2 top-2 sm:right-3 sm:top-3 z-10 rounded-xl overflow-hidden border-2 border-[#ffd23f]/80 bg-[#140d21]/90 shadow-xl cursor-crosshair touch-none"
               title="Overview Minimap — Click or drag box to jump across this layer"
               onMouseDown={(e) => {
                 e.stopPropagation();
@@ -3582,7 +3679,11 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
           )}
 
           {/* Floating Map Zoom Slider & Navigation Controls */}
-          <div className="absolute left-2 bottom-2 sm:left-3 sm:bottom-3 max-w-[calc(100%-1rem)] overflow-x-auto touch-pan-x scrollbar-none flex items-center gap-1 sm:gap-1.5 bg-[#fffaf2fa] dark:bg-[#271d31fa] border-2 border-[#ffd3e2] dark:border-[#5a3a6b] p-1 sm:p-1.5 rounded-xl sm:rounded-2xl shadow-xl select-none z-10">
+          <div
+            className={`absolute left-2 bottom-2 sm:left-3 sm:bottom-3 max-w-[calc(100%-1rem)] overflow-x-auto touch-pan-x scrollbar-none flex items-center gap-1 bg-[#fffaf2fa] dark:bg-[#271d31fa] border-2 border-[#ffd3e2] dark:border-[#5a3a6b] rounded-xl sm:rounded-2xl shadow-xl select-none z-10 ${
+              isCompactMap ? 'p-1' : 'sm:gap-1.5 p-1 sm:p-1.5'
+            }`}
+          >
             <button
               onClick={() => handleStepZoom(0.75)}
               className="w-8 h-8 rounded-lg sm:rounded-xl bg-white/75 dark:bg-black/25 hover:bg-[#ffd3e2] text-xs sm:text-sm font-black flex items-center justify-center cursor-pointer shadow-xs active:scale-95 shrink-0"
@@ -3591,7 +3692,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               ➖
             </button>
 
-            <div className="hidden sm:flex items-center gap-1.5 px-1">
+            <div className={`${isCompactMap ? 'hidden' : 'hidden sm:flex'} items-center gap-1.5 px-1`}>
               <input
                 type="range"
                 min={MIN_ZOOM}
@@ -3609,7 +3710,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               />
             </div>
 
-            <span className="px-1.5 py-0.5 rounded-md bg-white/70 dark:bg-black/30 text-[10px] sm:text-xs font-black text-[#4a3550] dark:text-[#fdeeff] min-w-[42px] text-center tabular-nums shrink-0">
+            <span className="px-1.5 py-0.5 rounded-md bg-white/70 dark:bg-black/30 text-[10px] sm:text-xs font-black text-[#4a3550] dark:text-[#fdeeff] min-w-[40px] text-center tabular-nums shrink-0">
               {zoomPercent}%
             </span>
 
@@ -3625,30 +3726,35 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
             <button
               onClick={handleCenterOnPlayer}
-              className="min-h-[32px] px-2.5 py-1 sm:py-1.5 rounded-lg sm:rounded-xl bg-[#ff7aa8] hover:bg-[#ff6b6b] text-white text-[10px] sm:text-xs font-black flex items-center gap-1 cursor-pointer shadow-xs active:scale-95 whitespace-nowrap shrink-0"
+              className="min-h-[32px] px-2 sm:px-2.5 py-1 rounded-lg sm:rounded-xl bg-[#ff7aa8] hover:bg-[#ff6b6b] text-white text-[10px] sm:text-xs font-black flex items-center gap-1 cursor-pointer shadow-xs active:scale-95 whitespace-nowrap shrink-0"
               title={showKeyboardHints ? 'Recenter on Mochi (C)' : 'Recenter on Mochi'}
             >
               <span>📍</span>
-              <span className="hidden xs:inline">Center Me</span>
+              <span className="hidden xs:inline">{isCompactMap ? 'Me' : 'Center Me'}</span>
             </button>
             <button
               onClick={handleFitAll}
-              className="min-h-[32px] px-2.5 py-1 sm:py-1.5 rounded-lg sm:rounded-xl bg-white/75 dark:bg-black/25 hover:bg-[#ffd3e2] text-[#4a3550] dark:text-[#fdeeff] text-[10px] sm:text-xs font-black flex items-center gap-1 cursor-pointer shadow-xs active:scale-95 whitespace-nowrap shrink-0"
+              className="min-h-[32px] px-2 sm:px-2.5 py-1 rounded-lg sm:rounded-xl bg-white/75 dark:bg-black/25 hover:bg-[#ffd3e2] text-[#4a3550] dark:text-[#fdeeff] text-[10px] sm:text-xs font-black flex items-center gap-1 cursor-pointer shadow-xs active:scale-95 whitespace-nowrap shrink-0"
               title={showKeyboardHints ? 'Fit Entire Phase Map (F)' : 'Fit Entire Phase Map'}
             >
               <span>🔄</span>
-              <span className="hidden xs:inline">Fit Layer</span>
+              <span className="hidden xs:inline">{isCompactMap ? 'Fit' : 'Fit Layer'}</span>
             </button>
           </div>
 
-          {/* Floating Area Details Inspection Card */}
+          {/* Floating Area Details Inspection Card (Side-Docked in Landscape so Map Canvas Remains Clear!) */}
           {selectedArea && (
             <div
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
               className={`absolute ${
-                isPhone
-                  ? 'left-2 right-2 bottom-13 max-h-[42dvh]'
-                  : 'left-2 right-2 bottom-14 sm:left-auto sm:right-3 sm:bottom-3 sm:max-w-sm max-h-[38dvh] sm:max-h-[58dvh]'
-              } overflow-y-auto overscroll-contain storybook-modal p-3 sm:p-3.5 rounded-2xl z-20 animate-in fade-in slide-in-from-bottom-2 duration-150`}
+                isCompactMap
+                  ? device.width >= 540
+                    ? 'right-2 top-2 bottom-2 w-[min(39vw,276px)] max-h-none'
+                    : 'left-2 right-2 bottom-12 max-h-[34dvh]'
+                  : 'left-2 right-2 bottom-14 sm:left-auto sm:right-3 sm:bottom-3 sm:max-w-sm max-h-[58dvh]'
+              } overflow-y-auto overscroll-contain storybook-modal p-2.5 sm:p-3.5 rounded-2xl z-20 animate-in fade-in slide-in-from-bottom-2 duration-150`}
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2">

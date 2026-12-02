@@ -141,7 +141,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         animId = requestAnimationFrame(render);
         return;
       }
-      const { isLandscapePhone, isPhone } = deviceRef.current;
+      const { isLandscapePhone, isPhone, isTablet, isShortHeight } = deviceRef.current;
+      const isSplitCanvas = isLandscapePhone || (isTablet && isShortHeight);
       const minDelta = isPhone ? 32 : 16; // ~30fps on phones saves battery & stays silky smooth
       if (now - lastFrameMs < minDelta) {
         animId = requestAnimationFrame(render);
@@ -168,23 +169,23 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           const cycle = Math.floor(t / 8) % 4;
           csStage(ctx, W, H, t, cycle, activeSeason);
 
-          const treeX = isLandscapePhone ? W * 0.44 : W * 0.86;
-          const treeY = isLandscapePhone ? H * 0.74 : H * 0.72;
+          const treeX = isSplitCanvas ? W * 0.44 : W * 0.86;
+          const treeY = isSplitCanvas ? H * 0.74 : H * 0.72;
           const treeScale = Math.max(0.55, u / 800);
           csLitTree(ctx, treeX, treeY, treeScale, 0, activeSeason);
 
-          // Frame cast cleanly for compact landscape phones, tablets, and widescreen desktops
-          const charScaleBase = isLandscapePhone
+          // Frame cast cleanly for compact landscape phones, short tablets, and widescreen desktops
+          const charScaleBase = isSplitCanvas
             ? Math.max(2.6, u * 0.0082)
             : Math.max(3.2, u * 0.009);
-          const heroScale = isLandscapePhone
+          const heroScale = isSplitCanvas
             ? Math.max(3.4, u * 0.0108)
             : Math.max(3.8, u * 0.0118);
 
-          const xs = isLandscapePhone
+          const xs = isSplitCanvas
             ? [W * 0.09, W * 0.21, W * 0.34, W * 0.46]
             : [W * 0.18, W * 0.38, W * 0.54, W * 0.76];
-          const baseY = isLandscapePhone ? H * 0.86 : H * 0.85;
+          const baseY = isSplitCanvas ? H * 0.86 : H * 0.85;
 
           drawMochi(ctx, xs[0], baseY - H * 0.02, charScaleBase * 0.94, Math.sin(t * 2) * 1.5, 1, t % 4 < 0.12, pipLook, false, t);
           drawMochi(ctx, xs[1], baseY - H * 0.01, charScaleBase, Math.sin(t * 2.8) * 1.8, 1, t % 3.5 < 0.12, gloomLook, false, t);
@@ -328,6 +329,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   }, [playerLook, is3DBackdrop]);
 
   const isLandscapePhone = device.isLandscapePhone;
+  const isSplitLayout = isLandscapePhone || (device.isTablet && device.isShortHeight);
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-auto overflow-y-auto overscroll-contain pt-safe pb-safe pl-safe pr-safe">
@@ -348,7 +350,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       )}
       <div
         className={`min-h-full w-full flex ${
-          isLandscapePhone
+          isSplitLayout
             ? 'flex-row items-center justify-between px-4 sm:px-6 py-2 gap-4'
             : 'flex-col items-center justify-center px-3 sm:px-6 py-3 sm:pb-12 gap-3 sm:gap-4'
         }`}
@@ -357,17 +359,17 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       {/* Storybook Title Masthead */}
       <div
         className={`text-[#fff9ec] select-none animate-in fade-in slide-in-from-top-6 duration-700 shrink-0 ${
-          isLandscapePhone
+          isSplitLayout
             ? 'text-left self-start pt-2 max-w-[46%]'
             : 'text-center max-w-2xl px-2'
         }`}
       >
         <div
           className={`inline-flex items-center gap-2 text-[10px] sm:text-xs font-black tracking-[0.2em] uppercase text-[#ffe27a] mb-1 drop-shadow-[0_2px_8px_rgba(0,0,0,0.65)] ${
-            isLandscapePhone ? '' : 'justify-center'
+            isSplitLayout ? '' : 'justify-center'
           }`}
         >
-          {!isLandscapePhone && (
+          {!isSplitLayout && (
             <span className="h-[1.5px] w-6 sm:w-10 bg-linear-to-r from-transparent to-[#ffe27a]/90 rounded-full" />
           )}
           <span>🌅 The Dawn Duet</span>
@@ -375,7 +377,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </div>
         <h1
           className={`font-display font-black tracking-tight text-transparent bg-clip-text bg-linear-to-b from-[#fffdf7] via-[#fff2cf] to-[#ffd47a] drop-shadow-[0_6px_22px_rgba(32,14,48,0.75)] leading-[1.06] ${
-            isLandscapePhone
+            isSplitLayout
               ? 'text-3xl sm:text-4xl'
               : 'text-4xl xs:text-5xl sm:text-6xl md:text-7xl'
           }`}
@@ -384,7 +386,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </h1>
         <p
           className={`font-display italic font-bold mt-1 text-[#ffeab0] drop-shadow-[0_2px_10px_rgba(25,10,40,0.8)] tracking-wide ${
-            isLandscapePhone ? 'text-xs' : 'text-xs xs:text-sm sm:text-base'
+            isSplitLayout ? 'text-xs' : 'text-xs xs:text-sm sm:text-base'
           }`}
         >
           “Every dream ends. Every song doesn’t.” ♪
@@ -394,7 +396,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       {/* Unified Menu Stack */}
       <div
         className={`flex flex-col items-center w-full animate-in fade-in slide-in-from-bottom-6 duration-700 select-none shrink-0 ${
-          isLandscapePhone
+          isSplitLayout
             ? 'w-[52%] max-w-[340px] max-h-full overflow-y-auto gap-1.5 py-1 pr-1'
             : 'max-w-[330px] sm:max-w-sm px-1 gap-2 sm:gap-2.5'
         }`}
@@ -522,7 +524,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               onContinue();
             }}
             className={`w-full px-4 sm:px-6 bg-linear-to-b from-[#8ae49d] via-[#69ce7f] to-[#52b869] hover:brightness-105 text-white font-black text-sm sm:text-base rounded-2xl border border-[#b8f7c4]/60 shadow-[inset_0_1.5px_0_rgba(255,255,255,0.5),0_10px_24px_-6px_rgba(40,120,65,0.55)] transition-all hover:scale-[1.015] active:scale-95 flex items-center justify-center gap-2 cursor-pointer ${
-              isLandscapePhone ? 'py-2' : 'py-2.5 sm:py-3'
+              isSplitLayout ? 'py-2' : 'py-2.5 sm:py-3'
             }`}
           >
             <span>▶</span>
@@ -540,7 +542,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             onNewGame(true);
           }}
           className={`w-full px-4 sm:px-6 bg-linear-to-b from-[#ff8bb3] via-[#ff709e] to-[#eb5385] hover:brightness-105 text-white font-black text-sm sm:text-base rounded-2xl border border-[#ffc4da]/60 shadow-[inset_0_1.5px_0_rgba(255,255,255,0.5),0_10px_24px_-6px_rgba(180,45,95,0.5)] transition-all hover:scale-[1.015] active:scale-95 flex items-center justify-center gap-2 cursor-pointer ${
-            isLandscapePhone ? 'py-2' : 'py-2.5 sm:py-3'
+            isSplitLayout ? 'py-2' : 'py-2.5 sm:py-3'
           }`}
         >
           <span>✨</span>
@@ -554,7 +556,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               onCustomize();
             }}
             className={`flex-1 px-3 storybook-panel border border-[#ffd3e2] dark:border-[#6b4a7a] hover:border-[#ff7aa8] text-[#4a3550] dark:text-[#fdeeff] font-black text-xs sm:text-sm rounded-2xl transition-all hover:scale-[1.015] active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
-              isLandscapePhone ? 'py-1.5' : 'py-2 sm:py-2.5'
+              isSplitLayout ? 'py-1.5' : 'py-2 sm:py-2.5'
             }`}
           >
             <span>🎨</span>
@@ -566,7 +568,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               setShowCarryOverModal(true);
             }}
             className={`flex-1 px-3 storybook-panel border border-[#f5ca4c] dark:border-[#ffd23f]/80 hover:border-[#ff9f43] text-[#4a3550] dark:text-[#fdeeff] font-black text-xs sm:text-sm rounded-2xl transition-all hover:scale-[1.015] active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
-              isLandscapePhone ? 'py-1.5' : 'py-2 sm:py-2.5'
+              isSplitLayout ? 'py-1.5' : 'py-2 sm:py-2.5'
             }`}
           >
             <span>📜</span>

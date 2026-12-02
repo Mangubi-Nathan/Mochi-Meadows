@@ -15,6 +15,7 @@ import {
 } from '../game/gazetteData';
 import { ComicStripRenderer } from './ComicStripRenderer';
 import { resolveApiUrl } from '../game/nativePlatform';
+import { useDeviceProfile } from '../game/useDeviceProfile';
 
 interface GazetteModalProps {
   onClose: () => void;
@@ -54,6 +55,8 @@ export const GazetteModal: React.FC<GazetteModalProps> = ({
   onClearUnkeptLibraryItems,
   onEditionSeen,
 }) => {
+  const device = useDeviceProfile();
+  const isCompact = device.isPhone || device.isLandscapePhone || device.isShortHeight;
   const [todayKey, setTodayKey] = useState(() => getLocalDateKey());
   const [realSlot, setRealSlot] = useState(() => getCurrentEditionSlot());
   const [countdownSec, setCountdownSec] = useState(() => Math.max(1, Math.ceil(getNextPressCountdownMs() / 1000)));
@@ -247,41 +250,63 @@ export const GazetteModal: React.FC<GazetteModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center p-modal-safe bg-[#160f24]/92 pointer-events-auto">
-      <div className="w-full max-w-4xl bg-[#fbf8f1] dark:bg-[#2a2136] border border-[#3a2640]/35 dark:border-[#745694]/80 ring-4 ring-[#fbf8f1]/45 dark:ring-[#2a2136]/45 rounded-2xl sm:rounded-3xl shadow-2xl flex flex-col max-h-[94dvh] overflow-hidden text-[#2d1f33] dark:text-[#f8effc]">
+      <div
+        className={`w-full max-w-4xl bg-[#fbf8f1] dark:bg-[#2a2136] border border-[#3a2640]/35 dark:border-[#745694]/80 ring-4 ring-[#fbf8f1]/45 dark:ring-[#2a2136]/45 rounded-2xl sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden text-[#2d1f33] dark:text-[#f8effc] ${
+          isCompact ? 'max-h-[97dvh]' : 'max-h-[94dvh]'
+        }`}
+      >
         {/* Newspaper Masthead */}
-        <header className="px-3.5 sm:px-6 pt-3.5 sm:pt-4 pb-2.5 sm:pb-3 border-b-2 border-[#3a2640]/20 dark:border-[#745694]/50 shrink-0 bg-[#f6efe2] dark:bg-[#231a2e]">
+        <header
+          className={`border-b-2 border-[#3a2640]/20 dark:border-[#745694]/50 shrink-0 bg-[#f6efe2] dark:bg-[#231a2e] ${
+            isCompact ? 'px-2.5 sm:px-4 pt-2 pb-1.5' : 'px-3.5 sm:px-6 pt-3.5 sm:pt-4 pb-2.5 sm:pb-3'
+          }`}
+        >
           <div className="flex items-start justify-between gap-2 sm:gap-3">
             <div className="min-w-0">
-              <div className="text-[10.5px] sm:text-[11px] font-bold tracking-wide text-[#7c5b7a] dark:text-[#cbb3dc] flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
-                <span>{issue.editionTag}</span>
-                <span aria-hidden="true">·</span>
+              <div className="text-[10px] sm:text-[11px] font-bold tracking-wide text-[#7c5b7a] dark:text-[#cbb3dc] flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
+                {!isCompact && (
+                  <>
+                    <span>{issue.editionTag}</span>
+                    <span aria-hidden="true">·</span>
+                  </>
+                )}
                 <span>Issue #{issue.issueNumber}</span>
                 <span aria-hidden="true">·</span>
                 <span>{issue.dateLabel}</span>
-                <span aria-hidden="true" className="hidden sm:inline">·</span>
-                <span className="hidden sm:inline text-[#b83264] dark:text-[#ff9ec0]">{nextPrintText}</span>
+                {!isCompact && (
+                  <>
+                    <span aria-hidden="true" className="hidden sm:inline">·</span>
+                    <span className="hidden sm:inline text-[#b83264] dark:text-[#ff9ec0]">{nextPrintText}</span>
+                  </>
+                )}
                 {hotOffPressFlash && (
                   <span className="px-1.5 py-0.5 rounded-md bg-[#ffd23f] text-[#4a3550] text-[10px] font-black">
-                    🔥 Hot Off the Press!
+                    🔥 Hot Off Press!
                   </span>
                 )}
               </div>
-              <h2 className="text-xl xs:text-2xl sm:text-3xl font-black tracking-tight mt-0.5 text-[#2d1f33] dark:text-[#fff6fe] truncate">
+              <h2
+                className={`font-black tracking-tight mt-0.5 text-[#2d1f33] dark:text-[#fff6fe] truncate ${
+                  isCompact ? 'text-lg sm:text-xl' : 'text-xl xs:text-2xl sm:text-3xl'
+                }`}
+              >
                 The Meadows Gazette
               </h2>
             </div>
 
-            <div className="flex items-center gap-2.5 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
               <div
                 className="text-xs sm:text-sm font-black tabular-nums text-[#8a5300] dark:text-[#ffd23f]"
                 title="Your Island Coins"
               >
-                {coins} Coins
+                {isCompact ? `🪙 ${coins}` : `${coins} Coins`}
               </div>
               <button
                 onClick={onClose}
                 aria-label="Close Gazette"
-                className="w-10 h-10 rounded-full border border-[#3a2640]/25 dark:border-[#745694] hover:bg-[#3a2640]/10 dark:hover:bg-white/10 font-black text-sm flex items-center justify-center transition-colors cursor-pointer"
+                className={`rounded-full border border-[#3a2640]/25 dark:border-[#745694] hover:bg-[#3a2640]/10 dark:hover:bg-white/10 font-black text-sm flex items-center justify-center transition-colors cursor-pointer ${
+                  isCompact ? 'w-8 h-8' : 'w-10 h-10'
+                }`}
               >
                 ✕
               </button>
@@ -289,7 +314,7 @@ export const GazetteModal: React.FC<GazetteModalProps> = ({
           </div>
 
           {/* Segmented Section Tabs */}
-          <div className="mt-2.5 sm:mt-3 flex items-center justify-between flex-wrap gap-2">
+          <div className={`flex items-center justify-between flex-wrap gap-1.5 ${isCompact ? 'mt-1.5' : 'mt-2.5 sm:mt-3'}`}>
             <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#ebe2d0] dark:bg-[#1d1527] border border-[#3a2640]/15 dark:border-[#745694]/40 max-w-full overflow-x-auto scrollbar-none">
               <button
                 onClick={() => {

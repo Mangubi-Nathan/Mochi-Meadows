@@ -74,8 +74,8 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
   const [spellDrawerPinned, setSpellDrawerPinned] = useState(false);
 
   // Scaled ergonomic joystick dimensions so bottom-left & bottom-right never collide
-  const baseSize = isCompactPhone || isLandscapePhone ? 96 : isPhone ? 110 : isTablet ? 132 : 136;
-  const knobSize = isCompactPhone || isLandscapePhone ? 42 : isPhone ? 48 : 56;
+  const baseSize = isCompactPhone || isLandscapePhone ? 88 : isPhone ? 96 : isTablet ? 116 : 128;
+  const knobSize = isCompactPhone || isLandscapePhone ? 38 : isPhone ? 42 : 50;
   const maxRadius = (baseSize - knobSize) / 2 + 6;
 
   const triggerHaptic = useCallback(() => {
@@ -196,15 +196,15 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
     isCompactPhone || isLandscapePhone
       ? 'w-11 h-11 text-lg'
       : isPhone
-      ? 'w-12 h-12 text-xl'
-      : 'w-14 h-14 sm:w-15 sm:h-15 text-2xl';
+      ? 'w-11 h-11 text-xl'
+      : 'w-12 h-12 sm:w-13 sm:h-13 text-xl';
 
   const dashSizeClass =
     isCompactPhone || isLandscapePhone
-      ? 'w-14 h-14 text-xl'
+      ? 'w-[52px] h-[52px] text-xl'
       : isPhone
-      ? 'w-[60px] h-[60px] text-2xl'
-      : 'w-18 h-18 text-3xl';
+      ? 'w-[56px] h-[56px] text-2xl'
+      : 'w-15 h-15 sm:w-16 sm:h-16 text-2xl';
 
   return (
     <div className="fixed inset-0 pointer-events-none select-none z-20 overflow-hidden">
@@ -293,7 +293,7 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
                 </button>
               </div>
             </div>
-            <div className="grid grid-cols-4 gap-1.5">
+            <div className={`grid gap-1 ${isLandscapePhone ? 'grid-cols-6' : 'grid-cols-4 gap-1.5'}`}>
               {MAGIC_SPELLS.map((s, idx) => {
                 const locked = currentChapter < s.unlockChapter;
                 const selected = idx === selectedSpellIdx;

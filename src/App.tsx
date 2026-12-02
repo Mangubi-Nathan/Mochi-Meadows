@@ -11023,6 +11023,7 @@ export default function App() {
           isTablet={device.isTablet}
           isLandscapePhone={device.isLandscapePhone}
           isCompactPhone={device.isCompactPhone}
+          isShortHeight={device.isShortHeight}
           is3D={is3DActive}
           cameraPresetLabel={activeCamPresetLabel}
           cameraPresetIdx={settings.camPreset ?? 0}
@@ -11070,9 +11071,9 @@ export default function App() {
           {/* Integrated Translucent In-House 3D Observatory, Kitchen & Bookshelf Overlay */}
           {housePanelMode !== 'none' && (
             <div
-              className={`fixed z-30 pointer-events-auto ${
+              className={`fixed z-30 pointer-events-auto max-h-[68dvh] overflow-y-auto overscroll-contain ${
                 device.isLandscapePhone
-                  ? 'right-3 bottom-[4.6rem] w-[min(46vw,310px)]'
+                  ? 'right-3 bottom-[4.4rem] w-[min(46vw,300px)]'
                   : resolvedUseTouchUI
                   ? 'left-1/2 -translate-x-1/2 bottom-[max(8.8rem,calc(env(safe-area-inset-bottom,0px)+8.8rem))] w-[min(92vw,370px)]'
                   : 'right-4 bottom-[max(4.9rem,calc(env(safe-area-inset-bottom,0px)+4.9rem))] w-[min(92vw,360px)]'

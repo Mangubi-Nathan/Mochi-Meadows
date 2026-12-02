@@ -300,8 +300,8 @@ export const FishingMinigame: React.FC<FishingMinigameProps> = ({
   const isCelebrating = mode === 'celebrate';
 
   return (
-    <div className="fixed inset-x-0 bottom-[max(0.65rem,env(safe-area-inset-bottom,0px))] z-40 flex justify-center px-3 pointer-events-none">
-      <div className="w-full max-w-md pointer-events-auto rounded-3xl border-2 border-[#f3cde0] bg-[#fff8fc]/95 dark:bg-[#231934]/95 dark:border-[#6a4c82] shadow-[0_14px_36px_rgba(24,14,42,0.42)] p-3 sm:p-3.5 flex flex-col gap-2.5">
+    <div className="fixed inset-x-0 bottom-[max(0.5rem,env(safe-area-inset-bottom,0px))] z-40 flex justify-center px-2.5 sm:px-3 pointer-events-none">
+      <div className="w-full max-w-md pointer-events-auto rounded-2xl sm:rounded-3xl border-2 border-[#f3cde0] bg-[#fff8fc]/95 dark:bg-[#231934]/95 dark:border-[#6a4c82] shadow-[0_14px_36px_rgba(24,14,42,0.42)] p-2.5 sm:p-3.5 flex flex-col gap-2">
         {/* Compact Header & Session Tally */}
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
@@ -330,7 +330,7 @@ export const FishingMinigame: React.FC<FishingMinigameProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="px-2.5 py-1.5 rounded-xl bg-[#f5e8f0] hover:bg-[#edd7e5] dark:bg-[#3b2b54] dark:hover:bg-[#4d396c] text-[#4a3550] dark:text-[#fdeeff] font-black text-xs transition-colors cursor-pointer"
+              className="px-2.5 py-1.5 rounded-xl bg-[#f5e8f0] hover:bg-[#edd7e5] dark:bg-[#3b2b54] dark:hover:bg-[#4d396c] text-[#4a3550] dark:text-[#fdeeff] font-black text-xs transition-colors cursor-pointer whitespace-nowrap"
             >
               Stand Up
             </button>
@@ -341,7 +341,7 @@ export const FishingMinigame: React.FC<FishingMinigameProps> = ({
         {!is3D && (
           <canvas
             ref={canvasRef}
-            className="w-full h-[76px] rounded-2xl border border-[#f0c7d8] dark:border-[#6b4a7a] block"
+            className="w-full h-[56px] sm:h-[76px] rounded-2xl border border-[#f0c7d8] dark:border-[#6b4a7a] block"
           />
         )}
 
