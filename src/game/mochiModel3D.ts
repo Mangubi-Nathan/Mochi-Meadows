@@ -869,7 +869,7 @@ export function createMochiRig(): MochiRig {
   };
 }
 
-function clearGroup(g: THREE.Group): void {
+function clearGroup(g: THREE.Object3D): void {
   while (g.children.length > 0) {
     g.remove(g.children[0]);
   }
@@ -885,6 +885,8 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, faceGear = 
   clearGroup(rig.earGroup);
   clearGroup(rig.tailGroup);
   clearGroup(rig.backGroup);
+  clearGroup(rig.leftFoot);
+  clearGroup(rig.rightFoot);
   rig.wingL = undefined;
   rig.wingR = undefined;
   rig.frogLids = undefined;
@@ -959,6 +961,34 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, faceGear = 
   rig.leftArm.scale.set(rig.armBaseScale[0], rig.armBaseScale[1], rig.armBaseScale[2]);
   rig.rightArm.scale.set(rig.armBaseScale[0], rig.armBaseScale[1], rig.armBaseScale[2]);
 
+  // Sculpted bare-foot toes / webbed feet / paw beans (inverse-scaled so parent stretch stays round)
+  if (sp !== 'slime') {
+    const [fx, fy, fz] = rig.footBaseScale;
+    const invX = 1 / fx;
+    const invY = 1 / fy;
+    const invZ = 1 / fz;
+    const isWebbed = sp === 'frog' || sp === 'penguin' || sp === 'axolotl';
+    const footMat = rig.leftFoot.material;
+    for (const foot of [rig.leftFoot, rig.rightFoot]) {
+      for (const tx of [-0.048, 0, 0.048]) {
+        const toe = new THREE.Mesh(GEO.orb, footMat);
+        toe.position.set(tx, -0.015, tx === 0 ? 0.118 : 0.102);
+        toe.scale.set(
+          (isWebbed ? 0.34 : 0.32) * invX,
+          (isWebbed ? 0.24 : 0.3) * invY,
+          (isWebbed ? 0.56 : 0.44) * invZ
+        );
+        foot.add(toe);
+      }
+      if (!isWebbed && sp !== 'dragon' && sp !== 'owl') {
+        const pad = new THREE.Mesh(GEO.spotDisc, pinkMat);
+        pad.position.set(0, -0.105, -0.01);
+        pad.scale.set(0.68 * invX, 0.22 * invY, 0.72 * invZ);
+        foot.add(pad);
+      }
+    }
+  }
+
   // --- SPECIES HEAD ANATOMY & 3D NOSES / BEAKS / EARS / EYES ---
   if (sp === 'cat') {
     for (const k of [-1, 1]) {
@@ -975,6 +1005,11 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, faceGear = 
       inner.scale.set(0.92, 0.88, 0.65);
       rig.earGroup.add(inner);
 
+      const muzzlePad = new THREE.Mesh(GEO.muzzle, rig.bellyMat);
+      muzzlePad.position.set(k * 0.036, -0.056, 0.398);
+      muzzlePad.scale.set(0.36, 0.26, 0.22);
+      rig.speciesGroup.add(muzzlePad);
+
       for (const wIdx of [-1, 1]) {
         const w = new THREE.Mesh(GEO.whisker, whiskerMat);
         w.position.set(k * 0.31, -0.065 + wIdx * 0.025, 0.295);
@@ -983,7 +1018,7 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, faceGear = 
       }
     }
     const nose = new THREE.Mesh(GEO.muzzle, rig.noseMat);
-    nose.position.set(0, -0.035, 0.415);
+    nose.position.set(0, -0.035, 0.422);
     nose.scale.set(0.28, 0.2, 0.2);
     rig.speciesGroup.add(nose);
   } else if (sp === 'bunny') {
@@ -1007,9 +1042,14 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, faceGear = 
       inner.rotation.set(-0.04, 0, -k * 0.16);
       inner.scale.set(0.52, 0.92, 0.32);
       rig.earGroup.add(inner);
+
+      const muzzlePad = new THREE.Mesh(GEO.muzzle, rig.bellyMat);
+      muzzlePad.position.set(k * 0.034, -0.054, 0.402);
+      muzzlePad.scale.set(0.34, 0.24, 0.22);
+      rig.speciesGroup.add(muzzlePad);
     }
     const nose = new THREE.Mesh(GEO.muzzle, rig.noseMat);
-    nose.position.set(0, -0.032, 0.418);
+    nose.position.set(0, -0.032, 0.424);
     nose.scale.set(0.28, 0.22, 0.2);
     rig.speciesGroup.add(nose);
   } else if (sp === 'bear') {
@@ -1025,8 +1065,13 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, faceGear = 
       inner.scale.set(0.6, 0.58, 0.38);
       rig.earGroup.add(inner);
     }
+    const snout = new THREE.Mesh(GEO.muzzle, rig.bellyMat);
+    snout.position.set(0, -0.05, 0.392);
+    snout.scale.set(0.92, 0.64, 0.48);
+    rig.speciesGroup.add(snout);
+
     const nose = new THREE.Mesh(GEO.muzzle, rig.noseMat);
-    nose.position.set(0, -0.032, 0.424);
+    nose.position.set(0, -0.03, 0.436);
     nose.scale.set(0.36, 0.26, 0.24);
     rig.speciesGroup.add(nose);
   } else if (sp === 'fox') {
@@ -1051,10 +1096,16 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, faceGear = 
       rig.earGroup.add(inner);
 
       const tuft = new THREE.Mesh(GEO.earInnerCone, creamMat);
-      tuft.position.set(k * 0.42, -0.09, 0.06);
+      tuft.position.set(k * 0.42, -0.08, 0.06);
       tuft.rotation.z = -k * 1.42;
       tuft.scale.set(0.82, 0.78, 0.62);
       rig.earGroup.add(tuft);
+
+      const tuft2 = new THREE.Mesh(GEO.earInnerCone, creamMat);
+      tuft2.position.set(k * 0.38, -0.14, 0.08);
+      tuft2.rotation.z = -k * 1.68;
+      tuft2.scale.set(0.62, 0.58, 0.52);
+      rig.earGroup.add(tuft2);
     }
     const snout = new THREE.Mesh(GEO.snoutCone, creamMat);
     snout.position.set(0, -0.04, 0.402);
@@ -1074,6 +1125,12 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, faceGear = 
       horn.scale.setScalar(1.05);
       horn.castShadow = true;
       rig.earGroup.add(horn);
+
+      const hornRing = new THREE.Mesh(GEO.hairBand, goldMat);
+      hornRing.position.set(k * 0.176, 0.335, -0.02);
+      hornRing.rotation.set(Math.PI / 2 - 0.08, 0, -k * 0.25);
+      hornRing.scale.setScalar(0.52);
+      rig.earGroup.add(hornRing);
 
       const earFin = new THREE.Mesh(GEO.featherBlade, rig.accentMat);
       earFin.position.set(k * 0.41, 0.05, -0.04);
@@ -1097,6 +1154,13 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, faceGear = 
       spike.rotation.x = -0.55 - s * 0.28;
       rig.speciesGroup.add(spike);
     }
+    for (let s = 0; s < 3; s++) {
+      const backSpike = new THREE.Mesh(GEO.dorsalRidge, rig.accentMat);
+      backSpike.position.set(0, 0.46 - s * 0.13, -0.33 - s * 0.02);
+      backSpike.rotation.x = -1.45;
+      backSpike.scale.setScalar(0.88 - s * 0.1);
+      rig.backGroup.add(backSpike);
+    }
     const wingL = new THREE.Group();
     wingL.position.set(-0.2, 0.46, -0.26);
     const wingR = new THREE.Group();
@@ -1108,6 +1172,13 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, faceGear = 
       mem.scale.set(k * 1.15, 1.15, 1.0);
       mem.castShadow = true;
       wg.add(mem);
+
+      const bone = new THREE.Mesh(GEO.antlerTine, goldMat);
+      bone.position.set(k * 0.16, 0.13, -0.1);
+      bone.rotation.set(0.2, k * -0.45, -k * 0.96);
+      bone.scale.set(0.95, 1.65, 0.95);
+      wg.add(bone);
+
       rig.backGroup.add(wg);
     }
     rig.wingL = wingL;
@@ -1154,6 +1225,11 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, faceGear = 
       secWing.rotation.set(0.25, 0, -k * 0.25);
       secWing.scale.set(0.85, 0.9, 0.55);
       wg.add(secWing);
+      const shoulderCuff = new THREE.Mesh(GEO.featherBlade, rig.accentMat);
+      shoulderCuff.position.set(k * 0.04, 0.02, -0.02);
+      shoulderCuff.rotation.set(0.18, 0, -k * 0.42);
+      shoulderCuff.scale.set(0.68, 0.58, 0.52);
+      wg.add(shoulderCuff);
       rig.backGroup.add(wg);
     }
     rig.wingL = wingL;
@@ -1206,6 +1282,12 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, faceGear = 
       for (let i = 0; i < 3; i++) {
         const yOff = 0.16 - i * 0.115;
         const angle = -k * (1.15 + i * 0.22);
+        const collar = new THREE.Mesh(GEO.hairBand, rig.accentMat);
+        collar.position.set(k * 0.425, yOff - 0.01, 0.02);
+        collar.rotation.set(0, Math.PI / 2, angle);
+        collar.scale.setScalar(0.45);
+        rig.earGroup.add(collar);
+
         const stalk = new THREE.Mesh(GEO.antlerStem, rig.mainMat);
         stalk.position.set(k * 0.45, yOff, 0.02);
         stalk.rotation.z = angle;
@@ -1236,6 +1318,11 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, faceGear = 
       inner.scale.set(0.48, 0.48, 0.35);
       rig.earGroup.add(inner);
 
+      const muzzlePad = new THREE.Mesh(GEO.muzzle, rig.bellyMat);
+      muzzlePad.position.set(k * 0.04, -0.056, 0.398);
+      muzzlePad.scale.set(0.38, 0.26, 0.22);
+      rig.speciesGroup.add(muzzlePad);
+
       for (const wIdx of [-1, 1]) {
         const w = new THREE.Mesh(GEO.whisker, whiskerMat);
         w.position.set(k * 0.3, -0.07 + wIdx * 0.025, 0.32);
@@ -1244,7 +1331,7 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, faceGear = 
       }
     }
     const nose = new THREE.Mesh(GEO.muzzle, rig.noseMat);
-    nose.position.set(0, -0.032, 0.422);
+    nose.position.set(0, -0.032, 0.424);
     nose.scale.set(0.32, 0.22, 0.2);
     rig.speciesGroup.add(nose);
   } else if (sp === 'penguin') {
@@ -1313,6 +1400,12 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, faceGear = 
     core.scale.set(0.62, 0.58, 0.62);
     rig.speciesGroup.add(core);
 
+    const innerGem = new THREE.Mesh(GEO.gemFacet, goldMat);
+    innerGem.position.set(-0.08, 0.08, 0.08);
+    innerGem.rotation.set(0.45, 0.6, 0.2);
+    innerGem.scale.setScalar(0.65);
+    rig.speciesGroup.add(innerGem);
+
     for (const [bx, by, bz, bs] of [
       [-0.18, 0.02, 0.18, 0.75],
       [0.2, -0.08, 0.14, 0.55],
@@ -1329,16 +1422,16 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, faceGear = 
     stem.rotation.z = -0.25;
     rig.earGroup.add(stem);
 
-    const leafA = new THREE.Mesh(GEO.earDisc, leafMat);
-    leafA.position.set(0.11, 0.41, 0);
-    leafA.rotation.z = -0.45;
-    leafA.scale.set(1.15, 0.28, 0.65);
+    const leafA = new THREE.Mesh(GEO.flowerPetal, leafMat);
+    leafA.position.set(0.04, 0.42, 0);
+    leafA.rotation.set(Math.PI / 2 - 0.3, 0.1, -0.65);
+    leafA.scale.set(1.5, 1.75, 1.2);
     rig.earGroup.add(leafA);
 
-    const leafB = new THREE.Mesh(GEO.earDisc, leafMat);
-    leafB.position.set(-0.07, 0.39, 0.02);
-    leafB.rotation.z = 0.5;
-    leafB.scale.set(0.85, 0.25, 0.55);
+    const leafB = new THREE.Mesh(GEO.flowerPetal, leafMat);
+    leafB.position.set(0.01, 0.4, 0.02);
+    leafB.rotation.set(Math.PI / 2 - 0.25, -0.1, 0.75);
+    leafB.scale.set(1.2, 1.35, 1.1);
     rig.earGroup.add(leafB);
   }
 
@@ -1439,35 +1532,44 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, faceGear = 
     tTip.scale.setScalar(0.46);
     rig.tailGroup.add(tTip);
   } else if (sp === 'fox') {
-    const tBase = new THREE.Mesh(GEO.earCapsule, rig.mainMat);
-    tBase.position.set(0, 0.12, -0.18);
-    tBase.rotation.x = -0.95;
-    tBase.scale.set(1.45, 1.18, 1.45);
+    const tBase = new THREE.Mesh(GEO.foxTailCurve, rig.mainMat);
+    tBase.position.set(0, 0.02, 0.02);
+    tBase.castShadow = true;
     rig.tailGroup.add(tBase);
 
-    const tMid = new THREE.Mesh(GEO.tailPuff, rig.mainMat);
-    tMid.position.set(0, 0.2, -0.28);
-    tMid.scale.set(1.18, 1.12, 1.35);
-    rig.tailGroup.add(tMid);
+    const tipBall = new THREE.Mesh(GEO.tailPuff, whiteMat);
+    tipBall.position.set(0, 0.31, -0.39);
+    tipBall.scale.set(0.95, 0.95, 1.15);
+    rig.tailGroup.add(tipBall);
 
-    const tip = new THREE.Mesh(GEO.tailPuff, whiteMat);
-    tip.position.set(0, 0.28, -0.39);
-    tip.scale.set(0.95, 0.95, 1.15);
-    rig.tailGroup.add(tip);
+    const tipPoint = new THREE.Mesh(GEO.earCone, whiteMat);
+    tipPoint.position.set(0, 0.37, -0.46);
+    tipPoint.rotation.x = -1.12;
+    tipPoint.scale.set(0.75, 0.72, 0.75);
+    rig.tailGroup.add(tipPoint);
   } else if (sp === 'bunny') {
     const puff = new THREE.Mesh(GEO.tailPuff, whiteMat);
     puff.position.set(0, 0.06, -0.09);
-    puff.scale.setScalar(1.22);
+    puff.scale.setScalar(1.18);
     rig.tailGroup.add(puff);
+    for (const [tx, ty, tz, ts] of [
+      [-0.07, 0.09, -0.11, 0.56],
+      [0.07, 0.08, -0.1, 0.52],
+    ]) {
+      const tuft = new THREE.Mesh(GEO.tailPuff, whiteMat);
+      tuft.position.set(tx, ty, tz);
+      tuft.scale.setScalar(ts);
+      rig.tailGroup.add(tuft);
+    }
   } else if (sp === 'deer') {
     const tTop = new THREE.Mesh(GEO.earCone, rig.mainMat);
-    tTop.position.set(0, 0.09, -0.08);
+    tTop.position.set(0, 0.1, -0.09);
     tTop.rotation.x = -1.1;
-    tTop.scale.set(0.7, 0.55, 0.55);
+    tTop.scale.set(0.72, 0.58, 0.56);
     rig.tailGroup.add(tTop);
     const tUnder = new THREE.Mesh(GEO.tailPuff, whiteMat);
-    tUnder.position.set(0, 0.05, -0.08);
-    tUnder.scale.set(0.85, 0.9, 0.75);
+    tUnder.position.set(0, 0.05, -0.09);
+    tUnder.scale.set(0.88, 0.92, 0.76);
     rig.tailGroup.add(tUnder);
   } else if (sp === 'bear') {
     const nub = new THREE.Mesh(GEO.tailPuff, rig.mainMat);
@@ -1475,41 +1577,39 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, faceGear = 
     nub.scale.setScalar(0.75);
     rig.tailGroup.add(nub);
   } else if (sp === 'dragon') {
-    const tail = new THREE.Mesh(GEO.earCone, rig.mainMat);
-    tail.position.set(0, 0.08, -0.18);
-    tail.rotation.x = -1.25;
-    tail.scale.set(0.95, 1.25, 0.95);
+    const tail = new THREE.Mesh(GEO.dragonTailCurve, rig.mainMat);
+    tail.position.set(0, 0.02, 0.02);
+    tail.castShadow = true;
     rig.tailGroup.add(tail);
 
-    const spade = new THREE.Mesh(GEO.wingMembrane, rig.accentMat);
-    spade.position.set(0, 0.14, -0.37);
-    spade.rotation.x = -Math.PI / 2;
-    spade.scale.set(0.45, 0.4, 0.18);
+    const spade = new THREE.Mesh(GEO.tieBlade, rig.accentMat);
+    spade.position.set(0, 0.175, -0.415);
+    spade.rotation.x = -Math.PI / 2 - 0.36;
+    spade.scale.set(1.38, 1.38, 0.9);
     rig.tailGroup.add(spade);
   } else if (sp === 'otter') {
-    const tail = new THREE.Mesh(GEO.earCapsule, rig.darkMat);
-    tail.position.set(0, 0.03, -0.24);
-    tail.rotation.x = -1.35;
-    tail.scale.set(1.28, 1.38, 0.48);
+    const tail = new THREE.Mesh(GEO.otterTailCurve, rig.darkMat);
+    tail.position.set(0, 0.03, 0.02);
+    tail.castShadow = true;
     rig.tailGroup.add(tail);
   } else if (sp === 'axolotl') {
-    const tail = new THREE.Mesh(GEO.earCone, rig.mainMat);
-    tail.position.set(0, 0.04, -0.21);
-    tail.rotation.x = -1.38;
-    tail.scale.set(0.75, 1.35, 0.55);
+    const tail = new THREE.Mesh(GEO.dragonTailCurve, rig.mainMat);
+    tail.position.set(0, 0.03, 0.02);
+    tail.scale.set(0.85, 0.92, 0.95);
+    tail.castShadow = true;
     rig.tailGroup.add(tail);
 
     const fin = new THREE.Mesh(GEO.wingMembrane, rig.accentMat);
-    fin.position.set(0, 0.11, -0.22);
-    fin.rotation.x = -1.38;
-    fin.scale.set(0.14, 1.15, 0.5);
+    fin.position.set(0, 0.14, -0.2);
+    fin.rotation.set(-0.32, Math.PI / 2, 0);
+    fin.scale.set(0.92, 0.75, 0.55);
     rig.tailGroup.add(fin);
   } else if (sp === 'owl' || sp === 'penguin') {
     for (const k of [-0.07, 0, 0.07]) {
       const feather = new THREE.Mesh(GEO.featherBlade, rig.darkMat);
       feather.position.set(k, 0.02, -0.09);
       feather.rotation.set(-1.15, 0, -k * 2.2);
-      feather.scale.set(0.75, 0.65, 0.38);
+      feather.scale.set(k === 0 ? 0.84 : 0.72, k === 0 ? 0.74 : 0.64, 0.38);
       rig.tailGroup.add(feather);
     }
   }
@@ -1537,30 +1637,58 @@ function rebuildHatParts(rig: MochiRig, hat: string, hairId = 'none'): void {
     stem.position.y = 0.08;
     stem.scale.set(0.35, 0.45, 0.35);
     rig.hatGroup.add(stem);
-    const l1 = new THREE.Mesh(GEO.earDisc, hat === 'sprout' ? leafMat : dyeMat);
-    l1.position.set(0.08, 0.16, 0);
-    l1.scale.set(1.1, 0.28, 0.75);
-    l1.rotation.z = -0.3;
+    const l1 = new THREE.Mesh(GEO.flowerPetal, hat === 'sprout' ? leafMat : dyeMat);
+    l1.position.set(0.02, 0.16, 0);
+    l1.rotation.set(Math.PI / 2 - 0.28, 0.1, -0.75);
+    l1.scale.set(1.55, 1.8, 1.15);
     rig.hatGroup.add(l1);
+    const l2 = new THREE.Mesh(GEO.flowerPetal, leafMat);
+    l2.position.set(-0.01, 0.15, 0.02);
+    l2.rotation.set(Math.PI / 2 - 0.25, -0.1, 0.85);
+    l2.scale.set(1.15, 1.35, 1.0);
+    rig.hatGroup.add(l2);
+    const dew = new THREE.Mesh(GEO.orb, STATIC_MAT.glass);
+    dew.position.set(0.09, 0.19, 0.02);
+    dew.scale.setScalar(0.24);
+    rig.hatGroup.add(dew);
   } else if (hat === 'bow' || hat === 'ribbon') {
     for (const k of [-1, 1]) {
-      const wing = new THREE.Mesh(GEO.earDisc, dyeMat);
-      wing.position.set(k * 0.14, 0.05, 0.06);
-      wing.scale.set(1.0, 0.75, 0.45);
+      const wing = new THREE.Mesh(GEO.wingPetal, dyeMat);
+      wing.position.set(k * 0.13, 0.05, 0.06);
+      wing.scale.set(0.95, 0.72, 0.42);
       wing.rotation.z = k * 0.25;
       rig.hatGroup.add(wing);
+
+      const tail = new THREE.Mesh(GEO.outfitStrap, dyeMat);
+      tail.position.set(k * 0.06, -0.04, 0.065);
+      tail.rotation.set(-0.18, 0, -k * 0.28);
+      tail.scale.set(0.45, 0.42, 0.38);
+      rig.hatGroup.add(tail);
     }
     const knot = new THREE.Mesh(GEO.pom, whiteMat);
-    knot.position.set(0, 0.05, 0.08);
+    knot.position.set(0, 0.05, 0.085);
+    knot.scale.setScalar(0.86);
     rig.hatGroup.add(knot);
   } else if (hat === 'crown') {
     const cr = new THREE.Mesh(GEO.hatCrown, goldMat);
-    cr.position.y = 0.07;
+    cr.position.y = 0.065;
     cr.castShadow = true;
     rig.hatGroup.add(cr);
-    const gem = new THREE.Mesh(GEO.pom, dyeMat);
-    gem.position.set(0, 0.08, 0.18);
-    gem.scale.setScalar(0.65);
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2;
+      const pt = new THREE.Mesh(GEO.dorsalRidge, goldMat);
+      pt.position.set(Math.sin(a) * 0.185, 0.155, Math.cos(a) * 0.185);
+      pt.scale.set(0.75, 0.72, 0.75);
+      rig.hatGroup.add(pt);
+
+      const pearl = new THREE.Mesh(GEO.orb, whiteMat);
+      pearl.position.set(Math.sin(a) * 0.19, 0.215, Math.cos(a) * 0.19);
+      pearl.scale.setScalar(0.24);
+      rig.hatGroup.add(pearl);
+    }
+    const gem = new THREE.Mesh(GEO.gemFacet, dyeMat);
+    gem.position.set(0, 0.075, 0.188);
+    gem.scale.setScalar(0.58);
     rig.hatGroup.add(gem);
   } else if (hat === 'party') {
     const cone = new THREE.Mesh(GEO.hatCone, dyeMat);
@@ -1575,35 +1703,39 @@ function rebuildHatParts(rig: MochiRig, hat: string, hairId = 'none'): void {
     brim.position.y = 0.01;
     brim.castShadow = true;
     rig.hatGroup.add(brim);
-    const cone = new THREE.Mesh(GEO.hatCone, wizMat);
-    cone.position.y = 0.2;
-    cone.rotation.z = -0.08;
+    const cone = new THREE.Mesh(GEO.hatWizardCone, wizMat);
+    cone.position.y = 0.02;
     cone.castShadow = true;
     rig.hatGroup.add(cone);
     const band = new THREE.Mesh(GEO.hatTorus, goldMat);
     band.rotation.x = Math.PI / 2;
     band.position.y = 0.04;
-    band.scale.setScalar(0.85);
+    band.scale.setScalar(0.88);
     rig.hatGroup.add(band);
+    const starGem = new THREE.Mesh(GEO.gemFacet, goldMat);
+    starGem.position.set(0, 0.14, 0.19);
+    starGem.scale.setScalar(0.45);
+    rig.hatGroup.add(starGem);
   } else if (hat === 'witch_moon') {
     const brim = new THREE.Mesh(GEO.hatBrim, dyeShade);
     brim.position.y = 0.01;
     brim.scale.set(1.14, 1.0, 1.14);
     brim.castShadow = true;
     rig.hatGroup.add(brim);
-    const cone = new THREE.Mesh(GEO.hatCone, dyeMat);
-    cone.position.y = 0.21;
-    cone.rotation.z = 0.12;
+    const cone = new THREE.Mesh(GEO.hatWizardCone, dyeMat);
+    cone.position.y = 0.02;
+    cone.rotation.y = Math.PI;
     cone.castShadow = true;
     rig.hatGroup.add(cone);
     const band = new THREE.Mesh(GEO.hatTorus, goldMat);
     band.rotation.x = Math.PI / 2;
     band.position.y = 0.045;
-    band.scale.setScalar(0.88);
+    band.scale.setScalar(0.9);
     rig.hatGroup.add(band);
-    const moon = new THREE.Mesh(GEO.hatTorus, goldMat);
-    moon.position.set(0, 0.16, 0.16);
-    moon.scale.set(0.32, 0.32, 0.45);
+    const moon = new THREE.Mesh(GEO.crescentMoon, goldMat);
+    moon.position.set(0, 0.16, 0.185);
+    moon.rotation.z = 0.25;
+    moon.scale.setScalar(0.88);
     rig.hatGroup.add(moon);
   } else if (hat === 'straw') {
     const brim = new THREE.Mesh(GEO.hatBrim, strawMat);
@@ -1623,8 +1755,14 @@ function rebuildHatParts(rig: MochiRig, hat: string, hairId = 'none'): void {
     dome.position.y = -0.04;
     dome.scale.set(1.08, 0.92, 1.08);
     rig.hatGroup.add(dome);
+    const cuff = new THREE.Mesh(GEO.hatCuff, hat === 'lantern_cap' ? goldMat : dyeShade);
+    cuff.rotation.x = Math.PI / 2;
+    cuff.position.y = -0.015;
+    cuff.scale.set(1.03, 1.03, 1.15);
+    rig.hatGroup.add(cuff);
     const pom = new THREE.Mesh(GEO.pom, hat === 'lantern_cap' ? goldMat : whiteMat);
     pom.position.y = 0.22;
+    pom.scale.setScalar(1.14);
     rig.hatGroup.add(pom);
   } else if (hat === 'beret') {
     const disc = new THREE.Mesh(GEO.hatDome, dyeMat);
@@ -1664,8 +1802,8 @@ function rebuildHatParts(rig: MochiRig, hat: string, hairId = 'none'): void {
     band.position.set(0, 0.02, 0.02);
     band.scale.set(1.18, 1.18, 0.7);
     rig.hatGroup.add(band);
-    for (const [gx, gy, gs] of [[-0.14, 0.08, 0.42], [0, 0.12, 0.72], [0.14, 0.08, 0.42]]) {
-      const gem = new THREE.Mesh(GEO.pom, gx === 0 ? dyeMat : whiteMat);
+    for (const [gx, gy, gs] of [[-0.14, 0.08, 0.42], [0, 0.125, 0.72], [0.14, 0.08, 0.42]]) {
+      const gem = new THREE.Mesh(gx === 0 ? GEO.gemFacet : GEO.pom, gx === 0 ? dyeMat : whiteMat);
       gem.position.set(gx, gy, 0.28);
       gem.scale.setScalar(gs);
       rig.hatGroup.add(gem);
@@ -1673,20 +1811,43 @@ function rebuildHatParts(rig: MochiRig, hat: string, hairId = 'none'): void {
   } else if (hat === 'flower') {
     const fMats = [whiteMat, STATIC_MAT.flowerPink, goldMat, dyeMat];
     for (let i = 0; i < 4; i++) {
-      const fl = new THREE.Mesh(GEO.pom, fMats[i]);
-      fl.position.set(-0.2 + i * 0.13, 0.04, 0.14);
-      fl.scale.setScalar(0.95);
-      rig.hatGroup.add(fl);
+      const fx = -0.2 + i * 0.135;
+      const fy = 0.042 - Math.abs(i - 1.5) * 0.008;
+      const flGrp = new THREE.Group();
+      flGrp.position.set(fx, fy, 0.155);
+      flGrp.rotation.x = -0.22;
+      const pMat = fMats[i];
+      for (let p = 0; p < 5; p++) {
+        const petal = new THREE.Mesh(GEO.flowerPetal, pMat);
+        petal.rotation.z = (p / 5) * Math.PI * 2;
+        petal.scale.setScalar(0.64);
+        flGrp.add(petal);
+      }
+      const center = new THREE.Mesh(GEO.orb, i === 2 ? whiteMat : goldMat);
+      center.position.z = 0.012;
+      center.scale.setScalar(0.32);
+      flGrp.add(center);
+      rig.hatGroup.add(flGrp);
     }
   } else if (hat === 'mushroom') {
     const cap = new THREE.Mesh(GEO.hatDome, redMat);
     cap.position.y = -0.03;
     cap.scale.set(1.32, 0.96, 1.32);
     rig.hatGroup.add(cap);
-    for (const [sx, sy, sz] of [[-0.14, 0.1, 0.14], [0.14, 0.08, 0.15], [0, 0.18, -0.05]]) {
+    const gills = new THREE.Mesh(GEO.hatGills, STATIC_MAT.cream);
+    gills.position.y = -0.048;
+    gills.scale.set(1.06, 0.85, 1.06);
+    rig.hatGroup.add(gills);
+    for (const [sx, sy, sz, ss] of [
+      [-0.14, 0.1, 0.14, 0.65],
+      [0.14, 0.08, 0.15, 0.62],
+      [0, 0.18, -0.05, 0.72],
+      [-0.2, 0.04, -0.08, 0.54],
+      [0.18, 0.06, -0.1, 0.5],
+    ]) {
       const spot = new THREE.Mesh(GEO.pom, whiteMat);
       spot.position.set(sx, sy, sz);
-      spot.scale.setScalar(0.65);
+      spot.scale.setScalar(ss);
       rig.hatGroup.add(spot);
     }
   } else if (hat === 'aviator') {
@@ -1695,11 +1856,26 @@ function rebuildHatParts(rig: MochiRig, hat: string, hairId = 'none'): void {
     cap.scale.set(1.12, 0.94, 1.12);
     rig.hatGroup.add(cap);
     for (const k of [-1, 1]) {
+      const flap = new THREE.Mesh(GEO.earDisc, STATIC_MAT.cream);
+      flap.position.set(k * 0.34, -0.14, 0.02);
+      flap.rotation.z = k * 0.18;
+      flap.scale.set(0.45, 0.85, 0.65);
+      rig.hatGroup.add(flap);
+
+      const gogRim = new THREE.Mesh(GEO.glassesRim, STATIC_MAT.frameGold);
+      gogRim.position.set(k * 0.12, 0.04, 0.285);
+      gogRim.scale.set(0.86, 0.68, 0.8);
+      rig.hatGroup.add(gogRim);
+
       const gog = new THREE.Mesh(GEO.pom, STATIC_MAT.glass);
       gog.position.set(k * 0.12, 0.04, 0.28);
-      gog.scale.set(1.1, 0.85, 0.5);
+      gog.scale.set(1.06, 0.82, 0.45);
       rig.hatGroup.add(gog);
     }
+    const strap = new THREE.Mesh(GEO.glassesBridge, STATIC_MAT.frameDark);
+    strap.position.set(0, 0.04, 0.292);
+    strap.scale.set(0.8, 1.2, 1.2);
+    rig.hatGroup.add(strap);
   } else if (hat === 'earmuffs' || hat === 'cat_phones') {
     const arc = new THREE.Mesh(GEO.hatTorus, dyeMat);
     arc.position.set(0, -0.04, 0);
@@ -1743,9 +1919,9 @@ function rebuildHatParts(rig: MochiRig, hat: string, hairId = 'none'): void {
     frill.scale.set(1.18, 0.65, 0.55);
     rig.hatGroup.add(frill);
     for (const k of [-1, 1]) {
-      const bow = new THREE.Mesh(GEO.earDisc, dyeMat);
+      const bow = new THREE.Mesh(GEO.wingPetal, dyeMat);
       bow.position.set(k * 0.22, 0.06, 0.08);
-      bow.scale.set(0.72, 0.52, 0.35);
+      bow.scale.set(0.68, 0.5, 0.35);
       rig.hatGroup.add(bow);
     }
   } else if (hat === 'froggy_hood') {
@@ -1772,6 +1948,17 @@ function rebuildHatParts(rig: MochiRig, hat: string, hairId = 'none'): void {
     cup.position.set(0, 0.11, 0);
     cup.scale.set(0.88, 1.25, 0.88);
     rig.hatGroup.add(cup);
+    for (const [bx, by, bz] of [
+      [-0.08, 0.06, 0.13],
+      [0.07, 0.05, 0.14],
+      [0.0, 0.09, 0.145],
+      [-0.04, 0.13, 0.135],
+    ]) {
+      const pearl = new THREE.Mesh(GEO.orb, STATIC_MAT.noseDark);
+      pearl.position.set(bx, by, bz);
+      pearl.scale.setScalar(0.32);
+      rig.hatGroup.add(pearl);
+    }
     const lid = new THREE.Mesh(GEO.hatDome, dyeMat);
     lid.position.set(0, 0.2, 0);
     lid.scale.set(0.68, 0.45, 0.68);
@@ -1792,6 +1979,11 @@ function rebuildHatParts(rig: MochiRig, hat: string, hairId = 'none'): void {
     cup.rotation.z = -0.18;
     cup.scale.set(0.68, 0.8, 0.68);
     rig.hatGroup.add(cup);
+    const handle = new THREE.Mesh(GEO.hairBand, dyeMat);
+    handle.position.set(0.21, 0.09, 0);
+    handle.rotation.z = -0.18;
+    handle.scale.setScalar(0.56);
+    rig.hatGroup.add(handle);
   } else if (hat === 'antlers') {
     for (const k of [-1, 1]) {
       const stem = new THREE.Mesh(GEO.antlerStem, antMat);
@@ -2568,9 +2760,18 @@ function rebuildOutfitParts(
   const mat2 = rig.outfitMat2;
   const mat3 = rig.outfitMat3;
 
-  // Arm-pivoted 3D sleeves & cuffs (swing seamlessly with shoulder pivots)
+  // Arm-pivoted 3D sleeves, cuffs, and bare-hand paw thumbs (swing seamlessly with shoulder pivots)
   if (!isSlime) {
-    for (const sleeveGrp of [rig.leftSleeveGroup, rig.rightSleeveGroup]) {
+    for (const [sleeveGrp, k] of [
+      [rig.leftSleeveGroup, -1],
+      [rig.rightSleeveGroup, 1],
+    ] as const) {
+      if (!hasLongSleeves) {
+        const thumb = new THREE.Mesh(GEO.pom, rig.mainMat);
+        thumb.position.set(-k * 0.056, -0.188, 0.028);
+        thumb.scale.set(0.38, 0.42, 0.42);
+        sleeveGrp.add(thumb);
+      }
       if (top === 'tshirt') {
         const shortSleeve = new THREE.Mesh(GEO.outfitPuffSleeve, mat1);
         shortSleeve.position.set(0, -0.012, 0);
@@ -2715,11 +2916,11 @@ function rebuildOutfitParts(
 
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
-      const petal = new THREE.Mesh(GEO.earDisc, i % 2 === 0 ? mat1 : mat2);
-      petal.position.set(Math.sin(a) * 0.4, 0.21, Math.cos(a) * 0.4);
+      const petal = new THREE.Mesh(GEO.flowerPetal, i % 2 === 0 ? mat1 : mat2);
+      petal.position.set(Math.sin(a) * 0.38, 0.25, Math.cos(a) * 0.38);
       petal.rotation.y = a;
-      petal.rotation.x = -0.35;
-      petal.scale.set(1.05, 0.9, 0.45);
+      petal.rotation.x = Math.PI - 0.36;
+      petal.scale.set(2.1, 1.65, 1.1);
       rig.outfitGroup.add(petal);
     }
   } else if (bottom === 'hakama') {
@@ -3114,10 +3315,10 @@ function rebuildOutfitParts(
   } else if (layer === 'bowtie') {
     const bowCol = top !== 'none' ? mat2 : mat1;
     for (const k of [-1, 1]) {
-      const wing = new THREE.Mesh(GEO.earDisc, bowCol);
+      const wing = new THREE.Mesh(GEO.wingPetal, bowCol);
       wing.position.set(k * 0.08, isSlime ? 0.39 : 0.51, 0.38);
       wing.rotation.z = k * 0.22;
-      wing.scale.set(0.68, 0.45, 0.32);
+      wing.scale.set(0.66, 0.44, 0.32);
       rig.outfitGroup.add(wing);
     }
     const knot = new THREE.Mesh(GEO.pom, goldMat);
@@ -3219,10 +3420,10 @@ function rebuildOutfitParts(
     rig.outfitGroup.add(center);
 
     for (const k of [-1, 1]) {
-      const wing = new THREE.Mesh(GEO.earDisc, bowMat);
+      const wing = new THREE.Mesh(GEO.wingPetal, bowMat);
       wing.position.set(k * 0.13, 0.32, -0.4);
       wing.rotation.z = k * 0.25;
-      wing.scale.set(1.05, 0.72, 0.4);
+      wing.scale.set(0.95, 0.68, 0.38);
       rig.outfitGroup.add(wing);
 
       const ribbon = new THREE.Mesh(GEO.outfitStrap, bowMat);

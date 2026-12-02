@@ -393,8 +393,17 @@ export function drawMochi(
     ctx.stroke();
     circle(-10.5, -15.5, 1.8, fastShade(col, 0.35));
   } else if (sp === 'fox') {
-    ellipse(-9, -3, 8.6, 5.3, col, -0.55, ou, 1.1);
-    ellipse(-14.5, -8, 4.1, 3.1, '#ffffff', -0.55);
+    ctx.fillStyle = col;
+    ctx.strokeStyle = ou;
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(0, 1);
+    ctx.quadraticCurveTo(-12, 3, -17, -9);
+    ctx.quadraticCurveTo(-11, -11, 0, -2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ellipse(-14.2, -7.8, 4.4, 3.2, '#ffffff', -0.55);
   } else if (sp === 'dragon') {
     ctx.fillStyle = col;
     ctx.strokeStyle = ou;
@@ -407,13 +416,23 @@ export function drawMochi(
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    ellipse(-14.5, -10, 3.8, 3.8, ac, 0, ou, 0.9);
+    ctx.fillStyle = ac;
+    ctx.beginPath();
+    ctx.moveTo(-14.5, -10);
+    ctx.lineTo(-19, -12.5);
+    ctx.lineTo(-15, -6.5);
+    ctx.lineTo(-12, -9.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
   } else if (sp === 'bunny') {
-    ellipse(-6.5, 0, 4.6, 4.6, '#ffffff', 0, ou, 1.0);
+    ellipse(-6.5, 0, 4.4, 4.4, '#ffffff', 0, ou, 1.0);
+    circle(-8.6, -2.1, 2.3, '#ffffff');
+    circle(-5.0, -2.4, 2.1, '#ffffff');
   } else if (sp === 'bear') {
     ellipse(-5.5, 0, 3.4, 3.4, col, 0, ou, 1.0);
   } else if (sp === 'otter') {
-    ctx.fillStyle = col;
+    ctx.fillStyle = fastShade(col, -0.15);
     ctx.strokeStyle = ou;
     ctx.lineWidth = 1.0;
     ctx.beginPath();
@@ -423,6 +442,18 @@ export function drawMochi(
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
+  } else if (sp === 'axolotl') {
+    ctx.fillStyle = col;
+    ctx.strokeStyle = ou;
+    ctx.lineWidth = 1.0;
+    ctx.beginPath();
+    ctx.moveTo(0, -1);
+    ctx.quadraticCurveTo(-11, 2.5, -16, -4);
+    ctx.quadraticCurveTo(-10, -4.5, 0, -3.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ellipse(-9.5, -2.2, 5.2, 1.9, ac, 0.28);
   } else if (sp === 'deer') {
     ellipse(-5.5, 0.8, 3.6, 4.8, '#ffffff', -0.3, ou, 1.0);
   }
@@ -466,6 +497,7 @@ export function drawMochi(
       } else {
         ellipse(k * 3.9, 9.6, 3.2, 4.1, dk);
         ellipse(fx, fyFoot, 4.4, 2.8, fastShade(col, -0.08), 0, ou, 1.05);
+        circle(fx + k * 1.4, fyFoot + 0.5, 0.55, ou);
       }
     }
   }
@@ -475,8 +507,16 @@ export function drawMochi(
     ellipse(0, -3, 13.2, 14.2, grad(0, -3, 14.2), 0, ou, 1.35);
     ellipse(0, 2.6, 8.2, 6.1, c2);
     drawPattern(0, -3, 13.2, 14.2);
-    // Translucent slime inner shine & floating micro-bubbles
+    // Translucent slime inner shine, star crystal & floating micro-bubbles
     ellipse(-5.2, -11.5, 3.8, 2.1, 'rgba(255, 255, 255, 0.72)', -0.45);
+    ctx.fillStyle = 'rgba(255, 226, 106, 0.85)';
+    ctx.beginPath();
+    ctx.moveTo(-2.2, -1.8);
+    ctx.lineTo(-0.5, -3.6);
+    ctx.lineTo(1.2, -1.8);
+    ctx.lineTo(-0.5, 0);
+    ctx.closePath();
+    ctx.fill();
     circle(5.5, -5.5 + Math.sin(safeTime * 3) * 1.2, 1.6, 'rgba(255, 255, 255, 0.55)');
     circle(-4.2, 2.5 + Math.cos(safeTime * 2.5) * 1.1, 1.2, 'rgba(255, 255, 255, 0.45)');
   } else {
@@ -935,7 +975,7 @@ export function drawMochi(
     ellipse(5 + Math.sin(time * 3) * 2, -24, 3.6, 2.4, '#7bd88f', -0.5, ou, 0.9);
   } else {
     ellipse(0, -12, 12.2, 11.4, grad(0, -12, 12.6), 0, ou, 1.3);
-    // Species face masks (Owl heart disc / Penguin cap / Bear & Otter cream muzzle)
+    // Species face masks (Owl heart disc / Penguin cap / Cat & Bunny muzzle cushions / Bear & Otter muzzle)
     if (sp === 'owl') {
       ellipse(-3.6, -10.5, 5.2, 5.4, c2);
       ellipse(3.6, -10.5, 5.2, 5.4, c2);
@@ -943,7 +983,10 @@ export function drawMochi(
       ellipse(-3.2, -9.8, 4.6, 5, '#ffffff');
       ellipse(3.2, -9.8, 4.6, 5, '#ffffff');
     } else if (sp === 'bear' || sp === 'otter') {
-      ellipse(0.6, -8.2, 4.8, 3.4, c2);
+      ellipse(0.6, -8.0, 4.9, 3.5, c2);
+    } else if (sp === 'cat' || sp === 'bunny') {
+      ellipse(-0.4, -7.8, 2.1, 1.4, c2);
+      ellipse(2.6, -7.8, 2.1, 1.4, c2);
     } else if (sp === 'fox') {
       ellipse(-6.5, -8, 4, 2.6, '#fff7ee', 0.25);
       ellipse(6.5, -8, 4, 2.6, '#fff7ee', -0.25);
@@ -1051,10 +1094,11 @@ export function drawMochi(
       ctx.fill();
       circle(X, ey - 0.5, 0.95, '#ffffff');
     } else {
-      // 0 Classic Storybook Plush Eyes (rich depth + twin catchlights)
-      circle(X, ey, 2.8, eyeFill);
-      circle(X + 0.85, ey - 0.85, 1.1, '#ffffff');
-      circle(X - 0.7, ey + 0.8, 0.5, 'rgba(255,255,255,0.75)');
+      // 0 Classic Storybook Plush Eyes (rich depth + twin catchlights + lower bounce gleam)
+      circle(X, ey, 2.85, eyeFill);
+      circle(X + 0.9, ey - 0.9, 1.15, '#ffffff');
+      circle(X - 0.75, ey + 0.85, 0.55, 'rgba(255,255,255,0.82)');
+      circle(X - 0.3, ey - 1.35, 0.42, 'rgba(255,255,255,0.65)');
     }
   }
 
@@ -1462,17 +1506,19 @@ export function drawMochi(
     ctx.save();
     ctx.translate(0, hatY - 1);
     ctx.rotate(Math.sin(time * 3) * 0.1);
+    ellipse(-1.5, -1.2, 5.2, 2.6, '#5bb86f', -0.5, '#469958', 0.85);
     ctx.fillStyle = '#7bd88f';
     ctx.beginPath();
-    ctx.ellipse(0, 0, 7.5, 4.2, 0.3, 0, Math.PI * 2);
+    ctx.ellipse(2, 0, 7.2, 3.8, 0.3, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = '#5bb86f';
     ctx.lineWidth = 1;
     ctx.stroke();
+    circle(4.5, -0.6, 0.95, 'rgba(220,250,255,0.9)');
     ctx.restore();
   } else if (hat === 'bow' || hat === 'ribbon') {
-    circle(-4, hatY, 3.2, ac);
-    circle(4, hatY, 3.2, ac);
+    ellipse(-4.2, hatY, 3.8, 2.8, ac, -0.25, ou, 0.85);
+    ellipse(4.2, hatY, 3.8, 2.8, ac, 0.25, ou, 0.85);
     circle(0, hatY, 2, '#ffffff');
   } else if (hat === 'crown') {
     ctx.fillStyle = '#ffd23f';
@@ -1486,7 +1532,10 @@ export function drawMochi(
     ctx.lineTo(6, hatY);
     ctx.closePath();
     ctx.fill();
-    circle(0, hatY - 2.5, 1.1, '#ff7aa8');
+    circle(-7, hatY - 7.3, 0.95, '#ffffff');
+    circle(0, hatY - 8.3, 1.05, '#ffffff');
+    circle(7, hatY - 7.3, 0.95, '#ffffff');
+    circle(0, hatY - 2.5, 1.25, '#ff7aa8');
   } else if (hat === 'party') {
     ctx.fillStyle = ac;
     ctx.beginPath();
@@ -1498,25 +1547,32 @@ export function drawMochi(
     circle(0, hatY - 12, 2.2, '#ffd23f');
     circle(-1.2, hatY - 5, 1.1, '#ffffff');
     circle(1.5, hatY - 3, 1.1, '#ffd23f');
-  } else if (hat === 'wizard') {
-    // Wide brim & tall pointy cap
-    ellipse(0, hatY, 11.5, 3, '#5a4fcf');
-    ctx.fillStyle = '#5a4fcf';
+  } else if (hat === 'wizard' || hat === 'witch_moon') {
+    const isWitch = hat === 'witch_moon';
+    const hatCol = isWitch ? ac : '#5a4fcf';
+    ellipse(0, hatY, 11.8, 3.1, fastShade(hatCol, -0.15), 0, ou, 0.9);
+    ctx.fillStyle = hatCol;
     ctx.beginPath();
     ctx.moveTo(-6.5, hatY);
-    ctx.quadraticCurveTo(0, hatY - 14, 4, hatY - 15);
+    ctx.quadraticCurveTo(0, hatY - 14, isWitch ? -4.5 : 4.5, hatY - 15.5);
     ctx.lineTo(6.5, hatY);
     ctx.closePath();
     ctx.fill();
     ellipse(0, hatY - 1, 6.2, 1.3, '#ffd23f');
     circle(0, hatY - 7, 1.6, '#ffd23f');
+    if (isWitch) {
+      circle(-0.5, hatY - 7, 1.1, hatCol);
+    }
   } else if (hat === 'flower') {
-    const fCols = ['#ffffff', '#ff9ebb', '#ffd23f', '#ffffff'];
+    const fCols = ['#ffffff', '#ff9ebb', '#ffd23f', ac];
     for (let i = 0; i < 4; i++) {
-      const fx = -6 + i * 4;
+      const fx = -6.2 + i * 4.1;
       const fyW = hatY + Math.abs(i - 1.5) * 0.6;
-      circle(fx, fyW, 2.5, fCols[i]);
-      circle(fx, fyW, 1.0, '#ffd23f');
+      for (let p = 0; p < 4; p++) {
+        const a = (p * Math.PI) / 2 + 0.4;
+        circle(fx + Math.cos(a) * 1.4, fyW + Math.sin(a) * 1.4, 1.35, fCols[i]);
+      }
+      circle(fx, fyW, 1.0, i === 2 ? '#ffffff' : '#ffd23f');
     }
   } else if (hat === 'halo') {
     ctx.strokeStyle = '#ffd23f';
@@ -1531,9 +1587,9 @@ export function drawMochi(
     ctx.fill();
     ctx.fillStyle = fastShade(ac, -0.2);
     ctx.beginPath();
-    ctx.roundRect(-9, hatY - 1, 18, 3.6, 1.8);
+    ctx.roundRect(-9.2, hatY - 1.2, 18.4, 3.8, 1.9);
     ctx.fill();
-    circle(0, hatY - 8.5, 2.5, '#ffffff');
+    circle(0, hatY - 8.5, 2.7, '#ffffff');
   } else if (hat === 'beret') {
     ellipse(1.5, hatY - 1.5, 10, 4.5, ac, -0.18);
     ctx.strokeStyle = fastShade(ac, -0.3);
@@ -1593,6 +1649,8 @@ export function drawMochi(
     ctx.beginPath();
     ctx.arc(0, hatY + 1, 9, Math.PI, 0);
     ctx.fill();
+    ellipse(-8.5, hatY + 3.2, 2.2, 3.4, '#fff4dc', 0.2);
+    ellipse(8.5, hatY + 3.2, 2.2, 3.4, '#fff4dc', -0.2);
     for (const k of [-1, 1]) {
       circle(k * 4, hatY - 2.5, 3.2, '#5c3a1b');
       circle(k * 4, hatY - 2.5, 2.1, '#7de0ff');
@@ -1632,6 +1690,7 @@ export function drawMochi(
       ctx.stroke();
     }
   } else if (hat === 'mushroom') {
+    ellipse(0, hatY + 0.8, 10.8, 2.3, '#fff8ec');
     ctx.fillStyle = '#ff6b6b';
     ctx.beginPath();
     ctx.arc(0, hatY + 1, 10.5, Math.PI, 0);
@@ -1659,6 +1718,29 @@ export function drawMochi(
     circle(-3, hatY - 5.5, 2.2, '#ffd166');
     circle(3, hatY - 5.5, 2.2, '#ffd166');
     circle(0, hatY - 6.5, 2.5, '#ffb703');
+  } else if (hat === 'boba_hat') {
+    ctx.fillStyle = '#fff4cc';
+    ctx.strokeStyle = ou;
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.roundRect(-4.5, hatY - 8.5, 9, 9, 2);
+    ctx.fill();
+    ctx.stroke();
+    circle(-1.8, hatY - 2.5, 1.1, '#2a1d32');
+    circle(1.6, hatY - 3, 1.1, '#2a1d32');
+    circle(0, hatY - 4.5, 1.0, '#2a1d32');
+    ctx.strokeStyle = '#ff6b6b';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(1.5, hatY - 8.5);
+    ctx.lineTo(3, hatY - 12.5);
+    ctx.stroke();
+  } else if (hat === 'tea_saucer') {
+    ellipse(1.5, hatY, 8.2, 2.1, '#ffffff', -0.15, ou, 0.8);
+    ctx.fillStyle = ac;
+    ctx.beginPath();
+    ctx.roundRect(-3.2, hatY - 6.2, 7.6, 6, 2);
+    ctx.fill();
   }
 
   // Animated Foreground Magic Auras (1..11)

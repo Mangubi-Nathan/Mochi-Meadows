@@ -418,12 +418,12 @@ export function getOrCreateFaceTexture(look: PlayerLook, isBlinking: boolean): T
           // Soft dark eye rim for clear definition on light & pastel fur
           ellipse(ex, ey + 0.3 * S, rx + 0.55 * S, ry + 0.55 * S, 'rgba(40, 24, 54, 0.82)');
 
-          // Multi-stop vertical iris gradient
+          // Multi-stop vertical iris gradient + deep inner glow ring
           const iGrad = ctx.createLinearGradient(ex, ey - ry, ex, ey + ry);
-          iGrad.addColorStop(0, mixHex(irisBase, '#160d24', 0.58));
-          iGrad.addColorStop(0.45, irisBase);
-          iGrad.addColorStop(0.84, mixHex(irisBase, '#ffffff', 0.42));
-          iGrad.addColorStop(1, mixHex(irisBase, '#1f1230', 0.16));
+          iGrad.addColorStop(0, mixHex(irisBase, '#160d24', 0.62));
+          iGrad.addColorStop(0.42, irisBase);
+          iGrad.addColorStop(0.8, mixHex(irisBase, '#ffffff', 0.46));
+          iGrad.addColorStop(1, mixHex(irisBase, '#1f1230', 0.18));
           ellipse(ex, ey + 0.3 * S, rx, ry, iGrad);
 
           // Delicate lower-outer sclera corner highlight (tucked cleanly inside eye contour)
@@ -433,19 +433,19 @@ export function getOrCreateFaceTexture(look: PlayerLook, isBlinking: boolean): T
           ctx.clip();
           ellipse(
             ex + k * rx * 0.72,
-            ey + ry * 0.42,
-            rx * 0.46,
-            ry * 0.44,
-            'rgba(255, 255, 255, 0.86)'
+            ey + ry * 0.44,
+            rx * 0.44,
+            ry * 0.42,
+            'rgba(255, 255, 255, 0.88)'
           );
           ctx.restore();
 
           // Lower glowing bounce crescent inside iris
           ctx.save();
           ctx.beginPath();
-          ctx.ellipse(ex, ey + 0.3 * S, rx * 0.82, ry * 0.82, 0, 0.25, Math.PI - 0.25);
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.38)';
-          ctx.lineWidth = 2.0 * S;
+          ctx.ellipse(ex, ey + 0.3 * S, rx * 0.8, ry * 0.8, 0, 0.28, Math.PI - 0.28);
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.46)';
+          ctx.lineWidth = 2.1 * S;
           ctx.stroke();
           ctx.restore();
 
@@ -469,24 +469,34 @@ export function getOrCreateFaceTexture(look: PlayerLook, isBlinking: boolean): T
             ctx.closePath();
             ctx.fill();
           } else {
-            ellipse(ex, ey + 0.1 * S, 5.4 * S, 6.1 * S, '#1b1026');
+            ellipse(ex, ey + 0.1 * S, 5.3 * S, 6.0 * S, '#1b1026');
           }
 
-          // Smooth curved upper eyelash hood + soft outer flick
+          // Smooth curved upper eyelash hood + twin outer feather flicks
           ctx.strokeStyle = ou;
-          ctx.lineWidth = 3.1 * S;
+          ctx.lineWidth = 3.25 * S;
           ctx.lineCap = 'round';
           ctx.beginPath();
-          ctx.ellipse(ex, ey + 0.4 * S, rx + 0.5 * S, ry + 0.2 * S, 0, Math.PI * 1.05, Math.PI * 1.95);
+          ctx.ellipse(ex, ey + 0.35 * S, rx + 0.55 * S, ry + 0.22 * S, 0, Math.PI * 1.04, Math.PI * 1.96);
           ctx.stroke();
-          ctx.lineWidth = 1.9 * S;
+          ctx.lineWidth = 2.0 * S;
           ctx.beginPath();
-          ctx.moveTo(ex + k * (rx - 0.5 * S), ey - 3.4 * S);
+          ctx.moveTo(ex + k * (rx - 0.5 * S), ey - 3.3 * S);
           ctx.quadraticCurveTo(
-            ex + k * (rx + 2.4 * S),
-            ey - 4.8 * S,
-            ex + k * (rx + 3.8 * S),
-            ey - 6.4 * S
+            ex + k * (rx + 2.5 * S),
+            ey - 4.7 * S,
+            ex + k * (rx + 4.1 * S),
+            ey - 6.5 * S
+          );
+          ctx.stroke();
+          ctx.lineWidth = 1.45 * S;
+          ctx.beginPath();
+          ctx.moveTo(ex + k * (rx - 0.1 * S), ey - 0.6 * S);
+          ctx.quadraticCurveTo(
+            ex + k * (rx + 2.1 * S),
+            ey - 1.3 * S,
+            ex + k * (rx + 3.1 * S),
+            ey - 2.3 * S
           );
           ctx.stroke();
 
@@ -498,16 +508,17 @@ export function getOrCreateFaceTexture(look: PlayerLook, isBlinking: boolean): T
             ctx.stroke();
           }
 
-          // Sparkling anime catchlights
-          ellipse(ex + 3.3 * S, ey - 3.3 * S, 3.6 * S, 3.2 * S, 'rgba(255,255,255,0.96)', -0.3);
+          // Sparkling anime catchlights + pinpoint star glint
+          ellipse(ex + 3.3 * S, ey - 3.3 * S, 3.7 * S, 3.25 * S, 'rgba(255,255,255,0.97)', -0.3);
           circle(
             ex - 2.8 * S,
             ey + 3.9 * S,
-            look.eyes === 1 ? 2.7 * S : 1.85 * S,
-            'rgba(255,255,255,0.9)'
+            look.eyes === 1 ? 2.75 * S : 1.9 * S,
+            'rgba(255,255,255,0.92)'
           );
+          circle(ex + 1.0 * S, ey - 6.0 * S, 0.95 * S, 'rgba(255,255,255,0.85)');
           if (look.eyes === 1) {
-            circle(ex + 0.6 * S, ey + 6.0 * S, 1.25 * S, 'rgba(255,255,255,0.85)');
+            circle(ex + 0.6 * S, ey + 6.0 * S, 1.3 * S, 'rgba(255,255,255,0.88)');
           }
         }
       }
@@ -639,11 +650,12 @@ export function getOrCreateHeadTexture(look: PlayerLook, bloomQ: number): THREE.
     const creamEff = mixHex('#c2c2cc', '#fff8ef', bloomT);
     const whiteEff = mixHex('#c2c2cc', '#ffffff', bloomT);
 
-    // Base coat gradient matching bodyTexture top-to-bottom exactly
+    // Base coat gradient matching bodyTexture top-to-bottom + soft plush crown glow & chin AO
     const baseGrad = ctx.createLinearGradient(0, 0, 0, size);
-    baseGrad.addColorStop(0.0, coatHex);
-    baseGrad.addColorStop(0.68, coatHex);
-    baseGrad.addColorStop(1.0, mixHex(coatHex, '#eae4f2', 0.08));
+    baseGrad.addColorStop(0.0, mixHex(coatHex, '#ffffff', 0.06));
+    baseGrad.addColorStop(0.22, coatHex);
+    baseGrad.addColorStop(0.7, coatHex);
+    baseGrad.addColorStop(1.0, mixHex(coatHex, '#3b2a45', 0.1));
     ctx.fillStyle = baseGrad;
     ctx.fillRect(0, 0, size, size);
 
@@ -718,18 +730,28 @@ export function getOrCreateHeadTexture(look: PlayerLook, bloomQ: number): THREE.
       furOval(-29, 14, 28, 15, creamEff, 0.98, 0.16, 0.74);
       furOval(29, 14, 28, 15, creamEff, 0.98, -0.16, 0.74);
       furOval(0, 17, 22, 13, creamEff, 1.0, 0, 0.78);
-    } else if (sp === 'bear' || sp === 'otter') {
+    } else if (sp === 'bear') {
       furOval(0, 14.5, 23, 15.5, c2Eff, 0.96, 0, 0.75);
-      if (sp === 'bear') {
-        for (const k of [-1, 1]) {
-          furOval(k * 20, -14, 6, 3.2, c2Eff, 0.92, -k * 0.14, 0.65);
-        }
+      for (const k of [-1, 1]) {
+        furOval(k * 20, -14, 6, 3.2, c2Eff, 0.92, -k * 0.14, 0.65);
       }
+    } else if (sp === 'otter') {
+      furOval(-22, 13, 21, 13, creamEff, 0.94, 0.12, 0.72);
+      furOval(22, 13, 21, 13, creamEff, 0.94, -0.12, 0.72);
+      furOval(0, 14.5, 22, 15, c2Eff, 0.96, 0, 0.75);
     } else if (sp === 'deer') {
       for (const k of [-1, 1]) {
-        furOval(k * 19, -13, 5.2, 2.8, creamEff, 0.92, -k * 0.12, 0.65);
+        furOval(k * 19, -13, 5.4, 2.9, creamEff, 0.94, -k * 0.12, 0.65);
+        furOval(k * 28, -22, 3.4, 2.2, creamEff, 0.78, 0, 0.55);
       }
       furOval(0, 14.5, 21, 14, creamEff, 0.95, 0, 0.75);
+    } else if (sp === 'bunny') {
+      furOval(0, 14, 18, 12, creamEff, 0.72, 0, 0.68);
+      furOval(0, -19, 8, 11, creamEff, 0.35, 0, 0.55);
+    } else if (sp === 'axolotl') {
+      for (const k of [-1, 1]) {
+        furOval(k * 29, 10, 10, 7, mixHex(coatHex, '#ff8cb8', 0.45), 0.42, 0, 0.55);
+      }
     } else if (sp === 'cat') {
       ctx.strokeStyle = mixHex(coatHex, '#342240', 0.24);
       ctx.lineWidth = 2.0 * sx;
@@ -739,6 +761,14 @@ export function getOrCreateHeadTexture(look: PlayerLook, bloomQ: number): THREE.
         ctx.moveTo(cx + ox * sx, cy - 29 * sy);
         ctx.lineTo(cx + ox * 0.82 * sx, cy - 21 * sy);
         ctx.stroke();
+      }
+      for (const k of [-1, 1]) {
+        for (const r of [0, 1]) {
+          ctx.beginPath();
+          ctx.moveTo(cx + k * 37 * sx, cy + (7 + r * 6) * sy);
+          ctx.lineTo(cx + k * 48 * sx, cy + (5 + r * 6) * sy);
+          ctx.stroke();
+        }
       }
     }
 
@@ -794,11 +824,12 @@ export function getOrCreateBodyTexture(look: PlayerLook, bloomQ: number): THREE.
     const coatHex = resolvePlushCoatHex(col, bloomQ, '#ffb3c7');
     const c2Eff = mixHex('#c2c2cc', c2, bloomT);
 
-    // Clean, luminous plush base matching headTexture
+    // Clean, luminous plush base with subtle shoulder/hip ambient shading matching headTexture
     const baseGrad = ctx.createLinearGradient(0, 0, 0, size);
-    baseGrad.addColorStop(0.0, coatHex);
-    baseGrad.addColorStop(0.68, coatHex);
-    baseGrad.addColorStop(1.0, mixHex(coatHex, '#eae4f2', 0.08));
+    baseGrad.addColorStop(0.0, mixHex(coatHex, '#3b2a45', 0.08));
+    baseGrad.addColorStop(0.18, coatHex);
+    baseGrad.addColorStop(0.7, coatHex);
+    baseGrad.addColorStop(1.0, mixHex(coatHex, '#3b2a45', 0.11));
     ctx.fillStyle = baseGrad;
     ctx.fillRect(0, 0, size, size);
 
