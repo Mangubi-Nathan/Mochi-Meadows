@@ -1,5 +1,6 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { defineConfig } from 'vite';
@@ -118,6 +119,15 @@ export default defineConfig(() => {
               },
             },
           ]),
+      {
+        name: 'exclude-aistudio-attachments-from-dist',
+        closeBundle() {
+          const copiedAttachmentsDir = path.resolve(__dirname, 'dist', 'assets', 'aistudio');
+          if (fs.existsSync(copiedAttachmentsDir)) {
+            fs.rmSync(copiedAttachmentsDir, { recursive: true, force: true });
+          }
+        },
+      },
     ],
     resolve: {
       alias: {

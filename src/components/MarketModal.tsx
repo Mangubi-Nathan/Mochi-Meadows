@@ -6,6 +6,7 @@ import {
   TOWN_MARKET_PROFILES,
   TownCommunityRequest,
 } from '../game/constants';
+import { getTownCulture } from '../game/townCulture';
 
 interface MarketModalProps {
   townName: string;
@@ -55,6 +56,7 @@ export const MarketModal: React.FC<MarketModalProps> = ({
     bannerColor: '#ff7aa8',
     itemIds: ['snack', 'tonic', 'honey_tart', 'boots', 'clover'],
   };
+  const culture = getTownCulture(townName);
 
   const hasBellDiscount = Boolean(upgrades.market_bell);
   const prosperityLevel = Math.max(1, Math.min(3, prosperity || 1));
@@ -223,6 +225,64 @@ export const MarketModal: React.FC<MarketModalProps> = ({
         <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-4 overscroll-contain">
           {tab === 'market' ? (
             <>
+              {/* Town Cultural Heritage & Cuisine Almanac Strip */}
+              {culture && (
+                <details className="storybook-card rounded-2xl border border-[#f0c7d8] dark:border-[#6b4a7a] px-3.5 py-2.5 group">
+                  <summary className="list-none cursor-pointer flex flex-wrap items-center justify-between gap-2 text-xs font-black text-[#4a3550] dark:text-[#fdeeff]">
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <span>{culture.icon}</span>
+                      <span className="truncate">{culture.townName} Heritage · {culture.motto}</span>
+                    </span>
+                    <span className="text-[11px] font-bold text-[#d85784] dark:text-[#ff9ec0] shrink-0 group-open:hidden">
+                      Lore, Dress & Festival ▾
+                    </span>
+                    <span className="text-[11px] font-bold text-[#d85784] dark:text-[#ff9ec0] shrink-0 hidden group-open:inline">
+                      Hide Heritage ▴
+                    </span>
+                  </summary>
+                  <div className="mt-2.5 pt-2.5 border-t border-[#f0c7d8]/65 dark:border-[#5b3b6b]/65 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px] leading-snug text-[#4a3550]/90 dark:text-[#fdeeff]/90">
+                    <div>
+                      <div className="font-black text-[#d85784] dark:text-[#ff9ec0]">Founding & Community</div>
+                      <p className="mt-0.5 font-medium">{culture.lore} {culture.community}</p>
+                    </div>
+                    <div>
+                      <div className="font-black text-[#d85784] dark:text-[#ff9ec0]">Architecture & Plazas</div>
+                      <p className="mt-0.5 font-medium">{culture.infrastructure}</p>
+                      <div className="mt-1 font-bold opacity-80">Landmarks: {culture.civicLandmarks.join(' · ')}</div>
+                    </div>
+                    <div>
+                      <div className="font-black text-[#d85784] dark:text-[#ff9ec0]">Traditional Dress & Colors</div>
+                      <p className="mt-0.5 font-medium">{culture.attire}</p>
+                      <div className="mt-1 flex items-center gap-1.5">
+                        <span className="font-bold opacity-75">Palette:</span>
+                        {culture.paletteSwatches.map((hex) => (
+                          <span
+                            key={hex}
+                            className="inline-block w-3.5 h-3.5 rounded-sm border border-black/15 dark:border-white/25"
+                            style={{ backgroundColor: hex }}
+                            title={hex}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="font-black text-[#d85784] dark:text-[#ff9ec0]">Cuisine & Annual Festival</div>
+                      <div className="mt-0.5 space-y-0.5">
+                        {culture.signatureFoods.map((food) => (
+                          <div key={food.name}>
+                            <span className="font-black">{food.icon} {food.name}:</span>{' '}
+                            <span className="font-medium opacity-85">{food.flavorNote}</span>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="mt-1 font-bold text-[#9b6200] dark:text-[#ffd23f]">
+                        Festival: {culture.annualTradition}
+                      </div>
+                    </div>
+                  </div>
+                </details>
+              )}
+
               {/* Warm Treats & Travel Buffs */}
               <section className="space-y-2">
                 <div className="flex items-center justify-between">

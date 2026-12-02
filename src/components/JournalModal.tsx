@@ -9,9 +9,10 @@ import { MAGIC_SPELLS, SPELL_HARMONIES, SeasonId, ACHIEVEMENTS } from '../game/c
 import { SEASON_THEMES, SEASON_ORDER, normalizeSeasonId } from '../game/seasons';
 import { getSeasonalSpellVariant } from '../game/seasonalSpells';
 import { VERSES_OF_REVEILLE, UNSUNG_VERSE, MOON_DIARY_PAGES, MEMORY_ECHOES, STORY_CHAPTERS } from '../game/worldData';
+import { TOWN_CULTURE_LIST, CultureRealmId } from '../game/townCulture';
 import { audio } from '../game/audio';
 
-type JournalTab = 'quests' | 'chapters' | 'reveille' | 'achievements' | 'diary' | 'harmonies' | 'theater';
+type JournalTab = 'quests' | 'chapters' | 'reveille' | 'cultures' | 'achievements' | 'diary' | 'harmonies' | 'theater';
 
 interface JournalModalProps {
   objective: string;
@@ -23,6 +24,7 @@ interface JournalModalProps {
   lullabyDone?: boolean;
   initialTab?: JournalTab;
   season?: SeasonId;
+  visitedTownNames?: string[];
   showKeyboardHints?: boolean;
   onClose: () => void;
   onPlayCutscene: (sceneKey: string) => void;
@@ -38,6 +40,7 @@ export const JournalModal: React.FC<JournalModalProps> = ({
   lullabyDone = false,
   initialTab = 'quests',
   season = 'spring',
+  visitedTownNames = ['Willowbrook'],
   showKeyboardHints = true,
   onClose,
   onPlayCutscene,
@@ -45,6 +48,7 @@ export const JournalModal: React.FC<JournalModalProps> = ({
   const activeSeason = normalizeSeasonId(season);
   const [activeTab, setActiveTab] = useState<JournalTab>(initialTab);
   const [previewSeason, setPreviewSeason] = useState<SeasonId>(activeSeason);
+  const [cultureRealmFilter, setCultureRealmFilter] = useState<'all' | CultureRealmId>('all');
 
   const cutsceneTitles: Record<string, string> = {
     intro: 'The Moon’s Lullaby & Hollow King',
@@ -91,8 +95,9 @@ export const JournalModal: React.FC<JournalModalProps> = ({
           {[
             ['quests', 'Quests', '🎯', `${completedQuestsCount}/${quests.length}`],
             ['chapters', 'Story Acts', '📜', lullabyDone ? '12/12 ✨' : `Ch. ${currentChapter}/12`],
-            ['achievements', 'Achievements', '🏆', `${unlockedAchievements.length}/${ACHIEVEMENTS.length}`],
             ['reveille', 'Reveille', '🌅', '7+1'],
+            ['cultures', 'Cultures', '🏮', `${TOWN_CULTURE_LIST.length}`],
+            ['achievements', 'Achievements', '🏆', `${unlockedAchievements.length}/${ACHIEVEMENTS.length}`],
             ['diary', 'Moon Diary', '🌙', `${MOON_DIARY_PAGES.length}`],
             ['harmonies', 'Magic & Combos', '🎶', `${MAGIC_SPELLS.length}+${SPELL_HARMONIES.length}`],
             ['theater', 'Theater', '🎬', ''],
@@ -367,6 +372,146 @@ export const JournalModal: React.FC<JournalModalProps> = ({
                     Found on: {UNSUNG_VERSE.island} · Keeper: {UNSUNG_VERSE.keeper}
                   </div>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {/* ================= 3B. TOWNS & CULTURES ALMANAC TAB ================= */}
+          {activeTab === 'cultures' && (
+            <div className="space-y-3 py-1">
+              <div className="storybook-card rounded-2xl p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-black text-[#d85784] dark:text-[#ff9ec0]">
+                      🏮 Cultures of the Starlit Archipelago
+                    </div>
+                    <p className="text-[11px] opacity-80 leading-snug mt-0.5">
+                      Local cuisine, architectural craft, traditional regalia, civic landmarks, and seasonal festivals across all 27 settlements.
+                    </p>
+                  </div>
+                  <div className="text-[11px] font-black tabular-nums text-[#4a3550]/80 dark:text-[#fdeeff]/80">
+                    {visitedTownNames.length} Visited · {TOWN_CULTURE_LIST.length} Recorded
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  {(
+                    [
+                      ['all', 'All Realms'],
+                      ['surface', 'Surface'],
+                      ['sea', 'Coral Sea'],
+                      ['sky', 'Sky Kingdom'],
+                      ['glowdeep', 'Glowdeep'],
+                      ['moonroad', 'Moon Road'],
+                    ] as const
+                  ).map(([realmId, label]) => {
+                    const active = cultureRealmFilter === realmId;
+                    return (
+                      <button
+                        key={realmId}
+                        onClick={() => {
+                          audio.noteSpeech?.(92);
+                          setCultureRealmFilter(realmId);
+                        }}
+                        className={`px-2.5 py-1 rounded-xl text-[11px] font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                          active
+                            ? 'bg-[#ff7aa8] text-white shadow-xs'
+                            : 'bg-white/75 dark:bg-black/25 text-[#4a3550] dark:text-[#fdeeff] hover:bg-[#ffd3e2]/55'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                {TOWN_CULTURE_LIST.filter(
+                  (c) => cultureRealmFilter === 'all' || c.realm === cultureRealmFilter
+                ).map((c) => {
+                  const visited = visitedTownNames.includes(c.townName);
+                  return (
+                    <div
+                      key={c.townName}
+                      className="storybook-card rounded-2xl p-3.5 border border-[#f0c7d8] dark:border-[#6b4a7a] space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#f0c7d8]/60 dark:border-[#5b3b6b]/60 pb-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 text-sm font-black text-[#4a3550] dark:text-[#fdeeff]">
+                            <span>{c.icon}</span>
+                            <span>{c.townName}</span>
+                          </div>
+                          <div className="text-[11px] font-bold text-[#d85784] dark:text-[#ff9ec0] mt-0.5">
+                            {c.realmLabel} · Patron: {c.patron}
+                          </div>
+                        </div>
+                        <div className="text-[11px] font-mono font-bold text-[#4a3550]/75 dark:text-[#fdeeff]/75 shrink-0">
+                          {visited ? '✓ Visited' : 'Charted'}
+                        </div>
+                      </div>
+
+                      <div className="italic text-xs font-black text-[#9b6200] dark:text-[#ffd23f]">
+                        {c.motto}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px] leading-snug">
+                        <div className="space-y-1">
+                          <div className="font-black text-[#4a3550] dark:text-[#fdeeff]">
+                            Lore & Community
+                          </div>
+                          <p className="font-medium opacity-85">{c.lore}</p>
+                          <p className="font-medium opacity-85">{c.community}</p>
+                          <div className="font-bold text-[#d85784] dark:text-[#ff9ec0]">
+                            Festival: {c.annualTradition}
+                          </div>
+                        </div>
+
+                        <div className="space-y-1">
+                          <div className="font-black text-[#4a3550] dark:text-[#fdeeff]">
+                            Architecture & Landmarks
+                          </div>
+                          <p className="font-medium opacity-85">{c.infrastructure}</p>
+                          <div className="font-bold opacity-80">
+                            Landmarks: {c.civicLandmarks.join(' · ')}
+                          </div>
+                          <div className="pt-0.5 font-black text-[#4a3550] dark:text-[#fdeeff]">
+                            Traditional Attire
+                          </div>
+                          <p className="font-medium opacity-85">{c.attire}</p>
+                          <div className="flex items-center gap-1.5 pt-0.5">
+                            <span className="font-bold opacity-75">Colors:</span>
+                            {c.paletteSwatches.map((hex) => (
+                              <span
+                                key={hex}
+                                className="inline-block w-3.5 h-3.5 rounded-sm border border-black/15 dark:border-white/25"
+                                style={{ backgroundColor: hex }}
+                                title={hex}
+                              />
+                            ))}
+                            <span className="ml-1 font-bold opacity-75">
+                              · Folk: {c.notablePeople.join(', ')}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="pt-2 border-t border-[#f0c7d8]/55 dark:border-[#5b3b6b]/55 grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] leading-snug">
+                        {c.signatureFoods.map((food) => (
+                          <div
+                            key={food.name}
+                            className="bg-white/65 dark:bg-black/20 rounded-xl px-2.5 py-2 border border-[#f0c7d8]/65 dark:border-[#5b3b6b]/65"
+                          >
+                            <div className="font-black text-[#4a3550] dark:text-[#fdeeff]">
+                              {food.icon} {food.name}
+                            </div>
+                            <div className="font-bold opacity-80 mt-0.5">{food.flavorNote}</div>
+                            <div className="font-medium opacity-70 mt-0.5 italic">{food.story}</div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}

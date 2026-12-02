@@ -4,6 +4,7 @@ import { drawMochi } from '../game/characterRenderer';
 import { audio } from '../game/audio';
 import { SHOP_ITEMS, WeatherConfig } from '../game/constants';
 import { getNPCWeatherDialogue } from '../game/npcWeatherBehavior';
+import { getTownCulture } from '../game/townCulture';
 import { resolveApiUrl } from '../game/nativePlatform';
 
 interface DialogModalProps {
@@ -63,22 +64,66 @@ export const DialogModal: React.FC<DialogModalProps> = ({
     };
   }, []);
 
-  // Shop inventory mapping
+  // Shop inventory mapping across town artisans & bazaar keepers
   const SHOP_INVENTORY: Record<string, string[]> = {
-    Barley: ['tonic', 'snack', 'honey_tart', 'clover', 'market_bell'],
-    Pip: ['snack', 'honey_tart', 'tonic'],
-    Flurry: ['tonic', 'cinder_cocoa', 'cozy_scarf', 'boots'],
-    Dot: ['tide_chowder', 'rod', 'boat_sail', 'boots'],
-    Octavia: ['starlight_tea', 'crys', 'lens', 'lantern_charm'],
-    Cumulo: ['starlight_tea', 'cloud', 'lens', 'crys', 'market_bell'],
-    Fennel: ['tonic', 'starlight_tea', 'doris_deluxe', 'satchel'],
-    Waffles: ['snack', 'tide_chowder', 'rod', 'market_bell'],
-    Bumble: ['honey_tart', 'snack', 'clover'],
+    Barley: ['willow_muffin', 'snack', 'tonic', 'clover', 'market_bell'],
+    Pip: ['willow_muffin', 'snack', 'tonic'],
+    'Elder Fern': ['moss_tartlet', 'tonic', 'starlight_tea', 'doris_deluxe', 'satchel'],
+    'Dune Dave': ['oasis_datecake', 'snack', 'cinder_cocoa', 'cozy_scarf', 'market_bell'],
+    Flurry: ['frost_crisp', 'cinder_cocoa', 'tonic', 'cozy_scarf', 'boots'],
+    'Pebble Pete': ['cairn_biscuit', 'snack', 'starlight_tea', 'lens', 'satchel', 'crys'],
+    Dot: ['tide_chowder', 'snack', 'rod', 'boat_sail', 'boots'],
+    Hana: ['starlight_tea', 'honey_tart', 'doris_deluxe', 'clover', 'lantern_charm'],
+    Bramble: ['willow_muffin', 'snack', 'tonic', 'boots'],
+    Bumble: ['honey_tart', 'tonic', 'snack', 'clover'],
+    Combsworth: ['honey_tart', 'tonic', 'snack', 'clover'],
+    'Miller Grain': ['snack', 'honey_tart', 'willow_muffin', 'boots'],
+    Tidbit: ['tide_chowder', 'coral_jelly', 'tonic', 'rod', 'lens'],
     Ember: ['cinder_cocoa', 'tonic', 'cozy_scarf', 'lantern_charm'],
-    'Penny and Quill': ['cinder_cocoa', 'starlight_tea', 'lens', 'boots'],
+    Solana: ['cinder_cocoa', 'tonic', 'cozy_scarf', 'lantern_charm'],
+    'Madame Mizzle': ['lily_broth', 'starlight_tea', 'tonic', 'lens'],
+    Sedge: ['lily_broth', 'starlight_tea', 'tonic', 'doris_deluxe'],
+    'Penny and Quill': ['frost_crisp', 'cinder_cocoa', 'starlight_tea', 'lens', 'boots'],
+    Rime: ['frost_crisp', 'cinder_cocoa', 'tonic', 'cozy_scarf', 'boots'],
+    Bellamy: ['honey_tart', 'starlight_tea', 'doris_deluxe', 'crys'],
+    Aria: ['honey_tart', 'starlight_tea', 'cloud', 'doris_deluxe'],
+    'Capt. Tidecrest': ['tide_chowder', 'snack', 'boat_sail', 'lens', 'rod'],
+    Momiji: ['maple_wagashi', 'starlight_tea', 'lantern_charm', 'boots'],
+    Tarin: ['maple_wagashi', 'starlight_tea', 'doris_deluxe', 'clover'],
+    Astra: ['starfall_drop', 'starlight_tea', 'tonic', 'lens', 'crys'],
+    Sora: ['starfall_drop', 'starlight_tea', 'lens', 'satchel'],
+    Marina: ['coral_jelly', 'tide_chowder', 'rod', 'boat_sail'],
+    Octavia: ['coral_jelly', 'starlight_tea', 'crys', 'lens', 'lantern_charm'],
+    Cumulo: ['cloud_souffle', 'starlight_tea', 'cloud', 'lens', 'crys', 'market_bell'],
+    Zephyr: ['cloud_souffle', 'starlight_tea', 'cloud', 'doris_deluxe'],
+    Fennel: ['oasis_datecake', 'tonic', 'starlight_tea', 'doris_deluxe', 'satchel'],
+    Waffles: ['snack', 'tide_chowder', 'rod', 'market_bell'],
+    Lumi: ['moss_tartlet', 'starlight_tea', 'tonic', 'lantern_charm'],
+    'The Moon': ['starlight_tea', 'tonic', 'crys', 'lens'],
   };
 
+  const NPC_HOMETOWN_FALLBACK: Record<string, string> = {
+    Pip: 'Willowbrook',
+    'Captain Barnacle': 'Driftwood Dock',
+    Wick: 'Mochi Hamlet',
+    Bumble: 'Honeycomb Village',
+    Tidbit: 'Tidepool Haven',
+    Ember: 'Cinder Spas',
+    'Madame Mizzle': 'Lily Pavilion',
+    'Penny and Quill': 'Aurora Station',
+    Bellamy: 'Bellwood Treetops',
+    Aurelle: 'Dawn Spire Summit',
+    Lumi: 'Rooted Rest',
+    'The Moon': 'Moon’s Tea House',
+    Fennel: 'Oasis Rest',
+    Waffles: 'Petal Hollow',
+    Glowbell: 'Rooted Rest',
+    Basalt: 'Rooted Rest',
+    Comet: 'Moon’s Tea House',
+    Vesper: 'Moon’s Tea House',
+  };
   const hasShop = Boolean(SHOP_INVENTORY[npc.n]);
+  const homeCulture = getTownCulture(npc.at || NPC_HOMETOWN_FALLBACK[npc.n] || '');
 
   // Initial text
   useEffect(() => {
@@ -101,14 +146,22 @@ export const DialogModal: React.FC<DialogModalProps> = ({
     const npcLook: PlayerLook = {
       sp: npc.sp,
       col: npc.col,
-      c2: '',
-      ac: '#ff7aa8',
+      c2: npc.c2 ?? '',
+      ac: npc.ac ?? '#ff7aa8',
       hat: npc.hat,
-      eyes: 0,
-      mouth: 0,
-      pat: 0,
-      out: 0,
-      face: 0,
+      eyes: npc.eyes ?? 0,
+      mouth: npc.mouth ?? 0,
+      pat: npc.pat ?? 0,
+      out: npc.out ?? 0,
+      outTop: npc.outTop,
+      outBottom: npc.outBottom,
+      outLayer: npc.outLayer,
+      outShoes: npc.outShoes,
+      outCol1: npc.outCol1,
+      outCol2: npc.outCol2,
+      hair: npc.hair ?? 'none',
+      hairCol: npc.hairCol ?? '',
+      face: npc.face ?? 0,
       aura: 0,
       name: npc.n,
     };
@@ -178,6 +231,23 @@ export const DialogModal: React.FC<DialogModalProps> = ({
       return 'Nothing beats a warm mug of chamomile tea inside your cottage on Lantern Isle! 🏡';
     }
 
+    if (
+      homeCulture &&
+      (lower.includes('food') ||
+        lower.includes('eat') ||
+        lower.includes('dish') ||
+        lower.includes('cook') ||
+        lower.includes('culture') ||
+        lower.includes('tradition') ||
+        lower.includes('festival') ||
+        lower.includes('dress') ||
+        lower.includes('clothes') ||
+        lower.includes('town'))
+    ) {
+      const dish = homeCulture.signatureFoods[0];
+      return `In ${homeCulture.townName}, we’re proud of our ${dish.icon} ${dish.name} — ${dish.flavorNote} Come celebrate ${homeCulture.annualTradition}`;
+    }
+
     const words = query.toLowerCase().split(/\W+/).filter((w) => w.length > 3);
     let bestMatch: string | null = null;
     let highestScore = 0;
@@ -230,6 +300,16 @@ export const DialogModal: React.FC<DialogModalProps> = ({
                 id: weather.id,
                 name: weather.name,
                 description: weather.description,
+              }
+            : undefined,
+          townCulture: homeCulture
+            ? {
+                townName: homeCulture.townName,
+                motto: homeCulture.motto,
+                foods: homeCulture.signatureFoods.map((f) => f.name).join(' & '),
+                infrastructure: homeCulture.infrastructure,
+                tradition: homeCulture.annualTradition,
+                attire: homeCulture.attire,
               }
             : undefined,
         }),
@@ -296,6 +376,23 @@ export const DialogModal: React.FC<DialogModalProps> = ({
               >
                 <span>{weather.icon}</span>
                 <span>The {weather.name}</span>
+              </button>
+            )}
+
+            {/* Hometown Culture, Food & Dress Topic */}
+            {homeCulture && (
+              <button
+                onClick={() => {
+                  const dish = homeCulture.signatureFoods[0];
+                  animateText(
+                    `${homeCulture.motto} Here in ${homeCulture.townName}, we gather for ${homeCulture.annualTradition} — and never miss ${dish.icon} ${dish.name}: ${dish.flavorNote}`
+                  );
+                  audio.chime();
+                }}
+                className="text-xs sm:text-sm font-black px-3 py-1.5 rounded-xl border-2 border-[#ffd3e2] dark:border-[#6b4a7a] bg-[#fffaf2] dark:bg-[#33283fe0] hover:border-[#ff7aa8] text-[#4a3550] dark:text-[#fdeeff] shadow-xs flex items-center gap-1.5 transition-transform hover:scale-105 active:scale-95"
+              >
+                <span>{homeCulture.icon}</span>
+                <span>{homeCulture.townName} Lore & Food</span>
               </button>
             )}
 

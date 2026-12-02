@@ -21,6 +21,7 @@ import { getSeasonalBiomeColor } from '../game/seasons';
 import { MEMORY_ECHOES, MOON_DIARY_PAGES, TOWNS_DATA_MM2 } from '../game/worldData';
 import { distToSegment, getGlowdeepCell, getMoonRoadCell } from '../game/realmCells';
 import { WORLD_ANCHORS } from '../game/worldAnchors';
+import { getTownCulture } from '../game/townCulture';
 import { useDeviceProfile } from '../game/useDeviceProfile';
 
 export type MapLayerId = 0 | 1 | 2 | 3 | 4;
@@ -3672,6 +3673,27 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               <p className="text-[11px] sm:text-xs text-[#5a425f] dark:text-[#c4b3cc] mt-1.5 sm:mt-2 font-medium leading-relaxed">
                 {selectedArea.description}
               </p>
+
+              {(() => {
+                const culture = getTownCulture(selectedArea.townObj?.n || selectedArea.title);
+                if (!culture) return null;
+                return (
+                  <div className="mt-2 pt-1.5 border-t border-[#ffd3e2]/60 dark:border-[#5a3a6b]/60 space-y-1 text-[10.5px] sm:text-[11px] leading-snug">
+                    <div className="italic font-black text-[#9b6200] dark:text-[#ffd23f]">
+                      {culture.motto}
+                    </div>
+                    <div className="text-[#4a3550] dark:text-[#fdeeff] font-bold">
+                      Cuisine: {culture.signatureFoods.map((f) => `${f.icon} ${f.name}`).join(' · ')}
+                    </div>
+                    <div className="text-[#5a425f] dark:text-[#c4b3cc] font-medium">
+                      <span className="font-bold">Architecture:</span> {culture.infrastructure}
+                    </div>
+                    <div className="text-[#d85784] dark:text-[#ff9ec0] font-bold">
+                      Tradition: {culture.annualTradition}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {selectedArea.distancePaces !== undefined && (
                 <div className="mt-2 pt-1.5 border-t border-[#ffd3e2]/60 dark:border-[#5a3a6b]/60 flex items-center justify-between text-[11px] sm:text-xs font-black">

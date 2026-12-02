@@ -1180,6 +1180,9 @@ export class WorldRenderer3D {
     desert: { groups: [], roofMats: [] },
     nordic: { groups: [], roofMats: [] },
     blossom: { groups: [], roofMats: [] },
+    volcanic: { groups: [], roofMats: [] },
+    observatory: { groups: [], roofMats: [] },
+    apiary: { groups: [], roofMats: [] },
   };
   private cottageFlowerMats: THREE.MeshStandardMaterial[] = [];
   private cottageSmokePool: THREE.Mesh[][] = [];
@@ -1643,11 +1646,14 @@ export class WorldRenderer3D {
       })
     );
     const styleCounts: [TownArchStyle, number][] = [
-      ['meadow', 6],
-      ['coastal', 4],
-      ['desert', 4],
-      ['nordic', 4],
-      ['blossom', 4],
+      ['meadow', 8],
+      ['coastal', 8],
+      ['desert', 6],
+      ['nordic', 6],
+      ['blossom', 8],
+      ['volcanic', 5],
+      ['observatory', 6],
+      ['apiary', 6],
     ];
     for (const [style, count] of styleCounts) {
       for (let i = 0; i < count; i++) {
@@ -1691,44 +1697,44 @@ export class WorldRenderer3D {
     }
     const stallVariants: ('bakery' | 'produce' | 'alchemy' | 'fish')[] = ['bakery', 'produce', 'alchemy', 'fish'];
     for (const sv of stallVariants) {
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < 6; i++) {
         const ms = buildDetailedMarketStall(sv, this.shaderUniforms, this.archPack, trackGeo, trackMat);
         ms.visible = false;
         this.landmarkGroup.add(ms);
         this.marketStallPools[sv].push(ms);
       }
     }
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 6; i++) {
       const tw = buildDetailedTownWell(this.archPack, trackGeo, trackMat);
       tw.visible = false;
       this.landmarkGroup.add(tw);
       this.townWellPool.push(tw);
     }
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 16; i++) {
       const fa = buildDetailedFestivalArch(this.shaderUniforms, this.archPack, trackGeo, trackMat);
       fa.visible = false;
       this.landmarkGroup.add(fa);
       this.festivalArchPool.push(fa);
     }
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 14; i++) {
       const fc = buildDetailedFlowerCart(this.archPack, trackGeo, trackMat);
       fc.visible = false;
       this.landmarkGroup.add(fc);
       this.flowerCartPool.push(fc);
     }
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 14; i++) {
       const bs = buildDetailedBistroSet(this.archPack, trackGeo, trackMat);
       bs.visible = false;
       this.landmarkGroup.add(bs);
       this.bistroPool.push(bs);
     }
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 12; i++) {
       const hp = buildDetailedHarborPierCluster(this.archPack, trackGeo, trackMat);
       hp.visible = false;
       this.landmarkGroup.add(hp);
       this.pierClusterPool.push(hp);
     }
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 8; i++) {
       const nb = buildDetailedNoticeboard(this.archPack, trackGeo, trackMat);
       nb.visible = false;
       this.landmarkGroup.add(nb);
@@ -1804,6 +1810,14 @@ export class WorldRenderer3D {
         mouth: 0,
         pat: 0,
         out: 0,
+        outTop: undefined,
+        outBottom: undefined,
+        outLayer: undefined,
+        outShoes: undefined,
+        outCol1: undefined,
+        outCol2: undefined,
+        hair: 'none',
+        hairCol: '',
         face: 0,
         aura: 0,
         name: '',
@@ -3248,6 +3262,9 @@ export class WorldRenderer3D {
       desert: 0,
       nordic: 0,
       blossom: 0,
+      volcanic: 0,
+      observatory: 0,
+      apiary: 0,
     };
     const stallStyleIdx: Record<'bakery' | 'produce' | 'alchemy' | 'fish', number> = {
       bakery: 0,
@@ -3520,7 +3537,7 @@ export class WorldRenderer3D {
                 nearTown = tw;
               }
             }
-            const archStyle: TownArchStyle =
+              const archStyle: TownArchStyle =
               nearTown?.arch ??
               (b === 2 ? 'coastal' : b === 6 ? 'desert' : b === 7 || b === 8 ? 'nordic' : b === 5 ? 'blossom' : 'meadow');
             const pool = this.cottagePoolsByStyle[archStyle];
@@ -3533,14 +3550,44 @@ export class WorldRenderer3D {
               cot.position.set(wx + 1.0, cgy, wz - 0.5);
               // Face south (+Z) for north-side rows, or north (-Z) toward town center for south-side rows
               cot.rotation.y = nearTown && z > nearTown.y ? Math.PI : 0;
-              rMat.color.setHex(TOWN_ROOF_HEX[(x + z) % TOWN_ROOF_HEX.length]);
+              const tName = nearTown?.n || '';
+              if (tName === 'Maple Crossing') {
+                const mapleRoof = [0xc94038, 0xe06c3a, 0xb8322e];
+                rMat.color.setHex(mapleRoof[(x + z) % mapleRoof.length]);
+              } else if (archStyle === 'volcanic') {
+                const volcRoof = [0x453852, 0xd45538, 0x5c2c38];
+                rMat.color.setHex(volcRoof[(x + z) % volcRoof.length]);
+              } else if (archStyle === 'apiary') {
+                const apiRoof = [0xe8aa35, 0x76b358, 0xd68c27];
+                rMat.color.setHex(apiRoof[(x + z) % apiRoof.length]);
+              } else if (archStyle === 'observatory') {
+                const obsRoof = [0x584896, 0x3f5899, 0x6f5bb8];
+                rMat.color.setHex(obsRoof[(x + z) % obsRoof.length]);
+              } else if (archStyle === 'coastal') {
+                const coastRoof = [0x3b8ec2, 0x3db3a0, 0x2f7da8];
+                rMat.color.setHex(coastRoof[(x + z) % coastRoof.length]);
+              } else {
+                rMat.color.setHex(TOWN_ROOF_HEX[(x + z) % TOWN_ROOF_HEX.length]);
+              }
               enrichVibrantColor(rMat.color, 0.22, -0.03);
               cot.visible = true;
             }
           } else if (dk === 14) {
             if (fountainIdx < this.fountainPool.length) {
+              let nearTown: Town | null = null;
+              let bestDist = 18;
+              for (const tw of W.towns) {
+                if (tw.w !== 0) continue;
+                const d = Math.hypot(tw.x - x, tw.y - z);
+                if (d < bestDist) {
+                  bestDist = d;
+                  nearTown = tw;
+                }
+              }
               const fn = this.fountainPool[fountainIdx++];
               fn.position.set(wx, gy, wz);
+              const prosp = nearTown?.prosperity ?? 1;
+              fn.scale.setScalar(prosp >= 3 ? 1.12 : prosp >= 2 ? 1.06 : 1);
               fn.visible = true;
               if (this.plazaLightAnchors.length < this.townPlazaLights.length) {
                 this.plazaLightAnchors.push({ x: wx, y: gy + 2.2, z: wz });
@@ -3558,13 +3605,31 @@ export class WorldRenderer3D {
                 nearTown = tw;
               }
             }
+            const tName = nearTown?.n || '';
             const arch = nearTown?.arch ?? 'meadow';
             const variant: 'bakery' | 'produce' | 'alchemy' | 'fish' =
-              arch === 'coastal'
+              arch === 'coastal' ||
+              tName === 'Tidepool Haven' ||
+              tName === 'Driftwood Dock' ||
+              tName === 'Starfish Shallows' ||
+              tName === 'Sapphire Haven'
                 ? 'fish'
-                : arch === 'blossom' || nearTown?.n === 'Mossgate'
-                ? h1 > 0.45
+                : arch === 'volcanic' ||
+                  arch === 'observatory' ||
+                  tName === 'Mossgate' ||
+                  tName === 'Petal Hollow' ||
+                  tName === 'Lily Pavilion' ||
+                  tName === 'Maple Crossing'
+                ? h1 > 0.42
                   ? 'alchemy'
+                  : 'produce'
+                : arch === 'apiary' ||
+                  tName === 'Willowbrook' ||
+                  tName === 'Bramblebridge' ||
+                  tName === 'Oasis Rest' ||
+                  tName === 'Frostholm'
+                ? h1 > 0.45
+                  ? 'bakery'
                   : 'produce'
                 : h1 > 0.5
                 ? 'bakery'
@@ -6067,7 +6132,22 @@ export class WorldRenderer3D {
       const look = this.npcLookPool[npcIdx];
       look.sp = n.sp;
       look.col = n.col;
+      look.c2 = n.c2 ?? '';
+      look.ac = n.ac ?? '#ff7aa8';
       look.hat = n.hat;
+      look.eyes = n.eyes ?? 0;
+      look.mouth = n.mouth ?? 0;
+      look.pat = n.pat ?? 0;
+      look.out = n.out ?? 0;
+      look.outTop = n.outTop;
+      look.outBottom = n.outBottom;
+      look.outLayer = n.outLayer;
+      look.outShoes = n.outShoes;
+      look.outCol1 = n.outCol1;
+      look.outCol2 = n.outCol2;
+      look.hair = n.hair ?? 'none';
+      look.hairCol = n.hairCol ?? '';
+      look.face = n.face ?? 0;
       look.name = n.n;
 
       const rig = this.npcRigs[npcIdx++];

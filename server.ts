@@ -114,6 +114,7 @@ app.post('/api/chat', async (req: Request, res: Response) => {
     lullabyDone = false,
     currentChapter = 1,
     weather,
+    townCulture,
   } = req.body;
 
   if (!npcName || !playerMessage) {
@@ -133,12 +134,17 @@ app.post('/api/chat', async (req: Request, res: Response) => {
 Your Weather Reaction: React naturally to this weather! In rain/drizzle, you might mention seeking shelter or huddling under leafy branches; in sunny warmth, you might dance or bask; in stardust, you feel mystical or weightless; in snow, you comment on building snow mochis, snowflakes on your nose, or frosty paws.`
       : '';
 
+    const cultureContext = townCulture
+      ? `Your Hometown Culture (${townCulture.townName}): Motto ${townCulture.motto}. Local Dishes: ${townCulture.foods}. Architecture: ${townCulture.infrastructure}. Attire: ${townCulture.attire}. Annual Tradition: ${townCulture.tradition}.`
+      : '';
+
     const systemPrompt = `You are ${npcName}, ${npcRole}, a beloved character living on a dreamy island in the cozy exploration game "Mochi Meadows".
 The island was hummed into being by the Moon. A quiet storm called the Hush scattered the Moon's Lullaby into star gems across land, pearls underwater, and cloud feathers in the floating Sky Kingdom. The Great Lantern Tree at the island's heart was silenced.
 ${lullabyDone ? 'The Lullaby has been restored and the Lantern Tree is glowing brightly!' : `The player is currently in Chapter ${currentChapter} of the quest to sing the Tree awake.`}
 Player character's name is "${playerName || 'Mochi'}", a soft, glowing, friendly mochi creature.
 ${isFriend ? `You and ${playerName || 'Mochi'} are close friends.` : `You are getting to know ${playerName || 'Mochi'}.`}
 ${weatherContext}
+${cultureContext}
 
 Roleplay Rules:
 - Reply in 1 to 2 short, cozy sentences (under 35 words).

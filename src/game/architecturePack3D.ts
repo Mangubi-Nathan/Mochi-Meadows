@@ -212,10 +212,10 @@ export function buildDetailedCottage(
   );
   applyArchitectureShader(roofMat, uniforms, 'shingles');
 
-  const chimneyMat = archStyle === 'coastal' ? pack.timber : pack.masonry;
+  const chimneyMat = archStyle === 'coastal' ? pack.timber : archStyle === 'volcanic' ? pack.basalt : pack.masonry;
   const flowerMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: archStyle === 'blossom' ? 0xff82bc : 0xff5a96,
+      color: archStyle === 'blossom' ? 0xff82bc : archStyle === 'apiary' ? 0xffc83b : 0xff5a96,
       roughness: 0.56,
       map: flowerTex.map,
     })
@@ -231,7 +231,18 @@ export function buildDetailedCottage(
   );
   const shutterMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: archStyle === 'coastal' ? 0x3b96b8 : archStyle === 'desert' ? 0xc7773c : 0x5288a8,
+      color:
+        archStyle === 'coastal'
+          ? 0x3b96b8
+          : archStyle === 'desert'
+          ? 0xc7773c
+          : archStyle === 'volcanic'
+          ? 0xd45538
+          : archStyle === 'observatory'
+          ? 0x4e437a
+          : archStyle === 'apiary'
+          ? 0xd69630
+          : 0x5288a8,
       roughness: 0.68,
       map: timberTex.map,
       bumpMap: timberTex.bumpMap,
@@ -272,16 +283,53 @@ export function buildDetailedCottage(
             bumpScale: 0.016,
           })
         )
+      : archStyle === 'volcanic'
+      ? trackMat(
+          new THREE.MeshStandardMaterial({
+            color: 0x594d61,
+            roughness: 0.84,
+            map: plasterTex.map,
+            bumpMap: plasterTex.bumpMap,
+            bumpScale: 0.024,
+          })
+        )
+      : archStyle === 'observatory'
+      ? trackMat(
+          new THREE.MeshStandardMaterial({
+            color: 0xe2e8f7,
+            roughness: 0.76,
+            map: plasterTex.map,
+            bumpMap: plasterTex.bumpMap,
+            bumpScale: 0.018,
+          })
+        )
+      : archStyle === 'apiary'
+      ? trackMat(
+          new THREE.MeshStandardMaterial({
+            color: 0xfff2cc,
+            roughness: 0.8,
+            map: timberTex.map,
+            bumpMap: timberTex.bumpMap,
+            bumpScale: 0.018,
+          })
+        )
       : pack.plaster;
 
-  if (archStyle === 'desert') {
+  if (archStyle === 'desert' || archStyle === 'volcanic' || archStyle === 'observatory') {
     applyArchitectureShader(wallMat, uniforms, 'plaster');
-  } else if (archStyle === 'nordic') {
+  } else if (archStyle === 'nordic' || archStyle === 'apiary') {
     applyArchitectureShader(wallMat, uniforms, 'timber');
   }
 
   // Foundation plinth & cobbled entry steps
-  const plinthMat = archStyle === 'coastal' ? pack.timber : archStyle === 'desert' ? pack.copper : pack.masonry;
+  const plinthMat =
+    archStyle === 'coastal'
+      ? pack.timber
+      : archStyle === 'desert' || archStyle === 'apiary'
+      ? pack.copper
+      : archStyle === 'volcanic'
+      ? pack.basalt
+      : pack.masonry;
   const plinth = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(2.44, archStyle === 'coastal' ? 0.34 : 0.26, 1.84)),
     plinthMat
@@ -304,7 +352,14 @@ export function buildDetailedCottage(
   body.castShadow = true;
   body.receiveShadow = true;
 
-  const postMat = archStyle === 'blossom' ? pack.shingleCoral : pack.timber;
+  const postMat =
+    archStyle === 'blossom'
+      ? pack.shingleCoral
+      : archStyle === 'volcanic'
+      ? pack.copper
+      : archStyle === 'observatory'
+      ? pack.darkSlate
+      : pack.timber;
   const cornerGeo = trackGeo(new THREE.BoxGeometry(0.11, 1.12, 0.11));
   for (const [cx, cz] of [
     [-1.06, -0.76],
@@ -349,6 +404,62 @@ export function buildDetailedCottage(
     jar1.scale.set(0.95, 1.35, 0.95);
     jar1.position.set(1.24, 0.32, 0.56);
     group.add(terraceRim, shadeCanopy, jar1);
+  } else if (archStyle === 'volcanic') {
+    // Basalt bathhouse hipped roof with steam-vent ridge & amber lava-glass lanterns
+    const lowerEave = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.58, 0.12, 1.98)), roofMat);
+    lowerEave.position.y = 1.4;
+    lowerEave.castShadow = true;
+    const steamMonitor = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.06, 0.36, 0.84)), wallMat);
+    steamMonitor.position.y = 1.72;
+    steamMonitor.castShadow = true;
+    const upperRoof = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(1.1, 0.52, 4)), roofMat);
+    upperRoof.position.y = 2.12;
+    upperRoof.rotation.y = Math.PI / 4;
+    upperRoof.scale.set(1.15, 1, 0.94);
+    const brazierMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xff8547, emissive: 0xff5a1f, emissiveIntensity: 0.95, roughness: 0.25 })
+    );
+    for (const bx of [-0.95, 0.95]) {
+      const stand = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.14, 0.18, 0.36, 8)), pack.basalt);
+      stand.position.set(bx, 0.36, 0.98);
+      const orb = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.14, 8, 6)), brazierMat);
+      orb.position.set(bx, 0.62, 0.98);
+      group.add(stand, orb);
+    }
+    group.add(lowerEave, steamMonitor, upperRoof);
+  } else if (archStyle === 'observatory') {
+    // Slate pavilion roof crowned with revolving brass observatory dome & sextant finial
+    const baseRoof = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.38, 0.14, 1.78)), roofMat);
+    baseRoof.position.y = 1.4;
+    baseRoof.castShadow = true;
+    const drum = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.68, 0.74, 0.36, 12)), wallMat);
+    drum.position.set(-0.18, 1.64, -0.08);
+    const dome = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.7, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5)),
+      roofMat
+    );
+    dome.position.set(-0.18, 1.8, -0.08);
+    dome.castShadow = true;
+    const astroRing = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.22, 0.032, 6, 16)), pack.gold);
+    astroRing.position.set(-0.18, 2.68, -0.08);
+    const barrelScope = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.06, 0.08, 0.52, 8)), pack.gold);
+    barrelScope.position.set(-0.18, 2.26, 0.36);
+    barrelScope.rotation.x = 0.75;
+    group.add(baseRoof, drum, dome, astroRing, barrelScope);
+  } else if (archStyle === 'apiary') {
+    // Warm golden apiary gabled roof with hexagonal hive dormer crest & honey cask
+    const roof = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(1.78, 1.12, 4)), roofMat);
+    roof.position.y = 1.86;
+    roof.rotation.y = Math.PI / 4;
+    roof.scale.set(1.2, 1, 0.96);
+    roof.castShadow = true;
+    const hexCrest = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.24, 0.24, 0.12, 6)), pack.gold);
+    hexCrest.rotation.x = Math.PI / 2;
+    hexCrest.position.set(0, 1.56, 0.86);
+    const hiveSkep = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.2, 9, 7)), pack.gold);
+    hiveSkep.scale.set(1, 1.25, 1);
+    hiveSkep.position.set(1.24, 0.34, 0.44);
+    group.add(roof, hexCrest, hiveSkep);
   } else if (archStyle === 'blossom') {
     // Tiered upturned pagoda-eave roof & warm vermilion lanterns
     const lowerEave = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.62, 0.12, 2.02)), roofMat);

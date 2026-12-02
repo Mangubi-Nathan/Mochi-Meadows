@@ -1447,22 +1447,22 @@ export default function App() {
       { nm: 'Mossgate', bi: 4, arch: 'meadow', ax: AT.mossgate.tx, ay: AT.mossgate.ty, wt: 0, island: 'Lantern Isle' },
       { nm: 'Oasis Rest', bi: 6, arch: 'desert', ax: AT.oasisRest.tx, ay: AT.oasisRest.ty, wt: 0, island: 'Lantern Isle' },
       { nm: 'Frostholm', bi: 7, arch: 'nordic', ax: AT.frostholm.tx, ay: AT.frostholm.ty, wt: 0, island: 'Lantern Isle' },
-      { nm: 'Pebble Peaks', bi: 8, arch: 'nordic', ax: AT.pebblePeaks.tx, ay: AT.pebblePeaks.ty, wt: 0, island: 'Lantern Isle' },
+      { nm: 'Pebble Peaks', bi: 8, arch: 'observatory', ax: AT.pebblePeaks.tx, ay: AT.pebblePeaks.ty, wt: 0, island: 'Lantern Isle' },
       { nm: 'Driftwood Dock', bi: 2, arch: 'coastal', ax: AT.driftwoodDock.tx, ay: AT.driftwoodDock.ty, wt: 1, island: 'Lantern Isle' },
       { nm: 'Petal Hollow', bi: 5, arch: 'blossom', ax: AT.petalHollow.tx, ay: AT.petalHollow.ty, wt: 0, island: 'Lantern Isle' },
       { nm: 'Bramblebridge', bi: 3, arch: 'meadow', ax: AT.bramblebridge.tx, ay: AT.bramblebridge.ty, wt: 0, island: 'Lantern Isle', monument: true },
-      { nm: 'Honeycomb Village', bi: 5, arch: 'meadow', ax: AT.honeycombVillage.tx, ay: AT.honeycombVillage.ty, wt: 0, island: 'Honeycomb Hills' },
-      { nm: 'Wildflower Mill', bi: 3, arch: 'meadow', ax: AT.wildflowerMill.tx, ay: AT.wildflowerMill.ty, wt: 0, island: 'Honeycomb Hills', monument: true },
+      { nm: 'Honeycomb Village', bi: 5, arch: 'apiary', ax: AT.honeycombVillage.tx, ay: AT.honeycombVillage.ty, wt: 0, island: 'Honeycomb Hills' },
+      { nm: 'Wildflower Mill', bi: 3, arch: 'apiary', ax: AT.wildflowerMill.tx, ay: AT.wildflowerMill.ty, wt: 0, island: 'Honeycomb Hills', monument: true },
       { nm: 'Tidepool Haven', bi: 3, arch: 'coastal', ax: AT.tidepoolHaven.tx, ay: AT.tidepoolHaven.ty, wt: 1, island: 'Tidepool Atoll', monument: true },
       { nm: 'Starfish Shallows', bi: 2, arch: 'coastal', ax: AT.starfishShallows.tx, ay: AT.starfishShallows.ty, wt: 1, island: 'Tidepool Atoll' },
-      { nm: 'Cinder Spas', bi: 6, arch: 'desert', ax: AT.cinderSpas.tx, ay: AT.cinderSpas.ty, wt: 0, island: 'Cinder Cradle', monument: true },
+      { nm: 'Cinder Spas', bi: 6, arch: 'volcanic', ax: AT.cinderSpas.tx, ay: AT.cinderSpas.ty, wt: 0, island: 'Cinder Cradle', monument: true },
       { nm: 'Lily Pavilion', bi: 4, arch: 'blossom', ax: AT.lilyPavilion.tx, ay: AT.lilyPavilion.ty, wt: 0, island: 'Mirror Fens', monument: true },
       { nm: 'Aurora Station', bi: 7, arch: 'nordic', ax: AT.auroraStation.tx, ay: AT.auroraStation.ty, wt: 0, island: 'Aurora Reach', monument: true },
       { nm: 'Bellwood Treetops', bi: 4, arch: 'blossom', ax: AT.bellwoodTreetops.tx, ay: AT.bellwoodTreetops.ty, wt: 0, island: 'Chime Canopy', monument: true },
       { nm: 'Dawn Spire Summit', bi: 3, arch: 'blossom', ax: AT.dawnSpireSummit.tx, ay: AT.dawnSpireSummit.ty, wt: 0, island: 'Dawn Spire', monument: true },
       { nm: 'Sapphire Haven', bi: 2, arch: 'coastal', ax: AT.sapphireHaven.tx, ay: AT.sapphireHaven.ty, wt: 1, island: 'Sapphire Bluff', monument: true },
       { nm: 'Maple Crossing', bi: 5, arch: 'blossom', ax: AT.mapleCrossing.tx, ay: AT.mapleCrossing.ty, wt: 1, island: 'Maple Mist Isle', monument: true },
-      { nm: 'Starfall Observatory', bi: 6, arch: 'nordic', ax: AT.starfallObservatory.tx, ay: AT.starfallObservatory.ty, wt: 1, island: 'Starfall Shoals', monument: true },
+      { nm: 'Starfall Observatory', bi: 6, arch: 'observatory', ax: AT.starfallObservatory.tx, ay: AT.starfallObservatory.ty, wt: 1, island: 'Starfall Shoals', monument: true },
     ];
 
     townConfigs.forEach(({ nm, bi, arch, ax, ay, wt, island, monument }) => {
@@ -1530,16 +1530,12 @@ export default function App() {
       ].forEach(([a, b]) => house(W.DK, bestX + a, bestY + b, 10, 16));
 
       const streetProps: [number, number, number][] = [
-        [0, 0, 14],     // Central Town Fountain
+        [0, 0, 14],     // Central Town Fountain / Waystone
         [0, -4, 19],    // North Walkable Festival Arch
         [0, 4, 19],     // South Walkable Festival Arch
         [-2, -2, 17],   // Main Market Stall Left
         [2, -2, 17],    // Main Market Stall Right
         [-2, 0, 23],    // Interactive Town Noticeboard
-        [2, 0, wt ? 20 : 18], // Town Wishing Well or Flower Cart
-        [-2, 2, 20],    // Blooming Flower Cart
-        [2, 2, 21],     // Tea Cafe Bistro Set
-        [-1, -3, 21],   // Northern Tea Table
         [-3, 0, 13],    // West Plaza Lantern
         [3, 0, 13],     // East Plaza Lantern
         [-1, 3, 13],    // South-West Lantern
@@ -1547,11 +1543,22 @@ export default function App() {
         [1, 4, 12],     // Town Signpost
       ];
       if (wt) {
-        streetProps.push([-4, 4, 22], [5, 4, 22]); // Harbor Wharf Bollards & Cargo
-      } else if (monument) {
-        streetProps.push([-3, -4, 13], [3, -4, 13]);
+        streetProps.push([2, 0, 20], [2, 2, 21], [-2, 2, 20], [-4, 4, 22], [5, 4, 22]);
+      } else if (arch === 'volcanic') {
+        streetProps.push([2, 0, 18], [-2, 2, 11], [2, 2, 11], [-2, -3, 11], [2, -3, 11], [-3, -4, 13], [3, -4, 13]);
+      } else if (arch === 'observatory') {
+        streetProps.push([2, 0, 18], [-1, -3, 21], [2, 2, 21], [-2, 2, 11], [-3, -4, 13], [3, -4, 13]);
+      } else if (arch === 'apiary') {
+        streetProps.push([2, 0, 20], [-2, 2, 20], [2, 2, 21], [-1, -3, 21], [1, -3, 21]);
+      } else if (arch === 'blossom') {
+        streetProps.push([2, 0, 20], [-2, 2, 20], [2, 2, 21], [-1, -3, 21], [-2, -3, 11]);
       } else {
-        streetProps.push([-2, -3, 11], [2, -3, 11]); // Cozy plaza benches
+        streetProps.push([2, 0, 18], [-2, 2, 20], [2, 2, 21], [-1, -3, 21]);
+        if (monument) {
+          streetProps.push([-3, -4, 13], [3, -4, 13]);
+        } else {
+          streetProps.push([-2, -3, 11], [2, -3, 11]);
+        }
       }
       streetProps.forEach(([a, b, t]) => {
         const sx = bestX + a;
@@ -1878,7 +1885,7 @@ export default function App() {
     // 6. Spawn NPCs (anchored near their matching islands/settlements)
     const npcsList: NPC[] = [];
 
-    const groundChars = ALL_CHARACTERS_MM2.filter((c) => (c.layer ?? 0) === 0);
+    const groundChars = ALL_CHARACTERS_MM2.filter((c) => (c.layer ?? 0) === 0 && !c.at);
     const biomePreference: Record<string, { target: number[]; near?: { tx: number; ty: number } }> = {
       Pip: {
         target: [3, 5],
@@ -1899,10 +1906,6 @@ export default function App() {
       Aurelle: { target: [3, 5, 6, 2], near: { tx: AT.dawnSpireSummit.tx, ty: AT.dawnSpireSummit.ty } },
       Waffles: { target: [5, 2, 3], near: { tx: AT.petalHollow.tx, ty: AT.petalHollow.ty } },
       Fennel: { target: [3, 4, 6], near: { tx: AT.oasisRest.tx, ty: AT.oasisRest.ty } },
-      Bramble: { target: [3, 4, 5], near: { tx: AT.bramblebridge.tx, ty: AT.bramblebridge.ty } },
-      'Capt. Tidecrest': { target: [2, 3, 4], near: { tx: AT.sapphireHaven.tx, ty: AT.sapphireHaven.ty } },
-      Momiji: { target: [5, 4, 2], near: { tx: AT.mapleCrossing.tx, ty: AT.mapleCrossing.ty } },
-      Astra: { target: [6, 2, 3], near: { tx: AT.starfallObservatory.tx, ty: AT.starfallObservatory.ty } },
     };
 
     const usedGroundTiles = new Set<number>();
@@ -2177,9 +2180,13 @@ export default function App() {
           if (town.w === 1 || d.layer === 1) {
             return W.UD[ty * N + tx] !== 5 && W.UD[ty * N + tx] !== 6;
           }
-          return true;
+          if (town.w === 2 || d.layer === 2) {
+            return true;
+          }
+          const idx = ty * N + tx;
+          return W.B[idx] >= 2 && !W.DK[idx] && !usedGroundTiles.has(idx);
         };
-        if ((town.w === 1 || town.w === 3 || town.w === 4 || d.layer === 1 || d.layer === 3 || d.layer === 4) && !isSafeTile(spawnTx, spawnTy)) {
+        if (!isSafeTile(spawnTx, spawnTy)) {
           let bestTx = spawnTx;
           let bestTy = spawnTy;
           let bestScore = 1e9;
@@ -2198,6 +2205,9 @@ export default function App() {
           }
           spawnTx = bestTx;
           spawnTy = bestTy;
+        }
+        if (town.w === 0 && !d.layer) {
+          usedGroundTiles.add(spawnTy * N + spawnTx);
         }
         const x = spawnTx * T + T / 2;
         const y = spawnTy * T + T / 2;
@@ -10511,6 +10521,78 @@ export default function App() {
       activeModal !== 'fishing' &&
       !(activeModal === 'cottage' && playerPos.house));
 
+  const handleBuyShopItem = useCallback(
+    (itemId: string, cost: number) => {
+      const shopDef = SHOP_ITEMS.find((s) => s.id === itemId);
+      const W = worldRef.current;
+      setCoins((c) => Math.max(0, c - cost));
+      audio.chime();
+      if (shopDef?.consumable) {
+        if (itemId === 'tonic') {
+          W.player.mp = 100;
+          showToast('Drank Mana Tonic! Magic restored ✨');
+        } else if (itemId === 'snack' || itemId === 'cairn_biscuit') {
+          W.player.st = 100;
+          W.player.o2 = 100;
+          if (itemId === 'cairn_biscuit') {
+            W.marketSpeedTimer = Math.max(W.marketSpeedTimer, 35);
+            showToast('Ate Highland Cairn Biscuit! Full Stamina & +15% Speed for 35s 🥨');
+          } else {
+            showToast('Ate Stamina Snack! Energy & Air full 🥐');
+          }
+        } else if (itemId === 'willow_muffin') {
+          W.player.st = 100;
+          W.marketSpeedTimer = Math.max(W.marketSpeedTimer, 35);
+          showToast('Sun-Berry Cloud Loaf! Full Stamina & +15% Speed for 35s 🧁');
+        } else if (itemId === 'moss_tartlet') {
+          W.player.mp = 100;
+          W.marketWarmthTimer = Math.max(W.marketWarmthTimer, 40);
+          showToast('Glow-Herb Tartlet! Magic full & soothing warmth for 40s 🌿');
+        } else if (itemId === 'oasis_datecake') {
+          W.player.st = 100;
+          W.player.mp = 100;
+          W.marketSpeedTimer = Math.max(W.marketSpeedTimer, 45);
+          showToast('Cardamom Date Halva! Full Energy & Brisk Stride for 45s 🏜️');
+        } else if (itemId === 'frost_crisp') {
+          W.player.mp = 100;
+          W.marketWarmthTimer = Math.max(W.marketWarmthTimer, 45);
+          showToast('Pine-Berry Crisp! Magic full & Chill Immunity for 45s ❄️');
+        } else if (itemId === 'honey_tart' || itemId === 'maple_wagashi' || itemId === 'cloud_souffle') {
+          W.player.st = 100;
+          W.player.mp = 100;
+          const dur = itemId === 'cloud_souffle' ? 50 : 45;
+          W.marketSpeedTimer = Math.max(W.marketSpeedTimer, dur);
+          showToast(`${shopDef.name}! Full Energy & Swift Wind for ${dur}s ${shopDef.icon}`);
+        } else if (itemId === 'tide_chowder' || itemId === 'coral_jelly') {
+          W.player.st = 100;
+          W.player.o2 = 100;
+          const dur = itemId === 'coral_jelly' ? 65 : 60;
+          W.marketDiveTimer = Math.max(W.marketDiveTimer, dur);
+          showToast(`${shopDef.name}! Deep Tide Breath & Grace for ${dur}s ${shopDef.icon}`);
+        } else if (itemId === 'cinder_cocoa') {
+          W.player.st = 100;
+          W.player.mp = 100;
+          W.marketWarmthTimer = Math.max(W.marketWarmthTimer, 45);
+          showToast('Cinder Spice Cocoa! Frost immunity & warmth for 45s ☕');
+        } else if (itemId === 'lily_broth' || itemId === 'starfall_drop' || itemId === 'starlight_tea') {
+          W.player.mp = 100;
+          W.player.st = 100;
+          const dur = itemId === 'starlight_tea' ? 60 : itemId === 'starfall_drop' ? 55 : 45;
+          W.marketLuckTimer = Math.max(W.marketLuckTimer, dur);
+          showToast(`${shopDef.name}! Golden Coin Charm for ${dur}s ${shopDef.icon}`);
+        }
+        setMana(Math.round(W.player.mp));
+        setStamina(Math.round(W.player.st));
+        setAir(Math.round(W.player.o2));
+        spawnWorldPopup(W.player.x, W.player.y - 18, `${shopDef.icon} ${shopDef.name}!`, '#ffe89e');
+      } else {
+        setUpgrades((prev) => ({ ...prev, [itemId]: 1 }));
+        showToast(`Unlocked ${shopDef?.name || 'upgrade'}! ✨`);
+      }
+    },
+    [audio, showToast, spawnWorldPopup]
+  );
+
   return (
     <div
       className="fixed inset-0 w-full h-full overflow-hidden select-none bg-[#181028]"
@@ -11673,49 +11755,7 @@ export default function App() {
             showToast(`Delivered item for ${q.t}! Return to ${q.g} to finish.`);
             evaluateStoryProgress();
           }}
-          onBuyItem={(itemId, cost) => {
-            const shopDef = SHOP_ITEMS.find((s) => s.id === itemId);
-            const W = worldRef.current;
-            setCoins((c) => Math.max(0, c - cost));
-            audio.chime();
-            if (shopDef?.consumable) {
-              if (itemId === 'tonic') {
-                W.player.mp = 100;
-                showToast('Drank Mana Tonic! Magic restored ✨');
-              } else if (itemId === 'snack') {
-                W.player.st = 100;
-                W.player.o2 = 100;
-                showToast('Ate Stamina Snack! Energy & Air full 🥐');
-              } else if (itemId === 'honey_tart') {
-                W.player.st = 100;
-                W.player.mp = 100;
-                W.marketSpeedTimer = Math.max(W.marketSpeedTimer, 45);
-                showToast('Sun-Glazed Honey Tart! +22% Speed for 45s 🍯');
-              } else if (itemId === 'tide_chowder') {
-                W.player.st = 100;
-                W.player.o2 = 100;
-                W.marketDiveTimer = Math.max(W.marketDiveTimer, 60);
-                showToast('Harbor Pearl Chowder! Diving grace for 60s 🍲');
-              } else if (itemId === 'cinder_cocoa') {
-                W.player.st = 100;
-                W.player.mp = 100;
-                W.marketWarmthTimer = Math.max(W.marketWarmthTimer, 45);
-                showToast('Cinder Spice Cocoa! Frost immunity & warmth for 45s ☕');
-              } else if (itemId === 'starlight_tea') {
-                W.player.mp = 100;
-                W.player.st = 100;
-                W.marketLuckTimer = Math.max(W.marketLuckTimer, 60);
-                showToast('Moonbeam Steeped Tea! +35% Coin Charm for 60s 🫖');
-              }
-              setMana(Math.round(W.player.mp));
-              setStamina(Math.round(W.player.st));
-              setAir(Math.round(W.player.o2));
-              spawnWorldPopup(W.player.x, W.player.y - 18, `${shopDef.icon} ${shopDef.name}!`, '#ffe89e');
-            } else {
-              setUpgrades((prev) => ({ ...prev, [itemId]: 1 }));
-              showToast(`Unlocked ${shopDef?.name || 'upgrade'}! ✨`);
-            }
-          }}
+          onBuyItem={handleBuyShopItem}
           ownedUpgrades={upgrades}
           weather={currentWeather}
         />
@@ -11740,49 +11780,7 @@ export default function App() {
           initialTab={marketInitialTab}
           showKeyboardHints={resolvedShowKeyboardHints}
           onClose={() => setActiveModal('none')}
-          onBuyItem={(itemId, cost) => {
-            const shopDef = SHOP_ITEMS.find((s) => s.id === itemId);
-            const W = worldRef.current;
-            setCoins((c) => Math.max(0, c - cost));
-            audio.chime();
-            if (shopDef?.consumable) {
-              if (itemId === 'tonic') {
-                W.player.mp = 100;
-                showToast('Drank Mana Tonic! Magic restored ✨');
-              } else if (itemId === 'snack') {
-                W.player.st = 100;
-                W.player.o2 = 100;
-                showToast('Ate Stamina Snack! Energy & Air full 🥐');
-              } else if (itemId === 'honey_tart') {
-                W.player.st = 100;
-                W.player.mp = 100;
-                W.marketSpeedTimer = Math.max(W.marketSpeedTimer, 45);
-                showToast('Sun-Glazed Honey Tart! +22% Speed for 45s 🍯');
-              } else if (itemId === 'tide_chowder') {
-                W.player.st = 100;
-                W.player.o2 = 100;
-                W.marketDiveTimer = Math.max(W.marketDiveTimer, 60);
-                showToast('Harbor Pearl Chowder! Diving grace for 60s 🍲');
-              } else if (itemId === 'cinder_cocoa') {
-                W.player.st = 100;
-                W.player.mp = 100;
-                W.marketWarmthTimer = Math.max(W.marketWarmthTimer, 45);
-                showToast('Cinder Spice Cocoa! Frost immunity & warmth for 45s ☕');
-              } else if (itemId === 'starlight_tea') {
-                W.player.mp = 100;
-                W.player.st = 100;
-                W.marketLuckTimer = Math.max(W.marketLuckTimer, 60);
-                showToast('Moonbeam Steeped Tea! +35% Coin Charm for 60s 🫖');
-              }
-              setMana(Math.round(W.player.mp));
-              setStamina(Math.round(W.player.st));
-              setAir(Math.round(W.player.o2));
-              spawnWorldPopup(W.player.x, W.player.y - 18, `${shopDef.icon} ${shopDef.name}!`, '#ffe89e');
-            } else {
-              setUpgrades((prev) => ({ ...prev, [itemId]: 1 }));
-              showToast(`Unlocked ${shopDef?.name || 'upgrade'}! ✨`);
-            }
-          }}
+          onBuyItem={handleBuyShopItem}
           onSellFish={(fishName, sellAll, unitPrice) => {
             const curQty = fishLogRef.current[fishName] || 0;
             if (curQty <= 0) return;
@@ -11832,6 +11830,7 @@ export default function App() {
           lullabyDone={lullabyDone}
           initialTab={journalInitialTab}
           season={currentSeason}
+          visitedTownNames={worldRef.current.towns.filter((t) => t.vis > 0).map((t) => t.n)}
           showKeyboardHints={resolvedShowKeyboardHints}
           onClose={() => setActiveModal('none')}
           onPlayCutscene={(key) => triggerCutscene(key)}

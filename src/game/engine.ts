@@ -105,10 +105,27 @@ export interface NPC {
   tree?: boolean;
   nq?: boolean;
   island?: string;
+  at?: string;
   duetPartner?: boolean;
   weatherBehavior?: 'dancing' | 'sheltering' | 'stargazing' | 'shivering' | 'idle';
   weatherPoseY?: number;
   merchantType?: string;
+  c2?: string;
+  ac?: string;
+  out?: number;
+  outTop?: string;
+  outBottom?: string;
+  outLayer?: string;
+  outShoes?: string;
+  outCol1?: string;
+  outCol2?: string;
+  hair?: string;
+  hairCol?: string;
+  face?: number;
+  pat?: number;
+  eyes?: number;
+  mouth?: number;
+  cultureNote?: string;
 }
 
 export type WorldLayerId = 0 | 1 | 2 | 3 | 4;
@@ -343,7 +360,15 @@ export interface Particle {
   shape?: ParticleShape;
 }
 
-export type TownArchStyle = 'meadow' | 'coastal' | 'desert' | 'nordic' | 'blossom';
+export type TownArchStyle =
+  | 'meadow'
+  | 'coastal'
+  | 'desert'
+  | 'nordic'
+  | 'blossom'
+  | 'volcanic'
+  | 'observatory'
+  | 'apiary';
 
 export interface Town {
   n: string;

@@ -922,6 +922,12 @@ export class Cutscene3DStageRenderer {
         target.mouth = resolved?.mouth ?? 0;
         target.pat = resolved?.pat ?? 0;
         target.out = resolved?.out ?? 0;
+        target.outTop = resolved?.outTop;
+        target.outBottom = resolved?.outBottom;
+        target.outLayer = resolved?.outLayer;
+        target.outShoes = resolved?.outShoes;
+        target.outCol1 = resolved?.outCol1;
+        target.outCol2 = resolved?.outCol2;
         target.face = resolved?.face ?? 0;
         target.aura = a.isHollow ? 0 : resolved?.aura ?? 0;
         target.name = name;
