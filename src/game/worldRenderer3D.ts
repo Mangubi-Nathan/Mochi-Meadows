@@ -198,6 +198,9 @@ export interface World3DSyncState {
     vy?: number;
     swim?: boolean;
     isSprinting?: boolean;
+    isGliding?: boolean;
+    isWingFlapping?: boolean;
+    isDivingPose?: boolean;
     housePose?: HousePoseState | null;
   };
   companionPos: { x: number; y: number };
@@ -1290,6 +1293,7 @@ export class WorldRenderer3D {
   private activeCamNear = 0.5;
   private playerSmoothYaw = 0;
   private playerHeadTurn = 0;
+  private playerTurnRate = 0;
   private currentLayer: WorldLayer3D = 'surface';
   private contextLost = false;
   private disposed = false;
@@ -1351,7 +1355,7 @@ export class WorldRenderer3D {
     }
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMappingExposure = 1.08;
     renderer.shadowMap.enabled = !this.isSoftwareGl;
     renderer.shadowMap.type = isMobile || this.isSoftwareGl ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     renderer.domElement.style.display = 'block';
@@ -1416,7 +1420,7 @@ export class WorldRenderer3D {
     this.pmrem = new THREE.PMREMGenerator(renderer);
     this.envRT = buildEnvRT();
     this.scene.environment = this.envRT.texture;
-    this.scene.environmentIntensity = 0.54;
+    this.scene.environmentIntensity = 0.62;
 
     const w = Math.max(1, container.clientWidth || window.innerWidth);
     const h = Math.max(1, container.clientHeight || window.innerHeight);
@@ -1521,6 +1525,7 @@ export class WorldRenderer3D {
       metalness: 0.16,
       transparent: true,
       opacity: 0.82,
+      side: THREE.DoubleSide,
     });
     applyWaterShader(waterMat, this.shaderUniforms);
     this.ownedGeos.push(waterGeo);
@@ -1562,13 +1567,13 @@ export class WorldRenderer3D {
     this.skyCloudsMesh.visible = false;
     this.scene.add(this.skyCloudsMesh);
 
-    // Reef Distant Horizon Light Shafts (strictly kept behind foreground so center stays 100% crisp)
+    // Reef Distant Horizon Light Shafts (strictly kept far back & delicate so foreground stays 100% crisp)
     this.reefRayGroup = new THREE.Group();
     const rayGeo = new THREE.ConeGeometry(1.8, 20, 10, 1, true);
     const rayMat = new THREE.MeshBasicMaterial({
-      color: 0x8beeff,
+      color: 0x9cf4ff,
       transparent: true,
-      opacity: 0.04,
+      opacity: 0.025,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -1577,7 +1582,7 @@ export class WorldRenderer3D {
     this.ownedMats.push(rayMat);
     for (let i = 0; i < 4; i++) {
       const m = new THREE.Mesh(rayGeo, rayMat);
-      m.position.set((i - 1.5) * 9.0, 9.5, -17.0);
+      m.position.set((i - 1.5) * 9.5, 9.5, -24.0);
       m.rotation.z = 0.18;
       this.reefRayGroup.add(m);
     }
@@ -3036,9 +3041,14 @@ export class WorldRenderer3D {
 
   private rebuildWorldMapTexture(layer: WorldLayer3D, W: World3DSyncState): void {
     if (layer === 'house') return;
+    if (layer !== 'surface') {
+      // Shaders only read uWorldMapTex on Surface (shoreline bathymetry & cobblestone roads)
+      this.worldMapBytes.fill(0);
+      this.worldMapTex.needsUpdate = true;
+      return;
+    }
     const size = this.worldMapSize;
     const data = this.worldMapBytes;
-    const isSurface = layer === 'surface';
     for (let z = 0; z < size; z++) {
       const rowOff = z * size;
       for (let x = 0; x < size; x++) {
@@ -3046,7 +3056,7 @@ export class WorldRenderer3D {
         const h = getTerrainHeight3D(x + 0.5, z + 0.5, layer, W.B, W.SB, W.iceMap);
         const r = Math.max(0, Math.min(255, Math.round(((h + 2.4) / 8.0) * 255)));
         const b = W.B[idx];
-        const tw = isSurface ? W.TW[idx] : 0;
+        const tw = W.TW[idx];
         const g = b >= 2 ? 255 : b === 1 ? 128 : 0;
         const bByte = tw === 2 ? 255 : tw === 1 ? 140 : 0;
         const aByte = Math.max(0, Math.min(255, Math.round((b / 8) * 255)));
@@ -3146,7 +3156,7 @@ export class WorldRenderer3D {
           const grottoMix =
             ((b00 >= 2 ? 1 : 0) * (1 - fx) + (b10 >= 2 ? 1 : 0) * fx) * (1 - fz) +
             ((b01 >= 2 ? 1 : 0) * (1 - fx) + (b11 >= 2 ? 1 : 0) * fx) * fz;
-          _col.set('#0d4e7d').lerp(_col2.set('#1f88a8'), grottoMix * 0.85).lerp(_col2.set('#ebd391'), sandMix);
+          _col.set('#136399').lerp(_col2.set('#289cc4'), grottoMix * 0.85).lerp(_col2.set('#f5e0a2'), sandMix);
           const nVar = (hash(ixFloor, izFloor, 29) - 0.5) * 0.045;
           _col.offsetHSL(0, 0, nVar);
           biomeCode = Math.max(sandMix, grottoMix * 0.65);
@@ -4275,19 +4285,21 @@ export class WorldRenderer3D {
       _col.set('#89d0ff');
       this.bgColor.copy(_col);
       this.fog.color.set('#bce4ff');
-      this.fog.density = 0.0022;
+      this.fog.density = 0.0020;
+      this.renderer.toneMappingExposure = 1.06;
+      this.scene.environmentIntensity = 0.60;
       this.shaderUniforms.uSkyZenith.value.set('#3d93eb');
       this.shaderUniforms.uSkyHorizon.value.set('#d2f0ff');
       this.shaderUniforms.uSkyBottom.value.set('#96d4a0');
       this.shaderUniforms.uSunColor.value.set('#fff3c4');
 
       this.sunLight.color.set('#fff5de');
-      this.sunLight.intensity = 1.48;
+      this.sunLight.intensity = 1.50;
       this.rimLight.color.set('#ffe4b8');
-      this.rimLight.intensity = 0.45;
+      this.rimLight.intensity = 0.46;
       this.hemiLight.color.set('#fff7eb');
       this.hemiLight.groundColor.set('#c79f7c');
-      this.hemiLight.intensity = 0.94;
+      this.hemiLight.intensity = 0.96;
       this.waterMesh.visible = false;
       this.diveCausticsMesh.visible = false;
       this.skyCloudsMesh.visible = false;
@@ -4296,43 +4308,47 @@ export class WorldRenderer3D {
     } else if (layer === 'sky') {
       _col.set('#60bdfc');
       this.bgColor.copy(_col);
-      this.fog.color.set('#9addff');
-      this.fog.density = 0.0052;
+      this.fog.color.set('#a3e1ff');
+      this.fog.density = 0.0046;
+      this.renderer.toneMappingExposure = 1.08;
+      this.scene.environmentIntensity = 0.64;
       this.shaderUniforms.uSkyZenith.value.set('#277ee8');
       this.shaderUniforms.uSkyHorizon.value.set('#b8ecff');
       this.shaderUniforms.uSkyBottom.value.set('#64b8f2');
       this.shaderUniforms.uSunColor.value.set('#fff6cf');
 
       this.sunLight.color.set('#fff9dc');
-      this.sunLight.intensity = 1.54;
+      this.sunLight.intensity = 1.58;
       this.rimLight.color.set('#d9f5ff');
-      this.rimLight.intensity = 0.38;
+      this.rimLight.intensity = 0.42;
       this.hemiLight.color.set('#ffffff');
       this.hemiLight.groundColor.set('#6cb8ea');
-      this.hemiLight.intensity = 0.86;
+      this.hemiLight.intensity = 0.88;
       this.waterMesh.visible = false;
       this.diveCausticsMesh.visible = false;
       this.skyCloudsMesh.visible = true;
       this.reefRayGroup.visible = false;
       this.starDome.visible = false;
     } else if (layer === 'dive') {
-      // Crystal-clear jewel-toned reef with Snell's window & sunbeams overhead
-      _col.set('#0c5685');
+      // Crystal-clear tropical coral reef (zero overhead waterMesh veil blocking camera sightlines)
+      _col.set('#0e6ca6');
       this.bgColor.copy(_col);
-      this.fog.color.set('#0e6094');
-      this.fog.density = 0.0054;
-      this.shaderUniforms.uSkyZenith.value.set('#44d6f8');
-      this.shaderUniforms.uSkyHorizon.value.set('#0f6599');
-      this.shaderUniforms.uSkyBottom.value.set('#042342');
-      this.shaderUniforms.uSunColor.value.set('#c4f8ff');
+      this.fog.color.set('#147fc0');
+      this.fog.density = 0.0018;
+      this.renderer.toneMappingExposure = 1.06;
+      this.scene.environmentIntensity = 0.58;
+      this.shaderUniforms.uSkyZenith.value.set('#56e0ff');
+      this.shaderUniforms.uSkyHorizon.value.set('#1480c2');
+      this.shaderUniforms.uSkyBottom.value.set('#062d52');
+      this.shaderUniforms.uSunColor.value.set('#d8fbff');
 
-      this.sunLight.color.set('#e6fbff');
-      this.sunLight.intensity = 1.38;
-      this.rimLight.color.set('#47e3d4');
-      this.rimLight.intensity = 0.36;
-      this.hemiLight.color.set('#72dcfa');
-      this.hemiLight.groundColor.set('#0d3f66');
-      this.hemiLight.intensity = 0.8;
+      this.sunLight.color.set('#f0fcff');
+      this.sunLight.intensity = 1.64;
+      this.rimLight.color.set('#5ceee0');
+      this.rimLight.intensity = 0.46;
+      this.hemiLight.color.set('#96ebff');
+      this.hemiLight.groundColor.set('#114a75');
+      this.hemiLight.intensity = 0.98;
       this.waterMesh.visible = false;
       this.diveCausticsMesh.visible = false;
       this.skyCloudsMesh.visible = false;
@@ -4346,19 +4362,21 @@ export class WorldRenderer3D {
       _col.set('#14082b');
       this.bgColor.copy(_col);
       this.fog.color.set('#1f0c42');
-      this.fog.density = 0.0155;
+      this.fog.density = 0.0145;
+      this.renderer.toneMappingExposure = 1.05;
+      this.scene.environmentIntensity = 0.44;
       this.shaderUniforms.uSkyZenith.value.set('#0b041c');
       this.shaderUniforms.uSkyHorizon.value.set('#27124f');
       this.shaderUniforms.uSkyBottom.value.set('#0e0621');
       this.shaderUniforms.uSunColor.value.set('#70ffd8');
 
       this.sunLight.color.set('#9ef5dc');
-      this.sunLight.intensity = 1.06;
+      this.sunLight.intensity = 1.08;
       this.rimLight.color.set('#c48cff');
-      this.rimLight.intensity = 0.48;
+      this.rimLight.intensity = 0.50;
       this.hemiLight.color.set('#84ffd8');
       this.hemiLight.groundColor.set('#2e194d');
-      this.hemiLight.intensity = 0.76;
+      this.hemiLight.intensity = 0.78;
 
       // Bioluminescent crystal river fills the carved Glowdeep canals smoothly
       this.waterMesh.visible = true;
@@ -4378,19 +4396,21 @@ export class WorldRenderer3D {
       _col.set('#0a0621');
       this.bgColor.copy(_col);
       this.fog.color.set('#160d3d');
-      this.fog.density = 0.011;
+      this.fog.density = 0.0102;
+      this.renderer.toneMappingExposure = 1.05;
+      this.scene.environmentIntensity = 0.46;
       this.shaderUniforms.uSkyZenith.value.set('#07041a');
       this.shaderUniforms.uSkyHorizon.value.set('#241459');
       this.shaderUniforms.uSkyBottom.value.set('#0b0626');
       this.shaderUniforms.uSunColor.value.set('#ffe499');
 
       this.sunLight.color.set('#e5dcff');
-      this.sunLight.intensity = 1.3;
+      this.sunLight.intensity = 1.32;
       this.rimLight.color.set('#ffd23f');
-      this.rimLight.intensity = 0.48;
+      this.rimLight.intensity = 0.50;
       this.hemiLight.color.set('#ffd23f');
       this.hemiLight.groundColor.set('#241450');
-      this.hemiLight.intensity = 0.78;
+      this.hemiLight.intensity = 0.80;
       this.waterMesh.visible = false;
       this.diveCausticsMesh.visible = false;
       this.skyCloudsMesh.visible = false;
@@ -4431,25 +4451,27 @@ export class WorldRenderer3D {
       this.bgColor.copy(_col2);
       this.fog.color.copy(_col2);
       const isStorm = W.weatherId === 'drizzle' || W.weatherId === 'snowy';
-      this.fog.density = isStorm ? 0.012 : 0.0062;
+      this.fog.density = isStorm ? 0.0112 : 0.0056;
+      this.renderer.toneMappingExposure = THREE.MathUtils.lerp(1.08, 1.04, nightFactor);
+      this.scene.environmentIntensity = THREE.MathUtils.lerp(0.62, 0.42, nightFactor);
 
       // Sun, Rim & Hemisphere light balance
       this.sunLight.color.set('#fff5d8');
-      if (sunsetFactor > 0.01) this.sunLight.color.lerp(_col3.set('#ff9d5c'), sunsetFactor * 0.7);
-      if (nightFactor > 0.01) this.sunLight.color.lerp(_col3.set('#9ab8ff'), nightFactor * 0.75);
+      if (sunsetFactor > 0.01) this.sunLight.color.lerp(_col3.set('#ff9c54'), sunsetFactor * 0.72);
+      if (nightFactor > 0.01) this.sunLight.color.lerp(_col3.set('#a5c0ff'), nightFactor * 0.76);
       this.shaderUniforms.uSunColor.value.copy(this.sunLight.color);
-      this.sunLight.intensity = THREE.MathUtils.lerp(1.62, 0.82, nightFactor);
+      this.sunLight.intensity = THREE.MathUtils.lerp(1.66, 0.88, nightFactor);
 
-      this.rimLight.color.set(sunsetFactor > 0.25 ? '#ffd4a3' : nightFactor > 0.4 ? '#9eb8ff' : '#d6f2ff');
-      this.rimLight.intensity = THREE.MathUtils.lerp(0.40, 0.34, nightFactor);
+      this.rimLight.color.set(sunsetFactor > 0.25 ? '#ffc794' : nightFactor > 0.4 ? '#9ab4ff' : '#d6f2ff');
+      this.rimLight.intensity = THREE.MathUtils.lerp(0.42, 0.36, nightFactor);
 
       this.hemiLight.color.set('#ffffff');
       this.hemiLight.groundColor.set('#407566');
       if (nightFactor > 0.01) {
-        this.hemiLight.color.lerp(_col3.set('#8094d8'), nightFactor * 0.7);
-        this.hemiLight.intensity = THREE.MathUtils.lerp(0.78, 0.50, nightFactor);
+        this.hemiLight.color.lerp(_col3.set('#8094d8'), nightFactor * 0.68);
+        this.hemiLight.intensity = THREE.MathUtils.lerp(0.80, 0.56, nightFactor);
       } else {
-        this.hemiLight.intensity = 0.78;
+        this.hemiLight.intensity = 0.80;
       }
 
       // Ocean wave color shimmer
@@ -4666,18 +4688,21 @@ export class WorldRenderer3D {
         mScale = 0.7 + Math.sin(t * 2.6 + i) * 0.25;
         _col.set(i % 2 === 0 ? '#fff5b8' : '#b2ebff');
       } else if (isNightSurface) {
-        // Warm golden twilight/night fireflies
-        my = Math.max(0.15, focusY) + 0.35 + hP * 2.2 + Math.sin(t * 1.9 + i) * 0.35;
-        mx += Math.sin(t * 1.3 + i * 0.7) * 0.65;
-        mz += Math.cos(t * 1.1 + i) * 0.55;
-        mScale = 0.65 + Math.max(0, Math.sin(t * 4.2 + i * 1.7)) * 0.65;
-        _col.set(i % 3 === 0 ? '#b2ff9e' : '#ffe470');
+        // Warm golden twilight/night fireflies with soft organic lantern glow pulse
+        my = Math.max(0.15, focusY) + 0.35 + hP * 2.2 + Math.sin(t * 1.6 + i) * 0.38;
+        mx += Math.sin(t * 1.15 + i * 0.7) * 0.72;
+        mz += Math.cos(t * 0.95 + i) * 0.62;
+        const glowPulse = Math.max(0, Math.sin(t * 2.2 + i * 1.9));
+        mScale = 0.42 + glowPulse * glowPulse * 0.92;
+        _col.set(i % 3 === 0 ? '#a6ff88' : '#ffd65a');
       } else {
-        // Daytime seasonal blossoms / dandelion / autumn leaves / frost sparkle
-        const drift = (t * 0.75 + hP * 5) % 4.8;
+        // Daytime seasonal blossoms / dandelion / autumn leaves / frost sparkle with wind drift
+        const drift = (t * 0.72 + hP * 5) % 4.8;
         my = Math.max(0.3, focusY) + 4.4 - drift;
-        mx += Math.sin(t * 1.2 + i) * 0.9;
-        mScale = season === 'spring' || season === 'autumn' ? 0.95 : 0.72;
+        mx += Math.sin(t * 1.1 + i) * 0.95 + drift * 0.28;
+        mz += Math.cos(t * 0.85 + i * 1.3) * 0.42;
+        const tumble = 0.72 + 0.34 * Math.abs(Math.sin(t * 2.4 + i));
+        mScale = (season === 'spring' || season === 'autumn' ? 1.02 : 0.76) * tumble;
         if (season === 'spring') _col.set(i % 2 === 0 ? '#ffb5d0' : '#ffe3ee');
         else if (season === 'summer') _col.set(i % 2 === 0 ? '#fff39e' : '#a8f2ff');
         else if (season === 'autumn') _col.set(i % 2 === 0 ? '#ff944d' : '#ffcb52');
@@ -4949,14 +4974,15 @@ export class WorldRenderer3D {
       if (W.player.isMoving && isSurfaceOrDive) {
         const px = W.player.x / T;
         const pz = W.player.y / T;
+        const zWorld = (W.player.z || 0) / T;
         const inWater = Boolean(W.player.swim) || (layer === 'surface' && pY < -0.02);
-        const interval = inWater ? 0.17 : W.player.isSprinting ? 0.19 : 0.29;
-        if (t - this.lastStepRippleTime >= interval) {
+        const interval = inWater ? (W.player.isSprinting ? 0.12 : 0.17) : W.player.isSprinting ? 0.18 : 0.29;
+        if (zWorld >= -0.25 && zWorld <= 0.18 && t - this.lastStepRippleTime >= interval) {
           this.lastStepRippleTime = t;
           if (inWater && layer === 'surface') {
-            this.spawnStepRipple(px, 0.042, pz, W.player.isSprinting ? 0.72 : 0.52, 0.85, 0xd8f8ff);
+            this.spawnStepRipple(px, 0.042, pz, W.player.isSprinting ? 0.78 : 0.54, 0.88, 0xd8f8ff);
           } else if (!inWater && layer === 'surface') {
-            this.spawnStepRipple(px, pY + 0.045, pz, W.player.isSprinting ? 0.34 : 0.22, 0.45, 0xf2e8c9);
+            this.spawnStepRipple(px, pY + 0.045, pz, W.player.isSprinting ? 0.36 : 0.22, 0.45, 0xf2e8c9);
           }
         }
       }
@@ -5037,8 +5063,8 @@ export class WorldRenderer3D {
     if (!this.vibrantInitialized) {
       this.vibrantInitialized = true;
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      this.renderer.toneMappingExposure = 1.05;
-      this.scene.environmentIntensity = 0.56;
+      this.renderer.toneMappingExposure = 1.08;
+      this.scene.environmentIntensity = 0.62;
       this.terrainMat.roughness = 0.9;
       this.terrainMat.metalness = 0.0;
       if (this.lanternBarkMat) this.lanternBarkMat.color.setHex(0x66392c);
@@ -5553,10 +5579,15 @@ export class WorldRenderer3D {
     if (!this.camInitialized) {
       this.playerSmoothYaw = targetYaw;
       this.playerHeadTurn = 0;
+      this.playerTurnRate = 0;
     } else {
       let yawDiff = ((targetYaw - this.playerSmoothYaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
       if (Math.abs(yawDiff) < 0.001) yawDiff = 0;
-      this.playerSmoothYaw += yawDiff * (1 - Math.exp(-18 * dt));
+      const stepFactor = 1 - Math.exp(-18 * dt);
+      const yawDelta = yawDiff * stepFactor;
+      this.playerSmoothYaw += yawDelta;
+      const instTurnRate = dt > 0.001 ? THREE.MathUtils.clamp(yawDelta / dt, -7.5, 7.5) : 0;
+      this.playerTurnRate = THREE.MathUtils.damp(this.playerTurnRate, instTurnRate, 12, dt);
       this.playerHeadTurn = THREE.MathUtils.damp(
         this.playerHeadTurn,
         THREE.MathUtils.clamp(yawDiff * 0.35, -0.35, 0.35),
@@ -5752,12 +5783,20 @@ export class WorldRenderer3D {
             scale: 0.92,
             opacity: dreamOpacity,
             isSwimming: Boolean(W.player.swim),
+            isDiving: Boolean(W.player.dive) || Boolean(W.player.isDivingPose),
+            isGliding: Boolean(W.player.isGliding),
+            isWingFlapping: Boolean(W.player.isWingFlapping),
             isSprinting: Boolean(W.player.isSprinting),
+            turnRate: this.playerTurnRate,
             jumpZ: (W.player.z || 0) / T,
             jumpVy: (W.player.vz || 0) / T,
             dt,
             moveSpeed: playerMoveSpeed,
-            cloudWings: Boolean(W.player.sky) || (W.activeSpellTimers.thermalGlideTimer ?? 0) > 0,
+            cloudWings:
+              Boolean(W.player.sky) ||
+              Boolean(W.player.isGliding) ||
+              Boolean(W.player.isWingFlapping) ||
+              (W.activeSpellTimers.thermalGlideTimer ?? 0) > 0,
             thermalWings: (W.activeSpellTimers.thermalGlideTimer ?? 0) > 0,
           });
         }
@@ -6257,6 +6296,11 @@ export class WorldRenderer3D {
         facingYaw: this.playerSmoothYaw,
         scale: 0.9,
         opacity: Math.max(0.05, gh.alpha * 0.7),
+        isSwimming: Boolean(W.player.swim),
+        isDiving: Boolean(W.player.dive) || Boolean(W.player.isDivingPose),
+        isGliding: Boolean(W.player.isGliding),
+        isWingFlapping: Boolean(W.player.isWingFlapping),
+        jumpZ: (W.player.z || 0) / T,
       });
     }
     for (let i = gIdx; i < this.ghostRigs.length; i++) {
@@ -6460,15 +6504,27 @@ export class WorldRenderer3D {
             vista: { dist: 21.0, height: 18.2, lookAheadY: 0.4 },
           };
       const cfg = dioramaCfg[camPresetActive] || dioramaCfg.cozy;
-      const dist = cfg.dist * zMul;
-      const height = Math.max(2.6, cfg.height * zMul * (1 + pitch * 0.45));
       const housePoseCam = isHouse ? W.player.housePose : null;
+      const airZoomOut = housePoseCam ? 1 : 1 + Math.min(0.24, Math.max(0, jumpZWorld) * 0.032);
+      const dist = cfg.dist * zMul * airZoomOut;
+      const height = Math.max(2.6, cfg.height * zMul * (1 + Math.min(0.14, Math.max(0, jumpZWorld) * 0.018)) * (1 + pitch * 0.45));
+      const dioramaAirFollow = housePoseCam ? 0 : THREE.MathUtils.clamp(jumpZWorld * 0.86, -0.4, 9.6);
       desiredTargetX = housePoseCam ? housePoseCam.x / T : focusX;
-      desiredTargetY = focusY + cfg.lookAheadY + (housePoseCam ? housePoseCam.elevationY * 0.65 : 0);
+      desiredTargetY = focusY + dioramaAirFollow + cfg.lookAheadY + (housePoseCam ? housePoseCam.elevationY * 0.65 : 0);
       desiredTargetZ = housePoseCam ? housePoseCam.y / T : focusZ;
       desiredCamX = desiredTargetX + Math.sin(yaw) * dist;
       desiredCamY = desiredTargetY + height;
       desiredCamZ = desiredTargetZ + Math.cos(yaw) * dist;
+    }
+
+    // Subtle speed-responsive camera FOV for sprinting, gliding, dashing, & sky/dive travel
+    if (!W.isTitleMode && !fishingActive && !isHouse) {
+      const horizSpd = Math.hypot(W.player.vx || 0, W.player.vy || 0);
+      const vertSpd = Math.abs(W.player.vz || 0);
+      const speedNormCam = THREE.MathUtils.clamp((Math.max(horizSpd, vertSpd * 0.85) - 165) / 260, 0, 1);
+      const glideBonusCam = W.player.isGliding ? 1.8 : W.player.isWingFlapping ? 2.1 : 0;
+      const fovBoostMax = camPresetActive === 'first_person' ? 2.0 : 4.2;
+      targetFov += Math.min(fovBoostMax, speedNormCam * fovBoostMax + glideBonusCam * 0.65);
     }
 
     // Prevent 3rd-person / orbit cameras from ever clipping below hills, cliffs, or cavern walls
@@ -6477,7 +6533,7 @@ export class WorldRenderer3D {
       desiredCamY = Math.max(desiredCamY, camGroundY + 0.75);
     }
 
-    const nextFov = THREE.MathUtils.damp(this.activeCamFov, targetFov, 11, dt);
+    const nextFov = THREE.MathUtils.damp(this.activeCamFov, targetFov, 7.5, dt);
     if (Math.abs(nextFov - this.activeCamFov) > 0.04 || Math.abs(targetNear - this.activeCamNear) > 0.01) {
       this.activeCamFov = Math.abs(nextFov - targetFov) < 0.05 ? targetFov : nextFov;
       this.activeCamNear = targetNear;
@@ -6497,18 +6553,29 @@ export class WorldRenderer3D {
       return;
     }
 
-    if (!this.camInitialized || this.currentLayer !== layer) {
+    const prevLayer = this.currentLayer;
+    const isSmoothRealmSwitch =
+      prevLayer !== null &&
+      prevLayer !== layer &&
+      ((prevLayer === 'surface' && (layer === 'sky' || layer === 'dive')) ||
+        (layer === 'surface' && (prevLayer === 'sky' || prevLayer === 'dive'))) &&
+      Math.hypot(desiredTargetX - this.camTarget.x, desiredTargetZ - this.camTarget.z) < 18;
+
+    if (!this.camInitialized || (prevLayer !== layer && !isSmoothRealmSwitch)) {
       this.currentLayer = layer;
       this.camInitialized = true;
       this.camTarget.set(desiredTargetX, desiredTargetY, desiredTargetZ);
       this.camPos.set(desiredCamX, desiredCamY, desiredCamZ);
     } else {
-      this.camTarget.x = THREE.MathUtils.damp(this.camTarget.x, desiredTargetX, dampTargetLambda, dt);
-      this.camTarget.y = THREE.MathUtils.damp(this.camTarget.y, desiredTargetY, dampTargetLambda, dt);
-      this.camTarget.z = THREE.MathUtils.damp(this.camTarget.z, desiredTargetZ, dampTargetLambda, dt);
-      this.camPos.x = THREE.MathUtils.damp(this.camPos.x, desiredCamX, dampPosLambda, dt);
-      this.camPos.y = THREE.MathUtils.damp(this.camPos.y, desiredCamY, dampPosLambda, dt);
-      this.camPos.z = THREE.MathUtils.damp(this.camPos.z, desiredCamZ, dampPosLambda, dt);
+      this.currentLayer = layer;
+      const posLambda = isSmoothRealmSwitch ? 7.5 : dampPosLambda;
+      const tgtLambda = isSmoothRealmSwitch ? 8.5 : dampTargetLambda;
+      this.camTarget.x = THREE.MathUtils.damp(this.camTarget.x, desiredTargetX, tgtLambda, dt);
+      this.camTarget.y = THREE.MathUtils.damp(this.camTarget.y, desiredTargetY, tgtLambda, dt);
+      this.camTarget.z = THREE.MathUtils.damp(this.camTarget.z, desiredTargetZ, tgtLambda, dt);
+      this.camPos.x = THREE.MathUtils.damp(this.camPos.x, desiredCamX, posLambda, dt);
+      this.camPos.y = THREE.MathUtils.damp(this.camPos.y, desiredCamY, posLambda, dt);
+      this.camPos.z = THREE.MathUtils.damp(this.camPos.z, desiredCamZ, posLambda, dt);
     }
 
     this.camera.position.copy(this.camPos);
@@ -6527,13 +6594,13 @@ export class WorldRenderer3D {
         this.dofPass.enabled = true;
         {
           const focusDist = this.camPos.distanceTo(this.camTarget);
-          let focusBand = 11.5;
-          let farSpan = 28.0;
-          let nearSafe = 4.5;
-          let blurStrength = 0.68;
-          let tiltShiftStrength = 0.65;
-          let maxMix = 0.68;
-          let blurRadius = this.isMobileMode ? 1.05 : 1.25;
+          let focusBand = 12.8;
+          let farSpan = 31.0;
+          let nearSafe = 4.8;
+          let blurStrength = 0.60;
+          let tiltShiftStrength = 0.60;
+          let maxMix = 0.60;
+          let blurRadius = this.isMobileMode ? 1.05 : 1.2;
 
           if (fishingActive) {
             if (camPresetActive === 'first_person') {
@@ -6585,19 +6652,19 @@ export class WorldRenderer3D {
             maxMix = 0.42;
             blurRadius = 0.9;
           } else if (camPresetActive === 'vista') {
-            focusBand = 14.0;
-            farSpan = 34.0;
+            focusBand = 15.0;
+            farSpan = 36.0;
             nearSafe = 5.5;
-            blurStrength = 0.74;
-            tiltShiftStrength = 0.78;
-            maxMix = 0.74;
+            blurStrength = 0.68;
+            tiltShiftStrength = 0.72;
+            maxMix = 0.68;
           } else if (camPresetActive === 'close') {
-            focusBand = 8.5;
-            farSpan = 20.0;
+            focusBand = 9.2;
+            farSpan = 22.0;
             nearSafe = 3.2;
-            blurStrength = 0.62;
-            tiltShiftStrength = 0.52;
-            maxMix = 0.62;
+            blurStrength = 0.54;
+            tiltShiftStrength = 0.46;
+            maxMix = 0.56;
           } else if (camPresetActive === 'third_forward' || camPresetActive === 'third_backward') {
             focusBand = 16.0;
             farSpan = 38.0;

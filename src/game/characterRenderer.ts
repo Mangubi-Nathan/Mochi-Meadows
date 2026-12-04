@@ -92,7 +92,7 @@ export function drawMochi(
   ctx.scale(scale * sizeMul * (facing < 0 ? -1 : 1), scale * sizeMul);
 
   // Soft ground shadow (contracts softly when jumping)
-  const liftScale = Math.max(0.46, 1 - (Math.abs(safeBob) + jumpZ * 0.45) * 0.03);
+  const liftScale = Math.max(0.46, 1 - (Math.abs(safeBob) + Math.max(0, jumpZ) * 0.45) * 0.03);
   ctx.fillStyle = isSwimming && !isAirborne ? 'rgba(28, 128, 185, 0.28)' : 'rgba(28, 16, 48, 0.24)';
   ctx.beginPath();
   ctx.ellipse(0, 15.2, 13.5 * liftScale, 4.6 * liftScale, 0, 0, Math.PI * 2);

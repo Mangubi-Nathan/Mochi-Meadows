@@ -147,7 +147,7 @@ export function createSkyDomeMaterial(uniforms: SharedWorldShaderUniforms): THRE
         vec3 col = uSkyHorizon;
 
         if (uLayer > 1.5 && uLayer < 2.5) {
-          // --- CORAL REEF DIVE: Sunlit ocean surface looking UP, deep turquoise-cobalt looking DOWN ---
+          // --- CORAL REEF DIVE: Sunlit ocean surface looking UP, volumetric sunbeams, deep sapphire-teal abyss below ---
           float upGrad = smoothstep(-0.25, 0.65, y);
           col = mix(uSkyBottom, uSkyHorizon, upGrad);
           col = mix(col, uSkyZenith, smoothstep(0.28, 0.96, y));
@@ -158,12 +158,17 @@ export function createSkyDomeMaterial(uniforms: SharedWorldShaderUniforms): THRE
             float w2 = cos(surfUV.y * 2.4 - uTime * 1.2 + sin(surfUV.x * 1.8 + uTime * 1.1));
             float causticSurf = pow(clamp(1.0 - abs(w1 + w2) * 0.42, 0.0001, 1.0), 2.8);
             float snell = smoothstep(0.12, 0.85, y);
-            col += vec3(0.32, 0.78, 0.88) * causticSurf * snell * 0.55;
+            col += vec3(0.32, 0.78, 0.88) * causticSurf * snell * 0.58;
             float sunSpot = pow(max(dot(dir, sunD), 0.0001), 12.0);
-            col += vec3(0.55, 0.95, 1.0) * sunSpot * 0.65;
+            col += vec3(0.58, 0.96, 1.0) * sunSpot * 0.68;
           }
+          // Gentle diagonal underwater sun-shaft curtains fanning smoothly from surface
+          float rayAz = atan(dir.z, dir.x);
+          float sunShaft = pow(clamp(sin(rayAz * 6.0 + uTime * 0.25) * 0.5 + 0.5, 0.0001, 1.0), 4.0) *
+            smoothstep(-0.18, 0.55, y) * (1.0 - smoothstep(0.55, 0.95, y));
+          col += vec3(0.26, 0.74, 0.86) * sunShaft * 0.22;
         } else if (uLayer > 2.5 && uLayer < 3.5) {
-          // --- GLOWDEEP CAVERNS: Bioluminescent subterranean dome & ceiling veins ---
+          // --- GLOWDEEP CAVERNS: Bioluminescent subterranean dome, ceiling veins & spore mist ---
           float elev = abs(y);
           col = mix(uSkyHorizon, uSkyZenith, smoothstep(0.0, 0.75, elev));
           if (y < 0.0) col = mix(col, uSkyBottom, smoothstep(0.0, 0.65, -y));
@@ -172,40 +177,48 @@ export function createSkyDomeMaterial(uniforms: SharedWorldShaderUniforms): THRE
           float vein = skyFbm(cavUV * 2.2 + vec2(uTime * 0.02, -uTime * 0.015));
           float ridge = pow(clamp(1.0 - abs(vein - 0.52) * 5.2, 0.0001, 1.0), 2.4);
           float pulse = 0.75 + 0.25 * sin(uTime * 1.6 + cavUV.x * 2.0);
-          vec3 glowC = mix(vec3(0.22, 0.92, 0.76), vec3(0.72, 0.46, 1.0), skyNoise(cavUV * 1.2));
-          col += glowC * ridge * 0.45 * pulse * smoothstep(0.02, 0.45, abs(y));
+          float veinHue = skyNoise(cavUV * 1.2);
+          vec3 glowC = mix(vec3(0.22, 0.94, 0.78), vec3(0.76, 0.46, 1.0), veinHue);
+          glowC = mix(glowC, vec3(1.0, 0.68, 0.45), smoothstep(0.76, 0.95, veinHue) * 0.45);
+          col += glowC * ridge * 0.48 * pulse * smoothstep(0.02, 0.45, abs(y));
+          float sporeMist = exp(-abs(y) * 5.2) * (0.65 + 0.35 * sin(dir.x * 4.0 + uTime * 0.6));
+          col += vec3(0.14, 0.48, 0.52) * sporeMist * 0.28;
         } else if (uLayer > 3.5) {
-          // --- MOON ROAD: Deep Indigo Velvet Cosmos & Sweeping Nebula ---
+          // --- MOON ROAD: Deep Indigo Velvet Cosmos, Dual Nebula Filaments & Jewelled Starfield ---
           col = mix(uSkyHorizon, uSkyZenith, smoothstep(-0.2, 0.8, abs(y)));
           float nebCoord = (dir.y * 0.85 - dir.x * 0.42) * 3.1;
           float nebBand = exp(-(nebCoord * nebCoord));
           float nebNoise = skyFbm(dir.xz * 2.8 + dir.xy * 1.4 + uTime * 0.01);
-          col += mix(vec3(0.26, 0.14, 0.52), vec3(0.62, 0.46, 0.95), nebNoise) * nebBand * 0.55;
-          // Crisp starfield
-          vec2 stCell = floor(dir.xz / max(0.25, abs(y) + 0.35) * 42.0);
+          float nebCore = pow(clamp(nebNoise, 0.0001, 1.0), 1.6);
+          vec3 nebCol = mix(vec3(0.24, 0.14, 0.56), vec3(0.66, 0.46, 0.96), nebNoise);
+          nebCol = mix(nebCol, vec3(0.95, 0.60, 0.84), smoothstep(0.55, 0.88, nebCore) * 0.48);
+          col += nebCol * nebBand * 0.62;
+          // Two-tier twinkling starfield
+          vec2 stCell = floor(dir.xz / max(0.25, abs(y) + 0.35) * 44.0);
           float st = skyHash(stCell);
-          if (st > 0.972) {
-            float tw = 0.55 + 0.45 * sin(uTime * 3.2 + st * 90.0);
-            col += vec3(1.0, 0.94, 0.78) * tw * 0.85;
+          if (st > 0.968) {
+            float tw = 0.58 + 0.42 * sin(uTime * 3.2 + st * 90.0);
+            vec3 stCol = st > 0.992 ? vec3(0.76, 0.92, 1.0) : vec3(1.0, 0.94, 0.78);
+            col += stCol * tw * (st > 0.986 ? 1.05 : 0.72);
           }
         } else {
-          // --- SURFACE & SKY KINGDOM: Atmospheric Sky + Sun/Moon + Drifting Cumulus ---
+          // --- SURFACE & SKY KINGDOM: Atmospheric Sky + Sun/Moon + Silver-Lined Cumulus + Wispy Cirrus ---
           float up = clamp(y, 0.0, 1.0);
           float down = clamp(-y, 0.0, 1.0);
-          col = mix(uSkyHorizon, uSkyZenith, pow(max(up, 0.0001), 0.56));
+          col = mix(uSkyHorizon, uSkyZenith, pow(max(up, 0.0001), 0.54));
           col = mix(col, uSkyBottom, pow(max(down, 0.0001), 0.62));
 
           // Soft Rayleigh / Mie horizon scatter glow toward sun azimuth
           float sunDot = max(dot(dir, sunD), 0.0001);
-          float horizonBand = exp(-abs(y) * 5.8);
-          col += uSunColor * pow(sunDot, 4.5) * (0.34 + uSunsetFactor * 0.44) * (0.45 + 0.55 * horizonBand);
+          float horizonBand = exp(-abs(y) * 5.6);
+          col += uSunColor * pow(sunDot, 4.2) * (0.36 + uSunsetFactor * 0.48) * (0.45 + 0.55 * horizonBand);
 
           // Glowing Sun / Night Moon Orb with delicate corona bloom
           if (y > -0.14) {
             float orbCore = smoothstep(0.9964, 0.9988, sunDot);
-            float orbHalo = pow(sunDot, 32.0) * 0.54 + pow(sunDot, 9.0) * 0.22;
+            float orbHalo = pow(sunDot, 32.0) * 0.56 + pow(sunDot, 9.0) * 0.24;
             vec3 orbTint = mix(uSunColor, vec3(0.92, 0.96, 1.0), uNightFactor);
-            col += orbTint * (orbHalo * (1.0 - uWeatherMode * 0.35) + orbCore * 1.45);
+            col += orbTint * (orbHalo * (1.0 - uWeatherMode * 0.35) + orbCore * 1.48);
           }
 
           // Twinkling night / stardust stars
@@ -213,30 +226,38 @@ export function createSkyDomeMaterial(uniforms: SharedWorldShaderUniforms): THRE
           if (starVis > 0.05 && y > 0.02) {
             vec2 sUV = (dir.xz / (y + 0.38)) * 42.0;
             float sh = skyHash(floor(sUV));
-            if (sh > 0.974) {
+            if (sh > 0.972) {
               float tw = 0.55 + 0.45 * sin(uTime * 3.5 + sh * 120.0);
               col += vec3(1.0, 0.96, 0.84) * tw * starVis * smoothstep(0.02, 0.25, y);
             }
           }
 
-          // Multi-layer Volumetric Painted Cumulus Clouds in Upper Sky
+          // High-altitude wispy cirrus streaks + Volumetric Silver-Lined Cumulus Clouds
           if (y > 0.012) {
             vec2 cUV = dir.xz / (y + 0.17);
+            float cirrus = skyNoise(vec2(cUV.x * 0.55 + uTime * 0.008, cUV.y * 2.4 - uTime * 0.004));
+            float cirrusStreak = smoothstep(0.66, 0.92, cirrus) * smoothstep(0.08, 0.34, y) * (1.0 - uNightFactor * 0.72);
+            col = mix(col, mix(vec3(0.96, 0.98, 1.0), uSunColor, 0.22 + uSunsetFactor * 0.45), cirrusStreak * 0.24);
+
             float c1 = skyFbm(cUV * 0.82 + vec2(uTime * 0.018, uTime * 0.008));
             float c2 = skyFbm(cUV * 1.85 - vec2(uTime * 0.012, 0.0));
-            float cloudCover = uWeatherMode > 0.5 && uWeatherMode < 2.5 ? 0.36 : 0.50;
-            float cloudMask = smoothstep(cloudCover, cloudCover + 0.25, c1 * 0.70 + c2 * 0.30);
-            cloudMask *= smoothstep(0.012, 0.14, y) * (1.0 - uNightFactor * 0.65);
+            float cloudCover = uWeatherMode > 0.5 && uWeatherMode < 2.5 ? 0.36 : 0.49;
+            float cloudDensity = c1 * 0.70 + c2 * 0.30;
+            float cloudMask = smoothstep(cloudCover, cloudCover + 0.24, cloudDensity);
+            cloudMask *= smoothstep(0.012, 0.14, y) * (1.0 - uNightFactor * 0.64);
 
-            vec3 cloudLit = mix(vec3(1.0, 0.99, 0.97), uSunColor * 1.08, 0.24 + uSunsetFactor * 0.55);
-            vec3 cloudShade = mix(uSkyHorizon * 0.86, vec3(0.58, 0.69, 0.89), 0.44);
-            vec3 cloudCol = mix(cloudShade, cloudLit, smoothstep(0.42, 0.86, c2 + sunDot * 0.28));
-            col = mix(col, cloudCol, cloudMask * 0.82);
+            float cloudRim = smoothstep(cloudCover + 0.28, cloudCover, cloudDensity) * cloudMask;
+            float silverLining = pow(sunDot, 5.0) * cloudRim;
+            vec3 cloudLit = mix(vec3(1.0, 0.99, 0.97), uSunColor * 1.1, 0.26 + uSunsetFactor * 0.55);
+            vec3 cloudShade = mix(uSkyHorizon * 0.84, vec3(0.56, 0.68, 0.90), 0.46);
+            vec3 cloudCol = mix(cloudShade, cloudLit, smoothstep(0.40, 0.86, c2 + sunDot * 0.28));
+            cloudCol += uSunColor * silverLining * (0.48 + uSunsetFactor * 0.42);
+            col = mix(col, cloudCol, cloudMask * 0.84);
           }
 
           // Dancing emerald & violet aurora borealis curtains during Aurora weather or Polar Reach nights
           if ((uWeatherMode > 3.5 || uNightFactor > 0.35) && y > 0.06) {
-            float aurStrength = uWeatherMode > 3.5 ? 0.85 : uNightFactor * 0.22;
+            float aurStrength = uWeatherMode > 3.5 ? 0.85 : uNightFactor * 0.24;
             vec2 aUV = dir.xz / (y + 0.28);
             float ribbon = sin(aUV.x * 3.1 + sin(aUV.y * 2.2 + uTime * 0.35) * 1.8 - uTime * 0.42);
             float curtain = pow(clamp(1.0 - abs(ribbon) * 1.45, 0.0001, 1.0), 2.8);
@@ -245,17 +266,19 @@ export function createSkyDomeMaterial(uniforms: SharedWorldShaderUniforms): THRE
             col += aurCol * curtain * (0.45 + 0.55 * shimmerN) * aurStrength * smoothstep(0.06, 0.28, y);
           }
 
-          // Sky Kingdom Lower Cloud Ocean beneath floating islands!
+          // Sky Kingdom Sculpted Cloud Ocean beneath floating islands with golden sun-kissed billow ridges
           if (uLayer > 0.5 && uLayer < 1.5 && y < 0.04) {
             vec2 seaUV = dir.xz / max(0.12, -y + 0.16);
             float f1 = skyFbm(seaUV * 1.35 + vec2(uTime * 0.024, uTime * 0.01));
             float f2 = skyFbm(seaUV * 2.9 - vec2(uTime * 0.015, -uTime * 0.012));
             float billow = clamp(f1 * 0.65 + f2 * 0.35, 0.0, 1.0);
-            vec3 seaDark = mix(vec3(0.54, 0.78, 0.96), uSkyHorizon, 0.45);
-            vec3 seaBright = vec3(1.0, 0.99, 0.97);
-            vec3 cloudSeaCol = mix(seaDark, seaBright, smoothstep(0.32, 0.76, billow));
+            float ridgeCrest = smoothstep(0.56, 0.88, billow);
+            vec3 seaDark = mix(vec3(0.48, 0.72, 0.94), uSkyHorizon, 0.42);
+            vec3 seaBright = mix(vec3(1.0, 0.99, 0.97), uSunColor * 1.06, ridgeCrest * 0.22);
+            vec3 cloudSeaCol = mix(seaDark, seaBright, smoothstep(0.30, 0.76, billow));
+            cloudSeaCol += uSunColor * pow(sunDot, 4.0) * ridgeCrest * 0.18;
             float blendSea = smoothstep(0.04, -0.14, y);
-            col = mix(col, cloudSeaCol, blendSea * 0.92);
+            col = mix(col, cloudSeaCol, blendSea * 0.93);
           }
         }
 
@@ -278,7 +301,7 @@ export function applyTerrainShader(
   mat: THREE.MeshStandardMaterial,
   uniforms: SharedWorldShaderUniforms
 ): void {
-  mat.customProgramCacheKey = () => 'mochi_terrain_pbr_v7';
+  mat.customProgramCacheKey = () => 'mochi_terrain_pbr_v8';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = uniforms.uTime;
     shader.uniforms.uLayer = uniforms.uLayer;
@@ -504,17 +527,19 @@ export function applyTerrainShader(
               diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.09, 0.98, 0.88), desertMask * mesaCap * 0.38);
             }
 
-            // 3. Meadow / Blossom / Woodland Lush Multi-Tone Turf, Valley AO & Warm Sunlit Ridge
+            // 3. Meadow / Blossom / Woodland Lush Multi-Tone Turf, Valley AO & Warm-Sun / Cool-Shadow Harmony
             if (lushMask > 0.04) {
               float patchVar = smoothstep(0.28, 0.78, nMed);
               float clover = smoothstep(0.70, 0.93, nFine);
               float valleyAO = 1.0 - smoothstep(0.18, 0.54, elev);
               float hillCrest = smoothstep(0.70, 1.65, elev);
+              float sunSlope = clamp(dot(wNorm, normalize(uSunDir + vec3(0.0, 1e-5, 0.0))) * 0.5 + 0.5, 0.0, 1.0);
               float pathWear = smoothstep(0.58, 0.88, mochiNoise2(wp * 0.45 + vec2(3.1, 7.2))) * (1.0 - smoothstep(0.10, 0.26, slope));
-              diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.87, 1.08, 0.90), lushMask * patchVar * 0.42);
-              diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.84, 0.96, 0.87), lushMask * valleyAO * 0.34);
-              diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.10, 1.06, 0.92), lushMask * hillCrest * 0.28);
-              diffuseColor.rgb += vec3(0.06, 0.10, 0.02) * clover * lushMask * detailFade;
+              diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.86, 1.09, 0.91), lushMask * patchVar * 0.44);
+              diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.82, 0.95, 0.90), lushMask * valleyAO * 0.36);
+              diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.12, 1.07, 0.90), lushMask * hillCrest * 0.32);
+              diffuseColor.rgb = mix(diffuseColor.rgb * vec3(0.92, 0.98, 1.04), diffuseColor.rgb * vec3(1.08, 1.05, 0.94), sunSlope * lushMask);
+              diffuseColor.rgb += vec3(0.07, 0.11, 0.02) * clover * lushMask * detailFade;
               // Crisp micro wildflower meadow flecks (buttercup, sakura pink, sky clover)
               float wfSeed = mochiHash21(floor(wp * 5.2));
               float wfPatch = smoothstep(0.42, 0.85, nMed) * (1.0 - smoothstep(0.12, 0.28, slope));
@@ -528,12 +553,14 @@ export function applyTerrainShader(
               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.44, 0.34, 0.22), lushMask * (loamSlope * 0.38 + pathWear * 0.12) * loamPatch);
             }
 
-            // 4. Frostpeak Tundra Wind-Drifts & Ice Crystal Sparkle
+            // 4. Frostpeak Tundra Wind-Drifts, Cool Sky Shadow & Ice Crystal Sparkle
             if (snowMask > 0.04) {
               float driftWave = sin(wp.x * 1.8 - wp.y * 1.4 + nMed * 3.0) * 0.5 + 0.5;
-              float glint = pow(max(mochiHash21(floor(wp * 16.0)), 0.0001), 16.0) * detailFade;
-              diffuseColor.rgb = mix(diffuseColor.rgb * vec3(0.88, 0.94, 1.0), diffuseColor.rgb * 1.06, driftWave * 0.55);
-              diffuseColor.rgb += vec3(0.48, 0.72, 0.92) * glint * snowMask;
+              float snowSun = clamp(dot(wNorm, normalize(uSunDir + vec3(0.0, 1e-5, 0.0))) * 0.5 + 0.5, 0.0, 1.0);
+              float glint = pow(max(mochiHash21(floor(wp * 16.0)), 0.0001), 15.0) * detailFade;
+              vec3 snowTint = mix(vec3(0.76, 0.88, 1.0), vec3(1.05, 1.03, 1.0), snowSun);
+              diffuseColor.rgb = mix(diffuseColor.rgb * vec3(0.86, 0.93, 1.0), diffuseColor.rgb * 1.06, driftWave * 0.55) * mix(vec3(1.0), snowTint, snowMask * 0.75);
+              diffuseColor.rgb += vec3(0.54, 0.78, 0.96) * glint * snowMask;
             }
           }
 
@@ -711,10 +738,12 @@ export function applyTerrainShader(
         '#include <fog_fragment>',
         /* glsl */ `
         #include <fog_fragment>
-        // Warm golden sunlit crest warmth + smooth expanded terrain chunk perimeter fade (CHUNK_HALF = 30)
+        // Warm golden sunlit crest warmth + cool distant aerial scatter + chunk perimeter fade
         float sunCrest = max(dot(normalize(vMochiWorldNorm + vec3(0.0, 1e-5, 0.0)), normalize(uSunDir + vec3(0.0, 1e-5, 0.0))), 0.0001);
         if (uLayer < 0.5) {
-          gl_FragColor.rgb += uSunColor * pow(sunCrest, 3.0) * 0.045;
+          gl_FragColor.rgb += uSunColor * pow(sunCrest, 3.0) * 0.062;
+        } else if (uLayer > 0.5 && uLayer < 1.5) {
+          gl_FragColor.rgb += uSunColor * pow(sunCrest, 2.5) * 0.068;
         }
         vec2 chunkDelta = abs(vMochiWorldPos.xz - uFocusPos.xz);
         float chunkBorderDist = max(chunkDelta.x, chunkDelta.y);
@@ -741,7 +770,7 @@ export function applyWaterShader(
   mat: THREE.MeshStandardMaterial,
   uniforms: SharedWorldShaderUniforms
 ): void {
-  mat.customProgramCacheKey = () => 'mochi_water_pbr_v4';
+  mat.customProgramCacheKey = () => 'mochi_water_pbr_v5';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = uniforms.uTime;
     shader.uniforms.uVibrant = uniforms.uVibrant;
@@ -885,15 +914,29 @@ export function applyWaterShader(
 
           float crestSparkle = smoothstep(0.032, 0.082, vWaveCrest);
           float cloudDapple = 0.88 + 0.16 * sin(wp.x * 0.09 - uTime * 0.11 + cos(wp.y * 0.08 - uTime * 0.07));
-          vec3 skyReflect = mix(uSkyHorizon, uSkyZenith, 0.42);
-          vec3 shallowTint = vec3(0.26, 0.90, 0.92);
-          vec3 deepTint = diffuseColor.rgb * vec3(0.72, 0.86, 1.05);
-          vec3 waterBody = mix(diffuseColor.rgb, shallowTint, shallowFrac * 0.76);
-          waterBody = mix(waterBody, deepTint, deepFrac * 0.65);
-          waterBody = mix(waterBody, vec3(0.38, 0.94, 1.0), shimmer * 0.30) * cloudDapple;
 
-          diffuseColor.rgb = mix(waterBody, skyReflect, clamp(fresnel * 0.72 + 0.08, 0.0, 0.82));
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.96, 1.0, 1.0), crestSparkle * 0.55);
+          // Refracted underwater caustic projection dancing beneath crystal-clear shallows
+          vec2 caustUV = wp + N_world.xz * 0.24;
+          float cWaveA = sin(caustUV.x * 2.7 + uTime * 1.55 + cos(caustUV.y * 2.1 - uTime * 1.1));
+          float cWaveB = cos(caustUV.y * 2.9 - uTime * 1.35 + sin(caustUV.x * 2.0 + uTime * 1.2));
+          float shallowCaustic = pow(clamp(1.0 - abs(cWaveA + cWaveB) * 0.42, 0.0001, 1.0), 3.0) *
+            smoothstep(0.02, 0.14, waterDepth) * (1.0 - smoothstep(0.55, 1.28, waterDepth)) * inMap;
+
+          // Subsurface sunlight scatter glowing emerald-aqua through sunlit wave crests
+          vec3 sunNormW = normalize(uSunDir + vec3(0.0, 1e-5, 0.0));
+          float waveSSS = pow(max(dot(V_world, -sunNormW), 0.0001), 3.0) * (0.35 + 0.65 * crestSparkle);
+
+          vec3 skyReflect = mix(uSkyHorizon, uSkyZenith, 0.44);
+          vec3 shallowTint = vec3(0.24, 0.92, 0.93);
+          vec3 deepTint = diffuseColor.rgb * vec3(0.68, 0.85, 1.06);
+          vec3 waterBody = mix(diffuseColor.rgb, shallowTint, shallowFrac * 0.78);
+          waterBody = mix(waterBody, deepTint, deepFrac * 0.68);
+          waterBody = mix(waterBody, vec3(0.42, 0.95, 1.0), shimmer * 0.32) * cloudDapple;
+          waterBody += vec3(0.22, 0.74, 0.78) * shallowCaustic * 0.48;
+          waterBody += vec3(0.18, 0.78, 0.76) * waveSSS * 0.34;
+
+          diffuseColor.rgb = mix(waterBody, skyReflect, clamp(fresnel * 0.74 + 0.08, 0.0, 0.84));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.96, 1.0, 1.0), crestSparkle * 0.56);
 
           // Multi-band lacy shoreline surf hugging every beach, cove & island cliff
           float foamNoise = wNoise2(wp * 3.8 - vec2(uTime * 0.42, uTime * 0.25));
@@ -905,13 +948,13 @@ export function applyWaterShader(
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.96, 0.99, 1.0), totalFoam);
 
           // Crisp sunlit specular glitter on capillary wave facets
-          vec3 H_world = normalize(normalize(uSunDir + vec3(0.0, 1e-5, 0.0)) + V_world + vec3(0.0, 1e-5, 0.0));
-          float sunSpec = pow(max(dot(N_world, H_world), 0.0001), 54.0);
-          diffuseColor.rgb += uSunColor * sunSpec * 1.25;
+          vec3 H_world = normalize(sunNormW + V_world + vec3(0.0, 1e-5, 0.0));
+          float sunSpec = pow(max(dot(N_world, H_world), 0.0001), 62.0);
+          diffuseColor.rgb += uSunColor * sunSpec * 1.38;
 
-          // Crystal clear shallows letting seabed caustics & sand show through cleanly -> rich deep opacity
-          float baseAlpha = mix(0.22, 0.88, smoothstep(0.03, 0.95, waterDepth));
-          diffuseColor.a = clamp(max(mix(baseAlpha, 0.95, fresnel * 0.68), totalFoam * 0.92), 0.14, 0.96);
+          // Crystal clear shallows letting seabed caustics & sand show through cleanly -> luminous deep clarity
+          float baseAlpha = mix(0.16, 0.74, smoothstep(0.03, 1.05, waterDepth));
+          diffuseColor.a = clamp(max(mix(baseAlpha, 0.90, fresnel * 0.62), totalFoam * 0.92), 0.14, 0.94);
         }
         // Softly feather wide ocean edge smoothly into distant horizon sky dome / fog
         float waterEdgeFade = 1.0 - smoothstep(68.0, 96.0, length(cameraPosition.xz - vWaterWorldPos.xz));
@@ -947,12 +990,14 @@ export function applyArchitectureShader(
       ? 4
       : 5;
 
-  mat.customProgramCacheKey = () => `mochi_arch_${style}_v3`;
+  mat.customProgramCacheKey = () => `mochi_arch_${style}_v4`;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = uniforms.uTime;
     shader.uniforms.uVibrant = uniforms.uVibrant;
     shader.uniforms.uLowQuality = uniforms.uLowQuality;
     shader.uniforms.uDetailTex = uniforms.uDetailTex;
+    shader.uniforms.uSunDir = uniforms.uSunDir;
+    shader.uniforms.uSunColor = uniforms.uSunColor;
     shader.uniforms.uArchStyle = { value: styleCode };
 
     shader.vertexShader = shader.vertexShader
@@ -989,6 +1034,8 @@ export function applyArchitectureShader(
         uniform float uVibrant;
         uniform float uLowQuality;
         uniform sampler2D uDetailTex;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunColor;
         uniform float uArchStyle;
         varying vec3 vArchWorldPos;
         varying vec3 vArchLocalPos;
@@ -1079,6 +1126,9 @@ export function applyArchitectureShader(
           float pulse = 0.86 + 0.14 * sin(uTime * 2.4 + vArchWorldPos.x * 1.5 + vArchWorldPos.z);
           diffuseColor.rgb = diffuseColor.rgb * mix(0.88, 1.18, facet) * pulse + vec3(0.28, 0.42, 0.52) * fres * 0.55;
         }
+        // Subtle warm-key / cool-sky architectural bounce so roofs, stone & timber read crisply
+        float archSun = clamp(dot(normalize(vArchWorldNorm + vec3(0.0, 1e-5, 0.0)), normalize(uSunDir + vec3(0.0, 1e-5, 0.0))) * 0.5 + 0.5, 0.0, 1.0);
+        diffuseColor.rgb *= mix(vec3(0.93, 0.96, 1.04), vec3(1.06, 1.03, 0.96), archSun);
         `
       )
       .replace(
@@ -1111,10 +1161,12 @@ export function applyFoliageShader(
   mat: THREE.MeshStandardMaterial,
   uniforms: SharedWorldShaderUniforms
 ): void {
-  mat.customProgramCacheKey = () => 'mochi_foliage_pbr_v2';
+  mat.customProgramCacheKey = () => 'mochi_foliage_pbr_v3';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = uniforms.uTime;
     shader.uniforms.uVibrant = uniforms.uVibrant;
+    shader.uniforms.uSunDir = uniforms.uSunDir;
+    shader.uniforms.uSunColor = uniforms.uSunColor;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -1123,6 +1175,7 @@ export function applyFoliageShader(
         #include <common>
         uniform float uTime;
         varying vec3 vFoliageWorldPos;
+        varying vec3 vFoliageWorldNorm;
         varying float vFoliageLocalY;
         varying float vFoliageGust;
         `
@@ -1154,8 +1207,10 @@ export function applyFoliageShader(
         #include <project_vertex>
         #ifdef USE_INSTANCING
           vFoliageWorldPos = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
+          vFoliageWorldNorm = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal + vec3(0.0, 1e-5, 0.0));
         #else
           vFoliageWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+          vFoliageWorldNorm = normalize(mat3(modelMatrix) * objectNormal + vec3(0.0, 1e-5, 0.0));
         #endif
         `
       );
@@ -1167,7 +1222,10 @@ export function applyFoliageShader(
         #include <common>
         uniform float uTime;
         uniform float uVibrant;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunColor;
         varying vec3 vFoliageWorldPos;
+        varying vec3 vFoliageWorldNorm;
         varying float vFoliageLocalY;
         varying float vFoliageGust;
         `
@@ -1176,13 +1234,18 @@ export function applyFoliageShader(
         '#include <color_fragment>',
         /* glsl */ `
         #include <color_fragment>
-        // Leaf cluster dappled texture, sunlit breeze shimmer & crown translucency
+        // Leaf cluster dappled texture, directional sunlit crown translucency & cool underside bounce
         float leafPattern = sin(vFoliageWorldPos.x * 11.0 + vFoliageWorldPos.y * 7.0 + uTime * 1.2) *
           cos(vFoliageWorldPos.z * 11.0 - vFoliageWorldPos.y * 5.0 - uTime * 0.9);
         float crownAO = smoothstep(-0.55, 0.58, vFoliageLocalY);
-        diffuseColor.rgb *= mix(0.76, 1.16, crownAO) * (0.95 + leafPattern * 0.07);
+        vec3 folNorm = normalize(vFoliageWorldNorm + vec3(0.0, 1e-5, 0.0));
+        float sunWrap = clamp(dot(folNorm, normalize(uSunDir + vec3(0.0, 1e-5, 0.0))) * 0.5 + 0.5, 0.0, 1.0);
+        float crownTop = smoothstep(-0.35, 0.72, folNorm.y);
+        diffuseColor.rgb *= mix(0.74, 1.16, crownAO) * (0.95 + leafPattern * 0.07);
+        diffuseColor.rgb = mix(diffuseColor.rgb * vec3(0.84, 0.96, 1.04), diffuseColor.rgb * vec3(1.09, 1.05, 0.92), sunWrap * 0.72 + crownTop * 0.28);
         // Subtle warm backlit leaf edge luminescence pulsing softly in breeze gusts
-        diffuseColor.rgb += diffuseColor.rgb * (0.14 + uVibrant * 0.08 + vFoliageGust * 0.09) * crownAO;
+        diffuseColor.rgb += diffuseColor.rgb * (0.14 + uVibrant * 0.08 + vFoliageGust * 0.10) * crownAO * (0.65 + 0.35 * sunWrap);
+        diffuseColor.rgb += uSunColor * pow(sunWrap, 3.0) * crownTop * 0.065;
         `
       );
   };
@@ -1237,11 +1300,12 @@ export function applyGrassShader(
   mat: THREE.MeshStandardMaterial,
   uniforms: SharedWorldShaderUniforms
 ): void {
-  mat.customProgramCacheKey = () => 'mochi_grass_pbr_v2';
+  mat.customProgramCacheKey = () => 'mochi_grass_pbr_v3';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = uniforms.uTime;
     shader.uniforms.uPlayerPos = uniforms.uPlayerPos;
     shader.uniforms.uVibrant = uniforms.uVibrant;
+    shader.uniforms.uSunColor = uniforms.uSunColor;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -1298,6 +1362,7 @@ export function applyGrassShader(
         /* glsl */ `
         #include <common>
         uniform float uVibrant;
+        uniform vec3 uSunColor;
         varying float vGrassTip;
         varying vec2 vGrassWorldXZ;
         varying float vGrassGust;
@@ -1307,12 +1372,12 @@ export function applyGrassShader(
         '#include <color_fragment>',
         /* glsl */ `
         #include <color_fragment>
-        // Rich soil-contact AO at base, luminous warm tips & rolling wind sheen
+        // Rich soil-contact AO at base, luminous warm tips & rolling wind velvet sheen
         float patchSun = 0.92 + 0.16 * sin(vGrassWorldXZ.x * 0.32) * cos(vGrassWorldXZ.y * 0.28);
         float tipSafe = max(vGrassTip, 0.0001);
-        float vertGrad = mix(0.46, 1.2 + uVibrant * 0.08, pow(tipSafe, 0.72));
+        float vertGrad = mix(0.44, 1.22 + uVibrant * 0.08, pow(tipSafe, 0.72));
         diffuseColor.rgb *= vertGrad * patchSun;
-        diffuseColor.rgb += vec3(0.09, 0.11, 0.02) * (vGrassTip * vGrassTip) * (0.85 + vGrassGust * 0.45);
+        diffuseColor.rgb += (vec3(0.08, 0.10, 0.02) + uSunColor * 0.06) * (vGrassTip * vGrassTip) * (0.85 + vGrassGust * 0.52);
         `
       );
   };
@@ -1646,35 +1711,44 @@ export function createOutdoorEnvScene(): THREE.Scene {
 
   const zenithMesh = new THREE.Mesh(
     new THREE.SphereGeometry(20, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.52),
-    new THREE.MeshBasicMaterial({ color: 0x6ac4ff, side: THREE.BackSide })
+    new THREE.MeshBasicMaterial({ color: 0x5bbdff, side: THREE.BackSide })
   );
   envScene.add(zenithMesh);
 
   const horizonBand = new THREE.Mesh(
     new THREE.CylinderGeometry(19, 19, 8, 24, 1, true),
-    new THREE.MeshBasicMaterial({ color: 0xdff5ff, side: THREE.BackSide })
+    new THREE.MeshBasicMaterial({ color: 0xe6f7ff, side: THREE.BackSide })
   );
   horizonBand.position.y = 1.5;
   envScene.add(horizonBand);
 
   const groundDisc = new THREE.Mesh(
     new THREE.SphereGeometry(20, 20, 10, 0, Math.PI * 2, Math.PI * 0.48, Math.PI * 0.52),
-    new THREE.MeshBasicMaterial({ color: 0x3b7a5e, side: THREE.BackSide })
+    new THREE.MeshBasicMaterial({ color: 0x357862, side: THREE.BackSide })
   );
   envScene.add(groundDisc);
 
   // Warm solar reflection highlight card
   const sunCard = new THREE.Mesh(
-    new THREE.SphereGeometry(3.2, 12, 10),
-    new THREE.MeshBasicMaterial({ color: 0xfff0b8 })
+    new THREE.SphereGeometry(3.4, 12, 10),
+    new THREE.MeshBasicMaterial({ color: 0xfff3c4 })
   );
   sunCard.position.set(10, 14, 8);
   envScene.add(sunCard);
 
+  // Warm opposite sunset/sandstone horizon bounce card
+  const warmBounceCard = new THREE.Mesh(
+    new THREE.PlaneGeometry(16, 7),
+    new THREE.MeshBasicMaterial({ color: 0xffdfc2, side: THREE.DoubleSide })
+  );
+  warmBounceCard.position.set(12, 2.5, -13);
+  warmBounceCard.lookAt(0, 0, 0);
+  envScene.add(warmBounceCard);
+
   // Soft opposite pastel sky bounce card
   const skyFillCard = new THREE.Mesh(
     new THREE.PlaneGeometry(14, 10),
-    new THREE.MeshBasicMaterial({ color: 0x99dcff, side: THREE.DoubleSide })
+    new THREE.MeshBasicMaterial({ color: 0x8fd6ff, side: THREE.DoubleSide })
   );
   skyFillCard.position.set(-12, 7, -10);
   skyFillCard.lookAt(0, 0, 0);

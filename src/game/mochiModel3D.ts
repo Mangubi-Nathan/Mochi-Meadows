@@ -70,6 +70,10 @@ export interface MochiActorOptions {
   housePose?: 'sit' | 'sleep' | 'bath' | 'read' | 'stargaze';
   cloudWings?: boolean;
   thermalWings?: boolean;
+  isGliding?: boolean;
+  isDiving?: boolean;
+  isWingFlapping?: boolean;
+  turnRate?: number; // rad/s yaw rate for smooth corner banking
 }
 
 export interface HairSpringState {
@@ -94,6 +98,9 @@ export interface MochiMotionState {
   sprintBlend: number;
   swimBlend: number;
   airBlend: number;
+  glideBlend: number;
+  diveBlend: number;
+  turnBank: number;
   landSquash: number;
   landVel: number;
   earBounce: number;
@@ -829,6 +836,9 @@ export function createMochiRig(): MochiRig {
       sprintBlend: 0,
       swimBlend: 0,
       airBlend: 0,
+      glideBlend: 0,
+      diveBlend: 0,
+      turnBank: 0,
       landSquash: 0,
       landVel: 0,
       earBounce: 0,
@@ -3556,6 +3566,9 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     bobOffset = 0,
     isSwimming = false,
     isSprinting = false,
+    isGliding = false,
+    isDiving = false,
+    turnRate = 0,
     jumpZ = 0,
     jumpVy = 0,
     weatherBehavior = 'idle',
@@ -3886,7 +3899,8 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
   const isFishingMode = isFishingIdle || isFishingReel || isFishingCelebrate;
   const isHousePoseMode = Boolean(housePose) && !isFishingMode;
   const fishProg = THREE.MathUtils.clamp(opts.fishingProgress ?? 0, 0, 1);
-  const isAirborne = !isFishingMode && !isHousePoseMode && jumpZ > 0.03;
+  const isWingFlapping = Boolean(opts.isWingFlapping);
+  const isAirborne = !isFishingMode && !isHousePoseMode && !isDiving && (jumpZ > 0.03 || isWingFlapping);
 
   // Frame-rate independent damped motion state & landing/ear springs
   const ms = rig.motionState;
@@ -3903,6 +3917,9 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     ms.sprintBlend = (isMoving || emoteAnim === 'walk') && isSprinting ? 1 : 0;
     ms.swimBlend = isSwimming ? 1 : 0;
     ms.airBlend = isAirborne ? 1 : 0;
+    ms.glideBlend = isAirborne && isGliding ? 1 : 0;
+    ms.diveBlend = isDiving ? 1 : 0;
+    ms.turnBank = 0;
     ms.landSquash = 0;
     ms.landVel = 0;
     ms.earBounce = 0;
@@ -3922,6 +3939,14 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     );
     ms.swimBlend = THREE.MathUtils.damp(ms.swimBlend, isSwimming ? 1 : 0, 10, dt);
     ms.airBlend = THREE.MathUtils.damp(ms.airBlend, isAirborne ? 1 : 0, 14, dt);
+    ms.glideBlend = THREE.MathUtils.damp(ms.glideBlend, isAirborne && isGliding ? 1 : 0, 11, dt);
+    ms.diveBlend = THREE.MathUtils.damp(ms.diveBlend, isDiving ? 1 : 0, 9, dt);
+    const bankGain =
+      ms.glideBlend > 0.25 || isSwimming || isDiving ? 0.082 : isSprinting ? 0.062 : 0.036;
+    const targetBank = isMoving || isAirborne
+      ? THREE.MathUtils.clamp(-turnRate * bankGain, -0.32, 0.32)
+      : 0;
+    ms.turnBank = THREE.MathUtils.damp(ms.turnBank, targetBank, 10, dt);
 
     if (ms.prevAirborne && !isAirborne) {
       const impact = THREE.MathUtils.clamp(Math.abs(ms.prevJumpVy) * 0.025 + 0.11, 0.1, 0.24);
@@ -3940,7 +3965,7 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     ms.earBounceVel += earAcc * dt;
     ms.earBounce = THREE.MathUtils.clamp(ms.earBounce + ms.earBounceVel * dt, -0.22, 0.26);
 
-    ms.stridePhase += dt * (isSprinting ? 16 : 12) * Math.max(0.15, ms.walkBlend);
+    ms.stridePhase += dt * (isSprinting ? 16.5 : 12) * Math.max(0.15, ms.walkBlend);
     ms.prevTime = time;
     ms.prevAirborne = isAirborne;
     ms.prevJumpVy = jumpVy;
@@ -4009,9 +4034,13 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
   } else if (isFishingIdle) {
     hop = 0.175 + Math.sin(time * 2.2) * 0.012;
   } else if (isAirborne) {
-    hop = 0;
+    hop = ms.glideBlend * Math.sin(time * 4.5 + bobOffset) * 0.032;
   } else if (isSwimming) {
     hop = swimBob;
+  } else if (ms.diveBlend > 0.08) {
+    const diveHover = 0.16 + Math.sin(time * (isMoving ? 5.2 : 2.5) + bobOffset) * 0.055;
+    const diveWalk = Math.abs(Math.sin(ms.stridePhase + bobOffset)) * 0.12 * ms.walkBlend;
+    hop = THREE.MathUtils.lerp(diveWalk, diveHover, ms.diveBlend);
   } else if (isFloating) {
     hop = 0.18 + Math.sin(time * 2.6 + bobOffset) * 0.07;
   } else if (isSleeping) {
@@ -4019,7 +4048,7 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
   } else if (isMoving || emoteAnim === 'walk') {
     hop =
       Math.abs(Math.sin(ms.stridePhase + bobOffset)) *
-      (0.14 + ms.sprintBlend * 0.035) *
+      (0.14 + ms.sprintBlend * 0.042) *
       ms.walkBlend;
   } else if (isDancing || isCheering) {
     hop = Math.abs(Math.sin(time * 6.8 + bobOffset)) * (isCheering ? 0.2 : 0.16);
@@ -4219,49 +4248,92 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
       rig.rightArmPivot.rotation.set(-0.78 + calmHold, -0.2, -0.24);
     }
   } else if (isAirborne) {
-    rig.bodyPivot.rotation.x = isSwimming
+    const gb = ms.glideBlend;
+    const flapPulse = isWingFlapping ? Math.sin(time * 13.5 + bobOffset) : 0;
+    const baseAirPitch = isWingFlapping
+      ? -0.18 + flapPulse * 0.08
+      : isSwimming
       ? THREE.MathUtils.clamp(-jumpVy * 0.075, -0.45, 0.52)
       : THREE.MathUtils.clamp(-jumpVy * 0.032, -0.18, 0.18);
-    rig.bodyPivot.rotation.z = 0;
-    rig.headGroup.rotation.x = -0.12;
-    rig.headGroup.rotation.z = 0;
-    rig.leftFoot.position.set(-0.145, 0.185, -0.05);
-    rig.rightFoot.position.set(0.145, 0.155, 0.07);
-    rig.leftFoot.rotation.set(0.18, 0, 0);
-    rig.rightFoot.rotation.set(-0.14, 0, 0);
-    rig.leftLeg.position.set(-0.145, 0.22, -0.02);
-    rig.rightLeg.position.set(0.145, 0.205, 0.045);
-    rig.leftLeg.rotation.set(0.24, 0, 0);
-    rig.rightLeg.rotation.set(-0.22, 0, 0);
-    rig.leftArmPivot.rotation.set(-0.42, 0, -0.92);
-    rig.rightArmPivot.rotation.set(-0.42, 0, 0.92);
-  } else if (isSwimming) {
-    const paddle = isMoving ? Math.sin(time * swimFreq) : Math.sin(time * 4.2 + bobOffset) * 0.45;
-    rig.bodyPivot.rotation.x = isMoving ? (isSprinting ? 0.68 : 0.52) : 0.16;
-    rig.bodyPivot.rotation.z = isMoving ? Math.sin(time * swimFreq * 0.5) * 0.15 : Math.sin(time * 2.4 + bobOffset) * 0.05;
-    rig.headGroup.rotation.x = isMoving ? (isSprinting ? -0.48 : -0.36) : -0.12;
-    rig.headGroup.rotation.z = 0;
+    rig.bodyPivot.rotation.x = THREE.MathUtils.lerp(baseAirPitch, 0.22, gb * (isWingFlapping ? 0.3 : 1));
+    rig.bodyPivot.rotation.z = ms.turnBank * (0.95 + gb * 0.65);
+    rig.headGroup.rotation.x = isWingFlapping
+      ? -0.22 + flapPulse * 0.05
+      : THREE.MathUtils.lerp(-0.12, -0.22, gb);
+    rig.headGroup.rotation.z = ms.turnBank * 0.28;
 
-    const kick = isMoving ? Math.sin(time * swimFreq * 1.45) * 0.09 : Math.sin(time * 4.2 + bobOffset) * 0.03;
+    const glideKick = Math.sin(time * 7.5 + bobOffset) * 0.08 * gb;
+    const flapKick = isWingFlapping ? flapPulse * 0.14 : 0;
+    rig.leftFoot.position.set(-0.145, 0.185 - 0.03 * gb, -0.05 - 0.09 * gb);
+    rig.rightFoot.position.set(0.145, 0.155, THREE.MathUtils.lerp(0.07, -0.14, gb));
+    rig.leftFoot.rotation.set(0.18 + 0.34 * gb + glideKick + flapKick, 0, 0);
+    rig.rightFoot.rotation.set(-0.14 + 0.66 * gb - glideKick - flapKick, 0, 0);
+    rig.leftLeg.position.set(-0.145, 0.22 - 0.02 * gb, -0.02 - 0.05 * gb);
+    rig.rightLeg.position.set(0.145, 0.205, THREE.MathUtils.lerp(0.045, -0.07, gb));
+    rig.leftLeg.rotation.set(0.24 + 0.34 * gb + glideKick + flapKick, 0, 0);
+    rig.rightLeg.rotation.set(-0.22 + 0.8 * gb - glideKick - flapKick, 0, 0);
+
+    const wingSpread = 1.48 + Math.sin(time * 6.8 + bobOffset) * 0.08;
+    const flapArmZ = 1.28 + flapPulse * 0.62;
+    const targetArmX = isWingFlapping ? -0.32 + flapPulse * 0.22 : THREE.MathUtils.lerp(-0.42, -0.16, gb);
+    const targetArmZ = isWingFlapping ? flapArmZ : THREE.MathUtils.lerp(0.92, wingSpread, gb);
+    rig.leftArmPivot.rotation.set(targetArmX, 0, -targetArmZ);
+    rig.rightArmPivot.rotation.set(targetArmX, 0, targetArmZ);
+  } else if (isSwimming || isDiving) {
+    const diveFactor = ms.diveBlend;
+    const vertSpeedMag = Math.abs(jumpVy);
+    const isSteepDepthSwim = isDiving && (vertSpeedMag > 0.5 || jumpZ > 0.18);
+    const effFreq = isDiving
+      ? isSprinting || isSteepDepthSwim
+        ? 11.4
+        : 7.8
+      : swimFreq;
+    const activeSwim = isMoving || isSteepDepthSwim;
+    const paddle = activeSwim ? Math.sin(time * effFreq) : Math.sin(time * 4.2 + bobOffset) * 0.45;
+    const depthClear = THREE.MathUtils.clamp(jumpZ / 0.9, 0, 1);
+    const divePitchScale = jumpVy > 0 ? 0.95 : 0.32 + 0.68 * depthClear;
+    const vertDivePitch = isDiving
+      ? THREE.MathUtils.clamp(-jumpVy * 0.12, -0.72, 0.78) * divePitchScale
+      : 0;
+    const baseBodyPitch = activeSwim
+      ? (isSprinting ? (isDiving ? 0.78 : 0.72) : isDiving ? 0.54 : 0.54)
+      : isDiving
+      ? 0.22
+      : 0.16;
+    rig.bodyPivot.rotation.x = THREE.MathUtils.clamp(baseBodyPitch + vertDivePitch, -0.68, 1.08);
+    rig.bodyPivot.rotation.z =
+      (activeSwim ? Math.sin(time * effFreq * 0.5) * 0.14 : Math.sin(time * 2.4 + bobOffset) * 0.05) +
+      ms.turnBank * 1.15;
+    rig.headGroup.rotation.x = THREE.MathUtils.clamp(
+      (activeSwim ? (isSprinting ? -0.48 : -0.36) : -0.14) - vertDivePitch * 0.28,
+      -0.66,
+      0.24
+    );
+    rig.headGroup.rotation.z = ms.turnBank * 0.25;
+
+    const kick = activeSwim
+      ? Math.sin(time * effFreq * (isDiving ? 1.25 : 1.45)) * (0.09 + diveFactor * 0.03)
+      : Math.sin(time * 4.2 + bobOffset) * 0.03;
     rig.leftFoot.position.set(-0.145, 0.14 + kick, -0.14);
     rig.rightFoot.position.set(0.145, 0.14 - kick, -0.14);
-    rig.leftFoot.rotation.set(0.28, 0, 0);
-    rig.rightFoot.rotation.set(0.28, 0, 0);
+    rig.leftFoot.rotation.set(0.28 + diveFactor * 0.18, 0, 0);
+    rig.rightFoot.rotation.set(0.28 + diveFactor * 0.18, 0, 0);
     rig.leftLeg.position.set(-0.145, 0.185 + kick * 0.6, -0.07);
     rig.rightLeg.position.set(0.145, 0.185 - kick * 0.6, -0.07);
-    rig.leftLeg.rotation.set(0.45, 0, 0);
-    rig.rightLeg.rotation.set(0.45, 0, 0);
+    rig.leftLeg.rotation.set(0.45 + diveFactor * 0.16, 0, 0);
+    rig.rightLeg.rotation.set(0.45 + diveFactor * 0.16, 0, 0);
 
-    if (isMoving) {
-      rig.leftArmPivot.rotation.set(-0.62 + paddle * 1.05, 0, -0.52);
-      rig.rightArmPivot.rotation.set(-0.62 - paddle * 1.05, 0, 0.52);
+    if (activeSwim) {
+      const strokeReach = isSprinting || isSteepDepthSwim ? 1.18 : 1.05;
+      rig.leftArmPivot.rotation.set(-0.62 + paddle * strokeReach, 0, -0.52 - diveFactor * 0.18);
+      rig.rightArmPivot.rotation.set(-0.62 - paddle * strokeReach, 0, 0.52 + diveFactor * 0.18);
     } else {
-      rig.leftArmPivot.rotation.set(-0.32, 0, -0.64 + paddle * 0.24);
-      rig.rightArmPivot.rotation.set(-0.32, 0, 0.64 - paddle * 0.24);
+      rig.leftArmPivot.rotation.set(-0.32, 0, -0.64 + paddle * 0.28);
+      rig.rightArmPivot.rotation.set(-0.32, 0, 0.64 - paddle * 0.28);
     }
   } else {
     const stride = Math.sin(ms.stridePhase + bobOffset) * ms.walkBlend;
-    const walkLean = (0.065 + ms.sprintBlend * 0.055) * ms.walkBlend;
+    const walkLean = (0.065 + ms.sprintBlend * 0.105) * ms.walkBlend;
 
     rig.bodyPivot.rotation.x = isBowing
       ? 0.34 * (0.5 + 0.5 * Math.sin(time * 2.4 + bobOffset))
@@ -4273,13 +4345,13 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
       ? -0.08
       : walkLean;
     rig.bodyPivot.rotation.z =
-      ms.walkBlend > 0.05
+      (ms.walkBlend > 0.05
         ? Math.sin(ms.stridePhase * 0.5 + bobOffset) * 0.068 * ms.walkBlend
         : isDancing
         ? Math.sin(time * 3.4 + bobOffset) * 0.14
         : isSleeping
         ? 0.05 + Math.sin(time * 1.4 + bobOffset) * 0.02
-        : Math.sin(time * 1.8 + bobOffset) * 0.032;
+        : Math.sin(time * 1.8 + bobOffset) * 0.032) + ms.turnBank;
 
     rig.headGroup.rotation.x =
       headPitch +
@@ -4293,7 +4365,7 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
         ? -0.26
         : isSheltering
         ? 0.14
-        : -walkLean * 0.55 + Math.sin(time * 2.4 + bobOffset) * 0.035);
+        : -walkLean * 0.6 + Math.sin(time * 2.4 + bobOffset) * 0.035);
     rig.headGroup.rotation.z = isDancing
       ? Math.sin(time * 3.4 + bobOffset) * 0.12
       : isPondering
@@ -4304,18 +4376,19 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
       ? 0.12
       : isWhistling
       ? Math.sin(time * 3.8 + bobOffset) * 0.14
-      : Math.sin(time * 1.6 + bobOffset * 1.7) * 0.055;
+      : Math.sin(time * 1.6 + bobOffset * 1.7) * 0.055 + ms.turnBank * 0.22;
 
-    const footLiftL = Math.max(0, stride) * (0.075 + ms.sprintBlend * 0.02);
-    const footLiftR = Math.max(0, -stride) * (0.075 + ms.sprintBlend * 0.02);
-    rig.leftFoot.position.set(-0.145, 0.086 + footLiftL, 0.04 + stride * 0.12);
-    rig.rightFoot.position.set(0.145, 0.086 + footLiftR, 0.04 - stride * 0.12);
-    rig.leftFoot.rotation.set(-stride * 0.28, 0, 0);
-    rig.rightFoot.rotation.set(stride * 0.28, 0, 0);
-    rig.leftLeg.position.set(-0.145, 0.165 + footLiftL * 0.55, 0.02 + stride * 0.065);
-    rig.rightLeg.position.set(0.145, 0.165 + footLiftR * 0.55, 0.02 - stride * 0.065);
-    rig.leftLeg.rotation.set(-stride * 0.45, 0, 0);
-    rig.rightLeg.rotation.set(stride * 0.45, 0, 0);
+    const footLiftL = Math.max(0, stride) * (0.075 + ms.sprintBlend * 0.032);
+    const footLiftR = Math.max(0, -stride) * (0.075 + ms.sprintBlend * 0.032);
+    const strideDepth = 0.12 + ms.sprintBlend * 0.035;
+    rig.leftFoot.position.set(-0.145, 0.086 + footLiftL, 0.04 + stride * strideDepth);
+    rig.rightFoot.position.set(0.145, 0.086 + footLiftR, 0.04 - stride * strideDepth);
+    rig.leftFoot.rotation.set(-stride * (0.28 + ms.sprintBlend * 0.12), 0, 0);
+    rig.rightFoot.rotation.set(stride * (0.28 + ms.sprintBlend * 0.12), 0, 0);
+    rig.leftLeg.position.set(-0.145, 0.165 + footLiftL * 0.55, 0.02 + stride * (0.065 + ms.sprintBlend * 0.025));
+    rig.rightLeg.position.set(0.145, 0.165 + footLiftR * 0.55, 0.02 - stride * (0.065 + ms.sprintBlend * 0.025));
+    rig.leftLeg.rotation.set(-stride * (0.45 + ms.sprintBlend * 0.18), 0, 0);
+    rig.rightLeg.rotation.set(stride * (0.45 + ms.sprintBlend * 0.18), 0, 0);
 
     if (isWaving && !isMoving) {
       rig.leftArmPivot.rotation.set(-0.12, 0, -0.36);
@@ -4362,9 +4435,10 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
       rig.rightArmPivot.rotation.set(-0.74, -0.18, -0.48 - hugTuck);
     } else {
       const idleSwing = Math.sin(time * 2.4 + bobOffset) * 0.09 * (1 - ms.walkBlend);
-      const baseSpread = (sp === 'penguin' ? 0.54 : 0.36) + ms.sprintBlend * 0.14;
-      rig.leftArmPivot.rotation.set(stride * 0.62 + idleSwing, 0, -baseSpread);
-      rig.rightArmPivot.rotation.set(-stride * 0.62 - idleSwing, 0, baseSpread);
+      const baseSpread = (sp === 'penguin' ? 0.54 : 0.36) + ms.sprintBlend * 0.16;
+      const armPump = 0.62 + ms.sprintBlend * 0.34;
+      rig.leftArmPivot.rotation.set(stride * armPump + idleSwing, 0, -baseSpread);
+      rig.rightArmPivot.rotation.set(-stride * armPump - idleSwing, 0, baseSpread);
     }
   }
 
@@ -4637,8 +4711,8 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
   rig.leftShoeGroup.rotation.copy(rig.leftFoot.rotation);
   rig.rightShoeGroup.rotation.copy(rig.rightFoot.rotation);
 
-  const shadowScale = isFishingMode ? 0.78 : Math.max(0.42, 1 - jumpZ * 0.42 - hop * 0.95);
-  rig.shadowMesh.visible = !isHouseBedSleep && !isHouseBath;
+  const shadowScale = isFishingMode ? 0.78 : Math.max(0.22, 1 - Math.max(0, jumpZ) * 0.14 - hop * 0.95);
+  rig.shadowMesh.visible = !isHouseBedSleep && !isHouseBath && jumpZ > -0.15;
   rig.shadowMesh.scale.setScalar(isHouseSit ? 0.72 : shadowScale);
   rig.shadowMesh.position.y = isFishingMode ? 0.2 : isSwimming && !isAirborne ? 0.14 : 0.02;
 
@@ -4649,19 +4723,27 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
   }
 
   if (rig.flightWingsGroup && rig.flightWingL && rig.flightWingR && rig.flightWingMat) {
-    const showFlight = Boolean(opts.cloudWings);
+    const showFlight = Boolean(opts.cloudWings) || ms.glideBlend > 0.08 || isWingFlapping;
     rig.flightWingsGroup.visible = showFlight;
     if (showFlight) {
       const isThermal = Boolean(opts.thermalWings);
       rig.flightWingMat.color.setHex(isThermal ? 0xffe4b8 : 0xf4fbff);
       rig.flightWingMat.emissive.setHex(isThermal ? 0xff7b39 : 0x8fd5ff);
-      rig.flightWingMat.emissiveIntensity = isThermal ? 0.72 + Math.sin(time * 9) * 0.18 : 0.45 + Math.sin(time * 6) * 0.12;
-      rig.flightWingMat.opacity = Math.min(0.88, opacity);
-      const wingFlap = Math.sin(time * (isMoving ? 14 : 7.2) + bobOffset) * (isMoving ? 0.52 : 0.28);
+      rig.flightWingMat.emissiveIntensity = isThermal
+        ? 0.72 + Math.sin(time * 9) * 0.18
+        : (0.45 + Math.sin(time * 6) * 0.12) *
+          (opts.cloudWings || isWingFlapping ? 1 : Math.min(1, ms.glideBlend));
+      const wingAlphaMul = opts.cloudWings || isWingFlapping ? 0.9 : 0.76 * ms.glideBlend;
+      rig.flightWingMat.opacity = Math.min(wingAlphaMul, opacity);
+      const wingFlap = isWingFlapping
+        ? Math.sin(time * 13.5 + bobOffset) * 0.72 - 0.05
+        : isGliding
+        ? Math.sin(time * 4.5 + bobOffset) * 0.14 - 0.12
+        : Math.sin(time * (isMoving ? 12.5 : 7.2) + bobOffset) * (isMoving ? 0.52 : 0.28);
       rig.flightWingL.rotation.y = wingFlap;
       rig.flightWingR.rotation.y = -wingFlap;
-      rig.flightWingL.rotation.z = Math.cos(time * 6 + bobOffset) * 0.08;
-      rig.flightWingR.rotation.z = -Math.cos(time * 6 + bobOffset) * 0.08;
+      rig.flightWingL.rotation.z = Math.cos(time * (isWingFlapping ? 13.5 : 6) + bobOffset) * (isWingFlapping ? 0.22 : 0.08);
+      rig.flightWingR.rotation.z = -Math.cos(time * (isWingFlapping ? 13.5 : 6) + bobOffset) * (isWingFlapping ? 0.22 : 0.08);
     }
   }
 

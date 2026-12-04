@@ -23,6 +23,7 @@ interface TouchControlsProps {
   onJoystickMove: (dx: number, dy: number, active: boolean) => void;
   onDash: () => void;
   onJump?: () => void;
+  onJumpHoldChange?: (held: boolean) => void;
   onTalk: () => void;
   onDive: () => void;
   onFish: () => void;
@@ -53,6 +54,7 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
   onJoystickMove,
   onDash,
   onJump,
+  onJumpHoldChange,
   onTalk,
   onDive,
   onFish,
@@ -66,9 +68,12 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
   const joystickBaseRef = useRef<HTMLDivElement | null>(null);
   const knobRef = useRef<HTMLDivElement | null>(null);
   const pointerIdRef = useRef<number | null>(null);
+  const jumpPointerIdRef = useRef<number | null>(null);
   const stickCenterRef = useRef<{ cx: number; cy: number }>({ cx: 0, cy: 0 });
   const onJoystickMoveRef = useRef(onJoystickMove);
   onJoystickMoveRef.current = onJoystickMove;
+  const onJumpHoldChangeRef = useRef(onJumpHoldChange);
+  onJumpHoldChangeRef.current = onJumpHoldChange;
 
   const [spellDrawerOpen, setSpellDrawerOpen] = useState(false);
   const [spellDrawerPinned, setSpellDrawerPinned] = useState(false);
@@ -153,20 +158,34 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
     updateStickVector(e.clientX, e.clientY);
   };
 
-  // Track ONLY the joystick's own pointerId globally (no setPointerCapture),
-  // so 2nd/3rd fingers freely tap spells, map, camera, dash, or jump simultaneously.
+  // Track joystick & jump-hold pointers globally so 2nd/3rd fingers freely tap spells, dash, or glide simultaneously.
   useEffect(() => {
+    const releaseJumpHold = () => {
+      if (jumpPointerIdRef.current !== null) {
+        jumpPointerIdRef.current = null;
+        onJumpHoldChangeRef.current?.(false);
+      }
+    };
     const handleWindowPointerMove = (e: PointerEvent) => {
       if (pointerIdRef.current === null || e.pointerId !== pointerIdRef.current) return;
       updateStickVector(e.clientX, e.clientY);
     };
     const handleWindowPointerEnd = (e: PointerEvent) => {
+      if (jumpPointerIdRef.current !== null && e.pointerId === jumpPointerIdRef.current) {
+        releaseJumpHold();
+      }
       if (pointerIdRef.current === null || e.pointerId !== pointerIdRef.current) return;
       releaseStick();
     };
-    const handleWindowBlur = () => releaseStick();
+    const handleWindowBlur = () => {
+      releaseStick();
+      releaseJumpHold();
+    };
     const handleVisibility = () => {
-      if (document.hidden) releaseStick();
+      if (document.hidden) {
+        releaseStick();
+        releaseJumpHold();
+      }
     };
 
     window.addEventListener('pointermove', handleWindowPointerMove, { passive: true });
@@ -182,6 +201,7 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
       window.removeEventListener('blur', handleWindowBlur);
       document.removeEventListener('visibilitychange', handleVisibility);
       releaseStick();
+      releaseJumpHold();
     };
   }, [updateStickVector, releaseStick]);
 
@@ -530,20 +550,40 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
             <span className="pointer-events-none">⚡</span>
           </button>
 
-          {/* Primary Jump / Dolphin Leap Button */}
-          {onJump && (
-            <button
-              type="button"
-              {...multiTouchTap(() => {
-                triggerHaptic();
-                onJump();
-              })}
-              className={`${dashSizeClass} touch-none rounded-full bg-linear-to-tr from-[#5fd678] to-[#98eb93] hover:brightness-105 border-3 sm:border-4 border-white text-[#14421f] font-black flex items-center justify-center shadow-2xl active:scale-90 transition-transform cursor-pointer shrink-0`}
-              title={isSwimming ? 'Dolphin Leap' : 'Jump / Double-Hop'}
-            >
-              <span className="pointer-events-none">{isSwimming ? '🐬' : '⬆️'}</span>
-            </button>
-          )}
+          {/* Primary Jump / Dolphin Leap / Hold-to-Glide Button */}
+          {onJump && (() => {
+            const jumpTap = multiTouchTap(() => {
+              triggerHaptic();
+              onJump();
+            });
+            return (
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  jumpPointerIdRef.current = e.pointerId;
+                  onJumpHoldChangeRef.current?.(true);
+                  jumpTap.onPointerDown(e);
+                }}
+                onPointerUp={(e) => {
+                  if (jumpPointerIdRef.current === e.pointerId) {
+                    jumpPointerIdRef.current = null;
+                    onJumpHoldChangeRef.current?.(false);
+                  }
+                }}
+                onPointerCancel={(e) => {
+                  if (jumpPointerIdRef.current === e.pointerId) {
+                    jumpPointerIdRef.current = null;
+                    onJumpHoldChangeRef.current?.(false);
+                  }
+                }}
+                onClick={jumpTap.onClick}
+                className={`${dashSizeClass} touch-none rounded-full bg-linear-to-tr from-[#5fd678] to-[#98eb93] hover:brightness-105 border-3 sm:border-4 border-white text-[#14421f] font-black flex items-center justify-center shadow-2xl active:scale-90 transition-transform cursor-pointer shrink-0`}
+                title={isSwimming ? 'Dolphin Leap' : isSky ? 'Wing Flap / Hold to Glide' : 'Jump / Hold to Glide'}
+              >
+                <span className="pointer-events-none">{isSwimming ? '🐬' : isSky ? '🪽' : '⬆️'}</span>
+              </button>
+            );
+          })()}
         </div>
       </div>
     </div>

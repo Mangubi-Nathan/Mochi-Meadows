@@ -564,6 +564,8 @@ export default function App() {
   const dashFnRef = useRef<() => void>(() => {});
   const jumpFnRef = useRef<() => void>(() => {});
   const diveFnRef = useRef<() => void>(() => {});
+  const touchJumpHeldRef = useRef(false);
+  const turnPuffCooldownRef = useRef(0);
   const canFishFnRef = useRef<() => boolean>(() => false);
   const startFishingFnRef = useRef<() => void>(() => {});
   const cycleMusicFnRef = useRef<() => void>(() => {});
@@ -743,6 +745,7 @@ export default function App() {
       dy: number;
       face: number;
       st: number;
+      stExhausted: boolean;
       o2: number;
       mp: number;
       dash: number;
@@ -751,6 +754,25 @@ export default function App() {
       dive: boolean;
       swim: boolean;
       isSprinting: boolean;
+      isGliding: boolean;
+      isWingFlapping: boolean;
+      isDivingPose: boolean;
+      realmTransition: {
+        kind: 'sky_ascend' | 'sky_descend' | 'dive_down' | 'dive_up';
+        progress: number;
+        duration: number;
+        switched: boolean;
+        startX: number;
+        startY: number;
+        startZ: number;
+        startDx?: number;
+        startDy?: number;
+        targetX: number;
+        targetY: number;
+        trailTick: number;
+        splashDone?: boolean;
+        onLandTrigger?: () => void;
+      } | null;
       z: number;
       vz: number;
       jumpCount: number;
@@ -837,6 +859,7 @@ export default function App() {
       dy: 1,
       face: 1,
       st: 100,
+      stExhausted: false,
       o2: 100,
       mp: 100,
       dash: 0,
@@ -845,6 +868,10 @@ export default function App() {
       dive: false,
       swim: false,
       isSprinting: false,
+      isGliding: false,
+      isWingFlapping: false,
+      isDivingPose: false,
+      realmTransition: null,
       z: 0,
       vz: 0,
       jumpCount: 0,
@@ -2743,6 +2770,7 @@ export default function App() {
     const clearInputs = () => {
       W.keys.clear();
       W.touchJoystick.active = false;
+      touchJumpHeldRef.current = false;
       W.player.moveTarget = null;
     };
 
@@ -2762,54 +2790,93 @@ export default function App() {
     };
   }, []);
 
-  // Dash / Freestyle Swim Surge with afterimage trail
+  // Dash / Freestyle Swim Surge / Sky Wing Burst with afterimage trail
   const handleDash = () => {
     const W = worldRef.current;
+    if (W.player.realmTransition) return;
     if (W.player.cd <= 0) {
-      W.player.dash = 0.19;
-      W.player.cd = 1.05;
+      const inSkyOrAir = W.player.sky || W.player.z > 10;
+      W.player.dash = W.player.dive ? 0.22 : inSkyOrAir ? 0.23 : 0.19;
+      W.player.cd = W.player.sky ? 0.92 : 1.05;
+      if (inSkyOrAir && !W.player.swim && !W.player.dive) {
+        W.player.vz = Math.max(W.player.vz, 54);
+      }
       audio.pop();
-      W.dashGhosts.push({ x: W.player.x, y: W.player.y, face: W.player.face, alpha: 0.55 });
-      if (W.player.swim) {
-        W.magicRings.push({ x: W.player.x, y: W.player.y + 4, t: 0, m: 0.55, r: 46, c: '#9eeeff' });
+      W.dashGhosts.push({ x: W.player.x, y: W.player.y, face: W.player.face, alpha: 0.58 });
+      if (W.player.swim || W.player.dive) {
+        spawnMagicRing(W.magicRings, {
+          x: W.player.x,
+          y: W.player.y + 4,
+          m: 0.55,
+          r: 46,
+          c: W.player.dive ? '#7de8ff' : '#9eeeff',
+        });
+      } else if (inSkyOrAir) {
+        spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y + 2, m: 0.48, r: 44, c: '#ffe8f4' });
       }
       for (let i = 0; i < 9; i++) {
-        W.particles.push({
+        spawnPooledParticle(W.particles, {
           x: W.player.x,
           y: W.player.y + 6,
           vx: (Math.random() - 0.5) * 90,
           vy: (Math.random() - 0.5) * 90,
+          z: Math.max(4, W.player.z + 4),
+          vz: W.player.dive ? 44 : 18,
+          shape: inSkyOrAir ? 'petal' : 'orb',
+          size: W.player.dive ? 0.9 : 0.85,
           l: 0.48,
-          c: W.player.swim ? (i % 2 === 0 ? '#ffffff' : '#8fd5ff') : i % 2 === 0 ? '#ffffff' : '#ff9ebb',
+          maxL: 0.48,
+          c:
+            W.player.swim || W.player.dive
+              ? i % 2 === 0
+                ? '#ffffff'
+                : '#8fd5ff'
+              : inSkyOrAir
+              ? i % 2 === 0
+                ? '#fff7d6'
+                : '#ffd3e2'
+              : i % 2 === 0
+              ? '#ffffff'
+              : '#ff9ebb',
         });
       }
     }
   };
   dashFnRef.current = handleDash;
 
-  // Jump on Land (with Double-Hop), Dolphin Leap in Water, or Sky/Reef Surge
+  // Jump / Double-Hop on Land, Dolphin Leap in Water, Continuous Wing Flight in Sky, or Buoyant Reef Swim
   const handleJump = () => {
     const W = worldRef.current;
-    if (gameStateRef.current !== 'playing' || activeModalRef.current !== 'none' || activeCutsceneRef.current !== null) {
+    if (
+      gameStateRef.current !== 'playing' ||
+      activeModalRef.current !== 'none' ||
+      activeCutsceneRef.current !== null ||
+      W.player.realmTransition
+    ) {
       return;
     }
 
     if (W.player.dive) {
-      // Underwater buoyant reef surge
-      W.player.dash = Math.max(W.player.dash, 0.16);
+      // Swim upward off the sea floor through the reef water column
+      if (W.player.z < 112) {
+        W.player.vz = Math.max(W.player.vz, 138);
+        W.player.z = Math.max(W.player.z, 2);
+      }
+      W.player.dash = Math.max(W.player.dash, 0.14);
       audio.pop();
-      for (let i = 0; i < 7; i++) {
-        W.particles.push({
+      spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y + 4, m: 0.5, r: 42, c: '#7de8ff' });
+      for (let i = 0; i < 8; i++) {
+        spawnPooledParticle(W.particles, {
           x: W.player.x + (Math.random() - 0.5) * 14,
           y: W.player.y + 6,
-          vx: (Math.random() - 0.5) * 35,
-          vy: -30 - Math.random() * 45,
-          z: 8,
-          vz: 55,
-          l: 0.6,
-          maxL: 0.6,
+          vx: (Math.random() - 0.5) * 40,
+          vy: -28 - Math.random() * 44,
+          z: Math.max(6, W.player.z + 4),
+          vz: 58,
+          l: 0.62,
+          maxL: 0.62,
           shape: 'orb',
-          size: 0.9,
+          size: 0.92,
           c: i % 2 === 0 ? '#d8fbff' : '#7de0ff',
         });
       }
@@ -2819,22 +2886,22 @@ export default function App() {
     if (W.player.swim) {
       if (W.player.jumpCount < 2) {
         const firstLeap = W.player.jumpCount === 0;
-        W.player.vz = firstLeap ? 255 : 210;
+        W.player.vz = firstLeap ? 262 : 216;
         W.player.z = Math.max(W.player.z, 2);
         W.player.jumpCount += 1;
         W.player.coyoteTimer = 0;
-        W.player.dash = Math.max(W.player.dash, firstLeap ? 0.14 : 0.08);
+        W.player.dash = Math.max(W.player.dash, firstLeap ? 0.16 : 0.1);
         audio.pop();
-        W.magicRings.push({ x: W.player.x, y: W.player.y + 4, t: 0, m: 0.58, r: 52, c: '#9ee8ff' });
+        spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y + 4, m: 0.58, r: 54, c: '#9ee8ff' });
         for (let i = 0; i < 8; i++) {
           const a = (i / 8) * Math.PI * 2;
-          W.particles.push({
+          spawnPooledParticle(W.particles, {
             x: W.player.x,
             y: W.player.y + 4,
-            vx: Math.cos(a) * 58,
-            vy: Math.sin(a) * 44,
+            vx: Math.cos(a) * 60,
+            vy: Math.sin(a) * 46,
             z: 6,
-            vz: 82,
+            vz: 84,
             az: -240,
             drag: 1.2,
             shape: 'orb',
@@ -2853,19 +2920,20 @@ export default function App() {
       return;
     }
 
-    // Land / Sky / Glowdeep / Moonroad Jump + Flutter Double-Hop
+    // Land / Sky / Glowdeep / Moonroad Jump + True Continuous Sky Wing Flight
     const frogHopMult = (playerLookRef.current.companion ?? 'gloom') === 'frog' ? 1.1 : 1.0;
+    const maxAirFlaps = W.player.sky ? 99 : 2;
     const canPrimaryJump = W.player.z <= 2 || W.player.coyoteTimer > 0 || (W.player.jumpCount === 0 && W.player.vz <= 0);
     if (canPrimaryJump) {
-      W.player.vz = Math.round(272 * frogHopMult);
+      W.player.vz = Math.round((W.player.sky ? 280 : 275) * frogHopMult);
       W.player.z = Math.max(W.player.z, 2);
       W.player.jumpCount = 1;
       W.player.coyoteTimer = 0;
       audio.pop();
-      W.magicRings.push({ x: W.player.x, y: W.player.y + 6, t: 0, m: 0.38, r: 28, c: 'rgba(255, 255, 255, 0.72)' });
+      spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y + 6, m: 0.38, r: 28, c: 'rgba(255, 255, 255, 0.72)' });
       for (let i = 0; i < 6; i++) {
         const a = (i / 6) * Math.PI * 2;
-        W.particles.push({
+        spawnPooledParticle(W.particles, {
           x: W.player.x,
           y: W.player.y + 6,
           vx: Math.cos(a) * 42,
@@ -2880,14 +2948,22 @@ export default function App() {
           c: i % 2 === 0 ? '#ffffff' : '#ffd23f',
         });
       }
-    } else if (W.player.jumpCount === 1) {
-      W.player.vz = Math.round(228 * frogHopMult);
-      W.player.jumpCount = 2;
-      audio.noteSpeech(84);
-      W.magicRings.push({ x: W.player.x, y: W.player.y + 4, t: 0, m: 0.42, r: 36, c: '#ffd3e2' });
+    } else if (W.player.jumpCount < maxAirFlaps && (!W.player.sky || W.player.z < 235)) {
+      const flapStep = W.player.jumpCount;
+      const flapVz = W.player.sky ? 228 : 232;
+      W.player.vz = Math.round(flapVz * frogHopMult);
+      W.player.jumpCount += 1;
+      audio.noteSpeech(80 + Math.min(8, flapStep) * 3);
+      spawnMagicRing(W.magicRings, {
+        x: W.player.x,
+        y: W.player.y + 4,
+        m: 0.42,
+        r: W.player.sky ? 42 : 36,
+        c: W.player.sky ? '#d6f4ff' : '#ffd3e2',
+      });
       for (let i = 0; i < 7; i++) {
         const a = (i / 7) * Math.PI * 2;
-        W.particles.push({
+        spawnPooledParticle(W.particles, {
           x: W.player.x,
           y: W.player.y,
           vx: Math.cos(a) * 52,
@@ -2899,16 +2975,183 @@ export default function App() {
           shape: 'petal',
           l: 0.44,
           maxL: 0.44,
-          c: i % 2 === 0 ? '#ffffff' : '#ff9ebb',
+          c: W.player.sky ? (i % 2 === 0 ? '#ffffff' : '#9eeeff') : i % 2 === 0 ? '#ffffff' : '#ff9ebb',
         });
       }
     }
   };
   jumpFnRef.current = handleJump;
 
-  // Dive / Surface
+  // Find nearest walkable cloud island tile in Cirrus Sky Kingdom
+  const findNearestSafeSkyPoint = (worldX: number, worldY: number): { x: number; y: number } => {
+    const W = worldRef.current;
+    const baseTx = Math.max(2, Math.min(N - 3, Math.floor(worldX / T)));
+    const baseTy = Math.max(2, Math.min(N - 3, Math.floor(worldY / T)));
+    const isSkyIslandTile = (tx: number, ty: number) => {
+      if (tx < 2 || ty < 2 || tx >= N - 2 || ty >= N - 2) return false;
+      const idx = ty * N + tx;
+      return W.SB[idx] > 0 && W.SD[idx] !== 1 && W.SD[idx] !== 9;
+    };
+    if (isSkyIslandTile(baseTx, baseTy)) {
+      return findNearestSafeWorldPoint(2, worldX, worldY, false);
+    }
+    for (let r = 1; r <= 36; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
+          const tx = baseTx + dx;
+          const ty = baseTy + dy;
+          if (isSkyIslandTile(tx, ty)) {
+            return findNearestSafeWorldPoint(2, tx * T + T / 2, ty * T + T / 2, false);
+          }
+        }
+      }
+    }
+    const skyTown = W.towns.find((t) => t.w === 2);
+    if (skyTown) {
+      return findNearestSafeWorldPoint(2, skyTown.x * T + T / 2, skyTown.y * T + T / 2, false);
+    }
+    return findNearestSafeWorldPoint(2, worldX, worldY, false);
+  };
+
+  // Start physical animated flight or deep-dive transition
+  const getNormalizedLaunchDir = () => {
+    const W = worldRef.current;
+    const rawDx = W.player.dx || W.player.face || 1;
+    const rawDy = W.player.dy || 0;
+    const dLen = Math.hypot(rawDx, rawDy) || 1;
+    return { dx: rawDx / dLen, dy: rawDy / dLen };
+  };
+
+  const startSkyAscendTransition = (onLandTrigger?: () => void) => {
+    const W = worldRef.current;
+    if (W.player.realmTransition) return;
+    const target = findNearestSafeSkyPoint(W.player.x, W.player.y);
+    const dir = getNormalizedLaunchDir();
+    W.player.vx = 0;
+    W.player.vy = 0;
+    W.player.moveTarget = null;
+    W.player.dash = 0;
+    W.player.swim = false;
+    W.player.wasSwimming = false;
+    W.player.dive = false;
+    W.player.isWingFlapping = true;
+    W.player.isGliding = false;
+    W.player.isDivingPose = false;
+    W.player.jumpCount = 1;
+    W.player.realmTransition = {
+      kind: 'sky_ascend',
+      progress: 0,
+      duration: 1.38,
+      switched: false,
+      startX: W.player.x,
+      startY: W.player.y,
+      startZ: Math.max(0, W.player.z || 0),
+      startDx: dir.dx,
+      startDy: dir.dy,
+      targetX: target.x,
+      targetY: target.y,
+      trailTick: 0,
+      onLandTrigger,
+    };
+    audio.pop();
+    spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y, m: 0.72, r: 95, c: '#e6f7ff' });
+  };
+
+  const startSkyDescendTransition = (onLandTrigger?: () => void) => {
+    const W = worldRef.current;
+    if (W.player.realmTransition) return;
+    const target = findNearestSafeWorldPoint(0, W.player.x, W.player.y, false);
+    const dir = getNormalizedLaunchDir();
+    W.player.vx = 0;
+    W.player.vy = 0;
+    W.player.moveTarget = null;
+    W.player.dash = 0;
+    W.player.isGliding = true;
+    W.player.isWingFlapping = false;
+    W.player.isDivingPose = false;
+    W.player.realmTransition = {
+      kind: 'sky_descend',
+      progress: 0,
+      duration: 1.42,
+      switched: false,
+      startX: W.player.x,
+      startY: W.player.y,
+      startZ: Math.max(0, W.player.z || 0),
+      startDx: dir.dx,
+      startDy: dir.dy,
+      targetX: target.x,
+      targetY: target.y,
+      trailTick: 0,
+      onLandTrigger,
+    };
+    audio.pop();
+    spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y, m: 0.65, r: 85, c: '#fff0d8' });
+  };
+
+  const startDiveTransition = (dir: 'down' | 'up', onLandTrigger?: () => void) => {
+    const W = worldRef.current;
+    if (W.player.realmTransition) return;
+    const launchDir = getNormalizedLaunchDir();
+    if (dir === 'down') {
+      const target = findNearestSafeWorldPoint(1, W.player.x, W.player.y, false);
+      W.player.vx = 0;
+      W.player.vy = 0;
+      W.player.moveTarget = null;
+      W.player.dash = 0;
+      W.player.isDivingPose = true;
+      W.player.isWingFlapping = false;
+      W.player.isGliding = false;
+      W.player.realmTransition = {
+        kind: 'dive_down',
+        progress: 0,
+        duration: 1.32,
+        switched: false,
+        startX: W.player.x,
+        startY: W.player.y,
+        startZ: Math.max(0, W.player.z || 0),
+        startDx: launchDir.dx,
+        startDy: launchDir.dy,
+        targetX: target.x,
+        targetY: target.y,
+        trailTick: 0,
+        onLandTrigger,
+      };
+      audio.pop();
+      spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y + 4, m: 0.65, r: 64, c: '#8cebff' });
+    } else {
+      const target = findNearestSafeWorldPoint(0, W.player.x, W.player.y, false);
+      W.player.vx = 0;
+      W.player.vy = 0;
+      W.player.moveTarget = null;
+      W.player.dash = 0;
+      W.player.isDivingPose = true;
+      W.player.isWingFlapping = false;
+      W.player.isGliding = false;
+      W.player.realmTransition = {
+        kind: 'dive_up',
+        progress: 0,
+        duration: 1.26,
+        switched: false,
+        startX: W.player.x,
+        startY: W.player.y,
+        startZ: Math.max(0, W.player.z || 0),
+        startDx: launchDir.dx,
+        startDy: launchDir.dy,
+        targetX: target.x,
+        targetY: target.y,
+        trailTick: 0,
+        onLandTrigger,
+      };
+      audio.pop();
+      spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y + 4, m: 0.55, r: 58, c: '#a8f0ff' });
+    }
+  };
+
+  // Dive / Surface (real animated plunge to the sea floor & breach back to the surface)
   const handleDiveToggle = () => {
     const W = worldRef.current;
+    if (W.player.realmTransition) return;
     if (W.player.house) {
       showToast('Step outside to Lantern Isle first to swim or dive');
       return;
@@ -2926,26 +3169,20 @@ export default function App() {
     const b = W.B[tileY * N + tileX];
 
     if (W.player.dive) {
-      W.player.dive = false;
-      if (isSurfaceSolidDk(W.DK[tileY * N + tileX])) {
-        const safeSurface = findNearestSafeWorldPoint(0, W.player.x, W.player.y, false);
-        W.player.x = safeSurface.x;
-        W.player.y = safeSurface.y;
-      }
-      audio.pop();
-      triggerRealmFlash('#8cebff', 0.34);
-      spawnWorldPopup(W.player.x, W.player.y - 22, '🌊 Surfaced!', '#b8f2ff');
-      showToast('Surfaced to the air! 🌊');
+      startDiveTransition('up', () => {
+        spawnWorldPopup(W.player.x, W.player.y - 22, '🌊 Surfaced!', '#b8f2ff');
+        showToast('Surfaced to the air! 🌊');
+      });
     } else if (b < 2) {
       if (W.player.o2 < 15) {
         showToast('Catch your breath first!');
         return;
       }
-      W.player.dive = true;
-      audio.pop();
-      triggerRealmFlash('#1e78b4', 0.38);
-      spawnWorldPopup(W.player.x, W.player.y - 22, '🤿 Coral Reef', '#8cebff');
-      showToast('Diving into the undersea reef! 🤿');
+      showToast('Diving deep toward the sea floor... 🤿');
+      startDiveTransition('down', () => {
+        spawnWorldPopup(W.player.x, W.player.y - 22, '🤿 Coral Reef', '#8cebff');
+        showToast('Reached the coral sea floor! 🤿');
+      });
     } else {
       showToast('Swim into water to dive');
     }
@@ -3086,6 +3323,9 @@ export default function App() {
     W.player.moonroad = false;
     W.player.house = true;
     W.player.housePose = null;
+    W.player.isWingFlapping = false;
+    W.player.isDivingPose = false;
+    W.player.realmTransition = null;
     W.player.z = 0;
     W.player.vz = 0;
     W.player.jumpCount = 0;
@@ -3128,6 +3368,9 @@ export default function App() {
     W.player.vy = 0;
     W.player.moveTarget = null;
     pendingHouseTargetRef.current = null;
+    W.player.isWingFlapping = false;
+    W.player.isDivingPose = false;
+    W.player.realmTransition = null;
     W.player.z = 0;
     W.player.vz = 0;
     W.player.jumpCount = 0;
@@ -3676,6 +3919,9 @@ export default function App() {
     W.player.swim = false;
     W.player.wasSwimming = false;
     W.player.house = false;
+    W.player.isWingFlapping = false;
+    W.player.isDivingPose = false;
+    W.player.realmTransition = null;
     W.player.z = 0;
     W.player.vz = 0;
     W.player.jumpCount = 0;
@@ -4233,6 +4479,7 @@ export default function App() {
   // Magic Spell Casting (13 Spells + Combination Harmonies)
   const handleCastSpell = (idx: number) => {
     const W = worldRef.current;
+    if (W.player.realmTransition) return;
     const spell = MAGIC_SPELLS[idx];
     if (!spell) return;
 
@@ -4259,9 +4506,13 @@ export default function App() {
     // Validate layer restrictions before deducting mana
     if (
       (spell.id === 'cloud_wings' || spell.id === 'wings') &&
-      (W.player.house || W.player.glowdeep || W.player.moonroad)
+      (W.player.house || W.player.glowdeep || W.player.moonroad || W.player.dive)
     ) {
-      showToast('Step outside to the Meadow first to spread your Cloud Wings');
+      showToast(
+        W.player.dive
+          ? 'Surface to the ocean air first to spread your Cloud Wings 🌊'
+          : 'Step outside to the Meadow first to spread your Cloud Wings'
+      );
       return;
     }
 
@@ -4500,41 +4751,24 @@ export default function App() {
             W.player.mp = Math.min(100, W.player.mp + spell.cost);
             setMana(Math.round(W.player.mp));
           }
-          W.player.dive = false;
-          W.player.sky = true;
-          W.player.z = 72;
-          W.player.vz = 115;
-          W.player.dash = 0.55;
           W.dawnTimer = Math.max(W.dawnTimer, 20);
           skipBaseCloudLanding = true;
-          // Guide gently onto nearest high cloud platform if directly above open void
-          const ptxS = (W.player.x / T) | 0;
-          const ptyS = (W.player.y / T) | 0;
-          if (ptxS > 1 && ptyS > 1 && ptxS < N - 2 && ptyS < N - 2 && W.SB[ptyS * N + ptxS] === 0) {
-            let bestSkyX = W.player.x;
-            let bestSkyY = W.player.y;
-            let bestSkyD2 = 1e9;
-            for (let sy = Math.max(2, ptyS - 18); sy <= Math.min(N - 3, ptyS + 18); sy++) {
-              for (let sx = Math.max(2, ptxS - 18); sx <= Math.min(N - 3, ptxS + 18); sx++) {
-                if (W.SB[sy * N + sx] > 0 && W.SD[sy * N + sx] === 0) {
-                  const d2 = (sx - ptxS) * (sx - ptxS) + (sy - ptyS) * (sy - ptyS);
-                  if (d2 < bestSkyD2) {
-                    bestSkyD2 = d2;
-                    bestSkyX = sx * T + T / 2;
-                    bestSkyY = sy * T + T / 2;
-                  }
-                }
-              }
-            }
-            if (bestSkyD2 < 1e9) {
-              W.player.x = bestSkyX;
-              W.player.y = bestSkyY;
-              snapCamera();
-            }
-          }
           spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y, m: 1.0, r: 240, c: '#ffd23f' });
-          triggerRealmFlash('#ffd23f', 0.42);
           triggerCameraShake(6.5, 0.36, 26);
+          if (W.player.sky) {
+            W.player.vz = Math.max(W.player.vz, 250);
+            W.player.z = Math.max(W.player.z, 24);
+            triggerRealmFlash('#ffd23f', 0.36);
+          } else {
+            triggerRealmFlash('#ffd23f', 0.28);
+            startSkyAscendTransition(() => {
+              spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y, m: 1.0, r: 240, c: '#ffd23f' });
+              if (!skyArrivedRef.current) {
+                setSkyArrived(true);
+                triggerCutscene('skyarr');
+              }
+            });
+          }
         } else if (harmony.name === 'Comet Hop') {
           const curLayerNum = getPlayerLayer(W.player);
           const itemPool = W.player.sky
@@ -4628,14 +4862,23 @@ export default function App() {
           W.frostGlowTimer = 26;
           spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y, m: 1.1, r: 220, c: '#a8f2ff' });
         } else if (harmony.name === 'Thermal Breeze') {
-          W.player.dive = false;
-          W.player.sky = true;
           W.warmthTimer = Math.max(W.warmthTimer, 20);
           W.thermalGlideTimer = 24;
-          W.player.dash = 0.42;
           skipBaseCloudLanding = true;
-          triggerRealmFlash('#ffbe78', 0.34);
           triggerCameraShake(4.8, 0.3, 24);
+          if (W.player.sky) {
+            W.player.vz = Math.max(W.player.vz, 235);
+            triggerRealmFlash('#ffbe78', 0.32);
+          } else {
+            triggerRealmFlash('#ffbe78', 0.26);
+            startSkyAscendTransition(() => {
+              spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y, m: 0.9, r: 195, c: '#ffbe78' });
+              if (!skyArrivedRef.current) {
+                setSkyArrived(true);
+                triggerCutscene('skyarr');
+              }
+            });
+          }
         } else if (harmony.name === 'Rain Roots') {
           W.bloomStepTimer = Math.max(W.bloomStepTimer, 18);
           plantPermanentWildflowers(4, 0.72);
@@ -5087,52 +5330,42 @@ export default function App() {
       }
     } else if (spell.id === 'cloud_wings' || spell.id === 'wings') {
       if (W.player.sky && !skipBaseCloudLanding) {
-        // Soft Petal Dive Landing when cast while flying (snap to nearest unblocked surface spot)
-        const safeLand = findNearestSafeWorldPoint(0, W.player.x, W.player.y, false);
-        W.player.x = safeLand.x;
-        W.player.y = safeLand.y;
-        W.player.vx = 0;
-        W.player.vy = 0;
-        W.player.moveTarget = null;
-        W.player.sky = false;
-        W.thermalGlideTimer = 0;
-        W.player.dash = 0.2;
-        spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y, m: 0.9, r: 175, c: spellRingColor });
-        for (let k = 0; k < 10; k++) {
-          const a = (k / 10) * Math.PI * 2;
-          W.blooms.push({
-            x: W.player.x + Math.cos(a) * 65,
-            y: W.player.y + Math.sin(a) * 55,
-            u: false,
-            b: W.time,
-            c: k % 4,
-            e: W.time + 45,
+        // Real animated glide down from Cirrus Kingdom onto nearest unblocked surface spot
+        showToast(`${seasonVar?.seasonBadge || '🌿'} Gliding gently back down to the Meadow...`);
+        startSkyDescendTransition(() => {
+          W.thermalGlideTimer = 0;
+          spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y, m: 0.9, r: 175, c: spellRingColor });
+          for (let k = 0; k < 10; k++) {
+            const a = (k / 10) * Math.PI * 2;
+            W.blooms.push({
+              x: W.player.x + Math.cos(a) * 65,
+              y: W.player.y + Math.sin(a) * 55,
+              u: false,
+              b: W.time,
+              c: k % 4,
+              e: W.time + 45,
+            });
+          }
+          if (activeSeason === 'winter') W.frostShieldTimer = Math.max(W.frostShieldTimer, 6);
+          triggerMagicSurge({
+            particles: W.particles,
+            magicRings: W.magicRings,
+            spellId: 'cloud_wings',
+            season: activeSeason,
+            x: W.player.x,
+            y: W.player.y,
+            subtype: 'landing',
+            lowQuality: castLowQuality,
+            triggerFlash: triggerRealmFlash,
+            triggerShake: triggerCameraShake,
           });
-        }
-        if (activeSeason === 'spring') plantPermanentWildflowers(2, 0.55);
-        if (activeSeason === 'winter') W.frostShieldTimer = Math.max(W.frostShieldTimer, 6);
-        const treeCoins = shakeNearbyFlora(activeSeason === 'autumn' ? 145 : 120, activeSeason === 'autumn' ? 3 : 2, burstPalette(['#ffffff', '#ff9ebb', '#ffd23f']));
-        if (treeCoins > 0) spawnWorldPopup(W.player.x, W.player.y - 26, `+${treeCoins} 🪙 🌿`, '#ffe875');
-        triggerMagicSurge({
-          particles: W.particles,
-          magicRings: W.magicRings,
-          spellId: 'cloud_wings',
-          season: activeSeason,
-          x: W.player.x,
-          y: W.player.y,
-          subtype: 'landing',
-          lowQuality: castLowQuality,
-          triggerFlash: triggerRealmFlash,
-          triggerShake: triggerCameraShake,
+          audio.pop();
+          if (!harmonyTriggered) {
+            showToast(
+              `${seasonVar?.seasonBadge || '🌿'} ${seasonVar?.variantName || 'Petal Landing'}: ${seasonVar?.bonusSummary || 'touched down softly!'}`
+            );
+          }
         });
-        audio.pop();
-        if (!harmonyTriggered) {
-          showToast(
-            treeCoins > 0
-              ? `${seasonVar?.seasonBadge || '🌿'} ${seasonVar?.variantName || 'Petal Landing'}: touched down & rustled +${treeCoins} 🪙!`
-              : `${seasonVar?.seasonBadge || '🌿'} ${seasonVar?.variantName || 'Petal Landing'}: ${seasonVar?.bonusSummary || 'touched down softly!'}`
-          );
-        }
         return;
       }
       if (!skipBaseCloudLanding) {
@@ -5145,29 +5378,29 @@ export default function App() {
         if (activeSeason === 'winter') {
           W.frostShieldTimer = Math.max(W.frostShieldTimer, 6);
         }
-        W.player.sky = true;
-        W.player.dive = false;
-        W.player.dash = activeSeason === 'summer' ? 0.38 : 0.26;
-        spawnWorldPopup(W.player.x, W.player.y - 24, `${seasonVar?.seasonBadge || '☁️'} ${seasonVar?.variantName || 'Cirrus Sky'}`, seasonVar?.orbiterColor || '#e6f6ff');
-        triggerMagicSurge({
-          particles: W.particles,
-          magicRings: W.magicRings,
-          spellId: 'cloud_wings',
-          season: activeSeason,
-          x: W.player.x,
-          y: W.player.y,
-          subtype: 'cast',
-          lowQuality: castLowQuality,
-          triggerFlash: triggerRealmFlash,
-          triggerShake: triggerCameraShake,
+        spawnWorldPopup(W.player.x, W.player.y - 24, `${seasonVar?.seasonBadge || '☁️'} Soaring Up!`, seasonVar?.orbiterColor || '#e6f6ff');
+        showToast(`${seasonVar?.seasonBadge || '☁️'} Spreading Cloud Wings — flying up to Cirrus Kingdom!`);
+        startSkyAscendTransition(() => {
+          triggerMagicSurge({
+            particles: W.particles,
+            magicRings: W.magicRings,
+            spellId: 'cloud_wings',
+            season: activeSeason,
+            x: W.player.x,
+            y: W.player.y,
+            subtype: 'cast',
+            lowQuality: castLowQuality,
+            triggerFlash: triggerRealmFlash,
+            triggerShake: triggerCameraShake,
+          });
+          if (!harmonyTriggered) {
+            showToast(`${seasonVar?.seasonBadge || '☁️'} ${seasonVar?.variantName || 'Cloud Wings'}: arrived in Cirrus Kingdom!`);
+          }
+          if (!skyArrivedRef.current) {
+            setSkyArrived(true);
+            triggerCutscene('skyarr');
+          }
         });
-        if (!harmonyTriggered) {
-          showToast(`${seasonVar?.seasonBadge || '☁️'} ${seasonVar?.variantName || 'Cloud Wings'}: ${seasonVar?.bonusSummary || 'launched skyward into Cirrus Kingdom!'}`);
-        }
-        if (!skyArrivedRef.current) {
-          setSkyArrived(true);
-          triggerCutscene('skyarr');
-        }
       }
     } else if (spell.id === 'hush_hug' || spell.id === 'hug') {
       W.hugTimer = Math.max(W.hugTimer, activeSeason === 'summer' ? 16 : 12);
@@ -5524,6 +5757,9 @@ export default function App() {
       W.player.dive = town.w === 1;
       W.player.swim = false;
       W.player.wasSwimming = false;
+      W.player.isWingFlapping = false;
+      W.player.isDivingPose = false;
+      W.player.realmTransition = null;
       W.player.z = 0;
       W.player.vz = 0;
       W.player.jumpCount = 0;
@@ -5882,6 +6118,7 @@ export default function App() {
       W.player.dy = 1;
       W.player.face = 1;
       W.player.st = 100;
+      W.player.stExhausted = false;
       W.player.o2 = 100;
       W.player.mp = 100;
       W.player.dash = 0;
@@ -5890,6 +6127,10 @@ export default function App() {
       W.player.dive = false;
       W.player.swim = false;
       W.player.isSprinting = false;
+      W.player.isGliding = false;
+      W.player.isWingFlapping = false;
+      W.player.isDivingPose = false;
+      W.player.realmTransition = null;
       W.player.z = 0;
       W.player.vz = 0;
       W.player.jumpCount = 0;
@@ -5995,15 +6236,25 @@ export default function App() {
         o2: W.player.o2,
         mp: W.player.mp,
       },
-      pos: {
-        x: W.player.x,
-        y: W.player.y,
-        sky: W.player.sky,
-        dive: W.player.dive,
-        glowdeep: W.player.glowdeep,
-        moonroad: W.player.moonroad,
-        house: W.player.house,
-      },
+      pos: W.player.realmTransition
+        ? {
+            x: W.player.realmTransition.targetX,
+            y: W.player.realmTransition.targetY,
+            sky: W.player.realmTransition.kind === 'sky_ascend',
+            dive: W.player.realmTransition.kind === 'dive_down',
+            glowdeep: false,
+            moonroad: false,
+            house: false,
+          }
+        : {
+            x: W.player.x,
+            y: W.player.y,
+            sky: W.player.sky,
+            dive: W.player.dive,
+            glowdeep: W.player.glowdeep,
+            moonroad: W.player.moonroad,
+            house: W.player.house,
+          },
     };
   }, []);
 
@@ -6246,6 +6497,11 @@ export default function App() {
         W.player.glowdeep = glowdeep;
         W.player.moonroad = moonroad;
         W.player.house = house;
+        W.player.isWingFlapping = false;
+        W.player.isDivingPose = false;
+        W.player.realmTransition = null;
+        W.player.z = 0;
+        W.player.vz = 0;
         W.companionPos.x = px - 26;
         W.companionPos.y = py + 4;
         setPlayerPos({
@@ -6408,6 +6664,9 @@ export default function App() {
 
   const handleStableDash = useCallback(() => dashFnRef.current(), []);
   const handleStableJump = useCallback(() => jumpFnRef.current(), []);
+  const handleStableJumpHoldChange = useCallback((held: boolean) => {
+    touchJumpHeldRef.current = held;
+  }, []);
   const handleStableDive = useCallback(() => diveFnRef.current(), []);
   const handleStableFish = useCallback(() => startFishingFnRef.current(), []);
   const handleStablePortal = useCallback(() => portalInteractFnRef.current(), []);
@@ -6878,10 +7137,14 @@ export default function App() {
       let ix = 0;
       let iy = 0;
       let touchSprint = false;
+      const activeRealmTr = W.player.realmTransition;
 
-      if (isControlLocked) {
-        if (W.keys.size > 0) W.keys.clear();
-        W.touchJoystick.active = false;
+      if (isControlLocked || activeRealmTr) {
+        if (W.keys.size > 0 && isControlLocked) W.keys.clear();
+        if (isControlLocked) {
+          W.touchJoystick.active = false;
+          touchJumpHeldRef.current = false;
+        }
         W.player.moveTarget = null;
       } else {
         if (W.keys.has('d') || W.keys.has('arrowright')) ix += 1;
@@ -6963,7 +7226,7 @@ export default function App() {
         W.player.dx = ix;
         W.player.dy = iy;
         if (Math.abs(ix) > 0.15) W.player.face = ix > 0 ? 1 : -1;
-      } else if (r3d && !isControlLocked && (CAMERA_PRESETS_3D[liveSettings.camPreset ?? 0] ?? 'cozy') === 'first_person') {
+      } else if (r3d && !isControlLocked && !activeRealmTr && (CAMERA_PRESETS_3D[liveSettings.camPreset ?? 0] ?? 'cozy') === 'first_person') {
         const lookDx = -Math.sin(camera3DStateRef.current.yaw);
         const lookDy = -Math.cos(camera3DStateRef.current.yaw);
         W.player.dx = lookDx;
@@ -6976,7 +7239,357 @@ export default function App() {
       const onFrozenIce = isSurface && W.iceMap.has(curTileIdx) && W.iceMap.get(curTileIdx)! > W.time;
       const onLilyPad = isSurface && W.lilyMap.has(curTileIdx) && W.lilyMap.get(curTileIdx)! > W.time;
       const inGlowCanal = W.player.glowdeep && tileX >= 0 && tileY >= 0 && tileX < N && tileY < N && getGlowdeepCell(tileX, tileY) === 'canal';
-      const isSwimming = Boolean((isSurface && curB < 2 && !onFrozenIce && !onLilyPad) || inGlowCanal);
+      const isSwimming = Boolean(
+        !activeRealmTr && ((isSurface && curB < 2 && !onFrozenIce && !onLilyPad) || inGlowCanal)
+      );
+
+      // Physical Sky Flight & Deep Ocean Dive Transition Simulation (curved arcs, zero ground clipping, chunk-safe)
+      if (!isControlLocked && activeRealmTr) {
+        activeRealmTr.progress = Math.min(1, activeRealmTr.progress + dt / activeRealmTr.duration);
+        const p = activeRealmTr.progress;
+        const ldx = activeRealmTr.startDx ?? 1;
+        const ldy = activeRealmTr.startDy ?? 0;
+        const perpX = -ldy;
+        const perpY = ldx;
+
+        const pathDx = activeRealmTr.targetX - activeRealmTr.startX;
+        const pathDy = activeRealmTr.targetY - activeRealmTr.startY;
+        const pathDist = Math.hypot(pathDx, pathDy);
+
+        const switchAt =
+          activeRealmTr.kind === 'sky_ascend'
+            ? 0.45
+            : activeRealmTr.kind === 'sky_descend'
+            ? 0.34
+            : activeRealmTr.kind === 'dive_down'
+            ? 0.30
+            : 0.56;
+
+        // Keep horizontal displacement during Stage 1 compact (<= 2.6 tiles) so terrain chunks never churn mid-takeoff
+        const maxStage1Dist = 84;
+        const stage1T = pathDist > maxStage1Dist ? maxStage1Dist / pathDist : 0.36;
+        const midX = activeRealmTr.startX + pathDx * stage1T;
+        const midY = activeRealmTr.startY + pathDy * stage1T;
+
+        let baseNextX = activeRealmTr.startX;
+        let baseNextY = activeRealmTr.startY;
+        let arcOffsetX = 0;
+        let arcOffsetY = 0;
+
+        if (p < switchAt) {
+          const u1 = p / switchAt;
+          const s1 = u1 * u1 * (3 - 2 * u1);
+          baseNextX = activeRealmTr.startX + (midX - activeRealmTr.startX) * s1;
+          baseNextY = activeRealmTr.startY + (midY - activeRealmTr.startY) * s1;
+          const bankCurve = Math.sin(u1 * Math.PI);
+          const fwdPush = activeRealmTr.kind === 'sky_descend' || activeRealmTr.kind === 'sky_ascend' ? 52 : 28;
+          const latSwoop = activeRealmTr.kind === 'sky_ascend' ? 28 : activeRealmTr.kind === 'dive_up' ? 20 : 18;
+          arcOffsetX = ldx * bankCurve * fwdPush + perpX * bankCurve * latSwoop;
+          arcOffsetY = ldy * bankCurve * fwdPush + perpY * bankCurve * latSwoop;
+        } else {
+          const u2 = (p - switchAt) / (1 - switchAt);
+          const s2 = u2 * u2 * (3 - 2 * u2);
+          baseNextX = midX + (activeRealmTr.targetX - midX) * s2;
+          baseNextY = midY + (activeRealmTr.targetY - midY) * s2;
+          const glideWave = Math.sin(u2 * Math.PI);
+          const latGlide =
+            activeRealmTr.kind === 'sky_ascend' || activeRealmTr.kind === 'sky_descend'
+              ? Math.sin(u2 * Math.PI * 1.15) * 38
+              : Math.sin(u2 * Math.PI * 1.25) * 24;
+          arcOffsetX = perpX * glideWave * latGlide * 0.65;
+          arcOffsetY = perpY * glideWave * latGlide * 0.65;
+        }
+
+        const nextX = baseNextX + arcOffsetX;
+        const nextY = baseNextY + arcOffsetY;
+        const stepDx = nextX - W.player.x;
+        const stepDy = nextY - W.player.y;
+        const stepD = Math.hypot(stepDx, stepDy);
+        if (stepD > 0.2) {
+          W.player.dx = stepDx / stepD;
+          W.player.dy = stepDy / stepD;
+          if (Math.abs(W.player.dx) > 0.15) W.player.face = W.player.dx > 0 ? 1 : -1;
+        }
+        W.player.vx = dt > 0.001 ? stepDx / dt : 0;
+        W.player.vy = dt > 0.001 ? stepDy / dt : 0;
+        W.player.x = nextX;
+        W.player.y = nextY;
+        W.player.isMoving = true;
+        W.player.isSprinting = false;
+
+        activeRealmTr.trailTick += dt;
+        const emitTrail = activeRealmTr.trailTick >= 0.11 && W.particles.length < 135;
+        if (emitTrail) activeRealmTr.trailTick = 0;
+
+        if (activeRealmTr.kind === 'sky_ascend') {
+          if (p < switchAt) {
+            const u1 = p / switchAt;
+            W.player.isWingFlapping = true;
+            W.player.isGliding = false;
+            W.player.isDivingPose = false;
+            W.player.swim = false;
+            W.player.z = activeRealmTr.startZ + (252 - activeRealmTr.startZ) * Math.pow(u1, 0.88);
+            W.player.vz = 230;
+          } else {
+            if (!activeRealmTr.switched) {
+              activeRealmTr.switched = true;
+              W.player.sky = true;
+              W.player.dive = false;
+              W.player.swim = false;
+              W.player.wasSwimming = false;
+              W.player.z = 136;
+              W.player.vz = 18;
+              triggerRealmFlash('#ffffff', 0.10);
+              spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y, m: 0.68, r: 96, c: '#d8f4ff' });
+              setPlayerPos({
+                x: W.player.x,
+                y: W.player.y,
+                sky: true,
+                dive: false,
+                swim: false,
+                glowdeep: false,
+                moonroad: false,
+                house: false,
+              });
+            }
+            const u2 = (p - switchAt) / (1 - switchAt);
+            W.player.isWingFlapping = u2 < 0.14;
+            W.player.isGliding = u2 >= 0.14;
+            W.player.z = Math.max(0, 136 * Math.pow(1 - u2, 1.24));
+            W.player.vz = u2 < 0.14 ? 12 : -110 * (1 - u2 * 0.55);
+          }
+          if (emitTrail) {
+            spawnPooledParticle(W.particles, {
+              x: W.player.x + (Math.random() - 0.5) * 18,
+              y: W.player.y + 4,
+              vx: (Math.random() - 0.5) * 20,
+              vy: (Math.random() - 0.5) * 16,
+              z: Math.max(8, W.player.z - 6),
+              vz: -28,
+              shape: Math.random() > 0.45 ? 'petal' : 'spark',
+              size: 0.9,
+              l: 0.52,
+              maxL: 0.52,
+              c: Math.random() > 0.4 ? '#ffffff' : '#9eeeff',
+            });
+          }
+        } else if (activeRealmTr.kind === 'sky_descend') {
+          if (p < switchAt) {
+            const u1 = p / switchAt;
+            W.player.isWingFlapping = u1 < 0.35;
+            W.player.isGliding = u1 >= 0.35;
+            W.player.isDivingPose = false;
+            // Arc up & forward off cloud islands without ever sinking negatively through cloud terrain
+            const hopArch = Math.sin(u1 * Math.PI) * 52;
+            W.player.z = activeRealmTr.startZ * (1 - u1 * 0.4) + hopArch + 14 * u1;
+            W.player.vz = u1 < 0.45 ? 125 : -95;
+          } else {
+            if (!activeRealmTr.switched) {
+              activeRealmTr.switched = true;
+              W.player.sky = false;
+              W.player.dive = false;
+              W.player.swim = false;
+              W.player.z = 238;
+              W.player.vz = -125;
+              triggerRealmFlash('#fff9eb', 0.10);
+              spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y, m: 0.62, r: 90, c: '#ffe8f4' });
+              setPlayerPos({
+                x: W.player.x,
+                y: W.player.y,
+                sky: false,
+                dive: false,
+                swim: false,
+                glowdeep: false,
+                moonroad: false,
+                house: false,
+              });
+            }
+            const u2 = (p - switchAt) / (1 - switchAt);
+            W.player.isWingFlapping = false;
+            W.player.isGliding = true;
+            W.player.z = Math.max(0, 238 * Math.pow(1 - u2, 1.3));
+            W.player.vz = -118 * (1 - u2 * 0.62);
+          }
+          if (emitTrail) {
+            spawnPooledParticle(W.particles, {
+              x: W.player.x + (Math.random() - 0.5) * 16,
+              y: W.player.y + 4,
+              vx: (Math.random() - 0.5) * 18,
+              vy: (Math.random() - 0.5) * 14,
+              z: Math.max(8, W.player.z),
+              vz: 14,
+              shape: 'petal',
+              size: 0.88,
+              l: 0.5,
+              maxL: 0.5,
+              c: Math.random() > 0.45 ? '#ffd6eb' : '#ffffff',
+            });
+          }
+        } else if (activeRealmTr.kind === 'dive_down') {
+          if (p < switchAt) {
+            const u1 = p / switchAt;
+            W.player.isDivingPose = true;
+            W.player.isWingFlapping = false;
+            W.player.isGliding = false;
+            W.player.swim = u1 >= 0.72;
+            // Crisp dolphin arch kissing surface wave cleanly (never sinking beneath opaque seabed!)
+            W.player.z = activeRealmTr.startZ * (1 - u1) + Math.sin(u1 * Math.PI) * 34 - u1 * 3;
+            W.player.vz = u1 < 0.45 ? 120 : -150;
+            if (u1 >= 0.78 && !activeRealmTr.splashDone) {
+              activeRealmTr.splashDone = true;
+              spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y + 4, m: 0.68, r: 78, c: '#9eeeff' });
+              audio.pop();
+            }
+          } else {
+            if (!activeRealmTr.switched) {
+              activeRealmTr.switched = true;
+              W.player.dive = true;
+              W.player.sky = false;
+              W.player.swim = false;
+              W.player.wasSwimming = false;
+              W.player.z = 150;
+              W.player.vz = -145;
+              spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y + 4, m: 0.7, r: 82, c: '#7de8ff' });
+              setPlayerPos({
+                x: W.player.x,
+                y: W.player.y,
+                sky: false,
+                dive: true,
+                swim: false,
+                glowdeep: false,
+                moonroad: false,
+                house: false,
+              });
+            }
+            const u2 = (p - switchAt) / (1 - switchAt);
+            const s2 = u2 * u2 * (3 - 2 * u2);
+            W.player.isDivingPose = true;
+            W.player.z = Math.max(0, 150 * Math.pow(1 - s2, 1.15));
+            W.player.vz = -155 * Math.sin(Math.max(0.06, u2) * Math.PI) * (1 - u2 * 0.45);
+          }
+          if (emitTrail) {
+            spawnPooledParticle(W.particles, {
+              x: W.player.x + (Math.random() - 0.5) * 16,
+              y: W.player.y + 4,
+              vx: (Math.random() - 0.5) * 16,
+              vy: -12 - Math.random() * 12,
+              z: Math.max(4, W.player.z + 6),
+              vz: 44,
+              shape: 'orb',
+              size: 0.85,
+              l: 0.56,
+              maxL: 0.56,
+              c: Math.random() > 0.35 ? '#d6fbff' : '#7de4ff',
+            });
+          }
+        } else if (activeRealmTr.kind === 'dive_up') {
+          if (p < switchAt) {
+            const u1 = p / switchAt;
+            W.player.isDivingPose = true;
+            W.player.isWingFlapping = false;
+            W.player.isGliding = false;
+            W.player.z = activeRealmTr.startZ + (158 - activeRealmTr.startZ) * Math.pow(u1, 1.04);
+            W.player.vz = 165;
+          } else {
+            if (!activeRealmTr.switched) {
+              activeRealmTr.switched = true;
+              W.player.dive = false;
+              W.player.swim = true;
+              W.player.wasSwimming = true;
+              W.player.z = -3;
+              W.player.vz = 195;
+              audio.pop();
+              spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y + 4, m: 0.72, r: 80, c: '#b8f2ff' });
+              setPlayerPos({
+                x: W.player.x,
+                y: W.player.y,
+                sky: false,
+                dive: false,
+                swim: true,
+                glowdeep: false,
+                moonroad: false,
+                house: false,
+              });
+            }
+            const u2 = (p - switchAt) / (1 - switchAt);
+            W.player.isDivingPose = u2 < 0.62;
+            W.player.swim = u2 >= 0.38;
+            if (u2 < 0.72) {
+              const bU = u2 / 0.72;
+              W.player.z = -3 + Math.sin(bU * Math.PI) * 44;
+              W.player.vz = Math.cos(bU * Math.PI) * 165;
+            } else {
+              const setU = (u2 - 0.72) / 0.28;
+              W.player.z = Math.max(0, 6 * (1 - setU));
+              W.player.vz = -45 * (1 - setU);
+            }
+          }
+          if (emitTrail) {
+            spawnPooledParticle(W.particles, {
+              x: W.player.x + (Math.random() - 0.5) * 16,
+              y: W.player.y + 4,
+              vx: (Math.random() - 0.5) * 18,
+              vy: -14 - Math.random() * 14,
+              z: Math.max(4, W.player.z),
+              vz: 38,
+              shape: 'orb',
+              size: 0.86,
+              l: 0.54,
+              maxL: 0.54,
+              c: Math.random() > 0.35 ? '#ffffff' : '#9eeeff',
+            });
+          }
+        }
+
+        if (p >= 1) {
+          const doneCb = activeRealmTr.onLandTrigger;
+          const kind = activeRealmTr.kind;
+          W.player.x = activeRealmTr.targetX;
+          W.player.y = activeRealmTr.targetY;
+          W.player.vx = 0;
+          W.player.vy = 0;
+          W.player.z = 0;
+          W.player.vz = 0;
+          W.player.jumpCount = 0;
+          W.player.isMoving = false;
+          W.player.isWingFlapping = false;
+          W.player.isGliding = false;
+          W.player.isDivingPose = false;
+          W.player.realmTransition = null;
+          if (kind === 'dive_up' || kind === 'sky_descend') {
+            const landTx = (W.player.x / T) | 0;
+            const landTy = (W.player.y / T) | 0;
+            const landInWater = landTx >= 0 && landTy >= 0 && landTx < N && landTy < N && W.B[landTy * N + landTx] < 2;
+            W.player.swim = landInWater;
+            W.player.wasSwimming = landInWater;
+          } else {
+            W.player.swim = false;
+            W.player.wasSwimming = false;
+          }
+          spawnMagicRing(W.magicRings, {
+            x: W.player.x,
+            y: W.player.y + 4,
+            m: 0.65,
+            r: kind === 'dive_down' || kind === 'dive_up' ? 68 : 95,
+            c: kind === 'dive_down' || kind === 'dive_up' ? '#9eeeff' : '#fff5d6',
+          });
+          audio.pop();
+          if (kind === 'dive_up') {
+            W.player.o2 = Math.max(W.player.o2, 42);
+          }
+          setPlayerPos({
+            x: W.player.x,
+            y: W.player.y,
+            sky: W.player.sky,
+            dive: W.player.dive,
+            swim: W.player.swim,
+            glowdeep: W.player.glowdeep,
+            moonroad: W.player.moonroad,
+            house: W.player.house,
+          });
+          if (doneCb) doneCb();
+        }
+      }
 
       // Prune expired ice tiles, lily path pads, and hot springs so 3D props & collisions stay exact
       if (W.iceMap.size > 0) {
@@ -6996,49 +7609,73 @@ export default function App() {
       }
 
       // Water Entry Splash & Exit Hop (pooled)
-      if (isSwimming && !W.player.wasSwimming && W.player.z <= 14) {
-        spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y + 4, m: 0.62, r: 52, c: '#a8f0ff' });
-        for (let sp = 0; sp < 8; sp++) {
-          const sa = (sp / 8) * Math.PI * 2;
-          spawnPooledParticle(W.particles, {
-            x: W.player.x,
-            y: W.player.y + 4,
-            vx: Math.cos(sa) * 52,
-            vy: Math.sin(sa) * 38,
-            z: 4,
-            vz: 72,
-            az: -220,
-            drag: 1.4,
-            size: 0.85,
-            shape: 'orb',
-            l: 0.42,
-            maxL: 0.42,
-            c: sp % 2 === 0 ? '#ffffff' : '#8fd5ff',
-          });
+      if (!activeRealmTr) {
+        if (isSwimming && !W.player.wasSwimming && W.player.z <= 14) {
+          spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y + 4, m: 0.62, r: 52, c: '#a8f0ff' });
+          for (let sp = 0; sp < 8; sp++) {
+            const sa = (sp / 8) * Math.PI * 2;
+            spawnPooledParticle(W.particles, {
+              x: W.player.x,
+              y: W.player.y + 4,
+              vx: Math.cos(sa) * 52,
+              vy: Math.sin(sa) * 38,
+              z: 4,
+              vz: 72,
+              az: -220,
+              drag: 1.4,
+              size: 0.85,
+              shape: 'orb',
+              l: 0.42,
+              maxL: 0.42,
+              c: sp % 2 === 0 ? '#ffffff' : '#8fd5ff',
+            });
+          }
+          audio.pop();
+        } else if (!isSwimming && W.player.wasSwimming && !W.player.sky && !W.player.dive) {
+          W.player.vz = Math.max(W.player.vz, len > 0 ? 118 : 82);
+          spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y + 6, m: 0.45, r: 30, c: '#b8f2ff' });
         }
-        audio.pop();
-      } else if (!isSwimming && W.player.wasSwimming && !W.player.sky && !W.player.dive) {
-        W.player.vz = Math.max(W.player.vz, 75);
-        spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y + 6, m: 0.45, r: 30, c: '#b8f2ff' });
+        W.player.wasSwimming = isSwimming;
+        W.player.swim = isSwimming;
       }
-      W.player.wasSwimming = isSwimming;
-      W.player.swim = isSwimming;
 
-      const isRunning = (W.keys.has('shift') || touchSprint) && len > 0 && W.player.st > 0;
-      W.player.isSprinting = isRunning;
+      if (W.player.st <= 0.4) W.player.stExhausted = true;
+      else if (W.player.st >= 16) W.player.stExhausted = false;
+      const wantsSprint = !activeRealmTr && (W.keys.has('shift') || touchSprint);
+      const isRunning = wantsSprint && len > 0 && W.player.st > 0 && !W.player.stExhausted;
+      if (!activeRealmTr) W.player.isSprinting = isRunning;
 
-      let baseSpeed = 158 * (liveUpgrades.boots ? 1.14 : 1);
+      const isJumpHeld = !isControlLocked && !activeRealmTr && (W.keys.has(' ') || touchJumpHeldRef.current);
+      const isGliding =
+        !activeRealmTr &&
+        !W.player.house &&
+        !W.player.dive &&
+        !isSwimming &&
+        W.player.z > 7 &&
+        W.player.vz < 12 &&
+        (isJumpHeld || W.thermalGlideTimer > 0);
+      if (!activeRealmTr) {
+        W.player.isGliding = isGliding;
+        W.player.isWingFlapping = Boolean(W.player.sky && W.player.z > 2 && W.player.vz > 24 && !isGliding);
+        W.player.isDivingPose = false;
+      }
+
+      let baseSpeed = 160 * (liveUpgrades.boots ? 1.14 : 1);
       if (isSwimming) {
-        baseSpeed = (curB === 0 ? 108 : 128) * (liveUpgrades.boots ? 1.12 : 1);
+        const strokeCadence = isRunning ? 1 + Math.max(0, Math.sin(W.time * 12)) * 0.14 : 1;
+        baseSpeed = (curB === 0 ? 114 : 134) * strokeCadence * (liveUpgrades.boots ? 1.12 : 1);
       } else if (onLilyPad) {
         baseSpeed *= 1.12;
       }
-      if (W.player.dive) baseSpeed = 144 * (liveUpgrades.boots ? 1.12 : 1);
-      if (W.player.sky) baseSpeed = 198;
+      if (W.player.dive) {
+        const diveStroke = isRunning ? 1 + Math.max(0, Math.sin(W.time * 9.5)) * 0.1 : 1;
+        baseSpeed = 148 * diveStroke * (liveUpgrades.boots ? 1.12 : 1);
+      }
+      if (W.player.sky) baseSpeed = 208;
 
       // Surface Dunes / Frostbite Tundra terrain feel (Cozy Scarf grants smooth traction boost)
       if (isSurface && (curB === 6 || curB === 7)) {
-        baseSpeed *= liveUpgrades.cozy_scarf ? 1.04 : 0.94;
+        baseSpeed *= liveUpgrades.cozy_scarf ? 1.05 : 0.94;
       }
 
       // Active Weather gameplay modifiers (speed, stamina cost/regen & mana regen)
@@ -7055,7 +7692,7 @@ export default function App() {
       if (W.frostGlowTimer > 0) W.frostGlowTimer = Math.max(0, W.frostGlowTimer - dt);
       if (W.thermalGlideTimer > 0) {
         W.thermalGlideTimer = Math.max(0, W.thermalGlideTimer - dt);
-        if (W.player.sky) {
+        if (W.player.sky || isGliding) {
           baseSpeed *= 1.22;
           W.player.st = Math.min(100, W.player.st + 24 * dt);
           if (Math.random() < 0.45 && W.particles.length < 185) {
@@ -7064,7 +7701,7 @@ export default function App() {
               y: W.player.y + 4,
               vx: -ix * 28 + (Math.random() - 0.5) * 20,
               vy: -iy * 28 - 10,
-              z: 10,
+              z: Math.max(8, W.player.z),
               vz: 38,
               az: -15,
               size: 0.95,
@@ -7201,15 +7838,36 @@ export default function App() {
       if (W.marketLuckTimer > 0) W.marketLuckTimer = Math.max(0, W.marketLuckTimer - dt);
 
       if (onFrozenIce) {
-        baseSpeed *= 1.45;
+        baseSpeed *= 1.46;
+      }
+      if (isGliding) {
+        baseSpeed *= W.player.sky ? 1.14 : 1.18;
+        if (Math.random() < 0.24 && W.particles.length < 180) {
+          spawnPooledParticle(W.particles, {
+            x: W.player.x + (Math.random() - 0.5) * 16,
+            y: W.player.y + 4,
+            vx: -ix * 22 + (Math.random() - 0.5) * 16,
+            vy: -iy * 22 + (Math.random() - 0.5) * 16,
+            z: Math.max(6, W.player.z),
+            vz: 8,
+            az: -12,
+            size: 0.85,
+            shape: 'petal',
+            l: 0.52,
+            maxL: 0.52,
+            c: W.thermalGlideTimer > 0 ? '#ffd27a' : '#e8f7ff',
+          });
+        }
       }
 
       if (isRunning) {
-        baseSpeed *= isSwimming ? 1.58 : 1.72;
-        W.player.st = Math.max(0, W.player.st - (isSwimming ? 26 : 34) * weatherMods.staminaDrainMultiplier * dt);
+        baseSpeed *= W.player.sky ? 1.38 : W.player.dive ? 1.52 : isSwimming ? 1.58 : 1.72;
+        const drainRate = W.player.sky ? 20 : W.player.dive ? 22 : isSwimming ? 26 : 33;
+        W.player.st = Math.max(0, W.player.st - drainRate * weatherMods.staminaDrainMultiplier * dt);
       } else {
         const lanternStamBonus = liveUpgrades.lantern_charm ? 4.5 : 0;
-        W.player.st = Math.min(100, W.player.st + (24 * weatherMods.staminaRegenMultiplier + lanternStamBonus) * dt);
+        const regenScale = W.player.stExhausted ? 1.25 : 1.0;
+        W.player.st = Math.min(100, W.player.st + (24 * regenScale * weatherMods.staminaRegenMultiplier + lanternStamBonus) * dt);
       }
 
       if (W.player.cd > 0) W.player.cd -= dt;
@@ -7221,18 +7879,71 @@ export default function App() {
           W.dashGhosts.push({ x: W.player.x, y: W.player.y, face: W.player.face, alpha: 0.42 });
           if (W.dashGhosts.length > 8) W.dashGhosts.shift();
         }
-        baseSpeed = isSwimming ? 360 : 510;
+        baseSpeed = isSwimming ? 368 : W.player.dive ? 390 : W.player.sky ? 535 : 510;
         ix = W.player.dx;
         iy = W.player.dy;
       }
 
-      // Smooth velocity acceleration / deceleration curve (buoyant momentum while swimming!)
-      const desiredVx = len > 0 || W.player.dash > 0 ? ix * baseSpeed : 0;
-      const desiredVy = len > 0 || W.player.dash > 0 ? iy * baseSpeed : 0;
-      const accelRate = W.player.dash > 0 ? 32 : isSwimming ? (len > 0 ? 9.0 : 6.2) : len > 0 ? 18 : 15;
-      const blend = 1 - Math.exp(-accelRate * dt);
-      W.player.vx += (desiredVx - W.player.vx) * blend;
-      W.player.vy += (desiredVy - W.player.vy) * blend;
+      // Smooth velocity acceleration / deceleration curve (skip manual velocity overwrite during realmTransition)
+      if (!activeRealmTr) {
+        const desiredVx = len > 0 || W.player.dash > 0 ? ix * baseSpeed : 0;
+        const desiredVy = len > 0 || W.player.dash > 0 ? iy * baseSpeed : 0;
+        const accelRate =
+          W.player.dash > 0
+            ? 34
+            : isGliding
+            ? len > 0
+              ? 11.5
+              : 5.5
+            : isSwimming
+            ? len > 0
+              ? 9.5
+              : 5.8
+            : W.player.dive
+            ? len > 0
+              ? 10.5
+              : 6.2
+            : onFrozenIce
+            ? len > 0
+              ? 7.2
+              : 3.4
+            : len > 0
+            ? isRunning
+              ? 20
+              : 18
+            : 15;
+        const blend = 1 - Math.exp(-accelRate * dt);
+        W.player.vx += (desiredVx - W.player.vx) * blend;
+        W.player.vy += (desiredVy - W.player.vy) * blend;
+      }
+
+      // Crisp cornering dust/splash puff on sharp sprint direction reversals
+      turnPuffCooldownRef.current = Math.max(0, turnPuffCooldownRef.current - dt);
+      if (len > 0 && isRunning && !W.player.house && W.player.z <= 4 && turnPuffCooldownRef.current <= 0) {
+        const curSpd = Math.hypot(W.player.vx, W.player.vy);
+        if (curSpd > 190) {
+          const dirDot = (W.player.vx / curSpd) * ix + (W.player.vy / curSpd) * iy;
+          if (dirDot < -0.25 && W.particles.length < 180) {
+            turnPuffCooldownRef.current = 0.28;
+            for (let tp = 0; tp < 3; tp++) {
+              spawnPooledParticle(W.particles, {
+                x: W.player.x + (Math.random() - 0.5) * 10,
+                y: W.player.y + 6,
+                vx: W.player.vx * 0.16 + (Math.random() - 0.5) * 32,
+                vy: W.player.vy * 0.16 + (Math.random() - 0.5) * 24,
+                z: 2,
+                vz: 28 + Math.random() * 14,
+                az: -120,
+                size: 0.78,
+                shape: 'orb',
+                l: 0.36,
+                maxL: 0.36,
+                c: isSwimming || W.player.dive ? '#b8f2ff' : onFrozenIce || curB === 7 ? '#e8f8ff' : '#fff4db',
+              });
+            }
+          }
+        }
+      }
 
       // Solid obstacle collision with clean wall-sliding (Jumping clears boulders dk === 6!)
       const isTileSolid = (tx: number, ty: number) => {
@@ -7292,7 +8003,7 @@ export default function App() {
       }
 
       // Gently push player to nearest unblocked offset if trapped on a solid edge instead of walking through walls
-      if (!activeHousePose && W.dreamwalkTimer <= 0 && isPosBlocked(W.player.x, W.player.y)) {
+      if (!activeHousePose && !activeRealmTr && W.dreamwalkTimer <= 0 && isPosBlocked(W.player.x, W.player.y)) {
         const pushDirs: [number, number][] = [
           [1, 0], [-1, 0], [0, 1], [0, -1],
           [1, 1], [-1, 1], [1, -1], [-1, -1],
@@ -7320,8 +8031,8 @@ export default function App() {
 
       const preMoveX = W.player.x;
       const preMoveY = W.player.y;
-      const moveDeltaMag = activeHousePose ? 0 : Math.hypot(W.player.vx * dt, W.player.vy * dt);
-      const subSteps = activeHousePose ? 0 : Math.min(5, Math.max(1, Math.ceil(moveDeltaMag / 6)));
+      const moveDeltaMag = activeHousePose || activeRealmTr ? 0 : Math.hypot(W.player.vx * dt, W.player.vy * dt);
+      const subSteps = activeHousePose || activeRealmTr ? 0 : Math.min(5, Math.max(1, Math.ceil(moveDeltaMag / 6)));
       const subDt = subSteps > 0 ? dt / subSteps : 0;
 
       for (let s = 0; s < subSteps; s++) {
@@ -7383,7 +8094,7 @@ export default function App() {
         moveTargetStallRef.current.timer = 0;
       }
 
-      // Vertical Jump & Boulder-Perch Physics
+      // Vertical Jump & Boulder-Perch / Deep-Swim Physics
       const postTileX = (W.player.x / T) | 0;
       const postTileY = (W.player.y / T) | 0;
       const postDk = isSurface && postTileX >= 0 && postTileY >= 0 && postTileX < N && postTileY < N
@@ -7392,17 +8103,33 @@ export default function App() {
       const groundFloorZ = postDk === 6 && !isSwimming ? 15 : 0;
       W.player.coyoteTimer = Math.max(0, W.player.coyoteTimer - dt);
 
-      if (W.player.z > groundFloorZ || W.player.vz > 0) {
+      if (!activeRealmTr && (W.player.z > groundFloorZ || W.player.vz > 0 || (W.player.dive && isJumpHeld))) {
         const prevZ = W.player.z;
-        const gravity = W.player.sky ? 520 : isSwimming && W.player.vz < 0 ? 640 : 740;
-        W.player.vz -= gravity * dt;
+        if (W.player.dive) {
+          if (isJumpHeld && W.player.z < 115) {
+            W.player.vz += (145 - W.player.vz) * (1 - Math.exp(-6.5 * dt));
+          } else {
+            W.player.vz -= 210 * dt;
+          }
+        } else if (isGliding) {
+          const targetGlideVz = W.thermalGlideTimer > 0 ? -56 : W.player.sky ? -74 : -98;
+          W.player.vz += (targetGlideVz - W.player.vz) * (1 - Math.exp(-9 * dt));
+        } else {
+          const gravity = W.player.sky ? 500 : isSwimming && W.player.vz < 0 ? 640 : 740;
+          W.player.vz -= gravity * dt;
+        }
         W.player.z += W.player.vz * dt;
+        if (W.player.dive && W.player.z > 115) {
+          W.player.z = 115;
+          W.player.vz = Math.min(W.player.vz, 0);
+        }
         if (W.player.z <= groundFloorZ) {
           W.player.z = groundFloorZ;
           W.player.vz = 0;
           W.player.jumpCount = 0;
+          W.player.isGliding = false;
           if (prevZ > groundFloorZ + 8) {
-            if (isSwimming) {
+            if (isSwimming || W.player.dive) {
               spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y + 4, m: 0.62, r: 56, c: '#a8f0ff' });
               for (let sp = 0; sp < 8; sp++) {
                 const sa = (sp / 8) * Math.PI * 2;
@@ -7470,11 +8197,11 @@ export default function App() {
       const actualSpeed = Math.hypot(W.player.vx, W.player.vy);
       W.player.isMoving = actualSpeed > 18;
 
-      // Biome-reactive footsteps, swim wakes & water ripples (paused while airborne)
-      if (W.player.isMoving && !W.player.sky && W.player.z <= 3 && !isControlLocked) {
+      // Biome-reactive footsteps, swim wakes, underwater bubbles & ripples (paused while high airborne)
+      if (W.player.isMoving && !W.player.sky && (W.player.z <= 3 || W.player.dive) && !isControlLocked) {
         W.footstepTimer -= dt * (isRunning ? 1.6 : 1);
         if (W.footstepTimer <= 0) {
-          W.footstepTimer = isSwimming ? (isRunning ? 0.14 : 0.24) : W.player.dive ? 0.28 : 0.22;
+          W.footstepTimer = isSwimming ? (isRunning ? 0.14 : 0.24) : W.player.dive ? (isRunning ? 0.17 : 0.26) : 0.22;
           if (isSwimming) {
             spawnMagicRing(W.magicRings, {
               x: W.player.x,
@@ -7499,10 +8226,27 @@ export default function App() {
                 c: Math.random() > 0.4 ? '#ffffff' : '#9eeeff',
               });
             }
+          } else if (W.player.dive && W.particles.length < 180) {
+            const bubbleCount = isRunning ? 2 : 1;
+            for (let bIdx = 0; bIdx < bubbleCount; bIdx++) {
+              spawnPooledParticle(W.particles, {
+                x: W.player.x + (Math.random() - 0.5) * 10,
+                y: W.player.y + 4 + (Math.random() - 0.5) * 6,
+                vx: -ix * 14 + (Math.random() - 0.5) * 18,
+                vy: -18 - Math.random() * 14,
+                z: Math.max(4, W.player.z + 4),
+                vz: 38 + Math.random() * 16,
+                az: 12,
+                drag: 0.9,
+                size: isRunning ? 0.88 : 0.68,
+                shape: 'orb',
+                l: 0.55,
+                maxL: 0.55,
+                c: Math.random() > 0.4 ? '#e0fbff' : '#7de8ff',
+              });
+            }
           } else if (W.particles.length < 180) {
-            const stepColor = W.player.dive
-              ? '#d4f6ff'
-              : W.player.glowdeep
+            const stepColor = W.player.glowdeep
               ? '#78f5c8'
               : W.player.moonroad
               ? '#e2d4ff'
@@ -7522,7 +8266,7 @@ export default function App() {
                 x: W.player.x - stepDirX * 5 + (Math.random() - 0.5) * 6 + lateral * stepDirY * 3,
                 y: W.player.y + 6 - stepDirY * 5 + (Math.random() - 0.5) * 4 - lateral * stepDirX * 3,
                 vx: -stepDirX * (isRunning ? 28 : 16) + (Math.random() - 0.5) * 18,
-                vy: W.player.dive ? -22 - Math.random() * 14 : -stepDirY * (isRunning ? 28 : 16) + (Math.random() - 0.5) * 18,
+                vy: -stepDirY * (isRunning ? 28 : 16) + (Math.random() - 0.5) * 18,
                 z: 2,
                 vz: isRunning ? 36 + Math.random() * 16 : 22 + Math.random() * 12,
                 az: -120,
@@ -7613,7 +8357,7 @@ export default function App() {
       );
 
       // Diving oxygen handling (Tide Song grants infinite underwater air, Bubble Domes & Reef Hubs refill O2)
-      if (W.player.dive && W.tideTimer <= 0) {
+      if (!activeRealmTr && W.player.dive && W.tideTimer <= 0) {
         const ptx = Math.max(2, Math.min(N - 3, (W.player.x / T) | 0));
         const pty = Math.max(2, Math.min(N - 3, (W.player.y / T) | 0));
         let nearAirPocket = false;
@@ -7660,16 +8404,14 @@ export default function App() {
           const o2Drain = W.marketDiveTimer > 0 ? 3.0 : 6.2;
           W.player.o2 = Math.max(0, W.player.o2 - o2Drain * dt);
           if (W.player.o2 <= 0) {
-            W.player.dive = false;
-            const safeSurface = findNearestSafeWorldPoint(0, W.player.x, W.player.y, false);
-            W.player.x = safeSurface.x;
-            W.player.y = safeSurface.y;
-            triggerRealmFlash('#8cebff', 0.3);
-            spawnWorldPopup(W.player.x, W.player.y - 22, '🌊 Surfaced!', '#b8f2ff');
-            showToast('Out of air! Surfaced gently 🌊');
+            showToast('Out of air! Swimming up to the surface... 🌊');
+            startDiveTransition('up', () => {
+              spawnWorldPopup(W.player.x, W.player.y - 22, '🌊 Surfaced!', '#b8f2ff');
+              showToast('Surfaced safely for fresh air! 🌊');
+            });
           }
         }
-      } else {
+      } else if (!W.player.dive && !activeRealmTr) {
         W.player.o2 = Math.min(100, W.player.o2 + 40 * dt);
       }
 
@@ -7891,15 +8633,21 @@ export default function App() {
           if (r.got) continue;
           const dx = r.x - px0;
           const dy = r.y - py0;
-          if (dx * dx + dy * dy < 1600) {
+          if (dx * dx + dy * dy < 1764) {
             r.got = 1;
-            W.player.dash = 0.35;
+            W.player.dash = 0.42;
+            W.player.jumpCount = 0;
+            W.player.vz = Math.max(W.player.vz, 145);
+            W.player.st = Math.min(100, W.player.st + 28);
+            W.player.stExhausted = false;
+            W.player.mp = Math.min(100, W.player.mp + 12);
+            spawnMagicRing(W.magicRings, { x: r.x, y: r.y, m: 0.72, r: 82, c: '#ffd3e2' });
             const gain = Math.round(5 * coinMult);
             setCoins((c) => c + gain);
             setTotalCoins((c) => c + gain);
             audio.chime();
             spawnWorldPopup(r.x, r.y - 14, `🌈 +${gain} 🪙`, '#ff9ebb');
-            showToast('Zoomed through a Rainbow Ring! 🌈');
+            showToast('Zoomed through a Rainbow Ring! Wind lift restored! 🌈');
             checkAchFnRef.current();
           }
         }
@@ -8433,10 +9181,10 @@ export default function App() {
             if (W.realmFlash.alpha > 0.01) {
               ctx.save();
               ctx.fillStyle = W.realmFlash.color;
-              ctx.globalAlpha = Math.min(0.6, W.realmFlash.alpha);
+              ctx.globalAlpha = Math.min(0.45, W.realmFlash.alpha);
               ctx.fillRect(0, 0, w, h);
               ctx.restore();
-              W.realmFlash.alpha = Math.max(0, W.realmFlash.alpha - dt * 1.45);
+              W.realmFlash.alpha = Math.max(0, W.realmFlash.alpha - dt * 2.8);
             }
 
             // Projected World Overlays (Player, NPCs, Hollows, Portals, Popups, Guide Beams)
@@ -9474,12 +10222,15 @@ export default function App() {
           yQueue.push({
             sortY: W.player.y + 8,
             draw: () => {
-              // 2D Cloud Wings / Thermal Breeze Ember Wings behind Mochi when soaring
-              if (W.player.sky || W.thermalGlideTimer > 0) {
-                const flap2D = Math.sin(W.time * (W.player.isMoving ? 10 : 5)) * 6;
+              const clampedZ2D = Math.max(-36, Math.min(145, W.player.z || 0));
+              // 2D Cloud Wings / Thermal Breeze Ember Wings behind Mochi when soaring, flapping, or gliding
+              if (W.player.sky || W.thermalGlideTimer > 0 || W.player.isGliding || W.player.isWingFlapping) {
+                const flapFreq2D = W.player.isWingFlapping ? 15 : W.player.isMoving ? 10 : 5;
+                const flapAmp2D = W.player.isWingFlapping ? 9 : 6;
+                const flap2D = Math.sin(W.time * flapFreq2D) * flapAmp2D;
                 const isEmberW = W.thermalGlideTimer > 0;
                 ctx.save();
-                ctx.translate(W.player.x, W.player.y - 6 - (W.player.z || 0) * 0.5);
+                ctx.translate(W.player.x, W.player.y - 6 - clampedZ2D * 0.5);
                 ctx.fillStyle = isEmberW ? 'rgba(255, 168, 72, 0.85)' : 'rgba(232, 248, 255, 0.88)';
                 ctx.strokeStyle = isEmberW ? '#ffd23f' : '#8fd5ff';
                 ctx.lineWidth = 1.6;
@@ -9496,8 +10247,11 @@ export default function App() {
               }
 
               ctx.save();
+              const submergeFade2D = (W.player.z || 0) < -4 ? Math.max(0.32, 1 + (W.player.z || 0) / 85) : 1;
               if (W.dreamwalkTimer > 0) {
-                ctx.globalAlpha = 0.72 + Math.sin(W.time * 7) * 0.1;
+                ctx.globalAlpha = (0.72 + Math.sin(W.time * 7) * 0.1) * submergeFade2D;
+              } else if (submergeFade2D < 1) {
+                ctx.globalAlpha = submergeFade2D;
               }
               drawMochi(
                 ctx,
@@ -9510,8 +10264,8 @@ export default function App() {
                 liveLook,
                 W.player.isMoving,
                 W.time,
-                W.player.z,
-                W.player.swim
+                clampedZ2D,
+                W.player.swim || W.player.isDivingPose
               );
               ctx.restore();
 
@@ -9779,10 +10533,10 @@ export default function App() {
           if (W.realmFlash.alpha > 0.01) {
             ctx.save();
             ctx.fillStyle = W.realmFlash.color;
-            ctx.globalAlpha = Math.min(0.6, W.realmFlash.alpha);
+            ctx.globalAlpha = Math.min(0.45, W.realmFlash.alpha);
             ctx.fillRect(0, 0, vw, vh);
             ctx.restore();
-            W.realmFlash.alpha = Math.max(0, W.realmFlash.alpha - dt * 1.45);
+            W.realmFlash.alpha = Math.max(0, W.realmFlash.alpha - dt * 2.8);
           }
 
           // Star Sense & Moon Pull World Beacons (allocation-light nearest selection; timers decremented once in physics loop)
@@ -11057,6 +11811,7 @@ export default function App() {
           onJoystickMove={handleTouchJoystickMove}
           onDash={handleStableDash}
           onJump={handleStableJump}
+          onJumpHoldChange={handleStableJumpHoldChange}
           onTalk={handleStableTalk}
           onDive={handleStableDive}
           onFish={handleStableFish}

@@ -224,7 +224,8 @@ export type HouseRoomId =
   | 'bedroom'
   | 'study'
   | 'conservatory'
-  | 'bath';
+  | 'bath'
+  | 'observatory';
 
 export type FurnitureAnimationKind =
   | 'steam'
@@ -258,6 +259,8 @@ export interface HouseLiveEffects {
   wateringCanUntil: number;
   musicNotesUntil: number;
   telescopeGazeUntil: number;
+  telescopeAzimuth?: number;
+  telescopeAltitude?: number;
 }
 
 export interface HousePoseState {
@@ -271,6 +274,7 @@ export interface HousePoseState {
   facingYaw: number;
   exitX: number;
   exitY: number;
+  exitFloorY?: number;
 }
 
 export interface CottageState {
@@ -284,9 +288,11 @@ export interface CottageState {
   tubFilled?: boolean;
   bubbleBath?: boolean;
   bathScent?: 'lavender' | 'citrus' | 'rose';
+  incenseLit?: boolean;
   ovenWarm?: boolean;
   lastInteractedFurnitureId?: string;
   furnitureInteractCount?: number;
+  telescopeDiscoveries?: string[];
 }
 
 export interface HamletResident {

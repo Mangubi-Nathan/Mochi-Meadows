@@ -17,6 +17,7 @@ import {
   HOUSE_ROOM_LOCAL_CENTERS,
   HouseInteractionAction,
   buildHouseInterior3D,
+  getHouseElevationForRoom,
   mapRoomPercentToHouseWorld,
   unmapHouseWorldToRoomPercent,
 } from '../game/houseInterior3D';
@@ -110,6 +111,13 @@ const ROOM_META: Record<
     subtitle: 'Steaming cedar soaking tub & panoramic saltwater wall aquarium',
     roleTitle: 'Spa & Coral Reef',
   },
+  observatory: {
+    label: 'Observatory Loft',
+    shortLabel: 'Sky Loft',
+    icon: '🔭',
+    subtitle: 'Second-story mezzanine deck with live 3D astronomical telescope & orrery',
+    roleTitle: 'Stargazing & Orrery',
+  },
   hamlet: {
     label: 'Mochi Hamlet',
     shortLabel: 'Hamlet',
@@ -155,6 +163,12 @@ const FURNITURE_CATALOG: FurnitureCatalogItem[] = [
   { id: 'shell_basket', name: 'Pearl Shell Tray', icon: '🐚', cost: 26, room: 'bath', note: 'Collected cove shells' },
   { id: 'ducky_friend', name: 'Bath Toy Duck', icon: '🐤', cost: 15, room: 'bath', note: 'Floats in warm bubbles' },
   { id: 'coral_fan', name: 'Coral Branch Art', icon: '🪸', cost: 34, room: 'bath', note: 'Pink reef sculpture' },
+
+  // Observatory Sky-Loft (2nd Story)
+  { id: 'star_rug', name: 'Starry Rug', icon: '🌌', cost: 36, room: 'observatory', note: 'Constellation weave' },
+  { id: 'brass_astrolabe', name: 'Brass Astrolabe', icon: '🧭', cost: 48, room: 'observatory', note: 'Tracks sky altitudes' },
+  { id: 'stargaze_pouf', name: 'Velvet Stargaze Pouf', icon: '🟣', cost: 28, room: 'observatory', note: 'Soft loft seating' },
+  { id: 'planetarium_mobile', name: 'Planetarium Mobile', icon: '🪐', cost: 44, room: 'observatory', note: 'Orbiting mini moons' },
 ];
 
 interface FurnitureInteractionSpec {
@@ -489,8 +503,9 @@ const RoomInterior3DCanvas: React.FC<{
     scene.add(mochiRig.root);
 
     const initialCenter = HOUSE_ROOM_LOCAL_CENTERS[propsRef.current.activeRoom];
-    const camTarget = new THREE.Vector3(initialCenter.x, 0.9, initialCenter.z);
-    const mochiPos = new THREE.Vector3(initialCenter.x - 0.6, 0.04, initialCenter.z + 1.25);
+    const initialElev = getHouseElevationForRoom(propsRef.current.activeRoom);
+    const camTarget = new THREE.Vector3(initialCenter.x, 0.9 + initialElev, initialCenter.z);
+    const mochiPos = new THREE.Vector3(initialCenter.x - 0.6, 0.04 + initialElev, initialCenter.z + 1.25);
 
     const projVec = new THREE.Vector3();
     let raf = 0;
@@ -520,14 +535,17 @@ const RoomInterior3DCanvas: React.FC<{
 
       const cur = propsRef.current;
       const center = HOUSE_ROOM_LOCAL_CENTERS[cur.activeRoom] || HOUSE_ROOM_LOCAL_CENTERS.living;
+      const elev = getHouseElevationForRoom(cur.activeRoom);
       const lerpAmt = Math.min(1, dt * 6.5);
       camTarget.x += (center.x - camTarget.x) * lerpAmt;
+      camTarget.y += (0.9 + elev - camTarget.y) * lerpAmt;
       camTarget.z += (center.z - camTarget.z) * lerpAmt;
 
       const mochiGoalX = center.x + (cur.activeRoom === 'kitchen' || cur.activeRoom === 'study' ? -0.9 : 0.4);
       const mochiGoalZ = center.z + 1.45;
       const distToGoal = Math.hypot(mochiGoalX - mochiPos.x, mochiGoalZ - mochiPos.z);
       mochiPos.x += (mochiGoalX - mochiPos.x) * lerpAmt;
+      mochiPos.y += (0.04 + elev - mochiPos.y) * lerpAmt;
       mochiPos.z += (mochiGoalZ - mochiPos.z) * lerpAmt;
 
       mochiRig.root.position.copy(mochiPos);
@@ -543,11 +561,11 @@ const RoomInterior3DCanvas: React.FC<{
       });
 
       const orb = orbitRef.current;
-      const radius = 8.4;
+      const radius = 9.2;
       const cosP = Math.cos(orb.pitch);
       camera.position.set(
         camTarget.x + Math.sin(orb.yaw) * cosP * radius,
-        camTarget.y + Math.sin(orb.pitch) * radius + 1.0,
+        camTarget.y + Math.sin(orb.pitch) * radius + 1.15,
         camTarget.z + Math.cos(orb.yaw) * cosP * radius
       );
       camera.lookAt(camTarget);
@@ -1318,6 +1336,39 @@ export const CottageModal: React.FC<CottageModalProps> = ({
                 </span>
               ))}
             </div>
+          </div>
+        )}
+
+        {activeTab === 'observatory' && (
+          <div className="space-y-2">
+            <div className="grid grid-cols-2 gap-2">
+              {onTriggerHouseAction && (
+                <button
+                  onClick={() => {
+                    onTriggerHouseAction('stargaze');
+                    onClose();
+                  }}
+                  className="min-h-[42px] p-2.5 rounded-xl bg-linear-to-r from-[#5b6ad0] to-[#8a5be2] text-white font-black text-xs cursor-pointer shadow-xs"
+                >
+                  🔭 Use Live Telescope
+                </button>
+              )}
+              <button
+                onClick={() => {
+                  const reading = STARGAZE_READINGS[Math.floor(Math.random() * STARGAZE_READINGS.length)];
+                  setStargazeNote(reading);
+                  onRestoreVitals(0, 12, 'Charted constellation alignments on the brass orrery (+12% ✨ Mana)');
+                }}
+                className="min-h-[42px] p-2.5 rounded-xl storybook-well hover:border-[#8a5be2] border border-transparent font-black text-xs text-[#4a3550] dark:text-[#fdeeff] cursor-pointer"
+              >
+                🗺️ Inspect Orrery
+              </button>
+            </div>
+            {stargazeNote && (
+              <p className="text-[11px] italic text-[#5a425f] dark:text-[#e6d7ec] bg-white/60 dark:bg-black/25 p-2.5 rounded-xl">
+                {stargazeNote}
+              </p>
+            )}
           </div>
         )}
       </div>

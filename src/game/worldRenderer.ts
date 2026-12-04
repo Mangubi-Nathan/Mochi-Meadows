@@ -293,9 +293,9 @@ function getReefBeamStampCanvas(): HTMLCanvasElement {
   const bctx = c.getContext('2d');
   if (bctx) {
     const g = bctx.createLinearGradient(0, 0, 0, 256);
-    g.addColorStop(0, 'rgba(135, 242, 255, 0.16)');
-    g.addColorStop(0.7, 'rgba(90, 210, 240, 0.045)');
-    g.addColorStop(1, 'rgba(60, 180, 220, 0)');
+    g.addColorStop(0, 'rgba(175, 248, 255, 0.075)');
+    g.addColorStop(0.55, 'rgba(125, 228, 248, 0.02)');
+    g.addColorStop(1, 'rgba(90, 200, 235, 0)');
     bctx.fillStyle = g;
     bctx.fillRect(0, 0, 48, 256);
   }
@@ -5314,7 +5314,7 @@ export function renderWorldLightingAndAtmosphere(
   // 3. Cached Soft Storybook Edge Vignette (zero per-frame gradient allocations)
   if (!lowQuality) {
     const edgeColor = isDive
-      ? 'rgba(4, 14, 34, 0.34)'
+      ? 'rgba(12, 48, 86, 0.14)'
       : isGlowdeep || isMoonRoad
       ? 'rgba(10, 4, 24, 0.36)'
       : weatherId === 'snowy'

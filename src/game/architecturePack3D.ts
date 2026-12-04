@@ -628,7 +628,7 @@ export function buildDetailedHeroMochiHouse(
   trackMat: TrackMatFn
 ): { group: THREE.Group; smokePuffs: THREE.Mesh[] } {
   const { group, smokePuffs } = buildDetailedCottage(0xe9718e, uniforms, pack, trackGeo, trackMat);
-  group.scale.setScalar(1.24);
+  group.scale.setScalar(1.48);
 
   const sunGlassMat = trackMat(
     new THREE.MeshStandardMaterial({
@@ -733,19 +733,35 @@ export function buildDetailedHeroMochiHouse(
   const moonGlass = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.16, 14)), moonWindowMat);
   moonGlass.position.set(-0.62, 1.62, 0.145);
 
-  // 3. North-East Wing: Study & Observatory Turret Bay with Brass Telescope Finial
-  const studyBase = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.56, 0.62, 1.72, 8)), pack.plaster);
-  studyBase.position.set(0.92, 0.96, -0.62);
+  // 3. North-East Wing: Two-Story Study & Glass Observatory Sky-Dome with Brass Telescope Barrel
+  const studyBase = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.62, 0.68, 1.98, 8)), pack.plaster);
+  studyBase.position.set(0.88, 1.08, -0.58);
   studyBase.castShadow = true;
-  const studyBelt = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.62, 0.62, 0.1, 8)), pack.timber);
-  studyBelt.position.set(0.92, 1.38, -0.62);
-  const studyRoof = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.68, 0.78, 8)), pack.shinglePlum);
-  studyRoof.position.set(0.92, 2.2, -0.62);
-  studyRoof.castShadow = true;
+  const studyBelt = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.68, 0.68, 0.1, 8)), pack.timber);
+  studyBelt.position.set(0.88, 1.56, -0.58);
+  const studyRoof = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.62, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55)), sunGlassMat);
+  studyRoof.position.set(0.88, 2.04, -0.58);
+  const domeRim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.61, 0.045, 6, 18)), pack.gold);
+  domeRim.rotation.x = Math.PI / 2;
+  domeRim.position.set(0.88, 2.05, -0.58);
+  const extTelescope = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.055, 0.04, 0.52, 8)), pack.gold);
+  extTelescope.position.set(1.16, 2.38, -0.4);
+  extTelescope.rotation.set(0.4, 0, -0.78);
   const studyFinial = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.1, 0)), pack.gold);
-  studyFinial.position.set(0.92, 2.66, -0.62);
-  const studyWin = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.24, 0.34, 0.08)), pack.warmWindow);
-  studyWin.position.set(0.92, 1.56, -0.02);
+  studyFinial.position.set(0.88, 2.74, -0.58);
+  const studyWin = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, 0.36, 0.08)), pack.warmWindow);
+  studyWin.position.set(0.88, 1.78, 0.06);
+
+  // Warm Carriage Lanterns flanking the Front Entrance Porch
+  const lanternBulbGeo = trackGeo(new THREE.SphereGeometry(0.075, 8, 6));
+  const lanternCapGeo = trackGeo(new THREE.ConeGeometry(0.1, 0.08, 6));
+  for (const lx of [-0.46, 0.46]) {
+    const bulb = new THREE.Mesh(lanternBulbGeo, pack.warmWindow);
+    bulb.position.set(lx, 0.86, 1.06);
+    const cap = new THREE.Mesh(lanternCapGeo, pack.copper);
+    cap.position.set(lx, 0.94, 1.06);
+    group.add(bulb, cap);
+  }
 
   // 4. East Wing: Glass Sunroom Conservatory (+X) with visible indoor potted greenery & iron mullions
   const sunBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.96, 0.23, 1.24)), pack.masonry);
@@ -792,7 +808,7 @@ export function buildDetailedHeroMochiHouse(
     group.add(pot, bush, bl);
   }
 
-  // 5. South-East Wing: Bath & Coral Reef Spa Alcove with Turquoise Porthole Window (cleanly non-coplanar with sunBase & plinth)
+  // 5. South-East Wing: Bath & Coral Reef Spa Alcove with Turquoise Porthole Window
   const bathBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.7, 0.21, 0.6)), pack.masonry);
   bathBase.position.set(1.56, 0.105, 0.8);
   const bathBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.84, 0.72, 0.64)), pack.plaster);
@@ -821,7 +837,6 @@ export function buildDetailedHeroMochiHouse(
     group.add(post);
   }
 
-  // Flagstone garden stepping stones cleanly raised above terrain terrace
   const stoneGeo = trackGeo(new THREE.CylinderGeometry(0.2, 0.22, 0.045, 7));
   for (let s = 0; s < 3; s++) {
     const stone = new THREE.Mesh(stoneGeo, pack.masonry);
@@ -835,6 +850,8 @@ export function buildDetailedHeroMochiHouse(
   mailPost.position.set(-1.62, 0.24, 1.48);
   const mailBox = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.24, 0.16, 0.34)), mailBoxMat);
   mailBox.position.set(-1.62, 0.52, 1.48);
+  const mailFlag = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.03, 0.14, 0.06)), pack.shingleCoral);
+  mailFlag.position.set(-1.48, 0.58, 1.46);
 
   group.add(
     kitchenPlinth,
@@ -849,6 +866,8 @@ export function buildDetailedHeroMochiHouse(
     studyBase,
     studyBelt,
     studyRoof,
+    domeRim,
+    extTelescope,
     studyFinial,
     studyWin,
     sunBase,
@@ -861,7 +880,8 @@ export function buildDetailedHeroMochiHouse(
     portholeRim,
     portholeGlass,
     mailPost,
-    mailBox
+    mailBox,
+    mailFlag
   );
 
   return { group, smokePuffs };

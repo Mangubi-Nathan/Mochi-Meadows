@@ -514,8 +514,8 @@ export class WeatherSystem {
       finalTint = tintStr;
     }
 
-    // 2. Render Global Atmosphere Color Tint (lighter in 3D overlay mode)
-    if (!skipParticles) {
+    // 2. Render Global Atmosphere Color Tint (skipped underwater so clear reef vision is unobstructed)
+    if (!skipParticles && !isDiving) {
       ctx.fillStyle = finalTint;
       ctx.fillRect(0, 0, width, height);
     }
@@ -524,17 +524,18 @@ export class WeatherSystem {
     if (!lowQuality) {
       const iw = Math.max(1, Math.round(width));
       const ih = Math.max(1, Math.round(height));
+      const vigWeight = isDiving ? 0.25 : skipParticles ? 0.65 : 1;
       if (this.isTransitioning && this.currentIndex !== this.targetIndex) {
         const p = Math.max(0, Math.min(1, this.transitionProgress));
         const vigA = this.getOrBuildVignette('a', iw, ih, this.currentWeather.vignetteColor);
         const vigB = this.getOrBuildVignette('b', iw, ih, this.targetWeather.vignetteColor);
         const prevAlpha = ctx.globalAlpha;
         if (1 - p > 0.01 && vigA.width > 0 && vigA.height > 0) {
-          ctx.globalAlpha = prevAlpha * (1 - p) * (skipParticles ? 0.65 : 1);
+          ctx.globalAlpha = prevAlpha * (1 - p) * vigWeight;
           ctx.drawImage(vigA, 0, 0);
         }
         if (p > 0.01 && vigB.width > 0 && vigB.height > 0) {
-          ctx.globalAlpha = prevAlpha * p * (skipParticles ? 0.65 : 1);
+          ctx.globalAlpha = prevAlpha * p * vigWeight;
           ctx.drawImage(vigB, 0, 0);
         }
         ctx.globalAlpha = prevAlpha;
@@ -542,7 +543,7 @@ export class WeatherSystem {
         const vigA = this.getOrBuildVignette('a', iw, ih, this.currentWeather.vignetteColor);
         if (vigA.width > 0 && vigA.height > 0) {
           const prevAlpha = ctx.globalAlpha;
-          if (skipParticles) ctx.globalAlpha = prevAlpha * 0.65;
+          ctx.globalAlpha = prevAlpha * vigWeight;
           ctx.drawImage(vigA, 0, 0);
           ctx.globalAlpha = prevAlpha;
         }
