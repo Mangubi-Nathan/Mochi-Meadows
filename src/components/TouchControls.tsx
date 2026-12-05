@@ -31,7 +31,13 @@ interface TouchControlsProps {
   onCycleSpell?: () => void;
   nearbyPortal?: { label: string; icon: string; locked?: boolean } | null;
   onUsePortal?: () => void;
-  nearbyTownAction?: { kind: 'market' | 'board'; townName: string; label: string; icon: string } | null;
+  nearbyTownAction?: {
+    kind: 'market' | 'board' | 'bench' | 'bistro' | 'well' | 'fountain' | 'signpost' | 'flower_cart' | 'lantern' | 'stand_up';
+    townName: string;
+    label: string;
+    icon: string;
+    shortLabel?: string;
+  } | null;
   onTownInteract?: () => void;
 }
 
@@ -388,7 +394,7 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
             </button>
           )}
 
-          {nearbyTownAction && onTownInteract && !nearNpc && (
+          {nearbyTownAction && onTownInteract && (!nearNpc || nearbyTownAction.kind === 'stand_up') && (
             <button
               type="button"
               {...multiTouchTap(() => {
@@ -401,7 +407,7 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
               <span className="pointer-events-none leading-none">{nearbyTownAction.icon}</span>
               {!isCompactPhone && (
                 <span className="pointer-events-none text-[8px] font-black tracking-tight leading-none text-white max-w-[42px] truncate mt-0.5">
-                  {nearbyTownAction.kind === 'board' ? 'Board' : 'Market'}
+                  {nearbyTownAction.shortLabel || (nearbyTownAction.kind === 'board' ? 'Board' : nearbyTownAction.kind === 'market' ? 'Market' : 'Use')}
                 </span>
               )}
             </button>

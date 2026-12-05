@@ -100,12 +100,19 @@ import { multiTouchTap } from './utils/touchTap';
 import { TeleportModal } from './components/TeleportModal';
 import { CottageState, HamletResident, HollowCreature, HouseLiveEffects, HousePoseState, HouseRoomId } from './game/engine';
 import { WORLD_ANCHORS } from './game/worldAnchors';
+import { TelescopeSkyModal, CelestialTarget, getSkyTimeInfo } from './components/TelescopeSkyModal';
+import { MirrorModal, MirrorSurfaceKind } from './components/MirrorModal';
 import {
   HOUSE_DOOR_POS,
+  HOUSE_HALF_D,
   HOUSE_INTERACTABLES,
+  HOUSE_LOFT_ELEVATION,
+  HOUSE_MAX_X,
+  HOUSE_MIN_X,
   HOUSE_ORIGIN_TX,
   HOUSE_ORIGIN_TZ,
   HOUSE_SPAWN_POS,
+  HOUSE_STAIR_ANCHOR,
   HouseInteractable,
   HouseInteractionAction,
   getHouseRoomAt,
@@ -113,6 +120,7 @@ import {
   getNearbyHouseInteractables,
   getNearestHouseInteractable,
   isHouseInteriorBlocked,
+  resolveHouseElevation,
 } from './game/houseInterior3D';
 import {
   GazetteLibraryItem,
@@ -410,8 +418,9 @@ export default function App() {
   // Game UI States
   const [gameState, setGameState] = useState<'title' | 'playing'>('title');
   const [activeModal, setActiveModal] = useState<
-    'none' | 'dialog' | 'journal' | 'wardrobe' | 'pause' | 'bottles' | 'gazette' | 'fishing' | 'map' | 'songweaver' | 'cottage' | 'teleport' | 'market'
+    'none' | 'dialog' | 'journal' | 'wardrobe' | 'pause' | 'bottles' | 'gazette' | 'fishing' | 'map' | 'songweaver' | 'cottage' | 'teleport' | 'market' | 'telescope' | 'mirror'
   >('none');
+  const [mirrorKind, setMirrorKind] = useState<MirrorSurfaceKind>('atelier_full');
   const [activeMarketTown, setActiveMarketTown] = useState<string>('Willowbrook');
   const [marketInitialTab, setMarketInitialTab] = useState<'market' | 'board'>('market');
   const [townProsperity, setTownProsperity] = useState<Record<string, number>>({});
@@ -421,14 +430,21 @@ export default function App() {
   const completedTownRequestsRef = useRef(completedTownRequests);
   completedTownRequestsRef.current = completedTownRequests;
   const [nearbyTownAction, setNearbyTownAction] = useState<{
-    kind: 'market' | 'board';
+    kind: 'market' | 'board' | 'bench' | 'bistro' | 'well' | 'fountain' | 'signpost' | 'flower_cart' | 'lantern' | 'stand_up';
     townName: string;
     label: string;
     icon: string;
+    shortLabel?: string;
+    dk?: number;
+    tx?: number;
+    ty?: number;
   } | null>(null);
   const nearbyTownActionRef = useRef(nearbyTownAction);
   nearbyTownActionRef.current = nearbyTownAction;
   const nearbyTownWorldTargetRef = useRef<{ x: number; y: number } | null>(null);
+  const townInteractFnRef = useRef<() => void>(() => {});
+  const wellCooldownsRef = useRef<Record<string, number>>({});
+  const outdoorPoseEnteredAtRef = useRef<number>(0);
   const [activeCutscene, setActiveCutscene] = useState<CutsceneSlide[] | null>(null);
   const [activeCutsceneKey, setActiveCutsceneKey] = useState<string | null>(null);
   const [questRevision, setQuestRevision] = useState(0);
@@ -481,6 +497,7 @@ export default function App() {
     glowdeep: false,
     moonroad: false,
     house: false,
+    houseFloorY: 0,
   });
   const [activeHouseInteractable, setActiveHouseInteractable] = useState<HouseInteractable | null>(null);
   const [houseNearbyItems, setHouseNearbyItems] = useState<HouseInteractable[]>([]);
@@ -492,7 +509,9 @@ export default function App() {
     x: number;
     y: number;
     radius: number;
+    floorY?: number;
   } | null>(null);
+  const houseWaypointsRef = useRef<{ x: number; y: number }[]>([]);
   const housePoseEnteredAtRef = useRef<number>(0);
   const is3DActiveRef = useRef(true);
   const [stamina, setStamina] = useState(100);
@@ -781,7 +800,18 @@ export default function App() {
       glowdeep: boolean;
       moonroad: boolean;
       house: boolean;
+      houseFloorY: number;
       housePose: HousePoseState | null;
+      outdoorPose: {
+        mode: 'sit' | 'warm';
+        x: number;
+        y: number;
+        elevationY: number;
+        facingYaw: number;
+        exitX: number;
+        exitY: number;
+        label: string;
+      } | null;
       isMoving: boolean;
       moveTarget: { x: number; y: number } | null;
     };
@@ -880,7 +910,9 @@ export default function App() {
       glowdeep: false,
       moonroad: false,
       house: false,
+      houseFloorY: 0,
       housePose: null,
+      outdoorPose: null,
       isMoving: false,
       moveTarget: null,
     },
@@ -893,6 +925,23 @@ export default function App() {
       wateringCanUntil: 0,
       musicNotesUntil: 0,
       telescopeGazeUntil: 0,
+      telescopeAzimuth: 38,
+      telescopeAltitude: 32,
+      mirrorAdmireUntil: 0,
+      easelPaintUntil: 0,
+      harpPlayUntil: 0,
+      feastToastUntil: 0,
+      wardrobeOpenUntil: 0,
+      chinaOpenUntil: 0,
+      pantryBounceUntil: 0,
+      globeSpinUntil: 0,
+      orrerySpinUntil: 0,
+      birdbathRippleUntil: 0,
+      clockChimeUntil: 0,
+      fireplacePokeUntil: 0,
+      scrollCraftUntil: 0,
+      matchaSipUntil: 0,
+      easelStrokeCount: 0,
     },
     companionPos: { x: 0, y: 0 },
     keys: new Set(),
@@ -2515,6 +2564,7 @@ export default function App() {
           glowdeep: false,
           moonroad: false,
           house: false,
+          houseFloorY: 0,
         });
       }
     } catch (e) {}
@@ -2702,7 +2752,7 @@ export default function App() {
             audio.init();
             standUpHouseFnRef.current();
           } else {
-            const nearItem = getNearestHouseInteractable(W.player.x, W.player.y);
+            const nearItem = getNearestHouseInteractable(W.player.x, W.player.y, W.player.houseFloorY || 0);
             if (nearItem) {
               e.preventDefault();
               audio.init();
@@ -2711,10 +2761,7 @@ export default function App() {
           }
         } else if (nearbyTownActionRef.current) {
           e.preventDefault();
-          audio.init();
-          setActiveMarketTown(nearbyTownActionRef.current.townName);
-          setMarketInitialTab(nearbyTownActionRef.current.kind);
-          setActiveModal('market');
+          townInteractFnRef.current();
         }
       } else if (k === 'r' && !cutscene && modal === 'none') {
         if (canFishFnRef.current()) {
@@ -2794,6 +2841,9 @@ export default function App() {
   const handleDash = () => {
     const W = worldRef.current;
     if (W.player.realmTransition) return;
+    if (!W.player.house && W.player.outdoorPose) {
+      standUpFromOutdoorPose(true);
+    }
     if (W.player.cd <= 0) {
       const inSkyOrAir = W.player.sky || W.player.z > 10;
       W.player.dash = W.player.dive ? 0.22 : inSkyOrAir ? 0.23 : 0.19;
@@ -2917,6 +2967,10 @@ export default function App() {
 
     if (W.player.house && W.player.housePose) {
       standUpFromHousePose();
+      return;
+    }
+    if (!W.player.house && W.player.outdoorPose) {
+      standUpFromOutdoorPose();
       return;
     }
 
@@ -3247,9 +3301,9 @@ export default function App() {
     return null;
   };
 
-  const standUpFromHousePose = (silent = false) => {
+  const standUpFromOutdoorPose = (silent = false) => {
     const W = worldRef.current;
-    const pose = W.player.housePose;
+    const pose = W.player.outdoorPose;
     if (!pose) return;
     W.player.x = pose.exitX;
     W.player.y = pose.exitY;
@@ -3258,21 +3312,56 @@ export default function App() {
     W.player.z = 0;
     W.player.vz = 0;
     W.player.moveTarget = null;
+    W.player.outdoorPose = null;
+    hudSyncRef.current.townActionKey = '';
+    if (!silent) {
+      audio.pop();
+    }
+  };
+
+  const standUpFromHousePose = (silent = false) => {
+    const W = worldRef.current;
+    const pose = W.player.housePose;
+    if (!pose) return;
+    W.player.x = pose.exitX;
+    W.player.y = pose.exitY;
+    W.player.houseFloorY = pose.exitFloorY ?? resolveHouseElevation(pose.exitX, pose.exitY, W.player.houseFloorY || 0);
+    W.player.vx = 0;
+    W.player.vy = 0;
+    W.player.z = 0;
+    W.player.vz = 0;
+    W.player.moveTarget = null;
     W.player.housePose = null;
+    // Stop continuous sustained loops cleanly when stepping away
+    W.houseLiveEffects.harpPlayUntil = 0;
+    W.houseLiveEffects.easelPaintUntil = 0;
+    W.houseLiveEffects.feastToastUntil = 0;
+    W.houseLiveEffects.matchaSipUntil = 0;
+    W.houseLiveEffects.telescopeGazeUntil = 0;
     pendingHouseTargetRef.current = null;
+    houseWaypointsRef.current = [];
     hudSyncRef.current.houseItemId = null;
     setHousePose(null);
-    setHousePanelMode((prev) => (prev === 'telescope' ? 'none' : prev));
+    setHousePanelMode((prev) => (prev === 'telescope' || prev === 'bookshelf' ? 'none' : prev));
     if (!silent) {
       audio.pop();
     }
   };
   standUpHouseFnRef.current = () => standUpFromHousePose(false);
 
-  const enterHousePoseFromItem = (item: HouseInteractable) => {
+  const enterHousePoseFromItem = (
+    item: HouseInteractable,
+    opts?: {
+      durationMs?: number;
+      onCompleteModal?: HousePoseState['onCompleteModal'];
+      onCompleteMirrorKind?: HousePoseState['onCompleteMirrorKind'];
+    }
+  ) => {
     if (!item.poseSpot) return;
     const W = worldRef.current;
     const ps = item.poseSpot;
+    const targetFloorY = ps.exitFloorY ?? item.floorY ?? 0;
+    const startedAt = Date.now();
     const nextPose: HousePoseState = {
       mode: ps.mode,
       spotId: item.id,
@@ -3284,8 +3373,14 @@ export default function App() {
       facingYaw: ps.facingYaw,
       exitX: (HOUSE_ORIGIN_TX + ps.exitLocalX) * T,
       exitY: (HOUSE_ORIGIN_TZ + ps.exitLocalZ) * T,
+      exitFloorY: targetFloorY,
+      startedAt,
+      expiresAt: opts?.durationMs ? startedAt + opts.durationMs : undefined,
+      onCompleteModal: opts?.onCompleteModal,
+      onCompleteMirrorKind: opts?.onCompleteMirrorKind,
     };
     W.player.housePose = nextPose;
+    W.player.houseFloorY = targetFloorY;
     W.player.x = nextPose.x;
     W.player.y = nextPose.y;
     W.player.vx = 0;
@@ -3302,10 +3397,36 @@ export default function App() {
     setHousePose(nextPose);
   };
 
-  // Enter / Exit Full 3D Mochi House Interior (6 connected rooms)
+  const setHouseAutoRoute = (targetX: number, targetY: number, targetFloorY = 0) => {
+    const W = worldRef.current;
+    const curFloor = W.player.houseFloorY || 0;
+    const isCrossUp = curFloor < 1.5 && targetFloorY >= 2.0;
+    const isCrossDown = curFloor >= 2.0 && targetFloorY < 1.5;
+    if (isCrossUp) {
+      houseWaypointsRef.current = [
+        { x: HOUSE_STAIR_ANCHOR.topX, y: HOUSE_STAIR_ANCHOR.topY },
+        { x: HOUSE_STAIR_ANCHOR.galleryMidX, y: HOUSE_STAIR_ANCHOR.galleryMidY },
+        { x: targetX, y: targetY },
+      ];
+      W.player.moveTarget = { x: HOUSE_STAIR_ANCHOR.bottomX, y: HOUSE_STAIR_ANCHOR.bottomY };
+    } else if (isCrossDown) {
+      houseWaypointsRef.current = [
+        { x: HOUSE_STAIR_ANCHOR.topX, y: HOUSE_STAIR_ANCHOR.topY },
+        { x: HOUSE_STAIR_ANCHOR.bottomX, y: HOUSE_STAIR_ANCHOR.bottomY },
+        { x: targetX, y: targetY },
+      ];
+      W.player.moveTarget = { x: HOUSE_STAIR_ANCHOR.galleryMidX, y: HOUSE_STAIR_ANCHOR.galleryMidY };
+    } else {
+      houseWaypointsRef.current = [];
+      W.player.moveTarget = { x: targetX, y: targetY };
+    }
+  };
+
+  // Enter / Exit Full 3D Mochi Manor Estate (10 connected areas across 2 stories)
   const enterHouse3D = (initialRoom?: HouseRoomId) => {
     const W = worldRef.current;
-    const dest = initialRoom ? getHouseRoomCenterWorld(initialRoom) : HOUSE_SPAWN_POS;
+    const dest = initialRoom ? getHouseRoomCenterWorld(initialRoom) : { ...HOUSE_SPAWN_POS, floorY: 0 };
+    const nextFloorY = dest.floorY ?? 0;
     W.player.x = dest.x;
     W.player.y = dest.y;
     W.player.vx = 0;
@@ -3315,6 +3436,7 @@ export default function App() {
     W.player.dash = 0;
     W.player.moveTarget = null;
     pendingHouseTargetRef.current = null;
+    houseWaypointsRef.current = [];
     W.player.sky = false;
     W.player.dive = false;
     W.player.swim = false;
@@ -3322,7 +3444,9 @@ export default function App() {
     W.player.glowdeep = false;
     W.player.moonroad = false;
     W.player.house = true;
+    W.player.houseFloorY = nextFloorY;
     W.player.housePose = null;
+    W.player.outdoorPose = null;
     W.player.isWingFlapping = false;
     W.player.isDivingPose = false;
     W.player.realmTransition = null;
@@ -3345,9 +3469,10 @@ export default function App() {
       glowdeep: false,
       moonroad: false,
       house: true,
+      houseFloorY: nextFloorY,
     });
     audio.chime();
-    showToast(`🏡 Welcome inside ${playerLookRef.current.name || 'Mochi'}'s 3D House!`);
+    showToast(`🏡 Welcome inside ${playerLookRef.current.name || 'Mochi'}'s Two-Story 3D Manor!`);
   };
 
   const exitHouse3D = () => {
@@ -3355,7 +3480,9 @@ export default function App() {
     const doorX = W.playerHomePortal?.doorX ?? 136 * T + T / 2;
     const doorY = (W.playerHomePortal?.doorY ?? 133 * T + 12) + 14;
     W.player.house = false;
+    W.player.houseFloorY = 0;
     W.player.housePose = null;
+    W.player.outdoorPose = null;
     W.player.sky = false;
     W.player.dive = false;
     W.player.glowdeep = false;
@@ -3368,12 +3495,21 @@ export default function App() {
     W.player.vy = 0;
     W.player.moveTarget = null;
     pendingHouseTargetRef.current = null;
+    houseWaypointsRef.current = [];
     W.player.isWingFlapping = false;
     W.player.isDivingPose = false;
     W.player.realmTransition = null;
     W.player.z = 0;
     W.player.vz = 0;
     W.player.jumpCount = 0;
+    W.houseLiveEffects.harpPlayUntil = 0;
+    W.houseLiveEffects.easelPaintUntil = 0;
+    W.houseLiveEffects.feastToastUntil = 0;
+    W.houseLiveEffects.matchaSipUntil = 0;
+    W.houseLiveEffects.telescopeGazeUntil = 0;
+    W.houseLiveEffects.mirrorAdmireUntil = 0;
+    W.houseLiveEffects.wardrobeOpenUntil = 0;
+    W.houseLiveEffects.chinaOpenUntil = 0;
     W.companionPos.x = doorX - 24;
     W.companionPos.y = doorY + 4;
     setHousePose(null);
@@ -3394,6 +3530,7 @@ export default function App() {
       glowdeep: false,
       moonroad: false,
       house: false,
+      houseFloorY: 0,
     });
     audio.pop();
     showToast('🏡 Stepped onto your front porch on Lantern Isle!');
@@ -3407,9 +3544,11 @@ export default function App() {
     }
     const dest = getHouseRoomCenterWorld(room);
     W.player.housePose = null;
+    W.player.houseFloorY = dest.floorY ?? 0;
     setHousePose(null);
     setHousePanelMode('none');
     pendingHouseTargetRef.current = null;
+    houseWaypointsRef.current = [];
     W.player.x = dest.x;
     W.player.y = dest.y;
     W.player.vx = 0;
@@ -3423,6 +3562,7 @@ export default function App() {
       x: dest.x,
       y: dest.y,
       house: true,
+      houseFloorY: dest.floorY ?? 0,
     }));
     audio.pop();
   };
@@ -3456,6 +3596,18 @@ export default function App() {
   const handleHouseCookItem = (recipe: 'muffin' | 'tart' | 'tea' | 'cocoa' | 'parfait') => {
     const W = worldRef.current;
     const nowMs = Date.now();
+    if (W.player.house) {
+      const targetStationId: HouseInteractionAction =
+        recipe === 'muffin' || recipe === 'tart'
+          ? 'bake_muffin'
+          : recipe === 'tea' || recipe === 'cocoa'
+          ? 'brew_tea'
+          : 'icebox_snack';
+      const stationItem = HOUSE_INTERACTABLES.find((it) => it.id === targetStationId && it.poseSpot);
+      if (stationItem && W.player.housePose?.spotId !== targetStationId) {
+        enterHousePoseFromItem(stationItem, { durationMs: 2800 });
+      }
+    }
     if (recipe === 'muffin') {
       W.houseLiveEffects.ovenBakeUntil = nowMs + 7000;
       setCottageState((prev) => {
@@ -3466,7 +3618,7 @@ export default function App() {
       W.player.st = Math.min(100, W.player.st + 25);
       setStamina(Math.round(W.player.st));
       audio.chime();
-      showToast('🧁 Baked warm Honey Cloud Muffins (+25% ⚡ Stamina)!');
+      showToast('🧁 Baked warm Honey Cloud Muffins in the 3D oven (+25% ⚡)!');
     } else if (recipe === 'tart') {
       W.houseLiveEffects.ovenBakeUntil = nowMs + 7000;
       setCottageState((prev) => {
@@ -3485,7 +3637,7 @@ export default function App() {
       W.player.mp = Math.min(100, W.player.mp + 30);
       setMana(Math.round(W.player.mp));
       audio.chime();
-      showToast('🫖 Steeped Starlight Chamomile Tea (+30% ✨ Mana)!');
+      showToast('🫖 Steeped Starlight Chamomile Tea at the copper kettle (+30% ✨)!');
     } else if (recipe === 'cocoa') {
       W.houseLiveEffects.kettleSteamUntil = nowMs + 7000;
       W.player.st = Math.min(100, W.player.st + 15);
@@ -3501,7 +3653,7 @@ export default function App() {
       setStamina(Math.round(W.player.st));
       setMana(Math.round(W.player.mp));
       audio.pop();
-      showToast('🍓 Enjoyed a Chilled Icebox Berry Parfait (+15% ⚡ & +15% ✨)!');
+      showToast('🍓 Chilled Berry Parfait fresh from the 3D icebox (+15% ⚡ & +15% ✨)!');
     }
   };
 
@@ -3597,19 +3749,28 @@ export default function App() {
     const nowMs = Date.now();
     const poseSpotItem = HOUSE_INTERACTABLES.find((item) => item.id === action && item.poseSpot);
 
-    if (poseSpotItem && W.player.house) {
-      if (W.player.housePose?.spotId === action) {
-        standUpFromHousePose();
-        return;
-      }
-      enterHousePoseFromItem(poseSpotItem);
+    if (poseSpotItem && W.player.house && W.player.housePose?.spotId === action) {
+      standUpFromHousePose();
+      return;
     }
+
+    const enterActionPose = (opts?: {
+      durationMs?: number;
+      onCompleteModal?: HousePoseState['onCompleteModal'];
+      onCompleteMirrorKind?: HousePoseState['onCompleteMirrorKind'];
+    }) => {
+      if (poseSpotItem && W.player.house) {
+        enterHousePoseFromItem(poseSpotItem, opts);
+      }
+    };
 
     switch (action) {
       case 'exit_house':
         exitHouse3D();
         return;
       case 'toggle_fireplace': {
+        enterActionPose({ durationMs: 1700 });
+        W.houseLiveEffects.fireplacePokeUntil = nowMs + 2800;
         const nextLit = !(curCottage.fireplaceLit !== false);
         setCottageState((prev) => {
           const next = { ...prev, fireplaceLit: nextLit };
@@ -3617,10 +3778,34 @@ export default function App() {
           return next;
         });
         audio.pop();
-        showToast(nextLit ? '🔥 Crackling logs lit up the 3D hearth!' : '🔥 Banked the hearth embers.');
+        showToast(nextLit ? '🔥 Stoked crackling logs across the 3D hearth!' : '🔥 Banked the hearth embers.');
+        return;
+      }
+      case 'check_clock': {
+        enterActionPose({ durationMs: 1900 });
+        W.houseLiveEffects.clockChimeUntil = nowMs + 3400;
+        const skyClock = getSkyTimeInfo(W.time, Boolean(settingsRef.current.night));
+        const liveW = weatherRef.current.currentWeather;
+        audio.chime();
+        showToast(`🕰️ Mantel Clock chimes ${skyClock.icon} ${skyClock.label} · ${liveW.icon} ${liveW.name}!`);
+        return;
+      }
+      case 'play_piano': {
+        enterActionPose();
+        W.houseLiveEffects.musicNotesUntil = nowMs + 7000;
+        W.player.mp = Math.min(100, W.player.mp + 8);
+        setMana(Math.round(W.player.mp));
+        audio.playMusicBox(curCottage.musicBoxSong);
+        setCottageState((prev) => {
+          const next = { ...prev, furnitureInteractCount: (prev.furnitureInteractCount || 0) + 1 };
+          cottageStateRef.current = next;
+          return next;
+        });
+        showToast('🎹 Playing sunlit arpeggios on the Parlour Piano (+8% ✨)!');
         return;
       }
       case 'play_music_box': {
+        enterActionPose({ durationMs: 2300 });
         W.houseLiveEffects.musicNotesUntil = nowMs + 6500;
         audio.playMusicBox(curCottage.musicBoxSong);
         setCottageState((prev) => {
@@ -3628,18 +3813,20 @@ export default function App() {
           cottageStateRef.current = next;
           return next;
         });
-        showToast('🎠 Carousel music box is chiming your Song Weaver melody!');
+        showToast('🎠 Wound the Carousel Music Box — chiming your Song Weaver melody!');
         return;
       }
       case 'lounge_sofa':
+        enterActionPose();
         W.player.st = Math.min(100, W.player.st + 15);
         W.player.mp = Math.min(100, W.player.mp + 10);
         setStamina(Math.round(W.player.st));
         setMana(Math.round(W.player.mp));
         audio.pop();
-        showToast('🛋️ Seated on the Cloud Sofa (+⚡ & +✨ regenerating) — move to stand up!');
+        showToast('🛋️ Seated on the Cloud Sofa (+⚡ & +✨ regenerating)!');
         return;
       case 'sit_hearth_chair':
+        enterActionPose();
         W.player.st = Math.min(100, W.player.st + 12);
         W.player.mp = Math.min(100, W.player.mp + 10);
         setStamina(Math.round(W.player.st));
@@ -3647,27 +3834,53 @@ export default function App() {
         audio.pop();
         showToast('🪑 Curled up by the warm brick hearth (+⚡ & +✨)!');
         return;
+      case 'sit_cushion':
+        enterActionPose();
+        W.player.st = Math.min(100, W.player.st + 10);
+        W.player.mp = Math.min(100, W.player.mp + 10);
+        setStamina(Math.round(W.player.st));
+        setMana(Math.round(W.player.mp));
+        audio.pop();
+        showToast('🟣 Perched cozily on the Velvet Floor Cushion (+10% ⚡ & +10% ✨)!');
+        return;
       case 'bake_muffin':
+        enterActionPose({ durationMs: 2800 });
         handleHouseCookItem('muffin');
         setHousePanelMode('kitchen');
         return;
       case 'brew_tea':
+        enterActionPose({ durationMs: 2800 });
         handleHouseCookItem('tea');
         setHousePanelMode('kitchen');
         return;
+      case 'open_pantry':
+        enterActionPose({ durationMs: 2200 });
+        W.houseLiveEffects.pantryBounceUntil = nowMs + 4000;
+        W.player.st = Math.min(100, W.player.st + 8);
+        W.player.mp = Math.min(100, W.player.mp + 6);
+        setStamina(Math.round(W.player.st));
+        setMana(Math.round(W.player.mp));
+        setHousePanelMode('kitchen');
+        audio.pop();
+        showToast('🫙 Sorted the Pantry & Spice Shelf jars!');
+        return;
       case 'icebox_snack':
+        enterActionPose({ durationMs: 2600 });
         handleHouseCookItem('parfait');
         setHousePanelMode('kitchen');
         return;
       case 'sit_kitchen':
+      case 'sit_dining_west':
+        enterActionPose();
         W.player.st = Math.min(100, W.player.st + 12);
         W.player.mp = Math.min(100, W.player.mp + 8);
         setStamina(Math.round(W.player.st));
         setMana(Math.round(W.player.mp));
         audio.pop();
-        showToast('🥐 Seated at the Cedar Breakfast Table (+12% ⚡, +8% ✨)!');
+        showToast('🥐 Seated at the Cedar Dining Table (+12% ⚡, +8% ✨)!');
         return;
       case 'rest_bed':
+        enterActionPose();
         W.player.st = 100;
         W.player.mp = 100;
         W.player.o2 = 100;
@@ -3675,9 +3888,10 @@ export default function App() {
         setMana(100);
         setAir(100);
         audio.chime();
-        showToast('🛏️ Tucked into the Patchwork Bed — sleeping soundly (100% ⚡ ✨ 🫧)! Move to wake up.');
+        showToast('🛏️ Tucked into the Patchwork Bed — sleeping soundly!');
         return;
       case 'toggle_lamp': {
+        enterActionPose({ durationMs: 1200 });
         const nextLamp = !(curCottage.lampOn !== false);
         setCottageState((prev) => {
           const next = { ...prev, lampOn: nextLamp };
@@ -3689,40 +3903,112 @@ export default function App() {
         return;
       }
       case 'open_wardrobe':
-        setActiveModal('wardrobe');
+        enterActionPose({ durationMs: 1100, onCompleteModal: 'wardrobe' });
+        W.houseLiveEffects.wardrobeOpenUntil = nowMs + 4200;
+        audio.pop();
+        showToast('👒 Swinging open the Carved Oak Wardrobe...');
+        return;
+      case 'use_dresser':
+        enterActionPose({
+          durationMs: 1150,
+          onCompleteModal: 'mirror',
+          onCompleteMirrorKind: 'vanity_pearl',
+        });
+        W.houseLiveEffects.mirrorSplashUntil = nowMs + 3500;
+        W.houseLiveEffects.mirrorAdmireUntil = nowMs + 6000;
+        W.player.st = Math.min(100, W.player.st + 10);
+        W.player.mp = Math.min(100, W.player.mp + 10);
+        setStamina(Math.round(W.player.st));
+        setMana(Math.round(W.player.mp));
+        audio.chime();
+        showToast('🪞 Stepping up to the Pearl Vanity Mirror (+10% ⚡ & +10% ✨)...');
+        return;
+      case 'sit_bedroom_pouf':
+        enterActionPose();
+        W.player.st = Math.min(100, W.player.st + 10);
+        W.player.mp = Math.min(100, W.player.mp + 12);
+        setStamina(Math.round(W.player.st));
+        setMana(Math.round(W.player.mp));
+        audio.pop();
+        showToast('🌙 Resting on the Velvet Moon Pouf (+10% ⚡ & +12% ✨)!');
         return;
       case 'open_songweaver':
-        setActiveModal('songweaver');
+        enterActionPose({ durationMs: 1050, onCompleteModal: 'songweaver' });
+        W.houseLiveEffects.scrollCraftUntil = nowMs + 3200;
+        audio.pop();
+        showToast('🎼 Sitting down at the Song Weaver Desk...');
         return;
       case 'sit_study':
+        enterActionPose();
         W.player.st = Math.min(100, W.player.st + 8);
         W.player.mp = Math.min(100, W.player.mp + 14);
         setStamina(Math.round(W.player.st));
         setMana(Math.round(W.player.mp));
         audio.pop();
-        showToast('📖 Seated at the Study Writing Desk — reading storybook lore (+14% ✨ Mana)!');
+        showToast('📖 Reading at the Study Writing Desk (+14% ✨ Mana)!');
         return;
       case 'read_book': {
+        enterActionPose();
         W.player.mp = Math.min(100, W.player.mp + 8);
         setMana(Math.round(W.player.mp));
         setHousePanelIndex((prev) => (prev + 1) % HOUSE_BOOKSHELF_CHAPTERS.length);
         setHousePanelMode('bookshelf');
         audio.chime();
-        showToast('📚 Pulled a gilded Archipelago folio from the study shelf (+8% ✨)!');
+        showToast('📚 Pulled an Archipelago folio from the study shelf (+8% ✨)!');
         return;
       }
-      case 'stargaze': {
-        W.houseLiveEffects.telescopeGazeUntil = nowMs + 10000;
+      case 'spin_globe':
+        enterActionPose({ durationMs: 2400 });
+        W.houseLiveEffects.globeSpinUntil = nowMs + 5000;
+        W.houseLiveEffects.musicNotesUntil = nowMs + 4200;
+        W.player.mp = Math.min(100, W.player.mp + 14);
+        setMana(Math.round(W.player.mp));
+        audio.chime();
+        showToast('🔮 Spun the Crystal Armillary Globe — rings humming (+14% ✨)!');
+        return;
+      case 'craft_scroll':
+        enterActionPose({ durationMs: 2800 });
+        W.houseLiveEffects.scrollCraftUntil = nowMs + 4500;
         W.player.mp = Math.min(100, W.player.mp + 12);
         setMana(Math.round(W.player.mp));
-        setHousePanelIndex(Math.floor(Math.random() * HOUSE_STARGAZE_READINGS.length));
+        audio.chime();
+        showToast('📜 Inking a fresh Starlight Calligraphy Scroll (+12% ✨)!');
+        return;
+      case 'stargaze': {
+        enterActionPose();
+        W.houseLiveEffects.telescopeGazeUntil = nowMs + 120000;
+        W.player.mp = Math.min(100, W.player.mp + 12);
+        setMana(Math.round(W.player.mp));
         setHousePanelMode('telescope');
         audio.chime();
-        showToast('🔭 Peering through the Brass Observatory Telescope (+12% ✨ Mana)!');
+        showToast('🔭 Peering through the Brass Observatory Telescope — tap Eyepiece to zoom skies!');
         return;
       }
+      case 'read_starmap': {
+        enterActionPose({ durationMs: 2400 });
+        W.houseLiveEffects.orrerySpinUntil = nowMs + 5000;
+        const nextForecast = getWeatherForecast(weatherRef.current.currentWeather.id, weatherRef.current.weatherTimer || 30, 1)[0];
+        const skyInfo = getSkyTimeInfo(W.time, Boolean(settingsRef.current.night));
+        W.player.mp = Math.min(100, W.player.mp + 10);
+        setMana(Math.round(W.player.mp));
+        audio.chime();
+        showToast(
+          `🗺️ Brass Orrery (${skyInfo.icon} ${skyInfo.label}): ${nextForecast.weather.icon} ${nextForecast.weather.name} in ~${Math.max(1, Math.round(nextForecast.startsInSec))}s (+10% ✨)`
+        );
+        return;
+      }
+      case 'sit_observatory':
+        enterActionPose();
+        W.player.st = Math.min(100, W.player.st + 12);
+        W.player.mp = Math.min(100, W.player.mp + 15);
+        setStamina(Math.round(W.player.st));
+        setMana(Math.round(W.player.mp));
+        audio.pop();
+        showToast('✨ Gazing out from the Observatory Loft Pouf (+12% ⚡ & +15% ✨)!');
+        return;
       case 'water_sunroom': {
-        W.houseLiveEffects.wateringCanUntil = nowMs + 4800;
+        enterActionPose({ durationMs: 3000 });
+        W.houseLiveEffects.wateringCanUntil = nowMs + 5200;
         if (!curCottage.gardenPlots || curCottage.gardenPlots.length === 0) {
           handleHousePlantSunroom();
           return;
@@ -3741,13 +4027,39 @@ export default function App() {
             return next;
           });
           audio.chime();
-          showToast('🚿 Copper watering can misted every 3D sunroom sprout!');
+          showToast('🚿 Pouring copper watering can mist over every 3D sunroom sprout!');
         } else {
           handleHouseHarvestSunroom();
         }
         return;
       }
+      case 'open_sunroom': {
+        enterActionPose({ durationMs: 2200 });
+        const plots = curCottage.gardenPlots || [];
+        if (plots.some((p) => (p.stage || 1) >= 3)) {
+          handleHouseHarvestSunroom();
+        } else if (plots.length < 6) {
+          handleHousePlantSunroom();
+        } else {
+          W.houseLiveEffects.wateringCanUntil = nowMs + 4800;
+          setCottageState((prev) => {
+            const next = {
+              ...prev,
+              gardenPlots: prev.gardenPlots.map((p) => ({
+                ...p,
+                stage: Math.min(3, (p.stage || 1) + 1),
+              })),
+            };
+            cottageStateRef.current = next;
+            return next;
+          });
+          audio.chime();
+          showToast('🌱 Tended & misted every cedar planter pot in the 3D Sunroom!');
+        }
+        return;
+      }
       case 'sit_sunroom':
+        enterActionPose();
         W.player.st = Math.min(100, W.player.st + 12);
         W.player.mp = Math.min(100, W.player.mp + 12);
         setStamina(Math.round(W.player.st));
@@ -3755,11 +4067,32 @@ export default function App() {
         audio.pop();
         showToast('🌿 Resting on the sunlit Conservatory Bench (+12% ⚡ & +12% ✨)!');
         return;
-      case 'open_sunroom':
+      case 'sit_swing':
+        enterActionPose();
+        W.player.st = Math.min(100, W.player.st + 14);
+        W.player.mp = Math.min(100, W.player.mp + 12);
+        setStamina(Math.round(W.player.st));
+        setMana(Math.round(W.player.mp));
+        audio.pop();
+        showToast('🪴 Swaying gently in the Hanging Rattan Swing Chair (+14% ⚡ & +12% ✨)!');
+        return;
+      case 'touch_birdbath':
+        enterActionPose({ durationMs: 2300 });
+        W.houseLiveEffects.birdbathRippleUntil = nowMs + 4600;
+        W.houseLiveEffects.mirrorSplashUntil = nowMs + 4200;
+        W.player.st = Math.min(100, W.player.st + 12);
+        W.player.mp = Math.min(100, W.player.mp + 10);
+        setStamina(Math.round(W.player.st));
+        setMana(Math.round(W.player.mp));
+        audio.chime();
+        showToast('⛲ Rippled cool crystal water in the Conservatory Birdbath (+12% ⚡ & +10% ✨)!');
+        return;
       case 'open_aquarium':
-        setActiveModal('cottage');
+        enterActionPose({ durationMs: 2800 });
+        handleHouseFeedAquarium();
         return;
       case 'soak_tub': {
+        enterActionPose();
         if (curCottage.tubFilled === false) {
           setCottageState((prev) => {
             const next = { ...prev, tubFilled: true };
@@ -3772,7 +4105,7 @@ export default function App() {
         setStamina(Math.round(W.player.st));
         setMana(Math.round(W.player.mp));
         audio.chime();
-        showToast('🛁 Stepped into steaming lavender cedar bathwater! (+35% ⚡ & +10% ✨)');
+        showToast('🛁 Soaking in steaming lavender cedar bathwater (+35% ⚡ & +10% ✨)!');
         return;
       }
       case 'toggle_bubbles': {
@@ -3801,6 +4134,7 @@ export default function App() {
         return;
       }
       case 'sit_bath':
+        enterActionPose();
         W.player.st = Math.min(100, W.player.st + 10);
         W.player.mp = Math.min(100, W.player.mp + 8);
         setStamina(Math.round(W.player.st));
@@ -3809,14 +4143,122 @@ export default function App() {
         showToast('🪑 Resting on the warm Cedar Bath Stool (+10% ⚡, +8% ✨)!');
         return;
       case 'freshen_mirror':
+        enterActionPose({
+          durationMs: 1200,
+          onCompleteModal: 'mirror',
+          onCompleteMirrorKind: 'bath_gold',
+        });
         W.houseLiveEffects.mirrorSplashUntil = nowMs + 4200;
+        W.houseLiveEffects.mirrorAdmireUntil = nowMs + 6000;
         W.player.st = Math.min(100, W.player.st + 10);
         W.player.mp = Math.min(100, W.player.mp + 5);
         setStamina(Math.round(W.player.st));
         setMana(Math.round(W.player.mp));
         audio.chime();
-        showToast('🪞 Splashed fresh spring water at the pearl mirror (+10% ⚡, +5% ✨)!');
+        showToast('🪞 Splashing cool water at the Gilded Bathhouse Mirror...');
         return;
+      case 'admire_full_mirror':
+        enterActionPose({
+          durationMs: 1150,
+          onCompleteModal: 'mirror',
+          onCompleteMirrorKind: 'atelier_full',
+        });
+        W.houseLiveEffects.mirrorAdmireUntil = nowMs + 6500;
+        W.player.mp = Math.min(100, W.player.mp + 10);
+        setMana(Math.round(W.player.mp));
+        audio.chime();
+        showToast('🪞 Striking a pose before the Full-Length Atelier Cheval Mirror...');
+        return;
+      case 'dining_feast':
+        enterActionPose();
+        W.houseLiveEffects.feastToastUntil = nowMs + 120000;
+        W.player.st = Math.min(100, W.player.st + 32);
+        W.player.mp = Math.min(100, W.player.mp + 18);
+        setStamina(Math.round(W.player.st));
+        setMana(Math.round(W.player.mp));
+        audio.chime();
+        showToast('🍰 Dining at the Banquet Hall Feast (+32% ⚡, +18% ✨)!');
+        return;
+      case 'sit_dining_chair':
+        enterActionPose();
+        W.player.st = Math.min(100, W.player.st + 14);
+        W.player.mp = Math.min(100, W.player.mp + 10);
+        setStamina(Math.round(W.player.st));
+        setMana(Math.round(W.player.mp));
+        audio.pop();
+        showToast('🪑 Seated on a crimson velvet banquet chair (+14% ⚡, +10% ✨)!');
+        return;
+      case 'admire_china':
+        enterActionPose({ durationMs: 2400 });
+        W.houseLiveEffects.chinaOpenUntil = nowMs + 4800;
+        W.player.mp = Math.min(100, W.player.mp + 12);
+        setMana(Math.round(W.player.mp));
+        audio.chime();
+        showToast('🏺 Opened the glass China Hutch to admire heirloom porcelain (+12% ✨)!');
+        return;
+      case 'paint_easel':
+        enterActionPose();
+        W.houseLiveEffects.easelPaintUntil = nowMs + 120000;
+        W.houseLiveEffects.easelStrokeCount = (W.houseLiveEffects.easelStrokeCount || 0) + 1;
+        W.player.mp = Math.min(100, W.player.mp + 20);
+        setMana(Math.round(W.player.mp));
+        audio.chime();
+        showToast('🎨 Painting sunlit meadow strokes on the Atelier canvas (+20% ✨)!');
+        return;
+      case 'lounge_atelier':
+        enterActionPose();
+        W.player.st = Math.min(100, W.player.st + 18);
+        W.player.mp = Math.min(100, W.player.mp + 12);
+        setStamina(Math.round(W.player.st));
+        setMana(Math.round(W.player.mp));
+        audio.pop();
+        showToast('🛋️ Reclining on the Atelier Velvet Fainting Chaise (+18% ⚡, +12% ✨)!');
+        return;
+      case 'play_harp':
+        enterActionPose();
+        W.houseLiveEffects.harpPlayUntil = nowMs + 120000;
+        W.houseLiveEffects.musicNotesUntil = nowMs + 7000;
+        W.player.mp = Math.min(100, W.player.mp + 16);
+        setMana(Math.round(W.player.mp));
+        audio.playMusicBox(curCottage.musicBoxSong);
+        showToast('🎻 Strumming celestial chords across the Golden Concert Harp (+16% ✨)!');
+        return;
+      case 'drink_matcha':
+        enterActionPose();
+        W.houseLiveEffects.matchaSipUntil = nowMs + 120000;
+        W.houseLiveEffects.kettleSteamUntil = nowMs + 120000;
+        W.player.st = Math.min(100, W.player.st + 18);
+        W.player.mp = Math.min(100, W.player.mp + 28);
+        setStamina(Math.round(W.player.st));
+        setMana(Math.round(W.player.mp));
+        audio.chime();
+        showToast('🍵 Sipping emerald Ujicha matcha in the Moonlight Tea Loft (+18% ⚡, +28% ✨)!');
+        return;
+      case 'sit_tea_loft':
+        enterActionPose();
+        W.player.st = Math.min(100, W.player.st + 16);
+        W.player.mp = Math.min(100, W.player.mp + 16);
+        setStamina(Math.round(W.player.st));
+        setMana(Math.round(W.player.mp));
+        audio.pop();
+        showToast('🌙 Lounging beneath skylight moonbeams on the Tea Loft Daybed (+16% ⚡, +16% ✨)!');
+        return;
+      case 'toggle_incense': {
+        enterActionPose({ durationMs: 1500 });
+        const nextIncense = !(curCottage.incenseLit !== false);
+        setCottageState((prev) => {
+          const next = { ...prev, incenseLit: nextIncense };
+          cottageStateRef.current = next;
+          return next;
+        });
+        if (nextIncense) {
+          W.player.mp = Math.min(100, W.player.mp + 12);
+          setMana(Math.round(W.player.mp));
+        }
+        audio.pop();
+        showToast(nextIncense ? '🪔 Lit fragrant Lavender Cedar Incense in the Spa (+12% ✨)!' : '🪔 Banked the aromatic spa incense.');
+        return;
+      }
     }
   };
   houseActionFnRef.current = handleHouseAction;
@@ -3919,6 +4361,9 @@ export default function App() {
     W.player.swim = false;
     W.player.wasSwimming = false;
     W.player.house = false;
+    W.player.houseFloorY = 0;
+    W.player.housePose = null;
+    W.player.outdoorPose = null;
     W.player.isWingFlapping = false;
     W.player.isDivingPose = false;
     W.player.realmTransition = null;
@@ -3940,6 +4385,7 @@ export default function App() {
       glowdeep: W.player.glowdeep,
       moonroad: W.player.moonroad,
       house: false,
+      houseFloorY: 0,
     });
     W.magicRings.push({ x: destX, y: destY, t: 0, m: 1.0, r: 170, c: layer === 3 ? '#64f5c1' : '#ffd23f' });
     audio.teleportWarp();
@@ -4606,7 +5052,7 @@ export default function App() {
     // Environmental Helper 3: Check solid tile at arbitrary world coordinates (for safe Glimmer Step blink)
     const isPointSolidForBlink = (px: number, py: number) => {
       if (W.player.house) {
-        return W.dreamwalkTimer > 0 ? false : isHouseInteriorBlocked(px, py);
+        return W.dreamwalkTimer > 0 ? false : isHouseInteriorBlocked(px, py, W.player.houseFloorY || 0);
       }
       const checkTile = (tx: number, ty: number) => {
         if (tx < 1 || ty < 1 || tx >= N - 1 || ty >= N - 1) return true;
@@ -5766,7 +6212,9 @@ export default function App() {
       W.player.glowdeep = town.w === 3;
       W.player.moonroad = town.w === 4;
       W.player.house = false;
+      W.player.houseFloorY = 0;
       W.player.housePose = null;
+      W.player.outdoorPose = null;
       setHousePose(null);
       W.companionPos.x = destX - 24;
       W.companionPos.y = destY + 4;
@@ -5801,6 +6249,7 @@ export default function App() {
         glowdeep: W.player.glowdeep,
         moonroad: W.player.moonroad,
         house: false,
+        houseFloorY: 0,
       });
 
       audio.teleportWarp();
@@ -6139,7 +6588,9 @@ export default function App() {
       W.player.glowdeep = false;
       W.player.moonroad = false;
       W.player.house = false;
+      W.player.houseFloorY = 0;
       W.player.housePose = null;
+      W.player.outdoorPose = null;
       pendingHouseTargetRef.current = null;
       setHousePose(null);
       setHousePanelMode('none');
@@ -6177,6 +6628,7 @@ export default function App() {
         glowdeep: false,
         moonroad: false,
         house: false,
+        houseFloorY: 0,
       });
       snapCamera();
     },
@@ -6490,6 +6942,7 @@ export default function App() {
             py = safeLoaded.y;
           }
         }
+        const loadedFloorY = house ? resolveHouseElevation(px, py, 0) : 0;
         W.player.x = px;
         W.player.y = py;
         W.player.sky = sky;
@@ -6497,6 +6950,8 @@ export default function App() {
         W.player.glowdeep = glowdeep;
         W.player.moonroad = moonroad;
         W.player.house = house;
+        W.player.houseFloorY = loadedFloorY;
+        W.player.outdoorPose = null;
         W.player.isWingFlapping = false;
         W.player.isDivingPose = false;
         W.player.realmTransition = null;
@@ -6513,6 +6968,7 @@ export default function App() {
           glowdeep,
           moonroad,
           house,
+          houseFloorY: loadedFloorY,
         });
         snapCamera();
       }
@@ -6688,12 +7144,163 @@ export default function App() {
   }, []);
   const handleStableTownInteract = useCallback(() => {
     const act = nearbyTownActionRef.current;
-    if (!act) return;
+    const W = worldRef.current;
+    if (!act && !W.player.outdoorPose) return;
     audio.init();
-    setActiveMarketTown(act.townName);
-    setMarketInitialTab(act.kind);
-    setActiveModal('market');
-  }, []);
+    if (W.player.outdoorPose || act?.kind === 'stand_up') {
+      standUpFromOutdoorPose(false);
+      return;
+    }
+    if (!act) return;
+    if (act.kind === 'market' || act.kind === 'board') {
+      setActiveMarketTown(act.townName);
+      setMarketInitialTab(act.kind);
+      setActiveModal('market');
+      return;
+    }
+    const target = nearbyTownWorldTargetRef.current;
+    if (!target) return;
+    if (act.kind === 'bench') {
+      const exitX = W.player.x;
+      const exitY = W.player.y;
+      W.player.outdoorPose = {
+        mode: 'sit',
+        x: target.x,
+        y: target.y,
+        elevationY: 0.3,
+        facingYaw: 0,
+        exitX,
+        exitY,
+        label: act.label,
+      };
+      W.player.x = target.x;
+      W.player.y = target.y;
+      W.player.vx = 0;
+      W.player.vy = 0;
+      W.player.moveTarget = null;
+      outdoorPoseEnteredAtRef.current = performance.now();
+      W.player.st = Math.min(100, W.player.st + 10);
+      setStamina(Math.round(W.player.st));
+      audio.pop();
+      showToast('🪑 Resting on the 3D Oak Bench (+⚡ & +✨ regenerating) — move to stand up!');
+      return;
+    }
+    if (act.kind === 'bistro') {
+      const tx = act.tx ?? Math.floor(target.x / T);
+      const ty = act.ty ?? Math.floor(target.y / T);
+      const rotY = hash(tx, ty, 601) * Math.PI;
+      const s1x = target.x - 0.58 * T * Math.cos(rotY);
+      const s1y = target.y + 0.58 * T * Math.sin(rotY);
+      const s2x = target.x + 0.58 * T * Math.cos(rotY);
+      const s2y = target.y - 0.58 * T * Math.sin(rotY);
+      const d1 = Math.hypot(W.player.x - s1x, W.player.y - s1y);
+      const d2 = Math.hypot(W.player.x - s2x, W.player.y - s2y);
+      const seatX = d1 <= d2 ? s1x : s2x;
+      const seatY = d1 <= d2 ? s1y : s2y;
+      const facingYaw = Math.atan2(target.x - seatX, target.y - seatY);
+      const exitX = W.player.x;
+      const exitY = W.player.y;
+      W.player.outdoorPose = {
+        mode: 'sit',
+        x: seatX,
+        y: seatY,
+        elevationY: 0.34,
+        facingYaw,
+        exitX,
+        exitY,
+        label: act.label,
+      };
+      W.player.x = seatX;
+      W.player.y = seatY;
+      W.player.vx = 0;
+      W.player.vy = 0;
+      W.player.moveTarget = null;
+      outdoorPoseEnteredAtRef.current = performance.now();
+      W.player.st = Math.min(100, W.player.st + 12);
+      W.player.mp = Math.min(100, W.player.mp + 10);
+      setStamina(Math.round(W.player.st));
+      setMana(Math.round(W.player.mp));
+      audio.chime();
+      showToast('🍵 Sipping warm café tea at the 3D Bistro Table (+⚡ & +✨)!');
+      return;
+    }
+    if (act.kind === 'well') {
+      const key = `${act.tx ?? 0},${act.ty ?? 0}`;
+      const nowSec = W.time;
+      const lastWish = wellCooldownsRef.current[key] ?? -999;
+      W.player.st = Math.min(100, W.player.st + 16);
+      W.player.mp = Math.min(100, W.player.mp + 16);
+      setStamina(Math.round(W.player.st));
+      setMana(Math.round(W.player.mp));
+      spawnMagicRing(W.magicRings, { x: target.x, y: target.y, m: 0.7, r: 72, c: '#7de8ff' });
+      audio.chime();
+      if (nowSec - lastWish >= 20) {
+        wellCooldownsRef.current[key] = nowSec;
+        setCoins((c) => c + 4);
+        setTotalCoins((c) => c + 4);
+        spawnWorldPopup(target.x, target.y - 22, '🪙 +4 Lucky Wish!', '#ffe875');
+        showToast(`⛲ Made a wish at the ${act.townName} Wishing Well (+4 🪙, +16% ⚡ & +16% ✨)!`);
+      } else {
+        showToast(`⛲ Refreshed by crisp spring water from the ${act.townName} Well (+16% ⚡ & +16% ✨)!`);
+      }
+      return;
+    }
+    if (act.kind === 'fountain') {
+      W.player.st = Math.min(100, W.player.st + 22);
+      W.player.mp = Math.min(100, W.player.mp + 18);
+      setStamina(Math.round(W.player.st));
+      setMana(Math.round(W.player.mp));
+      spawnMagicRing(W.magicRings, { x: target.x, y: target.y, m: 0.85, r: 90, c: '#a8f0ff' });
+      spawnPooledBurst(W.particles, ['#ffffff', '#9eeeff', '#ffd23f'], 12, 68, target.x, target.y, { life: 0.85, shape: 'spark' });
+      audio.chime();
+      showToast(`✨ Splashed in the ${act.townName} Town Fountain (+22% ⚡ & +18% ✨)!`);
+      return;
+    }
+    if (act.kind === 'signpost') {
+      const sortedTowns = W.towns
+        .filter((tw) => tw.w === 0)
+        .map((tw) => {
+          const txW = tw.x * T + T / 2;
+          const tyW = tw.y * T + T / 2;
+          const dx = txW - target.x;
+          const dy = tyW - target.y;
+          const distTiles = Math.round(Math.hypot(dx, dy) / T);
+          const ns = dy < -T * 2 ? 'N' : dy > T * 2 ? 'S' : '';
+          const ew = dx > T * 2 ? 'E' : dx < -T * 2 ? 'W' : '';
+          return { name: tw.n, distTiles, dir: ns + ew || 'Here' };
+        })
+        .sort((a, b) => a.distTiles - b.distTiles)
+        .slice(0, 2);
+      const summary = sortedTowns.map((t) => `${t.name} (${t.dir}, ${t.distTiles}t)`).join(' · ');
+      audio.pop();
+      showToast(`🪧 Road Signpost: ${summary}`);
+      return;
+    }
+    if (act.kind === 'flower_cart') {
+      W.player.mp = Math.min(100, W.player.mp + 12);
+      setMana(Math.round(W.player.mp));
+      spawnPooledBurst(W.particles, ['#ff9ebb', '#ffd23f', '#ffffff'], 10, 52, target.x, target.y, { life: 0.9, shape: 'petal' });
+      audio.chime();
+      showToast(`💐 Inhaled fresh blossoms from the ${act.townName} Flower Cart (+12% ✨)!`);
+      return;
+    }
+    if (act.kind === 'lantern') {
+      const skyInfo = getSkyTimeInfo(W.time, Boolean(settingsRef.current.night));
+      const curWeatherId = weatherRef.current.currentWeather.id;
+      const litNow = skyInfo.nightWeight > 0.25 || skyInfo.sunsetWeight > 0.25 || curWeatherId === 'aurora' || curWeatherId === 'stardust';
+      W.player.st = Math.min(100, W.player.st + (litNow ? 10 : 5));
+      W.player.mp = Math.min(100, W.player.mp + (litNow ? 10 : 4));
+      setStamina(Math.round(W.player.st));
+      setMana(Math.round(W.player.mp));
+      audio.pop();
+      showToast(
+        litNow
+          ? `🏮 Warmed paws beside the glowing amber Street Lantern (+10% ⚡ & +10% ✨)!`
+          : `🏮 Inspected the wrought-iron Street Lantern (${skyInfo.icon} ${skyInfo.label}) — lights ignite at dusk!`
+      );
+    }
+  }, [showToast, spawnWorldPopup]);
+  townInteractFnRef.current = handleStableTownInteract;
   const handleStableCycleMusic = useCallback(() => cycleMusicFnRef.current(), []);
   const handleStableCycleCamera = useCallback(() => cycleCameraFnRef.current(), []);
   const handleStableOpenMap = useCallback(() => setActiveModal('map'), []);
@@ -7066,18 +7673,26 @@ export default function App() {
       if (W.player.house) {
         audioBiome = 3;
         audio.setBiome(3);
-        const roomId = getHouseRoomAt(W.player.x, W.player.y);
+        const roomId = getHouseRoomAt(W.player.x, W.player.y, W.player.houseFloorY || 0);
         const roomLabel =
           roomId === 'living'
-            ? '🏡 Living Room'
+            ? '🏡 Living Atrium'
             : roomId === 'kitchen'
-            ? '🍳 Kitchen & Tea Bar'
+            ? '🍳 Kitchen & Bakery'
+            : roomId === 'dining'
+            ? '🍽️ Banquet Hall'
             : roomId === 'bedroom'
-            ? '🛏️ Bedroom'
+            ? '🛏️ Master Suite'
             : roomId === 'study'
-            ? '📚 Study & Studio'
+            ? '📚 Grand Library'
+            : roomId === 'observatory'
+            ? '🔭 2F · Sky Observatory'
+            : roomId === 'atelier'
+            ? '🎨 2F · Painter’s Atelier'
+            : roomId === 'tea_loft'
+            ? '🍵 2F · Moonlight Tea Loft'
             : roomId === 'conservatory'
-            ? '🌿 Sunroom Conservatory'
+            ? '🌿 Botanical Sunroom'
             : '🛁 Bath & Reef Spa';
         if (hudSyncRef.current.biome !== roomLabel) {
           hudSyncRef.current.biome = roomLabel;
@@ -7190,10 +7805,19 @@ export default function App() {
             iy = 0;
             W.player.moveTarget = null;
           }
+        } else if (!W.player.house && W.player.outdoorPose) {
+          if (manualInputMag > 0.25 && now - outdoorPoseEnteredAtRef.current > 220) {
+            standUpFromOutdoorPose(true);
+          } else {
+            ix = 0;
+            iy = 0;
+            W.player.moveTarget = null;
+          }
         } else if (manualInputMag > 0.05) {
           // Manual directional input overrides click-to-move destination
           W.player.moveTarget = null;
           pendingHouseTargetRef.current = null;
+          houseWaypointsRef.current = [];
           if (W.player.house && manualInputMag > 0.25) {
             setHousePanelMode((prev) => (prev !== 'none' ? 'none' : prev));
           }
@@ -7202,15 +7826,27 @@ export default function App() {
           const ty = W.player.moveTarget.y - W.player.y;
           const tDist = Math.hypot(tx, ty);
           const pending = W.player.house ? pendingHouseTargetRef.current : null;
-          if (pending && Math.hypot(pending.x - W.player.x, pending.y - W.player.y) <= Math.max(T * 1.15, pending.radius * T * 0.94)) {
+          const sameFloorAsPending = pending
+            ? Math.abs((pending.floorY ?? 0) - (W.player.houseFloorY || 0)) < 1.25
+            : false;
+          if (
+            pending &&
+            sameFloorAsPending &&
+            Math.hypot(pending.x - W.player.x, pending.y - W.player.y) <= Math.max(T * 1.15, pending.radius * T * 0.94)
+          ) {
             W.player.moveTarget = null;
             pendingHouseTargetRef.current = null;
+            houseWaypointsRef.current = [];
             houseActionFnRef.current(pending.action);
           } else if (tDist < 9) {
-            W.player.moveTarget = null;
-            if (pending) {
-              pendingHouseTargetRef.current = null;
-              houseActionFnRef.current(pending.action);
+            if (W.player.house && houseWaypointsRef.current.length > 0) {
+              W.player.moveTarget = houseWaypointsRef.current.shift()!;
+            } else {
+              W.player.moveTarget = null;
+              if (pending && sameFloorAsPending) {
+                pendingHouseTargetRef.current = null;
+                houseActionFnRef.current(pending.action);
+              }
             }
           } else {
             ix = tx / tDist;
@@ -7350,6 +7986,7 @@ export default function App() {
                 glowdeep: false,
                 moonroad: false,
                 house: false,
+                houseFloorY: 0,
               });
             }
             const u2 = (p - switchAt) / (1 - switchAt);
@@ -7402,6 +8039,7 @@ export default function App() {
                 glowdeep: false,
                 moonroad: false,
                 house: false,
+                houseFloorY: 0,
               });
             }
             const u2 = (p - switchAt) / (1 - switchAt);
@@ -7459,6 +8097,7 @@ export default function App() {
                 glowdeep: false,
                 moonroad: false,
                 house: false,
+                houseFloorY: 0,
               });
             }
             const u2 = (p - switchAt) / (1 - switchAt);
@@ -7509,6 +8148,7 @@ export default function App() {
                 glowdeep: false,
                 moonroad: false,
                 house: false,
+                houseFloorY: 0,
               });
             }
             const u2 = (p - switchAt) / (1 - switchAt);
@@ -7586,6 +8226,7 @@ export default function App() {
             glowdeep: W.player.glowdeep,
             moonroad: W.player.moonroad,
             house: W.player.house,
+            houseFloorY: W.player.houseFloorY || 0,
           });
           if (doneCb) doneCb();
         }
@@ -7970,7 +8611,7 @@ export default function App() {
 
       const isPosBlocked = (px: number, py: number) => {
         if (W.player.house) {
-          return W.dreamwalkTimer > 0 ? false : isHouseInteriorBlocked(px, py);
+          return W.dreamwalkTimer > 0 ? false : isHouseInteriorBlocked(px, py, W.player.houseFloorY || 0);
         }
         const fy = py + 5;
         const rx = 8;
@@ -7984,26 +8625,52 @@ export default function App() {
       };
 
       const activeHousePose = W.player.house ? W.player.housePose : null;
+      const activeOutdoorPose = !W.player.house ? W.player.outdoorPose : null;
       if (activeHousePose) {
-        W.player.x = activeHousePose.x;
-        W.player.y = activeHousePose.y;
+        if (activeHousePose.expiresAt && Date.now() >= activeHousePose.expiresAt) {
+          const nextModal = activeHousePose.onCompleteModal;
+          const nextMirrorKind = activeHousePose.onCompleteMirrorKind;
+          standUpFromHousePose(true);
+          if (nextModal === 'mirror' && nextMirrorKind) {
+            setMirrorKind(nextMirrorKind);
+          }
+          if (nextModal) {
+            setActiveModal(nextModal);
+          }
+        } else {
+          W.player.x = activeHousePose.x;
+          W.player.y = activeHousePose.y;
+          W.player.vx = 0;
+          W.player.vy = 0;
+          W.player.moveTarget = null;
+          W.player.isMoving = false;
+          const regenRates =
+            activeHousePose.mode === 'sleep'
+              ? { st: 22, mp: 18, o2: 30 }
+              : activeHousePose.mode === 'bath'
+              ? { st: 14, mp: 10, o2: 20 }
+              : activeHousePose.mode === 'tea' || activeHousePose.mode === 'feast'
+              ? { st: 12, mp: 10, o2: 18 }
+              : activeHousePose.expiresAt
+              ? { st: 2, mp: 2, o2: 12 }
+              : { st: 8, mp: 6, o2: 15 };
+          W.player.st = Math.min(100, W.player.st + regenRates.st * dt);
+          W.player.mp = Math.min(100, W.player.mp + regenRates.mp * dt);
+          W.player.o2 = Math.min(100, W.player.o2 + regenRates.o2 * dt);
+        }
+      } else if (activeOutdoorPose) {
+        W.player.x = activeOutdoorPose.x;
+        W.player.y = activeOutdoorPose.y;
         W.player.vx = 0;
         W.player.vy = 0;
         W.player.moveTarget = null;
         W.player.isMoving = false;
-        const regenRates =
-          activeHousePose.mode === 'sleep'
-            ? { st: 22, mp: 18, o2: 30 }
-            : activeHousePose.mode === 'bath'
-            ? { st: 14, mp: 10, o2: 20 }
-            : { st: 8, mp: 6, o2: 15 };
-        W.player.st = Math.min(100, W.player.st + regenRates.st * dt);
-        W.player.mp = Math.min(100, W.player.mp + regenRates.mp * dt);
-        W.player.o2 = Math.min(100, W.player.o2 + regenRates.o2 * dt);
+        W.player.st = Math.min(100, W.player.st + 7 * dt);
+        W.player.mp = Math.min(100, W.player.mp + 5 * dt);
       }
 
       // Gently push player to nearest unblocked offset if trapped on a solid edge instead of walking through walls
-      if (!activeHousePose && !activeRealmTr && W.dreamwalkTimer <= 0 && isPosBlocked(W.player.x, W.player.y)) {
+      if (!activeHousePose && !activeOutdoorPose && !activeRealmTr && W.dreamwalkTimer <= 0 && isPosBlocked(W.player.x, W.player.y)) {
         const pushDirs: [number, number][] = [
           [1, 0], [-1, 0], [0, 1], [0, -1],
           [1, 1], [-1, 1], [1, -1], [-1, -1],
@@ -8031,8 +8698,8 @@ export default function App() {
 
       const preMoveX = W.player.x;
       const preMoveY = W.player.y;
-      const moveDeltaMag = activeHousePose || activeRealmTr ? 0 : Math.hypot(W.player.vx * dt, W.player.vy * dt);
-      const subSteps = activeHousePose || activeRealmTr ? 0 : Math.min(5, Math.max(1, Math.ceil(moveDeltaMag / 6)));
+      const moveDeltaMag = activeHousePose || activeOutdoorPose || activeRealmTr ? 0 : Math.hypot(W.player.vx * dt, W.player.vy * dt);
+      const subSteps = activeHousePose || activeOutdoorPose || activeRealmTr ? 0 : Math.min(5, Math.max(1, Math.ceil(moveDeltaMag / 6)));
       const subDt = subSteps > 0 ? dt / subSteps : 0;
 
       for (let s = 0; s < subSteps; s++) {
@@ -8078,6 +8745,10 @@ export default function App() {
         }
       }
 
+      if (W.player.house && !activeHousePose && !activeRealmTr) {
+        W.player.houseFloorY = resolveHouseElevation(W.player.x, W.player.y, W.player.houseFloorY || 0);
+      }
+
       // Tolerate brief corner slides during tap-to-move; cancel only if stalled > 0.35s
       if (W.player.moveTarget) {
         const movedDist = Math.hypot(W.player.x - preMoveX, W.player.y - preMoveY);
@@ -8085,6 +8756,8 @@ export default function App() {
           moveTargetStallRef.current.timer += dt;
           if (moveTargetStallRef.current.timer > 0.35) {
             W.player.moveTarget = null;
+            houseWaypointsRef.current = [];
+            pendingHouseTargetRef.current = null;
             moveTargetStallRef.current.timer = 0;
           }
         } else {
@@ -8443,7 +9116,7 @@ export default function App() {
         if (anyBarChanged) hudSyncRef.current.lastBarSyncMs = now;
       }
 
-      const houseRoomTag = W.player.house ? `:${getHouseRoomAt(W.player.x, W.player.y)}` : '';
+      const houseRoomTag = W.player.house ? `:${getHouseRoomAt(W.player.x, W.player.y, W.player.houseFloorY || 0)}:${Math.round(W.player.houseFloorY || 0)}` : '';
       const layerKey = `${
         W.player.house
           ? 'house'
@@ -8482,6 +9155,7 @@ export default function App() {
           glowdeep: W.player.glowdeep,
           moonroad: W.player.moonroad,
           house: W.player.house,
+          houseFloorY: W.player.houseFloorY || 0,
         });
       }
 
@@ -8720,23 +9394,41 @@ export default function App() {
         setActiveNpc(nearest);
       }
 
-      const nearHouseItem = W.player.house ? getNearestHouseInteractable(px0, py0) : null;
+      const nearHouseItem = W.player.house ? getNearestHouseInteractable(px0, py0, W.player.houseFloorY || 0) : null;
       const nextHouseItemId = nearHouseItem?.id ?? null;
       if (nextHouseItemId !== hudSyncRef.current.houseItemId) {
         hudSyncRef.current.houseItemId = nextHouseItemId;
         setActiveHouseInteractable(nearHouseItem);
       }
-      const nearbyHouseList = W.player.house ? getNearbyHouseInteractables(px0, py0) : [];
+      const nearbyHouseList = W.player.house ? getNearbyHouseInteractables(px0, py0, W.player.houseFloorY || 0) : [];
       const nearbyHouseKey = nearbyHouseList.map((i) => i.id).join(',');
       if (nearbyHouseKey !== hudSyncRef.current.houseNearbyKey) {
         hudSyncRef.current.houseNearbyKey = nearbyHouseKey;
         setHouseNearbyItems(nearbyHouseList);
       }
 
-      // Check nearby interactive Town Market Stalls (dk === 17), Noticeboards (dk === 23), or Sky Bazaars
-      let nextTownAction: { kind: 'market' | 'board'; townName: string; label: string; icon: string } | null = null;
+      // Check nearby interactive Outdoor 3D Props (Stalls, Boards, Benches, Bistro Tables, Wells, Fountains, Signposts, Carts, Street Lanterns)
+      let nextTownAction: {
+        kind: 'market' | 'board' | 'bench' | 'bistro' | 'well' | 'fountain' | 'signpost' | 'flower_cart' | 'lantern' | 'stand_up';
+        townName: string;
+        label: string;
+        icon: string;
+        shortLabel?: string;
+        dk?: number;
+        tx?: number;
+        ty?: number;
+      } | null = null;
       let nextTownTargetWorld: { x: number; y: number } | null = null;
-      if (!W.player.house && !W.player.dive && !W.player.glowdeep && !W.player.moonroad) {
+      if (!W.player.house && W.player.outdoorPose) {
+        nextTownAction = {
+          kind: 'stand_up',
+          townName: 'Outdoor Seat',
+          label: 'Stand Up',
+          icon: '⬆️',
+          shortLabel: 'Stand',
+        };
+        nextTownTargetWorld = { x: W.player.outdoorPose.x, y: W.player.outdoorPose.y };
+      } else if (!W.player.house && !W.player.dive && !W.player.glowdeep && !W.player.moonroad) {
         if (W.player.sky) {
           const skyMarkets = [
             {
@@ -8764,6 +9456,7 @@ export default function App() {
                 townName: sm.townName,
                 label: sm.label,
                 icon: '☁️',
+                shortLabel: 'Market',
               };
               nextTownTargetWorld = { x: sx, y: sy };
             }
@@ -8771,8 +9464,10 @@ export default function App() {
         } else {
           const ptx = (px0 / T) | 0;
           const pty = (py0 / T) | 0;
-          let bestDist2 = 88 * 88;
+          let bestScore = 88;
           let bestDk = 0;
+          let bestTx = 0;
+          let bestTy = 0;
           let bestPropX = 0;
           let bestPropY = 0;
           for (let oy = -2; oy <= 2; oy++) {
@@ -8781,13 +9476,33 @@ export default function App() {
               const ty = pty + oy;
               if (tx < 1 || ty < 1 || tx >= N - 1 || ty >= N - 1) continue;
               const dk = W.DK[ty * N + tx];
-              if (dk !== 17 && dk !== 23) continue;
+              const isInteractiveProp =
+                dk === 17 ||
+                dk === 23 ||
+                dk === 11 ||
+                dk === 21 ||
+                dk === 18 ||
+                dk === 14 ||
+                dk === 12 ||
+                dk === 20 ||
+                dk === 13;
+              if (!isInteractiveProp) continue;
               const cx = tx * T + T / 2;
               const cy = ty * T + T / 2;
-              const d2 = (cx - px0) * (cx - px0) + (cy - py0) * (cy - py0);
-              if (d2 < bestDist2) {
-                bestDist2 = d2;
+              const dist = Math.hypot(cx - px0, cy - py0);
+              if (dist > 88) continue;
+              const priorityBias =
+                dk === 17 || dk === 23
+                  ? -8
+                  : dk === 11 || dk === 21 || dk === 18 || dk === 14
+                  ? -4
+                  : 0;
+              const score = dist + priorityBias;
+              if (score < bestScore) {
+                bestScore = score;
                 bestDk = dk;
+                bestTx = tx;
+                bestTy = ty;
                 bestPropX = cx;
                 bestPropY = cy;
               }
@@ -8809,14 +9524,28 @@ export default function App() {
             }
             nextTownAction =
               bestDk === 23
-                ? { kind: 'board', townName: bestTownName, label: `${bestTownName} Noticeboard`, icon: '📋' }
-                : { kind: 'market', townName: bestTownName, label: `${bestTownName} Bazaar`, icon: '🛍️' };
+                ? { kind: 'board', townName: bestTownName, label: `${bestTownName} Noticeboard`, icon: '📋', shortLabel: 'Board', dk: bestDk, tx: bestTx, ty: bestTy }
+                : bestDk === 17
+                ? { kind: 'market', townName: bestTownName, label: `${bestTownName} Bazaar`, icon: '🛍️', shortLabel: 'Market', dk: bestDk, tx: bestTx, ty: bestTy }
+                : bestDk === 11
+                ? { kind: 'bench', townName: bestTownName, label: 'Sit on Garden Bench', icon: '🪑', shortLabel: 'Sit', dk: bestDk, tx: bestTx, ty: bestTy }
+                : bestDk === 21
+                ? { kind: 'bistro', townName: bestTownName, label: 'Sit at Bistro Café', icon: '🍵', shortLabel: 'Bistro', dk: bestDk, tx: bestTx, ty: bestTy }
+                : bestDk === 18
+                ? { kind: 'well', townName: bestTownName, label: 'Make a Wish at Well', icon: '⛲', shortLabel: 'Wish', dk: bestDk, tx: bestTx, ty: bestTy }
+                : bestDk === 14
+                ? { kind: 'fountain', townName: bestTownName, label: `${bestTownName} Fountain`, icon: '💧', shortLabel: 'Drink', dk: bestDk, tx: bestTx, ty: bestTy }
+                : bestDk === 12
+                ? { kind: 'signpost', townName: bestTownName, label: 'Read Waypost Sign', icon: '🪧', shortLabel: 'Sign', dk: bestDk, tx: bestTx, ty: bestTy }
+                : bestDk === 20
+                ? { kind: 'flower_cart', townName: bestTownName, label: 'Smell Flower Cart', icon: '💐', shortLabel: 'Cart', dk: bestDk, tx: bestTx, ty: bestTy }
+                : { kind: 'lantern', townName: bestTownName, label: 'Street Lantern', icon: '🏮', shortLabel: 'Lamp', dk: bestDk, tx: bestTx, ty: bestTy };
             nextTownTargetWorld = { x: bestPropX, y: bestPropY };
           }
         }
       }
       nearbyTownWorldTargetRef.current = nextTownTargetWorld;
-      const nextActionKey = nextTownAction ? `${nextTownAction.kind}:${nextTownAction.townName}` : '';
+      const nextActionKey = nextTownAction ? `${nextTownAction.kind}:${nextTownAction.townName}:${nextTownAction.tx ?? 0}:${nextTownAction.ty ?? 0}` : '';
       if (nextActionKey !== hudSyncRef.current.townActionKey) {
         hudSyncRef.current.townActionKey = nextActionKey;
         setNearbyTownAction(nextTownAction);
@@ -10751,21 +11480,22 @@ export default function App() {
                   if (W.player.house) {
                     cCtx.fillStyle = '#2d2038';
                     cCtx.fillRect(0, 0, 128, 128);
-                    // Draw 6-room architectural floorplan blueprint inside minimap
-                    const rooms: [number, number, string][] = [
-                      [12, 22, '#e8d7f5'], // bedroom
-                      [46, 22, '#f2e0c8'], // study
-                      [80, 22, '#bfe8cf'], // conservatory
-                      [12, 64, '#f5d8b8'], // kitchen
-                      [46, 64, '#ffe2eb'], // living
-                      [80, 64, '#bde9f2'], // bath
+                    // Draw 10-room two-story architectural floorplan blueprint inside minimap
+                    const rooms: [number, number, number, number, string][] = [
+                      [10, 20, 27, 44, '#e8d7f5'], // bedroom / atelier (2F)
+                      [37, 20, 32, 44, '#f2e0c8'], // study / observatory (2F)
+                      [69, 20, 27, 44, '#bde9f2'], // bath / tea_loft (2F)
+                      [10, 64, 27, 44, '#f5d8b8'], // kitchen
+                      [37, 64, 32, 44, '#ffe2eb'], // living
+                      [69, 64, 27, 44, '#f9d8c2'], // dining
+                      [96, 20, 22, 88, '#bfe8cf'], // conservatory sunroom wing
                     ];
-                    for (const [rx, ry, rc] of rooms) {
+                    for (const [rx, ry, rw, rh, rc] of rooms) {
                       cCtx.fillStyle = rc;
-                      cCtx.fillRect(rx, ry, 34, 40);
+                      cCtx.fillRect(rx, ry, rw, rh);
                       cCtx.strokeStyle = '#6f4b3e';
-                      cCtx.lineWidth = 1.6;
-                      cCtx.strokeRect(rx, ry, 34, 40);
+                      cCtx.lineWidth = 1.4;
+                      cCtx.strokeRect(rx, ry, rw, rh);
                     }
                   } else {
                   cCtx.fillStyle = W.player.sky
@@ -10944,10 +11674,10 @@ export default function App() {
 
               // Player blip + facing chevron
               const px = W.player.house
-                ? Math.max(12, Math.min(114, 63 + ((W.player.x / T - HOUSE_ORIGIN_TX) / 10.5) * 51))
+                ? Math.max(10, Math.min(118, 10 + ((W.player.x / T - HOUSE_ORIGIN_TX - HOUSE_MIN_X) / (HOUSE_MAX_X - HOUSE_MIN_X)) * 108))
                 : Math.max(4, Math.min(124, (W.player.x / (N * T)) * 128));
               const py = W.player.house
-                ? Math.max(22, Math.min(104, 63 + ((W.player.y / T - HOUSE_ORIGIN_TZ) / 7.5) * 41))
+                ? Math.max(20, Math.min(108, 20 + ((W.player.y / T - HOUSE_ORIGIN_TZ + HOUSE_HALF_D) / (HOUSE_HALF_D * 2)) * 88))
                 : Math.max(4, Math.min(124, (W.player.y / (N * T)) * 128));
               const dirLen = Math.hypot(W.player.dx, W.player.dy);
               const fdx = dirLen > 0.01 ? W.player.dx / dirLen : W.player.face;
@@ -11537,9 +12267,11 @@ export default function App() {
                       if (targetItem) {
                         const tx = (HOUSE_ORIGIN_TX + targetItem.localX) * T;
                         const ty = (HOUSE_ORIGIN_TZ + targetItem.localZ) * T;
+                        const itemFloorY = targetItem.floorY ?? 0;
+                        const sameFloor = Math.abs(itemFloorY - (W.player.houseFloorY || 0)) < 1.25;
                         if (
                           W.player.housePose?.spotId === targetItem.id ||
-                          Math.hypot(W.player.x - tx, W.player.y - ty) <= targetItem.radius * T * 1.15
+                          (sameFloor && Math.hypot(W.player.x - tx, W.player.y - ty) <= targetItem.radius * T * 1.15)
                         ) {
                           handleHouseAction(targetItem.id);
                         } else {
@@ -11549,25 +12281,44 @@ export default function App() {
                             x: tx,
                             y: ty,
                             radius: targetItem.radius,
+                            floorY: itemFloorY,
                           };
-                          W.player.moveTarget = { x: tx, y: ty };
+                          setHouseAutoRoute(tx, ty, itemFloorY);
                         }
                         return;
                       }
                     }
                   }
-                  const planeY = getTerrainHeight3D(W.player.x / T, W.player.y / T, layerName3D, W.B, W.SB, W.iceMap, W.lilyMap);
-                  const hit = { x: W.player.x, y: W.player.y };
-                  if (renderer3DRef.current.raycastGroundPoint(endedTouch.clientX, endedTouch.clientY, rect, planeY, hit)) {
-                    if (W.player.house && W.player.housePose) standUpFromHousePose(true);
-                    pendingHouseTargetRef.current = null;
-                    W.player.moveTarget = hit;
+                  if (W.player.house) {
+                    const hitWalk = { x: W.player.x, y: W.player.y, floorY: W.player.houseFloorY || 0 };
+                    if (
+                      renderer3DRef.current.raycastHouseWalkPoint(
+                        endedTouch.clientX,
+                        endedTouch.clientY,
+                        rect,
+                        W.player.houseFloorY || 0,
+                        hitWalk
+                      )
+                    ) {
+                      if (W.player.housePose) standUpFromHousePose(true);
+                      pendingHouseTargetRef.current = null;
+                      setHouseAutoRoute(hitWalk.x, hitWalk.y, hitWalk.floorY);
+                    }
+                  } else {
+                    const planeY = getTerrainHeight3D(W.player.x / T, W.player.y / T, layerName3D, W.B, W.SB, W.iceMap, W.lilyMap);
+                    const hit = { x: W.player.x, y: W.player.y };
+                    if (renderer3DRef.current.raycastGroundPoint(endedTouch.clientX, endedTouch.clientY, rect, planeY, hit)) {
+                      if (W.player.outdoorPose) standUpFromOutdoorPose(true);
+                      pendingHouseTargetRef.current = null;
+                      W.player.moveTarget = hit;
+                    }
                   }
                 } else {
                   const z = device.viewScale || 1;
                   const wx = (W.camera.initialized ? W.camera.x : W.player.x) + (endedTouch.clientX - rect.left - rect.width / 2) / z;
                   const wy = (W.camera.initialized ? W.camera.y : W.player.y) + (endedTouch.clientY - rect.top - rect.height / 2) / z;
                   if (W.player.house && W.player.housePose) standUpFromHousePose(true);
+                  else if (!W.player.house && W.player.outdoorPose) standUpFromOutdoorPose(true);
                   W.player.moveTarget = {
                     x: Math.max(T * 1.5, Math.min((N - 1.5) * T, wx)),
                     y: Math.max(T * 1.5, Math.min((N - 1.5) * T, wy)),
@@ -11627,9 +12378,11 @@ export default function App() {
                 if (targetItem) {
                   const tx = (HOUSE_ORIGIN_TX + targetItem.localX) * T;
                   const ty = (HOUSE_ORIGIN_TZ + targetItem.localZ) * T;
+                  const itemFloorY = targetItem.floorY ?? 0;
+                  const sameFloor = Math.abs(itemFloorY - (W.player.houseFloorY || 0)) < 1.25;
                   if (
                     W.player.housePose?.spotId === targetItem.id ||
-                    Math.hypot(W.player.x - tx, W.player.y - ty) <= targetItem.radius * T * 1.15
+                    (sameFloor && Math.hypot(W.player.x - tx, W.player.y - ty) <= targetItem.radius * T * 1.15)
                   ) {
                     handleHouseAction(targetItem.id);
                   } else {
@@ -11639,17 +12392,35 @@ export default function App() {
                       x: tx,
                       y: ty,
                       radius: targetItem.radius,
+                      floorY: itemFloorY,
                     };
-                    W.player.moveTarget = { x: tx, y: ty };
+                    setHouseAutoRoute(tx, ty, itemFloorY);
                   }
                   return;
                 }
               }
             }
+            if (W.player.house) {
+              const hitWalk = { x: W.player.x, y: W.player.y, floorY: W.player.houseFloorY || 0 };
+              if (
+                renderer3DRef.current.raycastHouseWalkPoint(
+                  e.clientX,
+                  e.clientY,
+                  rect,
+                  W.player.houseFloorY || 0,
+                  hitWalk
+                )
+              ) {
+                if (W.player.housePose) standUpFromHousePose(true);
+                pendingHouseTargetRef.current = null;
+                setHouseAutoRoute(hitWalk.x, hitWalk.y, hitWalk.floorY);
+              }
+              return;
+            }
             const planeY = getTerrainHeight3D(W.player.x / T, W.player.y / T, layerName3D, W.B, W.SB, W.iceMap, W.lilyMap);
             const hit = { x: W.player.x, y: W.player.y };
             if (renderer3DRef.current.raycastGroundPoint(e.clientX, e.clientY, rect, planeY, hit)) {
-              if (W.player.house && W.player.housePose) standUpFromHousePose(true);
+              if (W.player.outdoorPose) standUpFromOutdoorPose(true);
               pendingHouseTargetRef.current = null;
               W.player.moveTarget = hit;
             }
@@ -11660,6 +12431,7 @@ export default function App() {
           const wx = (W.camera.initialized ? W.camera.x : W.player.x) + (e.clientX - rect.left - rect.width / 2) / z;
           const wy = (W.camera.initialized ? W.camera.y : W.player.y) + (e.clientY - rect.top - rect.height / 2) / z;
           if (W.player.house && W.player.housePose) standUpFromHousePose(true);
+          else if (!W.player.house && W.player.outdoorPose) standUpFromOutdoorPose(true);
           W.player.moveTarget = {
             x: Math.max(T * 1.5, Math.min((N - 1.5) * T, wx)),
             y: Math.max(T * 1.5, Math.min((N - 1.5) * T, wy)),
@@ -12018,7 +12790,33 @@ export default function App() {
                         : housePose.mode === 'read'
                         ? 'Reading Storybook Lore'
                         : housePose.mode === 'stargaze'
-                        ? 'Stargazing at Telescope'
+                        ? 'Looking Through 3D Telescope'
+                        : housePose.mode === 'piano'
+                        ? 'Playing Parlour Piano'
+                        : housePose.mode === 'harp'
+                        ? 'Strumming Golden Harp'
+                        : housePose.mode === 'paint'
+                        ? 'Painting on Atelier Canvas'
+                        : housePose.mode === 'feast'
+                        ? 'Feasting at Banquet Table'
+                        : housePose.mode === 'tea'
+                        ? 'Sipping Moonlight Matcha'
+                        : housePose.mode === 'cook'
+                        ? 'Baking at Cloud Oven'
+                        : housePose.mode === 'brew'
+                        ? 'Steeping Copper Kettle'
+                        : housePose.mode === 'icebox'
+                        ? 'Snacking from Icebox'
+                        : housePose.mode === 'water'
+                        ? 'Watering Sunroom Sprouts'
+                        : housePose.mode === 'feed_fish'
+                        ? 'Feeding Reef Aquarium'
+                        : housePose.mode === 'write'
+                        ? 'Inking Starlight Scroll'
+                        : housePose.mode === 'tend_fire'
+                        ? 'Tending Brick Hearth'
+                        : housePose.mode === 'mirror'
+                        ? 'Looking in Mirror'
                         : housePose.label}
                     </span>
                   </span>
@@ -12062,14 +12860,54 @@ export default function App() {
                       🎼 Composer
                     </button>
                   )}
-                  {housePose.mode === 'stargaze' && (
+                  {(housePose.mode === 'piano' || housePose.mode === 'harp') && (
                     <button
                       type="button"
-                      {...multiTouchTap(() => selectCameraPreset((settings.camPreset ?? 0) === 3 ? 0 : 3))}
-                      className="px-2.5 py-1 rounded-xl bg-[#7c6bff] text-white text-[11px] font-black cursor-pointer"
+                      {...multiTouchTap(() => {
+                        const W = worldRef.current;
+                        const tNow = Date.now();
+                        W.houseLiveEffects.musicNotesUntil = tNow + 7000;
+                        if (housePose.mode === 'harp') W.houseLiveEffects.harpPlayUntil = tNow + 120000;
+                        audio.playMusicBox(cottageState.musicBoxSong);
+                      })}
+                      className="px-2.5 py-1 rounded-xl bg-[#b48cff] text-white text-[11px] font-black cursor-pointer active:scale-95"
                     >
-                      👁️ {(settings.camPreset ?? 0) === 3 ? 'Cozy View' : '1st-Person'}
+                      🎵 Encore
                     </button>
+                  )}
+                  {housePose.mode === 'paint' && (
+                    <button
+                      type="button"
+                      {...multiTouchTap(() => {
+                        const W = worldRef.current;
+                        W.houseLiveEffects.easelPaintUntil = Date.now() + 120000;
+                        W.houseLiveEffects.easelStrokeCount = (W.houseLiveEffects.easelStrokeCount || 0) + 1;
+                        W.player.mp = Math.min(100, W.player.mp + 6);
+                        setMana(Math.round(W.player.mp));
+                        audio.chime();
+                      })}
+                      className="px-2.5 py-1 rounded-xl bg-[#ff9f5a] text-white text-[11px] font-black cursor-pointer active:scale-95"
+                    >
+                      🎨 Brush Stroke
+                    </button>
+                  )}
+                  {housePose.mode === 'stargaze' && (
+                    <>
+                      <button
+                        type="button"
+                        {...multiTouchTap(() => setActiveModal('telescope'))}
+                        className="px-2.5 py-1 rounded-xl bg-linear-to-r from-[#5b4ce8] to-[#8b5cf6] text-white text-[11px] font-black cursor-pointer"
+                      >
+                        🔭 Eyepiece
+                      </button>
+                      <button
+                        type="button"
+                        {...multiTouchTap(() => selectCameraPreset((settings.camPreset ?? 0) === 3 ? 0 : 3))}
+                        className="px-2.5 py-1 rounded-xl bg-[#7c6bff] text-white text-[11px] font-black cursor-pointer"
+                      >
+                        👁️ {(settings.camPreset ?? 0) === 3 ? 'Cozy View' : '1st-Person'}
+                      </button>
+                    </>
                   )}
                   <button
                     type="button"
@@ -12121,10 +12959,10 @@ export default function App() {
                     {activeHouseInteractable.id === 'open_aquarium' && (
                       <button
                         type="button"
-                        {...multiTouchTap(handleHouseFeedAquarium)}
+                        {...multiTouchTap(() => setActiveModal('cottage'))}
                         className="px-2.5 py-1.5 rounded-2xl touch-none storybook-modal text-[#4a3550] dark:text-[#fdeeff] font-black text-xs shadow-md border border-[#9ce2ff] cursor-pointer hover:brightness-105 active:scale-95"
                       >
-                        ✨ Feed Fish
+                        🐠 Tank List
                       </button>
                     )}
                     {activeHouseInteractable.id === 'freshen_mirror' && (
@@ -12156,6 +12994,13 @@ export default function App() {
                             🌸 Harvest
                           </button>
                         )}
+                        <button
+                          type="button"
+                          {...multiTouchTap(() => setActiveModal('cottage'))}
+                          className="px-2.5 py-1.5 rounded-2xl touch-none storybook-modal text-[#4a3550] dark:text-[#fdeeff] font-black text-xs shadow-md border border-[#b4e8be] cursor-pointer hover:brightness-105 active:scale-95"
+                        >
+                          🪴 Manor Garden
+                        </button>
                       </>
                     )}
                     {houseNearbyItems
@@ -12182,13 +13027,17 @@ export default function App() {
                 [
                   { id: 'living', icon: '🛋️', label: 'Living' },
                   { id: 'kitchen', icon: '🍳', label: 'Kitchen' },
+                  { id: 'dining', icon: '🍽️', label: 'Dining' },
                   { id: 'bedroom', icon: '🛏️', label: 'Bedroom' },
                   { id: 'study', icon: '📚', label: 'Study' },
-                  { id: 'conservatory', icon: '🌿', label: 'Sunroom' },
                   { id: 'bath', icon: '🛁', label: 'Bath' },
+                  { id: 'conservatory', icon: '🌿', label: 'Sunroom' },
+                  { id: 'atelier', icon: '🎨', label: '2F · Atelier' },
+                  { id: 'observatory', icon: '🔭', label: '2F · Loft' },
+                  { id: 'tea_loft', icon: '🍵', label: '2F · Tea' },
                 ] as { id: HouseRoomId; icon: string; label: string }[]
               ).map((rm) => {
-                const curRoom = getHouseRoomAt(playerPos.x, playerPos.y);
+                const curRoom = getHouseRoomAt(playerPos.x, playerPos.y, playerPos.houseFloorY ?? 0);
                 const active = curRoom === rm.id;
                 return (
                   <button
@@ -12250,7 +13099,27 @@ export default function App() {
                         ? 'Reading'
                         : housePose.mode === 'stargaze'
                         ? 'Stargazing'
-                        : 'Relaxing'}
+                        : housePose.mode === 'piano'
+                        ? 'Playing Piano'
+                        : housePose.mode === 'harp'
+                        ? 'Playing Harp'
+                        : housePose.mode === 'paint'
+                        ? 'Painting'
+                        : housePose.mode === 'feast'
+                        ? 'Feasting'
+                        : housePose.mode === 'tea'
+                        ? 'Matcha Tea'
+                        : housePose.mode === 'cook'
+                        ? 'Baking'
+                        : housePose.mode === 'brew'
+                        ? 'Steeping Tea'
+                        : housePose.mode === 'water'
+                        ? 'Watering'
+                        : housePose.mode === 'feed_fish'
+                        ? 'Feeding Fish'
+                        : housePose.mode === 'mirror'
+                        ? 'Mirror'
+                        : housePose.label}
                     </span>
                   </span>
                   {housePose.mode === 'bath' && (
@@ -12284,14 +13153,54 @@ export default function App() {
                       💡 Lamp
                     </button>
                   )}
-                  {housePose.mode === 'stargaze' && (
+                  {(housePose.mode === 'piano' || housePose.mode === 'harp') && (
                     <button
                       type="button"
-                      {...multiTouchTap(() => selectCameraPreset((settings.camPreset ?? 0) === 3 ? 0 : 3))}
-                      className="min-h-[38px] px-2.5 py-1 rounded-xl touch-none bg-[#7c6bff] text-white text-[11px] font-black cursor-pointer active:scale-95"
+                      {...multiTouchTap(() => {
+                        const W = worldRef.current;
+                        const tNow = Date.now();
+                        W.houseLiveEffects.musicNotesUntil = tNow + 7000;
+                        if (housePose.mode === 'harp') W.houseLiveEffects.harpPlayUntil = tNow + 120000;
+                        audio.playMusicBox(cottageState.musicBoxSong);
+                      })}
+                      className="min-h-[38px] px-2.5 py-1 rounded-xl touch-none bg-[#b48cff] text-white text-[11px] font-black cursor-pointer active:scale-95"
                     >
-                      👁️ {(settings.camPreset ?? 0) === 3 ? 'Cozy' : '1st-Person'}
+                      🎵 Encore
                     </button>
+                  )}
+                  {housePose.mode === 'paint' && (
+                    <button
+                      type="button"
+                      {...multiTouchTap(() => {
+                        const W = worldRef.current;
+                        W.houseLiveEffects.easelPaintUntil = Date.now() + 120000;
+                        W.houseLiveEffects.easelStrokeCount = (W.houseLiveEffects.easelStrokeCount || 0) + 1;
+                        W.player.mp = Math.min(100, W.player.mp + 6);
+                        setMana(Math.round(W.player.mp));
+                        audio.chime();
+                      })}
+                      className="min-h-[38px] px-2.5 py-1 rounded-xl touch-none bg-[#ff9f5a] text-white text-[11px] font-black cursor-pointer active:scale-95"
+                    >
+                      🎨 Paint
+                    </button>
+                  )}
+                  {housePose.mode === 'stargaze' && (
+                    <>
+                      <button
+                        type="button"
+                        {...multiTouchTap(() => setActiveModal('telescope'))}
+                        className="min-h-[38px] px-2.5 py-1 rounded-xl touch-none bg-linear-to-r from-[#5b4ce8] to-[#8b5cf6] text-white text-[11px] font-black cursor-pointer active:scale-95"
+                      >
+                        🔭 Lens
+                      </button>
+                      <button
+                        type="button"
+                        {...multiTouchTap(() => selectCameraPreset((settings.camPreset ?? 0) === 3 ? 0 : 3))}
+                        className="min-h-[38px] px-2.5 py-1 rounded-xl touch-none bg-[#7c6bff] text-white text-[11px] font-black cursor-pointer active:scale-95"
+                      >
+                        👁️ {(settings.camPreset ?? 0) === 3 ? 'Cozy' : '1st-Person'}
+                      </button>
+                    </>
                   )}
                   <button
                     type="button"
@@ -12333,10 +13242,10 @@ export default function App() {
                     {activeHouseInteractable.id === 'open_aquarium' && (
                       <button
                         type="button"
-                        {...multiTouchTap(handleHouseFeedAquarium)}
+                        {...multiTouchTap(() => setActiveModal('cottage'))}
                         className="min-h-[40px] px-3 py-1.5 rounded-2xl touch-none storybook-modal text-[#4a3550] dark:text-[#fdeeff] font-black text-xs shadow-lg border border-[#9ce2ff] cursor-pointer active:scale-95"
                       >
-                        ✨ Feed Fish
+                        🐠 Tank List
                       </button>
                     )}
                     {activeHouseInteractable.id === 'freshen_mirror' && (
@@ -12368,6 +13277,13 @@ export default function App() {
                             🌸 Harvest
                           </button>
                         )}
+                        <button
+                          type="button"
+                          {...multiTouchTap(() => setActiveModal('cottage'))}
+                          className="min-h-[40px] px-3 py-1.5 rounded-2xl touch-none storybook-modal text-[#4a3550] dark:text-[#fdeeff] font-black text-xs shadow-lg border border-[#b4e8be] cursor-pointer active:scale-95"
+                        >
+                          🪴 Garden
+                        </button>
                       </>
                     )}
                     {houseNearbyItems
@@ -12958,7 +13874,7 @@ export default function App() {
           mana={mana}
           coins={coins}
           inHouse3D={playerPos.house}
-          currentRoom3D={playerPos.house ? getHouseRoomAt(playerPos.x, playerPos.y) : undefined}
+          currentRoom3D={playerPos.house ? getHouseRoomAt(playerPos.x, playerPos.y, playerPos.houseFloorY ?? 0) : undefined}
           onSelectRoom3D={jumpToHouseRoom3D}
           onEnterHouse3D={is3DActive ? () => enterHouse3D() : undefined}
           onUpdateCottage={(updated: Partial<CottageState>) => {
@@ -13055,6 +13971,70 @@ export default function App() {
           activeHousePoseMode={housePose?.mode ?? null}
           showKeyboardHints={resolvedShowKeyboardHints}
           useTouchUI={resolvedUseTouchUI}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
+      {/* 3D Observatory Brass Telescope Sky & Celestial Eyepiece Modal */}
+      {activeModal === 'telescope' && (
+        <TelescopeSkyModal
+          playerName={playerLook.name || 'Mochi'}
+          worldTimeSec={worldRef.current.time}
+          nightCycleEnabled={Boolean(settings.night)}
+          season={currentSeason}
+          weatherId={currentWeather.id}
+          initialAzimuthDeg={worldRef.current.houseLiveEffects.telescopeAzimuth ?? 38}
+          initialAltitudeDeg={worldRef.current.houseLiveEffects.telescopeAltitude ?? 32}
+          discoveredIds={cottageState.telescopeDiscoveries || []}
+          onAimChange={(az, alt) => {
+            const W = worldRef.current;
+            W.houseLiveEffects.telescopeAzimuth = az;
+            W.houseLiveEffects.telescopeAltitude = alt;
+            W.houseLiveEffects.telescopeGazeUntil = Date.now() + 60000;
+          }}
+          onDiscoverCelestial={(target: CelestialTarget) => {
+            const W = worldRef.current;
+            const prev = cottageStateRef.current.telescopeDiscoveries || [];
+            if (prev.includes(target.id)) return;
+            setCottageState((curr) => {
+              const curIds = curr.telescopeDiscoveries || [];
+              if (curIds.includes(target.id)) return curr;
+              const next = { ...curr, telescopeDiscoveries: [...curIds, target.id] };
+              cottageStateRef.current = next;
+              return next;
+            });
+            W.player.mp = Math.min(100, W.player.mp + 15);
+            setMana(Math.round(W.player.mp));
+            setCoins((c) => c + 8);
+            setTotalCoins((c) => c + 8);
+            audio.chime();
+            showToast(`${target.icon} Discovered ${target.name} in the 3D Sky (+15% ✨, +8 🪙)!`);
+          }}
+          onClose={() => {
+            setActiveModal('none');
+            if (worldRef.current.player.housePose?.mode === 'stargaze') {
+              standUpFromHousePose(true);
+            }
+          }}
+        />
+      )}
+
+      {/* Real-Time Interactive 3D Mirror Reflection Modal */}
+      {activeModal === 'mirror' && (
+        <MirrorModal
+          playerLook={playerLook}
+          mirrorKind={mirrorKind}
+          onFreshenUp={() => {
+            const W = worldRef.current;
+            W.houseLiveEffects.mirrorSplashUntil = Date.now() + 4500;
+            W.player.st = Math.min(100, W.player.st + 8);
+            W.player.mp = Math.min(100, W.player.mp + 8);
+            setStamina(Math.round(W.player.st));
+            setMana(Math.round(W.player.mp));
+            audio.chime();
+            showToast('✨ Freshened whiskers & sparkling clean in the mirror (+8% ⚡ & +8% ✨)!');
+          }}
+          onOpenWardrobe={() => setActiveModal('wardrobe')}
           onClose={() => setActiveModal('none')}
         />
       )}

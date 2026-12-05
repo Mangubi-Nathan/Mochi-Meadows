@@ -71,52 +71,73 @@ const ROOM_META: Record<
 > = {
   living: {
     label: 'Living Room',
-    shortLabel: 'Living Room',
+    shortLabel: 'Living',
     icon: '🛋️',
-    subtitle: 'Brick hearth, weather picture window & music box parlor',
+    subtitle: 'Grand hearth atrium, velvet sofa, parlour piano & sweeping staircase',
     roleTitle: 'Hearth & Parlor',
   },
   kitchen: {
-    label: 'Kitchen & Tea Bar',
+    label: 'Kitchen & Bakery',
     shortLabel: 'Kitchen',
     icon: '🍳',
-    subtitle: 'Cloud pastry oven, copper kettle & cold-mist icebox',
+    subtitle: 'Cloud pastry oven, copper kettle & cold-mist patisserie counter',
     roleTitle: 'Bakery & Tea Bar',
   },
+  dining: {
+    label: 'Banquet Hall',
+    shortLabel: 'Dining',
+    icon: '🍽️',
+    subtitle: 'Oak banquet table, chandelier candlelight & porcelain china hutch',
+    roleTitle: 'Grand Dining Hall',
+  },
   bedroom: {
-    label: 'Bedroom',
+    label: 'Master Suite',
     shortLabel: 'Bedroom',
     icon: '🛏️',
-    subtitle: 'Patchwork four-poster bed, bedside lamp & carved wardrobe',
+    subtitle: 'Four-poster canopy bed, carved wardrobe & live Pearl Vanity Mirror',
     roleTitle: 'Rest & Dressing',
   },
   study: {
-    label: 'Study & Studio',
+    label: 'Grand Library',
     shortLabel: 'Study',
     icon: '📚',
-    subtitle: 'Archipelago shelves, skylight telescope & Song Weaver desk',
+    subtitle: 'Double-height island shelves, armillary globe & Song Weaver desk',
     roleTitle: 'Lore & Composition',
   },
-  conservatory: {
-    label: 'Sunroom',
-    shortLabel: 'Sunroom',
-    icon: '🌿',
-    subtitle: 'Glass-arched botanical greenhouse & sunlit flower benches',
-    roleTitle: 'Botanical Conservatory',
-  },
   bath: {
-    label: 'Bath & Reef',
-    shortLabel: 'Bath & Reef',
+    label: 'Bath & Reef Spa',
+    shortLabel: 'Bath',
     icon: '🛁',
-    subtitle: 'Steaming cedar soaking tub & panoramic saltwater wall aquarium',
+    subtitle: 'Steaming cedar soaking tub, saltwater reef wall & live Bath Mirror',
     roleTitle: 'Spa & Coral Reef',
   },
+  conservatory: {
+    label: 'Botanical Sunroom',
+    shortLabel: 'Sunroom',
+    icon: '🌿',
+    subtitle: 'Full glasshouse conservatory wing, crystal birdbath & flower beds',
+    roleTitle: 'Botanical Wing',
+  },
+  atelier: {
+    label: 'Painter’s Atelier (2F)',
+    shortLabel: 'Atelier · 2F',
+    icon: '🎨',
+    subtitle: 'Upstairs artist studio with live Full-Length Cheval Mirror, easel & chaise',
+    roleTitle: '2nd Floor Studio',
+  },
   observatory: {
-    label: 'Observatory Loft',
-    shortLabel: 'Sky Loft',
+    label: 'Observatory Loft (2F)',
+    shortLabel: 'Sky Loft · 2F',
     icon: '🔭',
-    subtitle: 'Second-story mezzanine deck with live 3D astronomical telescope & orrery',
-    roleTitle: 'Stargazing & Orrery',
+    subtitle: 'Second-story glass sky-dome with live 3D celestial telescope & brass orrery',
+    roleTitle: '2nd Floor Observatory',
+  },
+  tea_loft: {
+    label: 'Moonlight Tea Loft (2F)',
+    shortLabel: 'Tea Loft · 2F',
+    icon: '🍵',
+    subtitle: 'Tatami tea ceremony table, concert golden harp & moonview daybed',
+    roleTitle: '2nd Floor Salon',
   },
   hamlet: {
     label: 'Mochi Hamlet',
@@ -140,6 +161,12 @@ const FURNITURE_CATALOG: FurnitureCatalogItem[] = [
   { id: 'herb_rack', name: 'Kitchen Herb Jar', icon: '🫙', cost: 18, room: 'kitchen', note: 'Mint & cinnamon' },
   { id: 'berry_bowl', name: 'Berry Basket', icon: '🍓', cost: 22, room: 'kitchen', note: 'Sweet morning berries' },
 
+  // Dining Banquet Hall
+  { id: 'candelabra_candle', name: 'Gold Candelabra', icon: '🕯️', cost: 34, room: 'dining', note: 'Festive dinner tapers' },
+  { id: 'banquet_pastry', name: 'Glazed Torte Stand', icon: '🍰', cost: 32, room: 'dining', note: 'Berry cream sponge' },
+  { id: 'dining_bouquet', name: 'Banquet Rose Vase', icon: '🌹', cost: 26, room: 'dining', note: 'Velvet centerpiece' },
+  { id: 'banquet_rug', name: 'Royal Banquet Rug', icon: '🧶', cost: 40, room: 'dining', note: 'Plush crimson weave' },
+
   // Bedroom
   { id: 'dream_catcher', name: 'Moon Mobile', icon: '🌙', cost: 32, room: 'bedroom', note: 'Gentle crescent charm' },
   { id: 'silk_pillow', name: 'Cloud Pillows', icon: '🛏️', cost: 26, room: 'bedroom', note: 'Down-feather cushions' },
@@ -152,23 +179,35 @@ const FURNITURE_CATALOG: FurnitureCatalogItem[] = [
   { id: 'quill_desk', name: 'Wax Seal Desk', icon: '🕯️', cost: 30, room: 'study', note: 'Warm reading taper' },
   { id: 'violin_stand', name: 'Breeze Lute', icon: '🎻', cost: 55, room: 'study', note: 'Tuned for harmonies' },
 
-  // Conservatory
-  { id: 'blossom_pot', name: 'Cherry Bonsai', icon: '🌸', cost: 25, room: 'conservatory', note: 'Blooms year-round' },
-  { id: 'hanging_fern', name: 'Macramé Fern', icon: '🪴', cost: 22, room: 'conservatory', note: 'Trails morning dew' },
-  { id: 'sun_chime', name: 'Sun Prism Chime', icon: '🎐', cost: 32, room: 'conservatory', note: 'Rings in glasshouse breeze' },
-  { id: 'honey_hive', name: 'Glass Terrarium', icon: '🫧', cost: 38, room: 'conservatory', note: 'Moss & firefly dome' },
-
   // Bath & Reef
   { id: 'scented_candles', name: 'Lavender Candles', icon: '🕯️', cost: 20, room: 'bath', note: 'Calming cedar scent' },
   { id: 'shell_basket', name: 'Pearl Shell Tray', icon: '🐚', cost: 26, room: 'bath', note: 'Collected cove shells' },
   { id: 'ducky_friend', name: 'Bath Toy Duck', icon: '🐤', cost: 15, room: 'bath', note: 'Floats in warm bubbles' },
   { id: 'coral_fan', name: 'Coral Branch Art', icon: '🪸', cost: 34, room: 'bath', note: 'Pink reef sculpture' },
 
+  // Conservatory
+  { id: 'blossom_pot', name: 'Cherry Bonsai', icon: '🌸', cost: 25, room: 'conservatory', note: 'Blooms year-round' },
+  { id: 'hanging_fern', name: 'Macramé Fern', icon: '🪴', cost: 22, room: 'conservatory', note: 'Trails morning dew' },
+  { id: 'sun_chime', name: 'Sun Prism Chime', icon: '🎐', cost: 32, room: 'conservatory', note: 'Rings in glasshouse breeze' },
+  { id: 'honey_hive', name: 'Glass Terrarium', icon: '🫧', cost: 38, room: 'conservatory', note: 'Moss & firefly dome' },
+
+  // Painter's Atelier (2nd Story)
+  { id: 'cheval_mirror_decor', name: 'Studio Dress Mirror', icon: '🪞', cost: 46, room: 'atelier', note: 'Carved gold cheval glass' },
+  { id: 'atelier_bouquet', name: 'Still Life Bouquet', icon: '🌻', cost: 24, room: 'atelier', note: 'Sunflowers for painting' },
+  { id: 'atelier_pouf', name: 'Painter’s Velvet Pouf', icon: '🟣', cost: 28, room: 'atelier', note: 'Cozy studio perch' },
+  { id: 'atelier_lantern', name: 'Gallery Brass Lamp', icon: '🏮', cost: 36, room: 'atelier', note: 'True-color gallery glow' },
+
   // Observatory Sky-Loft (2nd Story)
   { id: 'star_rug', name: 'Starry Rug', icon: '🌌', cost: 36, room: 'observatory', note: 'Constellation weave' },
   { id: 'brass_astrolabe', name: 'Brass Astrolabe', icon: '🧭', cost: 48, room: 'observatory', note: 'Tracks sky altitudes' },
   { id: 'stargaze_pouf', name: 'Velvet Stargaze Pouf', icon: '🟣', cost: 28, room: 'observatory', note: 'Soft loft seating' },
   { id: 'planetarium_mobile', name: 'Planetarium Mobile', icon: '🪐', cost: 44, room: 'observatory', note: 'Orbiting mini moons' },
+
+  // Moonlight Tea Loft (2nd Story)
+  { id: 'matcha_tray', name: 'Matcha Tea Caddy', icon: '🍵', cost: 32, room: 'tea_loft', note: 'Stone-ground Ujicha' },
+  { id: 'loft_bonsai', name: 'Moonlit White Bonsai', icon: '🌸', cost: 38, room: 'tea_loft', note: 'Silver-leafed blossom' },
+  { id: 'tatami_cushion', name: 'Silk Floor Cushion', icon: '🟣', cost: 24, room: 'tea_loft', note: 'Embroidered sakura trim' },
+  { id: 'paper_tea_lantern', name: 'Silk Tea Lantern', icon: '🏮', cost: 30, room: 'tea_loft', note: 'Soft paper glow' },
 ];
 
 interface FurnitureInteractionSpec {
@@ -321,6 +360,58 @@ const FURNITURE_INTERACTIONS: Record<string, FurnitureInteractionSpec> = {
   'Coral Branch Art': {
     animation: 'bubbles',
     lines: ['Rose-pink coral shimmers with pearly droplets like sunset at Tidepool Atoll.'],
+  },
+  'Gold Candelabra': {
+    animation: 'glow',
+    chime: true,
+    lines: ['Five tall beeswax tapers cast warm golden light across the oak banquet cloth.'],
+  },
+  'Glazed Torte Stand': {
+    animation: 'steam',
+    lines: ['Freshly glazed starberry sponge torte, dusted lightly with cloud-sugar!'],
+  },
+  'Banquet Rose Vase': {
+    animation: 'petals',
+    lines: ['Crimson hearth-roses scent the dining hall with honeyed garden warmth.'],
+  },
+  'Royal Banquet Rug': {
+    animation: 'sparkle',
+    lines: ['Velvet-edged tapestry woven especially for grand islander suppers.'],
+  },
+  'Studio Dress Mirror': {
+    animation: 'sparkle',
+    chime: true,
+    lines: ['Flattering studio light sparkles along the carved gilded mirror glass.'],
+  },
+  'Still Life Bouquet': {
+    animation: 'petals',
+    lines: ['Golden sunflowers lean toward the skylight — a painter’s favorite muse!'],
+  },
+  'Painter’s Velvet Pouf': {
+    animation: 'bounce',
+    lines: ['Plush plum velvet flecked with tiny specks of iridescent gold paint.'],
+  },
+  'Gallery Brass Lamp': {
+    animation: 'glow',
+    lines: ['Even sunlight spills gently across unfinished canvases and palettes.'],
+  },
+  'Matcha Tea Caddy': {
+    animation: 'steam',
+    chime: true,
+    lines: ['Silky ceremonial whisking foam rises in fragrant jade waves!'],
+  },
+  'Moonlit White Bonsai': {
+    animation: 'petals',
+    chime: true,
+    lines: ['Pale silver-pink blossoms rustle softly beneath the moonlight skylight.'],
+  },
+  'Silk Floor Cushion': {
+    animation: 'bounce',
+    lines: ['Embroidered crane & sakura silk cushions, warm and clouds-soft to sit upon.'],
+  },
+  'Silk Tea Lantern': {
+    animation: 'glow',
+    lines: ['Rice-paper lanterns paint gentle amber shadows across the tatami floor.'],
   },
 };
 
@@ -494,7 +585,9 @@ const RoomInterior3DCanvas: React.FC<{
     const uniforms = createWorldShaderUniforms();
     const archPack = createArchMaterialPack(uniforms, trackMat);
     const interior = buildHouseInterior3D(archPack, trackGeo, trackMat);
-    interior.setCutaway(true);
+    const initialCenter = HOUSE_ROOM_LOCAL_CENTERS[propsRef.current.activeRoom];
+    const initialElev = getHouseElevationForRoom(propsRef.current.activeRoom);
+    interior.setCutaway(true, initialCenter.z, initialElev);
     scene.add(interior.group);
 
     // 3D Player Mochi inside the focused room
@@ -502,8 +595,6 @@ const RoomInterior3DCanvas: React.FC<{
     mochiRig.root.scale.setScalar(0.88);
     scene.add(mochiRig.root);
 
-    const initialCenter = HOUSE_ROOM_LOCAL_CENTERS[propsRef.current.activeRoom];
-    const initialElev = getHouseElevationForRoom(propsRef.current.activeRoom);
     const camTarget = new THREE.Vector3(initialCenter.x, 0.9 + initialElev, initialCenter.z);
     const mochiPos = new THREE.Vector3(initialCenter.x - 0.6, 0.04 + initialElev, initialCenter.z + 1.25);
 
@@ -536,6 +627,7 @@ const RoomInterior3DCanvas: React.FC<{
       const cur = propsRef.current;
       const center = HOUSE_ROOM_LOCAL_CENTERS[cur.activeRoom] || HOUSE_ROOM_LOCAL_CENTERS.living;
       const elev = getHouseElevationForRoom(cur.activeRoom);
+      interior.setCutaway(true, center.z, elev);
       const lerpAmt = Math.min(1, dt * 6.5);
       camTarget.x += (center.x - camTarget.x) * lerpAmt;
       camTarget.y += (0.9 + elev - camTarget.y) * lerpAmt;
@@ -561,11 +653,11 @@ const RoomInterior3DCanvas: React.FC<{
       });
 
       const orb = orbitRef.current;
-      const radius = 9.2;
+      const radius = 10.4;
       const cosP = Math.cos(orb.pitch);
       camera.position.set(
         camTarget.x + Math.sin(orb.yaw) * cosP * radius,
-        camTarget.y + Math.sin(orb.pitch) * radius + 1.15,
+        camTarget.y + Math.sin(orb.pitch) * radius + 1.35,
         camTarget.z + Math.cos(orb.yaw) * cosP * radius
       );
       camera.lookAt(camTarget);
@@ -667,6 +759,7 @@ const RoomInterior3DCanvas: React.FC<{
       ((e.clientX - rect.left) / rect.width) * 2 - 1,
       -((e.clientY - rect.top) / rect.height) * 2 + 1
     );
+    floorPlaneRef.current.constant = -(0.03 + getHouseElevationForRoom(activeRoom));
     raycasterRef.current.setFromCamera(pointerNdcRef.current, cam);
     if (raycasterRef.current.ray.intersectPlane(floorPlaneRef.current, hitPointRef.current)) {
       const pct = unmapHouseWorldToRoomPercent(activeRoom, hitPointRef.current.x, hitPointRef.current.z);
@@ -1126,10 +1219,66 @@ export const CottageModal: React.FC<CottageModalProps> = ({
             </button>
 
             <button
+              onClick={() => {
+                if (inHouse3D && onTriggerHouseAction) {
+                  onTriggerHouseAction('use_dresser');
+                  onClose();
+                } else {
+                  onOpenWardrobe();
+                }
+              }}
+              className="min-h-[40px] p-2.5 rounded-xl bg-linear-to-r from-[#ff7aa8] to-[#f46496] text-white font-black text-xs cursor-pointer shadow-xs"
+            >
+              🪞 Look in Pearl Mirror
+            </button>
+
+            <button
               onClick={onOpenWardrobe}
+              className="sm:col-span-2 min-h-[40px] p-2.5 rounded-xl storybook-well hover:border-[#ff7aa8] border border-transparent font-black text-xs text-[#4a3550] dark:text-[#fdeeff] cursor-pointer"
+            >
+              👒 Open Carved Wardrobe
+            </button>
+          </div>
+        )}
+
+        {activeTab === 'dining' && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              onClick={() => {
+                if (inHouse3D && onTriggerHouseAction) {
+                  onTriggerHouseAction('dining_feast');
+                  onClose();
+                } else {
+                  audio.chime();
+                  onRestoreVitals(32, 18, 'Celebrated a grand candlelit Banquet Feast (+32% ⚡, +18% ✨)!');
+                }
+              }}
+              className="sm:col-span-2 min-h-[44px] p-3 rounded-xl bg-linear-to-r from-[#ff7aa8] to-[#f46496] text-white font-black text-xs shadow-xs cursor-pointer"
+            >
+              🍰 Toast Banquet Feast (+32% ⚡ · +18% ✨)
+            </button>
+            <button
+              onClick={() => {
+                if (inHouse3D && onTriggerHouseAction) {
+                  onTriggerHouseAction('sit_dining_chair');
+                  onClose();
+                } else {
+                  audio.pop();
+                  onRestoreVitals(14, 10, 'Relaxed on a velvet banquet chair (+14% ⚡, +10% ✨)!');
+                }
+              }}
               className="min-h-[40px] p-2.5 rounded-xl storybook-well hover:border-[#ff7aa8] border border-transparent font-black text-xs text-[#4a3550] dark:text-[#fdeeff] cursor-pointer"
             >
-              👒 Carved Wardrobe
+              🪑 Sit at Banquet Table
+            </button>
+            <button
+              onClick={() => {
+                audio.chime();
+                onRestoreVitals(6, 12, 'Admired the heirloom porcelain china hutch (+6% ⚡, +12% ✨)!');
+              }}
+              className="min-h-[40px] p-2.5 rounded-xl storybook-well hover:border-[#ff7aa8] border border-transparent font-black text-xs text-[#4a3550] dark:text-[#fdeeff] cursor-pointer"
+            >
+              🏺 Porcelain China Hutch
             </button>
           </div>
         )}
@@ -1307,11 +1456,16 @@ export const CottageModal: React.FC<CottageModalProps> = ({
 
               <button
                 onClick={() => {
-                  onRestoreVitals(10, 5, 'Freshened up at the ceramic vanity & mirror (+10% ⚡, +5% ✨)!');
+                  if (inHouse3D && onTriggerHouseAction) {
+                    onTriggerHouseAction('freshen_mirror');
+                    onClose();
+                  } else {
+                    onRestoreVitals(10, 5, 'Freshened up at the ceramic vanity & mirror (+10% ⚡, +5% ✨)!');
+                  }
                 }}
-                className="min-h-[40px] p-2 rounded-xl storybook-well hover:border-[#ff7aa8] border border-transparent font-black text-xs text-[#4a3550] dark:text-[#fdeeff] cursor-pointer"
+                className="min-h-[40px] p-2 rounded-xl bg-linear-to-r from-[#ff7aa8] to-[#f46496] text-white font-black text-xs cursor-pointer shadow-xs"
               >
-                🪞 Vanity Mirror
+                🪞 Look in Bath Mirror
               </button>
             </div>
             <div className="flex flex-wrap items-center gap-1">
@@ -1336,6 +1490,50 @@ export const CottageModal: React.FC<CottageModalProps> = ({
                 </span>
               ))}
             </div>
+          </div>
+        )}
+
+        {activeTab === 'atelier' && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {inHouse3D && onTriggerHouseAction && (
+              <button
+                onClick={() => {
+                  onTriggerHouseAction('admire_full_mirror');
+                  onClose();
+                }}
+                className="sm:col-span-2 min-h-[44px] p-3 rounded-xl bg-linear-to-r from-[#ff7aa8] to-[#f46496] text-white font-black text-xs shadow-xs cursor-pointer"
+              >
+                🪞 Look at Yourself in 3D Cheval Mirror
+              </button>
+            )}
+            <button
+              onClick={() => {
+                if (inHouse3D && onTriggerHouseAction) {
+                  onTriggerHouseAction('paint_easel');
+                  onClose();
+                } else {
+                  audio.chime();
+                  onRestoreVitals(6, 20, 'Painted a luminous Meadow sunset on the Atelier Easel (+20% ✨)!');
+                }
+              }}
+              className="min-h-[40px] p-2.5 rounded-xl bg-[#7b68ee] hover:brightness-105 text-white font-black text-xs cursor-pointer shadow-xs"
+            >
+              🎨 Paint Landscape (+20% ✨)
+            </button>
+            <button
+              onClick={() => {
+                if (inHouse3D && onTriggerHouseAction) {
+                  onTriggerHouseAction('lounge_atelier');
+                  onClose();
+                } else {
+                  audio.pop();
+                  onRestoreVitals(18, 12, 'Rested on the velvet Atelier Fainting Chaise (+18% ⚡, +12% ✨)!');
+                }
+              }}
+              className="min-h-[40px] p-2.5 rounded-xl storybook-well hover:border-[#ff7aa8] border border-transparent font-black text-xs text-[#4a3550] dark:text-[#fdeeff] cursor-pointer"
+            >
+              🛋️ Velvet Chaise Lounge
+            </button>
           </div>
         )}
 
@@ -1369,6 +1567,53 @@ export const CottageModal: React.FC<CottageModalProps> = ({
                 {stargazeNote}
               </p>
             )}
+          </div>
+        )}
+
+        {activeTab === 'tea_loft' && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              onClick={() => {
+                if (inHouse3D && onTriggerHouseAction) {
+                  onTriggerHouseAction('drink_matcha');
+                  onClose();
+                } else {
+                  audio.chime();
+                  onRestoreVitals(18, 28, 'Steeped ceremonial starlight matcha (+18% ⚡, +28% ✨)!');
+                }
+              }}
+              className="sm:col-span-2 min-h-[44px] p-3 rounded-xl bg-linear-to-r from-[#3b9e79] to-[#5ec49f] text-white font-black text-xs shadow-xs cursor-pointer"
+            >
+              🍵 Steep Ceremonial Matcha (+18% ⚡ · +28% ✨)
+            </button>
+            <button
+              onClick={() => {
+                if (inHouse3D && onTriggerHouseAction) {
+                  onTriggerHouseAction('play_harp');
+                  onClose();
+                } else {
+                  audio.chime();
+                  onPlayMusicBox();
+                }
+              }}
+              className="min-h-[40px] p-2.5 rounded-xl storybook-well hover:border-[#ff7aa8] border border-transparent font-black text-xs text-[#4a3550] dark:text-[#fdeeff] cursor-pointer"
+            >
+              🎻 Pluck Golden Harp
+            </button>
+            <button
+              onClick={() => {
+                if (inHouse3D && onTriggerHouseAction) {
+                  onTriggerHouseAction('sit_tea_loft');
+                  onClose();
+                } else {
+                  audio.pop();
+                  onRestoreVitals(16, 16, 'Relaxed on the Moonlight Tea Loft daybed (+16% ⚡, +16% ✨)!');
+                }
+              }}
+              className="min-h-[40px] p-2.5 rounded-xl storybook-well hover:border-[#ff7aa8] border border-transparent font-black text-xs text-[#4a3550] dark:text-[#fdeeff] cursor-pointer"
+            >
+              🌙 Moonview Daybed
+            </button>
           </div>
         )}
       </div>
@@ -1822,8 +2067,8 @@ export const CottageModal: React.FC<CottageModalProps> = ({
         <div className="pt-2 border-t border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 flex items-center justify-end sm:justify-between gap-3 text-xs shrink-0">
           <span className="hidden sm:inline text-[11px] opacity-75 font-bold truncate">
             {showKeyboardHints
-              ? 'Your 6-room 3D Mochi House on Lantern Isle · Walk up to the front door or press H anytime'
-              : 'Your 6-room 3D Mochi House on Lantern Isle · Walk up to the front door or open Cottage from Menu anytime'}
+              ? 'Your 10-room two-story 3D Mochi Manor on Lantern Isle · Walk up to the front door or press H anytime'
+              : 'Your 10-room two-story 3D Mochi Manor on Lantern Isle · Walk up to the front door or open Cottage from Menu anytime'}
           </span>
           <button
             onClick={onClose}

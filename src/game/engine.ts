@@ -221,11 +221,14 @@ export interface ReveilleVerse {
 export type HouseRoomId =
   | 'living'
   | 'kitchen'
+  | 'dining'
   | 'bedroom'
   | 'study'
   | 'conservatory'
   | 'bath'
-  | 'observatory';
+  | 'observatory'
+  | 'atelier'
+  | 'tea_loft';
 
 export type FurnitureAnimationKind =
   | 'steam'
@@ -248,7 +251,35 @@ export interface CottageDecoration {
   interactionCount?: number;
 }
 
-export type HousePoseMode = 'sit' | 'sleep' | 'bath' | 'read' | 'stargaze';
+export type HousePoseMode =
+  | 'sit'
+  | 'sleep'
+  | 'bath'
+  | 'read'
+  | 'stargaze'
+  | 'piano'
+  | 'harp'
+  | 'paint'
+  | 'cook'
+  | 'brew'
+  | 'pantry'
+  | 'icebox'
+  | 'feast'
+  | 'tea'
+  | 'write'
+  | 'tend_fire'
+  | 'clock'
+  | 'wind_box'
+  | 'wardrobe'
+  | 'mirror'
+  | 'spin_globe'
+  | 'orrery'
+  | 'water'
+  | 'plant'
+  | 'birdbath'
+  | 'feed_fish'
+  | 'incense'
+  | 'china';
 
 export interface HouseLiveEffects {
   iceboxOpenUntil: number;
@@ -261,6 +292,21 @@ export interface HouseLiveEffects {
   telescopeGazeUntil: number;
   telescopeAzimuth?: number;
   telescopeAltitude?: number;
+  mirrorAdmireUntil?: number;
+  easelPaintUntil?: number;
+  harpPlayUntil?: number;
+  feastToastUntil?: number;
+  wardrobeOpenUntil?: number;
+  chinaOpenUntil?: number;
+  pantryBounceUntil?: number;
+  globeSpinUntil?: number;
+  orrerySpinUntil?: number;
+  birdbathRippleUntil?: number;
+  clockChimeUntil?: number;
+  fireplacePokeUntil?: number;
+  scrollCraftUntil?: number;
+  matchaSipUntil?: number;
+  easelStrokeCount?: number;
 }
 
 export interface HousePoseState {
@@ -275,6 +321,10 @@ export interface HousePoseState {
   exitX: number;
   exitY: number;
   exitFloorY?: number;
+  startedAt?: number;
+  expiresAt?: number;
+  onCompleteModal?: 'wardrobe' | 'songweaver' | 'mirror';
+  onCompleteMirrorKind?: 'vanity_pearl' | 'bath_gold' | 'atelier_full';
 }
 
 export interface CottageState {

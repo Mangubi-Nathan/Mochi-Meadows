@@ -40,7 +40,11 @@ export type WorldTexKind =
   | 'studyRug'
   | 'quilt'
   | 'terracotta'
-  | 'pottingSoil';
+  | 'pottingSoil'
+  | 'paintedWood'
+  | 'wovenCarpet'
+  | 'shojiLattice'
+  | 'mirrorGlass';
 
 export interface WorldPBRTextureSet {
   map?: THREE.CanvasTexture;
@@ -306,13 +310,44 @@ export function getWorldCausticTexture(): THREE.CanvasTexture {
 }
 
 function buildWorldTextureSet(kind: WorldTexKind): WorldPBRTextureSet {
-  const size = texSize(256, 128);
+  const isHeroInterior =
+    kind === 'hardwoodOak' ||
+    kind === 'hardwoodWalnut' ||
+    kind === 'paintedWood' ||
+    kind === 'ceramicTile' ||
+    kind === 'spaTile' ||
+    kind === 'flagstone' ||
+    kind === 'brick' ||
+    kind === 'wallpaper' ||
+    kind === 'wainscot' ||
+    kind === 'braidedRug' ||
+    kind === 'studyRug' ||
+    kind === 'quilt' ||
+    kind === 'marble' ||
+    kind === 'wovenCarpet' ||
+    kind === 'shojiLattice';
+  const size = isHeroInterior ? texSize(512, 256) : texSize(256, 128);
   const rand = seededRand(
     kind.split('').reduce((acc, ch) => (acc * 31 + ch.charCodeAt(0)) | 0, 9137)
   );
   const [cMap, ctxMap] = createCanvas(size);
   const [cBump, ctxBump] = createCanvas(size);
-  const needsRough = kind === 'ice' || kind === 'fishScale' || kind === 'copperBrushed';
+  const needsRough =
+    kind === 'ice' ||
+    kind === 'fishScale' ||
+    kind === 'copperBrushed' ||
+    kind === 'hardwoodOak' ||
+    kind === 'hardwoodWalnut' ||
+    kind === 'woodPlank' ||
+    kind === 'paintedWood' ||
+    kind === 'ceramicTile' ||
+    kind === 'spaTile' ||
+    kind === 'wallpaper' ||
+    kind === 'marble' ||
+    kind === 'wainscot' ||
+    kind === 'flagstone' ||
+    kind === 'shojiLattice' ||
+    kind === 'mirrorGlass';
   const [cRough, ctxRough] = needsRough ? createCanvas(size) : [null, null];
 
   const fillBump = (v = 128) => {
@@ -734,76 +769,149 @@ function buildWorldTextureSet(kind: WorldTexKind): WorldPBRTextureSet {
         }
       }
     }
-  } else if (kind === 'woodPlank' || kind === 'hardwoodOak' || kind === 'hardwoodWalnut') {
-    const baseHex =
-      kind === 'hardwoodWalnut' ? '#e5d8ce' : kind === 'hardwoodOak' ? '#f7eee4' : '#f3ece4';
+  } else if (kind === 'woodPlank' || kind === 'hardwoodOak' || kind === 'hardwoodWalnut' || kind === 'paintedWood') {
+    const isPainted = kind === 'paintedWood';
+    const isWalnut = kind === 'hardwoodWalnut';
+    const isOak = kind === 'hardwoodOak';
+    const baseHex = isPainted
+      ? '#faf6f0'
+      : isWalnut
+      ? '#dfd0c4'
+      : isOak
+      ? '#f7ece0'
+      : '#f2e8dc';
     if (ctxMap) {
       ctxMap.fillStyle = baseHex;
       ctxMap.fillRect(0, 0, size, size);
     }
     fillBump(145);
-    const planks = 6;
+    if (ctxRough) {
+      ctxRough.fillStyle = isPainted ? 'rgb(118,118,118)' : isWalnut ? 'rgb(120,120,120)' : 'rgb(132,132,132)';
+      ctxRough.fillRect(0, 0, size, size);
+    }
+    const planks = isPainted ? 4 : 8;
+    const cols = isPainted ? 2 : 3;
     const ph = size / planks;
+    const cw = size / cols;
     for (let p = 0; p < planks; p++) {
       const y0 = p * ph;
-      const shade = Math.round(234 + (rand() - 0.5) * 26);
-      if (ctxMap) {
-        ctxMap.fillStyle = `rgba(${shade},${Math.round(shade * 0.96)},${Math.round(shade * 0.91)},0.45)`;
-        ctxMap.fillRect(0, y0, size, ph);
-      }
-      // Grain lines along plank
-      for (let g = 0; g < 6; g++) {
-        const gy = y0 + (0.14 + rand() * 0.72) * ph;
+      const offsetX = ((p * 0.37) % 1) * size;
+      for (let c = -1; c <= cols; c++) {
+        const bx = c * cw + offsetX;
+        const delta = Math.round((rand() - 0.5) * (isPainted ? 10 : 28));
+        const r = Math.min(255, Math.max(180, (isWalnut ? 218 : 240) + delta));
+        const gCol = Math.min(255, Math.max(170, (isWalnut ? 204 : 231) + delta));
+        const bCol = Math.min(255, Math.max(160, (isWalnut ? 192 : 220) + delta));
         if (ctxMap) {
-          ctxMap.strokeStyle = 'rgba(130,92,62,0.20)';
-          ctxMap.lineWidth = 1.2;
+          ctxMap.fillStyle = `rgba(${r},${gCol},${bCol},0.55)`;
+          ctxMap.fillRect(bx, y0, cw, ph);
+          // Subtle top bevel catch-light along each board
+          ctxMap.fillStyle = 'rgba(255,252,246,0.22)';
+          ctxMap.fillRect(bx + 1, y0 + 1.5, cw - 2, Math.max(1.5, ph * 0.08));
+        }
+        if (ctxRough) {
+          const rv = Math.round((isPainted ? 110 : 114) + (rand() - 0.5) * 24);
+          ctxRough.fillStyle = `rgb(${rv},${rv},${rv})`;
+          ctxRough.fillRect(bx, y0, cw, ph);
+        }
+      }
+      // Fine multi-strand wood grain fibers & occasional natural knots
+      const grainCount = isPainted ? 7 : 11;
+      for (let g = 0; g < grainCount; g++) {
+        const gy = y0 + (0.08 + rand() * 0.84) * ph;
+        const wave = (rand() - 0.5) * ph * 0.24;
+        if (ctxMap) {
+          ctxMap.strokeStyle = isPainted
+            ? 'rgba(182,162,142,0.13)'
+            : isWalnut
+            ? 'rgba(92,58,36,0.26)'
+            : 'rgba(134,94,58,0.22)';
+          ctxMap.lineWidth = isPainted ? 1.0 : 1.1 + rand() * 0.9;
           ctxMap.beginPath();
           ctxMap.moveTo(0, gy);
-          ctxMap.bezierCurveTo(size * 0.33, gy + (rand() - 0.5) * 5, size * 0.66, gy + (rand() - 0.5) * 5, size, gy);
+          ctxMap.bezierCurveTo(size * 0.33, gy + wave, size * 0.66, gy - wave, size, gy);
           ctxMap.stroke();
         }
         if (ctxBump) {
-          ctxBump.strokeStyle = 'rgba(105,105,105,0.28)';
-          ctxBump.lineWidth = 1.2;
+          ctxBump.strokeStyle = 'rgba(96,96,96,0.26)';
+          ctxBump.lineWidth = 1.1;
           ctxBump.beginPath();
           ctxBump.moveTo(0, gy);
-          ctxBump.lineTo(size, gy);
+          ctxBump.bezierCurveTo(size * 0.33, gy + wave, size * 0.66, gy - wave, size, gy);
           ctxBump.stroke();
         }
       }
-      // Horizontal plank seam + staggered vertical joint
-      const jointX = ((p * 0.37 + 0.18) % 1) * size;
+      if (!isPainted && rand() > 0.38) {
+        const kx = rand() * size;
+        const ky = y0 + (0.28 + rand() * 0.44) * ph;
+        const kr = ph * (0.12 + rand() * 0.09);
+        drawWrapped(size, kx, ky, kr * 2.5, (wx, wy) => {
+          if (ctxMap) {
+            ctxMap.strokeStyle = isWalnut ? 'rgba(72,44,28,0.34)' : 'rgba(122,82,48,0.28)';
+            ctxMap.lineWidth = 1.3;
+            ctxMap.beginPath();
+            ctxMap.ellipse(wx, wy, kr * 1.9, kr * 0.85, 0, 0, Math.PI * 2);
+            ctxMap.stroke();
+          }
+          if (ctxBump) {
+            ctxBump.strokeStyle = 'rgba(65,65,65,0.45)';
+            ctxBump.lineWidth = 1.4;
+            ctxBump.beginPath();
+            ctxBump.ellipse(wx, wy, kr * 1.9, kr * 0.85, 0, 0, Math.PI * 2);
+            ctxBump.stroke();
+          }
+        });
+      }
+      // Horizontal plank seam + staggered vertical end joints
       if (ctxMap) {
-        ctxMap.strokeStyle = 'rgba(92,60,38,0.44)';
-        ctxMap.lineWidth = 1.8;
+        ctxMap.strokeStyle = isPainted ? 'rgba(165,146,128,0.25)' : 'rgba(78,48,28,0.52)';
+        ctxMap.lineWidth = isPainted ? 1.4 : Math.max(1.8, size * 0.005);
         ctxMap.beginPath();
         ctxMap.moveTo(0, y0);
         ctxMap.lineTo(size, y0);
-        ctxMap.moveTo(jointX, y0);
-        ctxMap.lineTo(jointX, y0 + ph);
+        for (let c = -1; c <= cols; c++) {
+          const jx = (c * cw + offsetX) % size;
+          ctxMap.moveTo(jx < 0 ? jx + size : jx, y0);
+          ctxMap.lineTo(jx < 0 ? jx + size : jx, y0 + ph);
+        }
         ctxMap.stroke();
       }
       if (ctxBump) {
-        ctxBump.strokeStyle = 'rgb(38,38,38)';
-        ctxBump.lineWidth = 2.2;
+        ctxBump.strokeStyle = isPainted ? 'rgb(88,88,88)' : 'rgb(34,34,34)';
+        ctxBump.lineWidth = isPainted ? 1.8 : Math.max(2.2, size * 0.006);
         ctxBump.beginPath();
         ctxBump.moveTo(0, y0);
         ctxBump.lineTo(size, y0);
-        ctxBump.moveTo(jointX, y0);
-        ctxBump.lineTo(jointX, y0 + ph);
+        for (let c = -1; c <= cols; c++) {
+          const jx = (c * cw + offsetX) % size;
+          ctxBump.moveTo(jx < 0 ? jx + size : jx, y0);
+          ctxBump.lineTo(jx < 0 ? jx + size : jx, y0 + ph);
+        }
         ctxBump.stroke();
+      }
+      if (ctxRough) {
+        ctxRough.strokeStyle = 'rgb(228,228,228)';
+        ctxRough.lineWidth = Math.max(2.4, size * 0.006);
+        ctxRough.beginPath();
+        ctxRough.moveTo(0, y0);
+        ctxRough.lineTo(size, y0);
+        ctxRough.stroke();
       }
     }
   } else if (kind === 'wovenSail' || kind === 'cushionFabric' || kind === 'wallpaper') {
     if (ctxMap) {
-      ctxMap.fillStyle = kind === 'wallpaper' ? '#faf8f6' : '#f7f5f0';
+      ctxMap.fillStyle = kind === 'wallpaper' ? '#fbf7f2' : '#f7f4ee';
       ctxMap.fillRect(0, 0, size, size);
     }
     fillBump(132);
-    const step = kind === 'wovenSail' ? 8 : 6;
+    if (ctxRough) {
+      ctxRough.fillStyle = 'rgb(220,220,220)';
+      ctxRough.fillRect(0, 0, size, size);
+    }
+    const step = kind === 'wovenSail' ? 8 : kind === 'wallpaper' ? 8 : 5;
     for (let i = 0; i < size; i += step) {
       if (ctxMap) {
-        ctxMap.strokeStyle = 'rgba(182,172,162,0.16)';
+        ctxMap.strokeStyle = kind === 'wallpaper' ? 'rgba(196,184,174,0.11)' : 'rgba(176,164,154,0.22)';
         ctxMap.lineWidth = 1;
         ctxMap.beginPath();
         ctxMap.moveTo(i, 0);
@@ -813,8 +921,8 @@ function buildWorldTextureSet(kind: WorldTexKind): WorldPBRTextureSet {
         ctxMap.stroke();
       }
       if (ctxBump) {
-        ctxBump.strokeStyle = 'rgba(92,92,92,0.34)';
-        ctxBump.lineWidth = 1.2;
+        ctxBump.strokeStyle = 'rgba(88,88,88,0.34)';
+        ctxBump.lineWidth = 1.1;
         ctxBump.beginPath();
         ctxBump.moveTo(i, 0);
         ctxBump.lineTo(i, size);
@@ -845,25 +953,80 @@ function buildWorldTextureSet(kind: WorldTexKind): WorldPBRTextureSet {
           ctxBump.stroke();
         }
       }
+    } else if (kind === 'cushionFabric') {
+      // Cozy bouclé slub yarn flecks
+      const flecks = Math.round(size * 0.55);
+      for (let f = 0; f < flecks; f++) {
+        const fx = rand() * size;
+        const fy = rand() * size;
+        const fl = 2.5 + rand() * 4.5;
+        const light = rand() > 0.45;
+        drawWrapped(size, fx, fy, fl + 2, (wx, wy) => {
+          if (ctxMap) {
+            ctxMap.strokeStyle = light ? 'rgba(255,255,255,0.42)' : 'rgba(150,136,126,0.18)';
+            ctxMap.lineWidth = 1.4;
+            ctxMap.beginPath();
+            ctxMap.moveTo(wx, wy);
+            ctxMap.lineTo(wx + fl, wy + (rand() - 0.5) * 2);
+            ctxMap.stroke();
+          }
+          if (ctxBump) {
+            ctxBump.strokeStyle = light ? 'rgba(218,218,218,0.48)' : 'rgba(78,78,78,0.42)';
+            ctxBump.lineWidth = 1.6;
+            ctxBump.beginPath();
+            ctxBump.moveTo(wx, wy);
+            ctxBump.lineTo(wx + fl, wy);
+            ctxBump.stroke();
+          }
+        });
+      }
     } else if (kind === 'wallpaper') {
-      // Subtle botanical diamond motif
+      // Subtle vertical silk damask pinstripes + botanical quatrefoil medallions
+      const stripeStep = size / 8;
+      for (let sx = 0; sx < size; sx += stripeStep) {
+        if (ctxMap) {
+          ctxMap.fillStyle = 'rgba(255,255,255,0.28)';
+          ctxMap.fillRect(sx, 0, stripeStep * 0.42, size);
+        }
+        if (ctxRough) {
+          ctxRough.fillStyle = 'rgb(162,162,162)';
+          ctxRough.fillRect(sx, 0, stripeStep * 0.42, size);
+        }
+      }
       const cell = size / 4;
       for (let r = 0; r < 4; r++) {
         for (let c = 0; c < 4; c++) {
           const cx = (c + (r % 2) * 0.5) * cell;
           const cy = (r + 0.5) * cell;
           drawWrapped(size, cx, cy, cell, (wx, wy) => {
-            if (ctxMap) {
-              ctxMap.fillStyle = 'rgba(255,255,255,0.45)';
-              ctxMap.beginPath();
-              ctxMap.ellipse(wx, wy, cell * 0.16, cell * 0.24, 0, 0, Math.PI * 2);
-              ctxMap.fill();
+            for (let p = 0; p < 4; p++) {
+              const a = (p / 4) * Math.PI * 2;
+              const px = wx + Math.cos(a) * cell * 0.11;
+              const py = wy + Math.sin(a) * cell * 0.11;
+              if (ctxMap) {
+                ctxMap.fillStyle = 'rgba(255,255,255,0.52)';
+                ctxMap.beginPath();
+                ctxMap.ellipse(px, py, cell * 0.085, cell * 0.052, a, 0, Math.PI * 2);
+                ctxMap.fill();
+              }
+              if (ctxBump) {
+                ctxBump.fillStyle = 'rgba(188,188,188,0.48)';
+                ctxBump.beginPath();
+                ctxBump.ellipse(px, py, cell * 0.085, cell * 0.052, a, 0, Math.PI * 2);
+                ctxBump.fill();
+              }
+              if (ctxRough) {
+                ctxRough.fillStyle = 'rgb(142,142,142)';
+                ctxRough.beginPath();
+                ctxRough.ellipse(px, py, cell * 0.085, cell * 0.052, a, 0, Math.PI * 2);
+                ctxRough.fill();
+              }
             }
-            if (ctxBump) {
-              ctxBump.fillStyle = 'rgba(182,182,182,0.42)';
-              ctxBump.beginPath();
-              ctxBump.ellipse(wx, wy, cell * 0.16, cell * 0.24, 0, 0, Math.PI * 2);
-              ctxBump.fill();
+            if (ctxMap) {
+              ctxMap.fillStyle = 'rgba(222,208,194,0.34)';
+              ctxMap.beginPath();
+              ctxMap.arc(wx, wy, cell * 0.036, 0, Math.PI * 2);
+              ctxMap.fill();
             }
           });
         }
@@ -929,28 +1092,36 @@ function buildWorldTextureSet(kind: WorldTexKind): WorldPBRTextureSet {
     }
   } else if (kind === 'masonry' || kind === 'brick') {
     if (ctxMap) {
-      ctxMap.fillStyle = kind === 'brick' ? '#e8dcd4' : '#e6e4e8';
+      ctxMap.fillStyle = kind === 'brick' ? '#ede4dc' : '#e6e4e8';
       ctxMap.fillRect(0, 0, size, size);
     }
-    fillBump(65);
-    const rows = kind === 'brick' ? 8 : 5;
-    const cols = kind === 'brick' ? 4 : 4;
+    fillBump(52);
+    const rows = kind === 'brick' ? 10 : 5;
+    const cols = kind === 'brick' ? 5 : 4;
     const rh = size / rows;
     const cw = size / cols;
-    const pad = Math.max(2, size * 0.015);
+    const pad = Math.max(2, size * 0.013);
     for (let r = 0; r < rows; r++) {
       for (let c = -1; c <= cols; c++) {
         const bx = (c + (r % 2) * 0.5) * cw + pad;
         const by = r * rh + pad;
         const bw = cw - pad * 2;
         const bh = rh - pad * 2;
-        const tone = Math.round(218 + rand() * 34);
+        const tone = Math.round(210 + rand() * 42);
+        const warmShift = Math.round((rand() - 0.5) * 18);
         if (ctxMap) {
-          ctxMap.fillStyle = `rgb(${tone},${tone - (kind === 'brick' ? 12 : 2)},${tone - (kind === 'brick' ? 18 : 0)})`;
+          ctxMap.fillStyle =
+            kind === 'brick'
+              ? `rgb(${Math.min(255, tone + warmShift)},${Math.max(150, tone - 24)},${Math.max(140, tone - 34)})`
+              : `rgb(${tone},${tone - 2},${tone})`;
           ctxMap.fillRect(bx, by, bw, bh);
+          ctxMap.fillStyle = 'rgba(255,250,244,0.22)';
+          ctxMap.fillRect(bx, by, bw, Math.max(1.5, bh * 0.16));
+          ctxMap.fillStyle = 'rgba(72,48,40,0.16)';
+          ctxMap.fillRect(bx, by + bh * 0.84, bw, bh * 0.16);
         }
         if (ctxBump) {
-          const bVal = Math.round(175 + rand() * 55);
+          const bVal = Math.round(176 + rand() * 58);
           ctxBump.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
           ctxBump.fillRect(bx, by, bw, bh);
         }
@@ -958,27 +1129,47 @@ function buildWorldTextureSet(kind: WorldTexKind): WorldPBRTextureSet {
     }
   } else if (kind === 'marble') {
     if (ctxMap) {
-      ctxMap.fillStyle = '#faf8fc';
+      ctxMap.fillStyle = '#fcfafe';
       ctxMap.fillRect(0, 0, size, size);
     }
     fillBump(128);
-    for (let i = 0; i < 10; i++) {
+    if (ctxRough) {
+      ctxRough.fillStyle = 'rgb(68,68,68)';
+      ctxRough.fillRect(0, 0, size, size);
+    }
+    for (let i = 0; i < 16; i++) {
       const y0 = rand() * size;
+      const w = 0.8 + rand() * 2.8;
       if (ctxMap) {
-        ctxMap.strokeStyle = 'rgba(176,166,192,0.28)';
-        ctxMap.lineWidth = 1.4 + rand() * 1.8;
+        ctxMap.strokeStyle = i % 3 === 0 ? 'rgba(218,198,158,0.24)' : 'rgba(166,158,186,0.28)';
+        ctxMap.lineWidth = w;
         ctxMap.beginPath();
         ctxMap.moveTo(0, y0);
-        ctxMap.bezierCurveTo(size * 0.35, y0 + (rand() - 0.5) * 38, size * 0.65, y0 + (rand() - 0.5) * 38, size, y0);
+        ctxMap.bezierCurveTo(
+          size * 0.33,
+          y0 + (rand() - 0.5) * size * 0.22,
+          size * 0.66,
+          y0 + (rand() - 0.5) * size * 0.22,
+          size,
+          y0
+        );
         ctxMap.stroke();
       }
       if (ctxBump) {
-        ctxBump.strokeStyle = 'rgba(98,98,98,0.25)';
-        ctxBump.lineWidth = 1.6;
+        ctxBump.strokeStyle = 'rgba(104,104,104,0.24)';
+        ctxBump.lineWidth = w;
         ctxBump.beginPath();
         ctxBump.moveTo(0, y0);
         ctxBump.lineTo(size, y0);
         ctxBump.stroke();
+      }
+      if (ctxRough) {
+        ctxRough.strokeStyle = 'rgb(118,118,118)';
+        ctxRough.lineWidth = w * 1.4;
+        ctxRough.beginPath();
+        ctxRough.moveTo(0, y0);
+        ctxRough.lineTo(size, y0);
+        ctxRough.stroke();
       }
     }
   } else if (kind === 'copperBrushed') {
@@ -1082,105 +1273,177 @@ function buildWorldTextureSet(kind: WorldTexKind): WorldPBRTextureSet {
     }
   } else if (kind === 'ceramicTile' || kind === 'spaTile') {
     if (ctxMap) {
-      ctxMap.fillStyle = '#faf7f4';
+      ctxMap.fillStyle = kind === 'spaTile' ? '#e8dfd6' : '#e9e2d8';
       ctxMap.fillRect(0, 0, size, size);
     }
-    fillBump(75);
+    fillBump(60);
+    if (ctxRough) {
+      ctxRough.fillStyle = 'rgb(232,232,232)'; // matte grout
+      ctxRough.fillRect(0, 0, size, size);
+    }
     const grid = kind === 'spaTile' ? 6 : 4;
     const cell = size / grid;
-    const pad = Math.max(2, cell * 0.06);
+    const pad = Math.max(2, cell * 0.055);
     for (let r = 0; r < grid; r++) {
       for (let c = 0; c < grid; c++) {
         const tx = c * cell + pad;
         const ty = r * cell + pad;
         const tw = cell - pad * 2;
-        const tone = Math.round(238 + rand() * 17);
+        const tone = Math.round(236 + rand() * 18);
         if (ctxMap) {
-          ctxMap.fillStyle = `rgb(${tone},${tone},${tone})`;
+          const gr = ctxMap.createLinearGradient(tx, ty, tx + tw, ty + tw);
+          gr.addColorStop(0, `rgb(${Math.min(255, tone + 6)},${Math.min(255, tone + 6)},${Math.min(255, tone + 5)})`);
+          gr.addColorStop(1, `rgb(${tone - 10},${tone - 12},${tone - 14})`);
+          ctxMap.fillStyle = gr;
           ctxMap.fillRect(tx, ty, tw, tw);
-          ctxMap.strokeStyle = 'rgba(255,255,255,0.5)';
-          ctxMap.lineWidth = 1.2;
-          ctxMap.strokeRect(tx + 1, ty + 1, tw - 2, tw - 2);
+          ctxMap.strokeStyle = 'rgba(255,255,255,0.65)';
+          ctxMap.lineWidth = 1.6;
+          ctxMap.strokeRect(tx + 1.5, ty + 1.5, tw - 3, tw - 3);
         }
         if (ctxBump) {
-          ctxBump.fillStyle = 'rgb(212,212,212)';
+          ctxBump.fillStyle = 'rgb(218,218,218)';
           ctxBump.fillRect(tx, ty, tw, tw);
+        }
+        if (ctxRough) {
+          const rv = kind === 'spaTile' ? 84 : 64;
+          ctxRough.fillStyle = `rgb(${rv},${rv},${rv})`; // glossy ceramic glaze center
+          ctxRough.fillRect(tx + 2, ty + 2, tw - 4, tw - 4);
         }
       }
     }
   } else if (kind === 'flagstone') {
     if (ctxMap) {
-      ctxMap.fillStyle = '#d6d2c9';
+      ctxMap.fillStyle = '#bfb9ac';
       ctxMap.fillRect(0, 0, size, size);
     }
-    fillBump(65);
+    fillBump(54);
+    if (ctxRough) {
+      ctxRough.fillStyle = 'rgb(240,240,240)';
+      ctxRough.fillRect(0, 0, size, size);
+    }
     const slabs = [
-      [0.04, 0.04, 0.44, 0.38],
-      [0.52, 0.04, 0.44, 0.28],
-      [0.52, 0.36, 0.44, 0.34],
-      [0.04, 0.46, 0.44, 0.5],
-      [0.52, 0.74, 0.44, 0.22],
+      [0.03, 0.03, 0.44, 0.38],
+      [0.51, 0.03, 0.45, 0.28],
+      [0.51, 0.35, 0.45, 0.34],
+      [0.03, 0.45, 0.44, 0.51],
+      [0.51, 0.73, 0.45, 0.23],
     ];
     for (const [sx, sy, sw, sh] of slabs) {
-      const shade = Math.round(220 + rand() * 30);
+      const x = sx * size;
+      const y = sy * size;
+      const w = sw * size;
+      const h = sh * size;
+      const shade = Math.round(216 + rand() * 34);
       if (ctxMap) {
-        ctxMap.fillStyle = `rgb(${shade},${shade - 2},${shade - 6})`;
-        ctxMap.fillRect(sx * size, sy * size, sw * size, sh * size);
+        ctxMap.fillStyle = `rgb(${shade},${shade - 2},${shade - 7})`;
+        ctxMap.fillRect(x, y, w, h);
+        ctxMap.strokeStyle = 'rgba(255,252,245,0.34)';
+        ctxMap.lineWidth = 2;
+        ctxMap.strokeRect(x + 2, y + 2, w - 4, h - 4);
       }
       if (ctxBump) {
         const bVal = Math.round(182 + rand() * 52);
         ctxBump.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
-        ctxBump.fillRect(sx * size, sy * size, sw * size, sh * size);
+        ctxBump.fillRect(x, y, w, h);
+      }
+      if (ctxRough) {
+        const rv = Math.round(156 + rand() * 32);
+        ctxRough.fillStyle = `rgb(${rv},${rv},${rv})`;
+        ctxRough.fillRect(x, y, w, h);
+      }
+    }
+    // Mineral stone flecks across flagstones
+    for (let i = 0; i < Math.round(size * 0.45); i++) {
+      const px = rand() * size;
+      const py = rand() * size;
+      const pr = size * (0.006 + rand() * 0.012);
+      if (ctxMap) {
+        ctxMap.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.22)' : 'rgba(98,108,88,0.18)';
+        ctxMap.beginPath();
+        ctxMap.arc(px, py, pr, 0, Math.PI * 2);
+        ctxMap.fill();
       }
     }
   } else if (kind === 'wainscot') {
     if (ctxMap) {
-      ctxMap.fillStyle = '#f6eee4';
+      ctxMap.fillStyle = '#f8f0e6';
       ctxMap.fillRect(0, 0, size, size);
     }
-    fillBump(165);
-    const slats = 8;
-    const sw = size / slats;
-    for (let i = 0; i < slats; i++) {
-      const x = i * sw;
+    fillBump(172);
+    if (ctxRough) {
+      ctxRough.fillStyle = 'rgb(142,142,142)';
+      ctxRough.fillRect(0, 0, size, size);
+    }
+    const panels = 4;
+    const pw = size / panels;
+    const padX = pw * 0.14;
+    const padTop = size * 0.11;
+    const padBot = size * 0.14;
+    for (let i = 0; i < panels; i++) {
+      const px = i * pw;
+      const rx = px + padX;
+      const rw = pw - padX * 2;
+      const rh = size - padTop - padBot;
       if (ctxMap) {
-        ctxMap.strokeStyle = 'rgba(130,96,68,0.34)';
-        ctxMap.lineWidth = 2;
+        // Recessed Shaker panel interior + bevel trim
+        ctxMap.fillStyle = 'rgba(218,194,172,0.44)';
+        ctxMap.fillRect(rx, padTop, rw, rh);
+        ctxMap.strokeStyle = 'rgba(126,90,60,0.46)';
+        ctxMap.lineWidth = Math.max(2, size * 0.008);
+        ctxMap.strokeRect(rx, padTop, rw, rh);
+        ctxMap.strokeStyle = 'rgba(255,252,248,0.68)';
+        ctxMap.lineWidth = Math.max(1.5, size * 0.005);
+        ctxMap.strokeRect(rx + 3, padTop + 3, rw - 6, rh - 6);
+        // Vertical stile bead line
+        ctxMap.strokeStyle = 'rgba(136,102,72,0.28)';
+        ctxMap.lineWidth = 1.6;
         ctxMap.beginPath();
-        ctxMap.moveTo(x, 0);
-        ctxMap.lineTo(x, size);
+        ctxMap.moveTo(px, 0);
+        ctxMap.lineTo(px, size);
         ctxMap.stroke();
       }
       if (ctxBump) {
+        ctxBump.fillStyle = 'rgb(112,112,112)';
+        ctxBump.fillRect(rx + 2, padTop + 2, rw - 4, rh - 4);
         ctxBump.strokeStyle = 'rgb(52,52,52)';
-        ctxBump.lineWidth = 3;
-        ctxBump.beginPath();
-        ctxBump.moveTo(x, 0);
-        ctxBump.lineTo(x, size);
-        ctxBump.stroke();
+        ctxBump.lineWidth = Math.max(2.5, size * 0.01);
+        ctxBump.strokeRect(rx, padTop, rw, rh);
+      }
+      if (ctxRough) {
+        ctxRough.fillStyle = 'rgb(168,168,168)';
+        ctxRough.fillRect(rx, padTop, rw, rh);
       }
     }
   } else if (kind === 'braidedRug') {
     const cx = size * 0.5;
     const cy = size * 0.5;
     if (ctxMap) {
-      ctxMap.fillStyle = '#ffe2ec';
+      ctxMap.fillStyle = '#ffe5ee';
       ctxMap.fillRect(0, 0, size, size);
     }
-    fillBump(128);
-    const cols = ['#ffe6ef', '#f9bdd1', '#fff5dc', '#f59eb9', '#ffd2e1'];
-    for (let r = size * 0.48; r > 6; r -= size * 0.055) {
-      const ci = Math.floor(r / (size * 0.055)) % cols.length;
+    fillBump(124);
+    const cols = ['#ffeaf1', '#f9bdd1', '#fff5dc', '#f59eb9', '#ffd4e3', '#e7d6ff'];
+    const stepR = size * 0.048;
+    for (let r = size * 0.48; r > 6; r -= stepR) {
+      const ci = Math.floor(r / stepR) % cols.length;
       if (ctxMap) {
         ctxMap.strokeStyle = cols[ci];
-        ctxMap.lineWidth = size * 0.048;
+        ctxMap.lineWidth = stepR * 0.92;
         ctxMap.beginPath();
         ctxMap.arc(cx, cy, r, 0, Math.PI * 2);
         ctxMap.stroke();
+        // Diagonal braided yarn stitch ticks around each concentric ring
+        ctxMap.strokeStyle = 'rgba(195,140,160,0.34)';
+        ctxMap.lineWidth = 1.5;
+        ctxMap.setLineDash([4, 5]);
+        ctxMap.beginPath();
+        ctxMap.arc(cx, cy, r, 0, Math.PI * 2);
+        ctxMap.stroke();
+        ctxMap.setLineDash([]);
       }
       if (ctxBump) {
-        ctxBump.strokeStyle = ci % 2 === 0 ? 'rgb(208,208,208)' : 'rgb(112,112,112)';
-        ctxBump.lineWidth = size * 0.036;
+        ctxBump.strokeStyle = ci % 2 === 0 ? 'rgb(218,218,218)' : 'rgb(118,118,118)';
+        ctxBump.lineWidth = stepR * 0.72;
         ctxBump.beginPath();
         ctxBump.arc(cx, cy, r, 0, Math.PI * 2);
         ctxBump.stroke();
@@ -1188,23 +1451,52 @@ function buildWorldTextureSet(kind: WorldTexKind): WorldPBRTextureSet {
     }
   } else if (kind === 'studyRug') {
     if (ctxMap) {
-      ctxMap.fillStyle = '#4b8f74';
+      ctxMap.fillStyle = '#3f8368';
       ctxMap.fillRect(0, 0, size, size);
+      // Warm cream fringe along left/right ends
+      ctxMap.fillStyle = '#f8eedc';
+      for (let fy = 4; fy < size; fy += size * 0.03) {
+        ctxMap.fillRect(0, fy, size * 0.03, size * 0.014);
+        ctxMap.fillRect(size * 0.97, fy, size * 0.03, size * 0.014);
+      }
       ctxMap.strokeStyle = '#ffd670';
-      ctxMap.lineWidth = size * 0.045;
+      ctxMap.lineWidth = size * 0.04;
       ctxMap.strokeRect(size * 0.08, size * 0.08, size * 0.84, size * 0.84);
-      ctxMap.strokeStyle = '#2e5f4b';
-      ctxMap.lineWidth = size * 0.024;
-      ctxMap.strokeRect(size * 0.15, size * 0.15, size * 0.7, size * 0.7);
-      ctxMap.fillStyle = 'rgba(255,214,112,0.34)';
-      ctxMap.beginPath();
-      ctxMap.arc(size * 0.5, size * 0.5, size * 0.16, 0, Math.PI * 2);
-      ctxMap.fill();
+      ctxMap.strokeStyle = '#255442';
+      ctxMap.lineWidth = size * 0.022;
+      ctxMap.strokeRect(size * 0.145, size * 0.145, size * 0.71, size * 0.71);
+      ctxMap.strokeStyle = 'rgba(255,232,175,0.55)';
+      ctxMap.lineWidth = size * 0.01;
+      ctxMap.strokeRect(size * 0.18, size * 0.18, size * 0.64, size * 0.64);
+      // Central botanical lotus medallion & corner rosettes
+      for (const [rx, ry, rr] of [
+        [0.5, 0.5, 0.16],
+        [0.24, 0.24, 0.055],
+        [0.76, 0.24, 0.055],
+        [0.24, 0.76, 0.055],
+        [0.76, 0.76, 0.055],
+      ]) {
+        ctxMap.fillStyle = 'rgba(255,214,112,0.42)';
+        ctxMap.beginPath();
+        ctxMap.arc(size * rx, size * ry, size * rr, 0, Math.PI * 2);
+        ctxMap.fill();
+        ctxMap.strokeStyle = '#ffe59c';
+        ctxMap.lineWidth = 2;
+        ctxMap.stroke();
+      }
     }
     fillBump(128);
     if (ctxBump) {
-      ctxBump.strokeStyle = 'rgb(212,212,212)';
-      ctxBump.lineWidth = size * 0.04;
+      for (let y = 0; y < size; y += 4) {
+        ctxBump.strokeStyle = 'rgba(165,165,165,0.3)';
+        ctxBump.lineWidth = 1.5;
+        ctxBump.beginPath();
+        ctxBump.moveTo(0, y);
+        ctxBump.lineTo(size, y);
+        ctxBump.stroke();
+      }
+      ctxBump.strokeStyle = 'rgb(218,218,218)';
+      ctxBump.lineWidth = size * 0.036;
       ctxBump.strokeRect(size * 0.08, size * 0.08, size * 0.84, size * 0.84);
     }
   } else if (kind === 'quilt') {
@@ -1212,27 +1504,148 @@ function buildWorldTextureSet(kind: WorldTexKind): WorldPBRTextureSet {
       ctxMap.fillStyle = '#ffeef4';
       ctxMap.fillRect(0, 0, size, size);
     }
-    fillBump(160);
+    fillBump(166);
     const cells = 4;
     const cs = size / cells;
     const patches = ['#ffd0e0', '#fff4d8', '#d9f2ec', '#e9dcff'];
     for (let r = 0; r < cells; r++) {
       for (let c = 0; c < cells; c++) {
+        const px = c * cs;
+        const py = r * cs;
         if (ctxMap) {
           ctxMap.fillStyle = patches[(r + c) % patches.length];
-          ctxMap.fillRect(c * cs, r * cs, cs, cs);
-          ctxMap.strokeStyle = 'rgba(255,255,255,0.65)';
-          ctxMap.setLineDash([4, 4]);
-          ctxMap.lineWidth = 1.6;
-          ctxMap.strokeRect(c * cs + 2, r * cs + 2, cs - 4, cs - 4);
+          ctxMap.fillRect(px, py, cs, cs);
+          ctxMap.strokeStyle = 'rgba(255,255,255,0.78)';
+          ctxMap.setLineDash([5, 4]);
+          ctxMap.lineWidth = 1.8;
+          ctxMap.strokeRect(px + 3, py + 3, cs - 6, cs - 6);
           ctxMap.setLineDash([]);
+          // Cozy cross-stitch diamond center inside every patch
+          ctxMap.strokeStyle = 'rgba(220,165,185,0.45)';
+          ctxMap.lineWidth = 1.5;
+          ctxMap.beginPath();
+          ctxMap.moveTo(px + cs * 0.5, py + cs * 0.25);
+          ctxMap.lineTo(px + cs * 0.75, py + cs * 0.5);
+          ctxMap.lineTo(px + cs * 0.5, py + cs * 0.75);
+          ctxMap.lineTo(px + cs * 0.25, py + cs * 0.5);
+          ctxMap.closePath();
+          ctxMap.stroke();
         }
         if (ctxBump) {
-          ctxBump.strokeStyle = 'rgb(64,64,64)';
-          ctxBump.lineWidth = 2.4;
-          ctxBump.strokeRect(c * cs, r * cs, cs, cs);
+          ctxBump.strokeStyle = 'rgb(62,62,62)';
+          ctxBump.lineWidth = 2.8;
+          ctxBump.strokeRect(px, py, cs, cs);
         }
       }
+    }
+  } else if (kind === 'wovenCarpet') {
+    if (ctxMap) {
+      ctxMap.fillStyle = '#f5eff4';
+      ctxMap.fillRect(0, 0, size, size);
+    }
+    fillBump(128);
+    // Tailored wool herringbone pile + golden side selvedge piping
+    const rib = Math.max(4, Math.round(size / 40));
+    for (let y = 0; y < size; y += rib) {
+      for (let x = 0; x < size; x += rib) {
+        const up = ((x / rib + y / rib) | 0) % 2 === 0;
+        if (ctxMap) {
+          ctxMap.fillStyle = up ? 'rgba(255,255,255,0.22)' : 'rgba(132,96,116,0.12)';
+          ctxMap.fillRect(x, y, rib - 0.5, rib - 0.5);
+        }
+        if (ctxBump) {
+          ctxBump.fillStyle = up ? 'rgb(168,168,168)' : 'rgb(104,104,104)';
+          ctxBump.fillRect(x, y, rib - 0.5, rib - 0.5);
+        }
+      }
+    }
+    if (ctxMap) {
+      ctxMap.fillStyle = '#f6d178';
+      ctxMap.fillRect(size * 0.045, 0, size * 0.025, size);
+      ctxMap.fillRect(size * 0.93, 0, size * 0.025, size);
+    }
+  } else if (kind === 'shojiLattice') {
+    if (ctxMap) {
+      ctxMap.fillStyle = '#fff9ee';
+      ctxMap.fillRect(0, 0, size, size);
+      const grad = ctxMap.createRadialGradient(size * 0.5, size * 0.45, size * 0.08, size * 0.5, size * 0.5, size * 0.65);
+      grad.addColorStop(0, 'rgba(255,252,240,0.95)');
+      grad.addColorStop(1, 'rgba(232,216,192,0.55)');
+      ctxMap.fillStyle = grad;
+      ctxMap.fillRect(0, 0, size, size);
+    }
+    fillBump(110);
+    if (ctxRough) {
+      ctxRough.fillStyle = 'rgb(218,218,218)';
+      ctxRough.fillRect(0, 0, size, size);
+    }
+    const cols = 4;
+    const rows = 6;
+    const cw = size / cols;
+    const rh = size / rows;
+    const barW = Math.max(3, size * 0.02);
+    for (let c = 0; c <= cols; c++) {
+      const bx = c * cw - barW * 0.5;
+      if (ctxMap) {
+        ctxMap.fillStyle = '#6e4933';
+        ctxMap.fillRect(bx, 0, barW, size);
+      }
+      if (ctxBump) {
+        ctxBump.fillStyle = 'rgb(228,228,228)';
+        ctxBump.fillRect(bx, 0, barW, size);
+      }
+      if (ctxRough) {
+        ctxRough.fillStyle = 'rgb(112,112,112)';
+        ctxRough.fillRect(bx, 0, barW, size);
+      }
+    }
+    for (let r = 0; r <= rows; r++) {
+      const by = r * rh - barW * 0.5;
+      if (ctxMap) {
+        ctxMap.fillStyle = '#6e4933';
+        ctxMap.fillRect(0, by, size, barW);
+      }
+      if (ctxBump) {
+        ctxBump.fillStyle = 'rgb(228,228,228)';
+        ctxBump.fillRect(0, by, size, barW);
+      }
+      if (ctxRough) {
+        ctxRough.fillStyle = 'rgb(112,112,112)';
+        ctxRough.fillRect(0, by, size, barW);
+      }
+    }
+  } else if (kind === 'mirrorGlass') {
+    if (ctxMap) {
+      const grad = ctxMap.createLinearGradient(0, 0, size, size);
+      grad.addColorStop(0, '#f8feff');
+      grad.addColorStop(0.28, '#dff3ff');
+      grad.addColorStop(0.55, '#c2e4f8');
+      grad.addColorStop(0.75, '#f0faff');
+      grad.addColorStop(1, '#d2ecfa');
+      ctxMap.fillStyle = grad;
+      ctxMap.fillRect(0, 0, size, size);
+      // Crisp oblique specular light ribbons across mirror face
+      ctxMap.fillStyle = 'rgba(255,255,255,0.45)';
+      ctxMap.beginPath();
+      ctxMap.moveTo(size * 0.16, 0);
+      ctxMap.lineTo(size * 0.34, 0);
+      ctxMap.lineTo(size * 0.08, size);
+      ctxMap.lineTo(-size * 0.1, size);
+      ctxMap.closePath();
+      ctxMap.fill();
+      ctxMap.fillStyle = 'rgba(255,255,255,0.28)';
+      ctxMap.beginPath();
+      ctxMap.moveTo(size * 0.44, 0);
+      ctxMap.lineTo(size * 0.51, 0);
+      ctxMap.lineTo(size * 0.25, size);
+      ctxMap.lineTo(size * 0.18, size);
+      ctxMap.closePath();
+      ctxMap.fill();
+    }
+    fillBump(128);
+    if (ctxRough) {
+      ctxRough.fillStyle = 'rgb(16,16,16)';
+      ctxRough.fillRect(0, 0, size, size);
     }
   }
 

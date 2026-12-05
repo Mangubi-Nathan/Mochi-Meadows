@@ -900,6 +900,19 @@ export const MOCHI_GEO = {
   rodReelCrank: new THREE.BoxGeometry(0.016, 0.085, 0.016),
   rodReelKnob: new THREE.SphereGeometry(0.02, 8, 6),
   rodGuide: new THREE.TorusGeometry(0.022, 0.005, 6, 12),
+  // Handheld house interaction props (pooled per rig, shared geometries)
+  propBookCover: new THREE.BoxGeometry(0.17, 0.22, 0.022),
+  propBookPage: new THREE.BoxGeometry(0.145, 0.195, 0.024),
+  propBrushHandle: new THREE.CylinderGeometry(0.012, 0.018, 0.28, 8),
+  propBrushTip: new THREE.ConeGeometry(0.022, 0.07, 8),
+  propPaletteDisc: new THREE.CylinderGeometry(0.14, 0.14, 0.02, 14),
+  propPaletteDab: new THREE.SphereGeometry(0.026, 6, 5),
+  propCanBody: new THREE.CylinderGeometry(0.095, 0.11, 0.18, 12),
+  propCanSpout: new THREE.CylinderGeometry(0.014, 0.028, 0.19, 8),
+  propCanHandle: new THREE.TorusGeometry(0.08, 0.015, 6, 12, Math.PI),
+  propCupBody: new THREE.CylinderGeometry(0.072, 0.054, 0.095, 12),
+  propPokerShaft: new THREE.CylinderGeometry(0.014, 0.016, 0.48, 8),
+  propTreatBerry: new THREE.SphereGeometry(0.042, 8, 6),
 };
 
 MOCHI_GEO.shadow.rotateX(-Math.PI / 2);
@@ -912,3 +925,6 @@ MOCHI_GEO.rodShaftBase.rotateX(Math.PI / 2);
 MOCHI_GEO.rodShaftMid.rotateX(Math.PI / 2);
 MOCHI_GEO.rodShaftTip.rotateX(Math.PI / 2);
 MOCHI_GEO.rodReelBody.rotateZ(Math.PI / 2);
+MOCHI_GEO.propBrushHandle.rotateX(Math.PI / 2);
+MOCHI_GEO.propBrushTip.rotateX(Math.PI / 2);
+MOCHI_GEO.propPokerShaft.rotateX(Math.PI / 2);

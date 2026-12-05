@@ -103,7 +103,13 @@ interface HudProps {
   onOpenAchievements?: () => void;
   canSingDawnDuet?: boolean;
   onSingDawnDuet?: () => void;
-  nearbyTownAction?: { kind: 'market' | 'board'; townName: string; label: string; icon: string } | null;
+  nearbyTownAction?: {
+    kind: 'market' | 'board' | 'bench' | 'bistro' | 'well' | 'fountain' | 'signpost' | 'flower_cart' | 'lantern' | 'stand_up';
+    townName: string;
+    label: string;
+    icon: string;
+    shortLabel?: string;
+  } | null;
   onTownInteract?: () => void;
   isFishing?: boolean;
 }
@@ -957,7 +963,7 @@ export const Hud: React.FC<HudProps> = React.memo(({
             </button>
           )}
 
-          {nearbyTownAction && onTownInteract && !nearNpc && (
+          {nearbyTownAction && onTownInteract && (!nearNpc || nearbyTownAction.kind === 'stand_up') && (
             <button
               onClick={onTownInteract}
               className="absolute left-4 bottom-[max(1rem,env(safe-area-inset-bottom,0px))] pointer-events-auto px-4 h-14 sm:h-16 rounded-full bg-linear-to-b from-[#ff96ba] to-[#f05c93] border-2 border-[#ffe2ee] text-white font-black text-xs sm:text-sm flex items-center gap-2 shadow-[0_8px_20px_rgba(180,45,100,0.45)] hover:scale-105 active:scale-95 transition-transform cursor-pointer"

@@ -37,11 +37,15 @@ import {
   getPlayerLayer,
 } from './engine';
 import {
+  HOUSE_HALF_D,
+  HOUSE_MAX_X,
+  HOUSE_MIN_X,
   HOUSE_ORIGIN_TX,
   HOUSE_ORIGIN_TZ,
   HouseInteriorHandle,
   HouseInteractionAction,
   buildHouseInterior3D,
+  resolveHouseElevation,
 } from './houseInterior3D';
 import type { SeasonId, WeatherId } from './constants';
 import { SEASON_THEMES, getSeasonalBiomeColor } from './seasons';
@@ -201,7 +205,15 @@ export interface World3DSyncState {
     isGliding?: boolean;
     isWingFlapping?: boolean;
     isDivingPose?: boolean;
+    houseFloorY?: number;
     housePose?: HousePoseState | null;
+    outdoorPose?: {
+      mode: 'sit' | 'warm';
+      x: number;
+      y: number;
+      elevationY: number;
+      facingYaw: number;
+    } | null;
   };
   companionPos: { x: number; y: number };
   playerLook: PlayerLook;
@@ -1204,6 +1216,9 @@ export class WorldRenderer3D {
   private noticeboardPool: THREE.Group[] = [];
   private townPlazaLights: THREE.PointLight[] = [];
   private plazaLightAnchors: { x: number; y: number; z: number }[] = [];
+  private streetLampLights: THREE.PointLight[] = [];
+  private streetLampAnchors: { x: number; y: number; z: number }[] = [];
+  private streetLampGlobeMat: THREE.MeshStandardMaterial | null = null;
   private bubbleDomePool: THREE.Group[] = [];
   private boatPool: THREE.Group[] = [];
   private boatAnchors: { x: number; z: number; yaw: number }[] = [];
@@ -1211,6 +1226,7 @@ export class WorldRenderer3D {
   private cachedTownsRef: Town[] | null = null;
   private resolvedLandmarkCoords: { tx: number; tz: number }[] = [];
   private houseInterior: HouseInteriorHandle | null = null;
+  private readonly houseDaylightScratch = { sunsetFactor: 0, nightFactor: 0 };
 
   // Actors
   private playerRig: MochiRig;
@@ -1482,6 +1498,13 @@ export class WorldRenderer3D {
       const pl = new THREE.PointLight(0xffcb78, 0.0, 14, 1.45);
       this.scene.add(pl);
       this.townPlazaLights.push(pl);
+    }
+
+    const streetLampLightCount = isMobile ? 2 : 4;
+    for (let i = 0; i < streetLampLightCount; i++) {
+      const sl = new THREE.PointLight(0xffd272, 0.0, 11.5, 1.5);
+      this.scene.add(sl);
+      this.streetLampLights.push(sl);
     }
 
     // Atmospheric Procedural Sky Dome (expanded radius for seamless 1st-person & Vista horizons)
@@ -2668,6 +2691,22 @@ export class WorldRenderer3D {
       false
     );
 
+    // 6a-0. Street Lantern Glass Globes (dim frosted glass by day, warm amber glow at dusk & night)
+    this.streetLampGlobeMat = new THREE.MeshStandardMaterial({
+      color: 0xfff3d4,
+      emissive: 0xffc64d,
+      emissiveIntensity: 0.06,
+      roughness: 0.25,
+    });
+    this.makeBatch(
+      'streetLampGlobes',
+      domeGeo,
+      this.streetLampGlobeMat,
+      160,
+      false,
+      false
+    );
+
     // 6a-1. Domed Bell Toadstool & Bioluminescent Mushroom Caps
     const capGeo = createToadstoolCapGeometry();
     this.makeBatch(
@@ -3266,6 +3305,7 @@ export class WorldRenderer3D {
     for (const bt of this.boatPool) bt.visible = false;
     this.boatAnchors.length = 0;
     this.plazaLightAnchors.length = 0;
+    this.streetLampAnchors.length = 0;
     const cottageStyleIdx: Record<TownArchStyle, number> = {
       meadow: 0,
       coastal: 0,
@@ -3818,8 +3858,9 @@ export class WorldRenderer3D {
             this.pushInstance('rocks', wx, gy + 0.09, wz, 0.28, 0.18, 0.28, 0, 0, 0, '#857d94');
             this.pushInstance('boxes', wx, gy + 0.62, wz, 0.1, 1.15, 0.1, 0, 0, 0, '#362e45');
             this.pushInstance('boxes', wx + 0.12, gy + 1.16, wz, 0.28, 0.06, 0.07, 0, 0, 0, '#362e45');
-            this.pushInstance('glowSpheres', wx + 0.22, gy + 1.05, wz, 0.36, 0.44, 0.36, 0, 0, 0, '#ffe57f');
+            this.pushInstance('streetLampGlobes', wx + 0.22, gy + 1.05, wz, 0.36, 0.44, 0.36, 0, 0, 0, '#ffe57f');
             this.pushInstance('cones', wx + 0.22, gy + 1.18, wz, 0.26, 0.16, 0.26, 0, 0, 0, '#362e45');
+            this.streetLampAnchors.push({ x: wx + 0.22, y: gy + 1.18, z: wz });
           }
         }
       }
@@ -4236,6 +4277,23 @@ export class WorldRenderer3D {
     }
   }
 
+  private syncDayNightScratch(t: number, nightCycleEnabled: boolean, layer: WorldLayer3D): void {
+    let nightFactor = 0;
+    let sunsetFactor = 0;
+    if (nightCycleEnabled && (layer === 'surface' || layer === 'house')) {
+      const phase = (t % 420) / 420;
+      if (phase > 0.42 && phase < 0.56) {
+        sunsetFactor = Math.sin(((phase - 0.42) / 0.14) * Math.PI);
+      } else if (phase >= 0.56 && phase < 0.86) {
+        nightFactor = Math.min(1, Math.sin(((phase - 0.56) / 0.3) * Math.PI) * 1.25);
+      } else if (phase >= 0.86) {
+        sunsetFactor = Math.sin(((phase - 0.86) / 0.14) * Math.PI) * 0.6;
+      }
+    }
+    this.houseDaylightScratch.sunsetFactor = sunsetFactor;
+    this.houseDaylightScratch.nightFactor = nightFactor;
+  }
+
   private updateAtmosphereAndWeather(
     layer: WorldLayer3D,
     W: World3DSyncState,
@@ -4248,18 +4306,9 @@ export class WorldRenderer3D {
     const wt = SEASON_THEMES[season].world;
 
     // 7-minute Day / Golden Hour / Starlight cycle
-    let nightFactor = 0;
-    let sunsetFactor = 0;
-    if (W.nightCycleEnabled && layer === 'surface') {
-      const phase = (t % 420) / 420;
-      if (phase > 0.42 && phase < 0.56) {
-        sunsetFactor = Math.sin(((phase - 0.42) / 0.14) * Math.PI);
-      } else if (phase >= 0.56 && phase < 0.86) {
-        nightFactor = Math.min(1, Math.sin(((phase - 0.56) / 0.3) * Math.PI) * 1.25);
-      } else if (phase >= 0.86) {
-        sunsetFactor = Math.sin(((phase - 0.86) / 0.14) * Math.PI) * 0.6;
-      }
-    }
+    this.syncDayNightScratch(t, W.nightCycleEnabled, layer);
+    const sunsetFactor = this.houseDaylightScratch.sunsetFactor;
+    const nightFactor = this.houseDaylightScratch.nightFactor;
 
     // Scroll procedural caustics / ocean shimmer UV smoothly
     this.causticTex.offset.x = (t * 0.024) % 1;
@@ -4282,29 +4331,64 @@ export class WorldRenderer3D {
 
     // Realm Sky, Fog & Lighting (zero-GC in-place updates — vibrant pipeline always active)
     if (layer === 'house') {
-      _col.set('#89d0ff');
-      this.bgColor.copy(_col);
-      this.fog.color.set('#bce4ff');
+      _col.set('#3d93eb');
+      _col2.set('#89d0ff');
+      if (W.weatherId === 'drizzle') {
+        _col.lerp(_col3.set('#5a7a9e'), 0.45);
+        _col2.lerp(_col4.set('#8ea9c4'), 0.45);
+      } else if (W.weatherId === 'snowy') {
+        _col.lerp(_col3.set('#8fb8db'), 0.45);
+        _col2.lerp(_col4.set('#d9ecfa'), 0.45);
+      } else if (W.weatherId === 'stardust') {
+        _col.lerp(_col3.set('#24174a'), 0.65);
+        _col2.lerp(_col4.set('#5c3e8c'), 0.55);
+      } else if (W.weatherId === 'aurora') {
+        _col.lerp(_col3.set('#13354a'), 0.6);
+        _col2.lerp(_col4.set('#2c6b78'), 0.55);
+      }
+      if (sunsetFactor > 0.01) {
+        _col.lerp(_col3.set('#70509c'), sunsetFactor * 0.55);
+        _col2.lerp(_col4.set('#ff9d6e'), sunsetFactor * 0.78);
+      }
+      if (nightFactor > 0.01) {
+        _col.lerp(_col3.set('#0c0b24'), nightFactor * 0.88);
+        _col2.lerp(_col4.set('#1d204a'), nightFactor * 0.82);
+      }
+
+      this.bgColor.copy(_col2);
+      this.fog.color.copy(_col2);
       this.fog.density = 0.0020;
-      this.renderer.toneMappingExposure = 1.06;
-      this.scene.environmentIntensity = 0.60;
-      this.shaderUniforms.uSkyZenith.value.set('#3d93eb');
-      this.shaderUniforms.uSkyHorizon.value.set('#d2f0ff');
-      this.shaderUniforms.uSkyBottom.value.set('#96d4a0');
+      this.renderer.toneMappingExposure = THREE.MathUtils.lerp(1.06, 1.03, nightFactor);
+      this.scene.environmentIntensity = THREE.MathUtils.lerp(0.60, 0.36, nightFactor);
+      this.shaderUniforms.uSkyZenith.value.copy(_col);
+      this.shaderUniforms.uSkyHorizon.value.copy(_col2);
+      this.shaderUniforms.uSkyBottom.value.set('#96d4a0').lerp(_col3.set('#182138'), nightFactor * 0.78);
       this.shaderUniforms.uSunColor.value.set('#fff3c4');
+      if (sunsetFactor > 0.01) this.shaderUniforms.uSunColor.value.lerp(_col3.set('#ff9e58'), sunsetFactor * 0.68);
+      if (nightFactor > 0.01) this.shaderUniforms.uSunColor.value.lerp(_col3.set('#a8c2ff'), nightFactor * 0.75);
 
       this.sunLight.color.set('#fff5de');
-      this.sunLight.intensity = 1.50;
-      this.rimLight.color.set('#ffe4b8');
-      this.rimLight.intensity = 0.46;
+      if (sunsetFactor > 0.01) this.sunLight.color.lerp(_col3.set('#ff9e5a'), sunsetFactor * 0.68);
+      if (nightFactor > 0.01) this.sunLight.color.lerp(_col3.set('#9fb8ff'), nightFactor * 0.78);
+      this.sunLight.intensity = THREE.MathUtils.lerp(1.50, 0.72, nightFactor);
+
+      this.rimLight.color.set(sunsetFactor > 0.25 ? '#ffc794' : nightFactor > 0.4 ? '#9ab4ff' : '#ffe4b8');
+      this.rimLight.intensity = THREE.MathUtils.lerp(0.46, 0.34, nightFactor);
+
       this.hemiLight.color.set('#fff7eb');
+      if (sunsetFactor > 0.01) this.hemiLight.color.lerp(_col3.set('#ffd5b0'), sunsetFactor * 0.45);
+      if (nightFactor > 0.01) this.hemiLight.color.lerp(_col3.set('#7a8ec9'), nightFactor * 0.55);
       this.hemiLight.groundColor.set('#c79f7c');
-      this.hemiLight.intensity = 0.96;
+      if (nightFactor > 0.01) this.hemiLight.groundColor.lerp(_col3.set('#6b4f45'), nightFactor * 0.72);
+      this.hemiLight.intensity = THREE.MathUtils.lerp(0.96, 0.62, nightFactor);
+
       this.waterMesh.visible = false;
       this.diveCausticsMesh.visible = false;
       this.skyCloudsMesh.visible = false;
       this.reefRayGroup.visible = false;
-      this.starDome.visible = false;
+      const showHouseStars = nightFactor > 0.25 || W.weatherId === 'stardust' || W.weatherId === 'aurora';
+      this.starDome.visible = showHouseStars;
+      if (showHouseStars) this.starDome.position.set(focusX, 0, focusZ);
     } else if (layer === 'sky') {
       _col.set('#60bdfc');
       this.bgColor.copy(_col);
@@ -4515,6 +4599,61 @@ export class WorldRenderer3D {
       }
     }
 
+    // All Street Lanterns come on automatically at Dusk, Night, Stardust & Aurora
+    const streetLampGlow =
+      layer === 'surface'
+        ? Math.min(
+            1,
+            nightFactor * 1.15 +
+              sunsetFactor * 0.65 +
+              (W.weatherId === 'stardust' || W.weatherId === 'aurora' ? 0.7 : 0)
+          )
+        : 0;
+    if (this.streetLampGlobeMat) {
+      this.streetLampGlobeMat.emissiveIntensity =
+        layer === 'surface' ? THREE.MathUtils.lerp(0.06, 1.85, streetLampGlow) : 0.06;
+    }
+    const allowStreetLights = !this.isSoftwareGl && !W.lowQuality;
+    if (layer === 'surface' && streetLampGlow > 0.08 && allowStreetLights && this.streetLampAnchors.length > 0) {
+      // Pick the nearest N street lamps to focusX/focusZ without allocating arrays
+      const anchors = this.streetLampAnchors;
+      for (let slot = 0; slot < this.streetLampLights.length; slot++) {
+        let bestIdx = -1;
+        let bestD2 = Infinity;
+        for (let ai = 0; ai < anchors.length; ai++) {
+          const a = anchors[ai];
+          let alreadyUsed = false;
+          for (let prev = 0; prev < slot; prev++) {
+            const pLight = this.streetLampLights[prev];
+            if (pLight.intensity > 0 && Math.abs(pLight.position.x - a.x) < 0.05 && Math.abs(pLight.position.z - a.z) < 0.05) {
+              alreadyUsed = true;
+              break;
+            }
+          }
+          if (alreadyUsed) continue;
+          const dx = a.x - focusX;
+          const dz = a.z - focusZ;
+          const d2 = dx * dx + dz * dz;
+          if (d2 < bestD2) {
+            bestD2 = d2;
+            bestIdx = ai;
+          }
+        }
+        const sl = this.streetLampLights[slot];
+        if (bestIdx >= 0 && bestD2 < 24 * 24) {
+          const anchor = anchors[bestIdx];
+          sl.position.set(anchor.x, anchor.y, anchor.z);
+          sl.intensity = streetLampGlow * 2.15 + Math.sin(t * 2.7 + slot) * 0.08;
+        } else {
+          sl.intensity = 0;
+        }
+      }
+    } else {
+      for (let slot = 0; slot < this.streetLampLights.length; slot++) {
+        this.streetLampLights[slot].intensity = 0;
+      }
+    }
+
     if (this.starDome.visible) {
       this.starDome.rotation.y = t * 0.008;
     }
@@ -4653,13 +4792,13 @@ export class WorldRenderer3D {
       const hX = hash(i, 1, 951);
       const hZ = hash(i, 2, 952);
       const hP = hash(i, 3, 953);
-      let mx = focusX + (hX - 0.5) * (layer === 'house' ? 18 : 32);
-      let mz = focusZ + (hZ - 0.5) * (layer === 'house' ? 14 : 26);
+      let mx = focusX + (hX - 0.5) * (layer === 'house' ? 32 : 32);
+      let mz = focusZ + (hZ - 0.5) * (layer === 'house' ? 22 : 26);
       let my = 1.0;
       let mScale = 1.0;
 
       if (layer === 'house') {
-        my = 0.65 + hP * 1.85 + Math.sin(t * 0.9 + i) * 0.18;
+        my = 0.65 + focusY + hP * 2.1 + Math.sin(t * 0.9 + i) * 0.18;
         mx += Math.sin(t * 0.55 + i) * 0.22;
         mScale = 0.32 + Math.sin(t * 2.1 + i) * 0.12;
         _col.set(i % 2 === 0 ? '#fff2bd' : '#ffd8ea');
@@ -5088,7 +5227,11 @@ export class WorldRenderer3D {
     const t = Number.isFinite(W.time) ? W.time : 0;
 
     // Update shared GLSL shader uniforms once per frame (zero allocation)
-    const pGroundY = getActorGroundY3D(W.player.x, W.player.y, layer, W.B, W.SB, W.iceMap);
+    const houseFloorY = layer === 'house' ? W.player.houseFloorY ?? 0 : 0;
+    const pGroundY =
+      layer === 'house'
+        ? houseFloorY
+        : getActorGroundY3D(W.player.x, W.player.y, layer, W.B, W.SB, W.iceMap);
     this.shaderUniforms.uTime.value = t;
     this.shaderUniforms.uPlayerPos.value.set(W.player.x / T, pGroundY, W.player.y / T);
     this.shaderUniforms.uLayer.value =
@@ -5234,7 +5377,10 @@ export class WorldRenderer3D {
 
     const focusTileX = Math.floor(focusX);
     const focusTileZ = Math.floor(focusZ);
-    const focusY = getTerrainHeight3D(focusX, focusZ, layer, W.B, W.SB, W.iceMap);
+    const focusY =
+      layer === 'house'
+        ? houseFloorY
+        : getTerrainHeight3D(focusX, focusZ, layer, W.B, W.SB, W.iceMap);
 
     const camPresetActive: CameraPreset3D = W.isTitleMode ? 'cozy' : W.cameraPreset || 'cozy';
     const isHouse = layer === 'house';
@@ -5242,14 +5388,16 @@ export class WorldRenderer3D {
     if (this.houseInterior) {
       this.houseInterior.group.visible = isHouse;
       if (isHouse) {
-        this.houseInterior.setCutaway(camPresetActive !== 'first_person');
+        this.syncDayNightScratch(t, W.nightCycleEnabled, layer);
+        this.houseInterior.setCutaway(camPresetActive !== 'first_person', focusZ - HOUSE_ORIGIN_TZ, houseFloorY);
         this.houseInterior.update(
           t,
           W.cottage,
           W.weatherId,
           W.aquariumFishList || [],
           W.player.housePose,
-          W.houseLiveEffects
+          W.houseLiveEffects,
+          this.houseDaylightScratch
         );
       }
     }
@@ -5573,7 +5721,9 @@ export class WorldRenderer3D {
     if (this.particleVfxBatch.mesh.instanceColor) this.particleVfxBatch.mesh.instanceColor.needsUpdate = true;
 
     // 5. Update Player, Companion, NPCs, Hollows & Dash Ghosts
-    const pY = getActorGroundY3D(W.player.x, W.player.y, layer, W.B, W.SB, W.iceMap, W.lilyMap);
+    const pY = isHouse
+      ? houseFloorY
+      : getActorGroundY3D(W.player.x, W.player.y, layer, W.B, W.SB, W.iceMap, W.lilyMap);
     const dLen = Math.hypot(W.player.dx, W.player.dy);
     const targetYaw = dLen > 0.01 ? Math.atan2(W.player.dx, W.player.dy) : this.playerSmoothYaw;
     if (!this.camInitialized) {
@@ -5743,10 +5893,11 @@ export class WorldRenderer3D {
       updateCompanionRig(this.companionRig, W.companionId, t, fs.facingYaw, fs.mode === 'celebrate');
     } else {
       const activePose = isHouse ? W.player.housePose ?? null : null;
+      const outdoorPose = !isHouse ? W.player.outdoorPose ?? null : null;
       if (activePose) {
         this.playerSmoothYaw = activePose.facingYaw;
         this.playerHeadTurn = 0;
-        this.playerRig.root.position.set(activePose.x / T, pY + activePose.elevationY, activePose.y / T);
+        this.playerRig.root.position.set(activePose.x / T, activePose.elevationY, activePose.y / T);
         if (!isFirstPerson) {
           updateMochiRig(this.playerRig, {
             look: W.playerLook,
@@ -5760,6 +5911,39 @@ export class WorldRenderer3D {
             dt,
             moveSpeed: 0,
             housePose: activePose.mode,
+            houseSpotId: activePose.spotId,
+          });
+        }
+      } else if (outdoorPose) {
+        this.playerSmoothYaw = outdoorPose.facingYaw;
+        this.playerHeadTurn = 0;
+        const outBaseY = getActorGroundY3D(
+          outdoorPose.x,
+          outdoorPose.y,
+          layer,
+          W.B,
+          W.SB,
+          W.iceMap,
+          W.lilyMap
+        );
+        this.playerRig.root.position.set(
+          outdoorPose.x / T,
+          outBaseY + outdoorPose.elevationY,
+          outdoorPose.y / T
+        );
+        if (!isFirstPerson) {
+          updateMochiRig(this.playerRig, {
+            look: W.playerLook,
+            time: t,
+            isMoving: false,
+            isBlinking: t % 4 < 0.12,
+            facingYaw: outdoorPose.facingYaw,
+            headYaw: Math.sin(t * 0.5) * 0.14,
+            scale: 0.92,
+            opacity: dreamOpacity,
+            dt,
+            moveSpeed: 0,
+            housePose: outdoorPose.mode === 'sit' ? 'sit' : undefined,
           });
         }
       } else {
@@ -5805,7 +5989,9 @@ export class WorldRenderer3D {
       if (!fishingActive) {
         const compTx = W.companionPos.x / T;
         const compTz = W.companionPos.y / T;
-        const compY = getActorGroundY3D(W.companionPos.x, W.companionPos.y, layer, W.B, W.SB, W.iceMap, W.lilyMap);
+        const compY = isHouse
+          ? resolveHouseElevation(W.companionPos.x, W.companionPos.y, houseFloorY)
+          : getActorGroundY3D(W.companionPos.x, W.companionPos.y, layer, W.B, W.SB, W.iceMap, W.lilyMap);
         this.companionRig.root.position.set(compTx, compY, compTz);
         const cdx = this.hasLastComp ? compTx - this.lastCompX : 0;
         const cdz = this.hasLastComp ? compTz - this.lastCompZ : 0;
@@ -5843,7 +6029,9 @@ export class WorldRenderer3D {
     // Move target ring
     if (W.player.moveTarget && !W.isTitleMode) {
       const mt = W.player.moveTarget;
-      const my = getActorGroundY3D(mt.x, mt.y, layer, W.B, W.SB, W.iceMap);
+      const my = isHouse
+        ? resolveHouseElevation(mt.x, mt.y, houseFloorY)
+        : getActorGroundY3D(mt.x, mt.y, layer, W.B, W.SB, W.iceMap);
       this.moveMarkerGroup.visible = true;
       this.moveMarkerGroup.position.set(mt.x / T, Math.max(-0.02, my) + 0.04, mt.y / T);
       this.moveMarkerRing.scale.setScalar(1 + Math.sin(t * 7) * 0.16);
@@ -6427,30 +6615,43 @@ export class WorldRenderer3D {
       }
     } else if (camPresetActive === 'first_person') {
       const housePoseCam = isHouse ? W.player.housePose : null;
-      const headBob = housePoseCam
-        ? Math.sin(t * 2.0) * 0.006
-        : isPlayerMoving
-        ? Math.sin(t * 9.5) * 0.028
-        : Math.sin(t * 2.4) * 0.008;
-      const eyeHeight = housePoseCam
-        ? housePoseCam.elevationY +
-          (housePoseCam.mode === 'sleep'
+      const outPoseCam = !isHouse ? W.player.outdoorPose : null;
+      const headBob =
+        housePoseCam || outPoseCam
+          ? Math.sin(t * 2.0) * 0.006
+          : isPlayerMoving
+          ? Math.sin(t * 9.5) * 0.028
+          : Math.sin(t * 2.4) * 0.008;
+      const baseFeetY = housePoseCam ? housePoseCam.elevationY : playerFeetY;
+      const eyeOffset = housePoseCam
+        ? (housePoseCam.mode === 'sleep'
             ? 0.35
             : housePoseCam.mode === 'bath'
             ? 0.62
             : housePoseCam.mode === 'stargaze'
             ? 0.96
-            : 0.72) +
-          headBob
+            : housePoseCam.mode === 'sit' ||
+              housePoseCam.mode === 'piano' ||
+              housePoseCam.mode === 'harp' ||
+              housePoseCam.mode === 'feast' ||
+              housePoseCam.mode === 'tea' ||
+              (housePoseCam.mode === 'read' && housePoseCam.spotId === 'sit_study') ||
+              (housePoseCam.mode === 'write' && housePoseCam.spotId === 'open_songweaver')
+            ? 0.72
+            : 0.88) + headBob
+        : outPoseCam
+        ? (outPoseCam.mode === 'sit' ? outPoseCam.elevationY + 0.72 : 0.86) + headBob
         : (W.player.swim && jumpZWorld < 0.08 ? 0.54 : 0.88) + headBob;
       const cosP = Math.cos(pitch);
       const lookX = -Math.sin(yaw) * cosP;
       const lookY = Math.sin(pitch);
       const lookZ = -Math.cos(yaw) * cosP;
 
-      desiredCamX = (housePoseCam ? housePoseCam.x / T : focusX) - Math.sin(yaw) * 0.12;
-      desiredCamY = playerFeetY + eyeHeight;
-      desiredCamZ = (housePoseCam ? housePoseCam.y / T : focusZ) - Math.cos(yaw) * 0.12;
+      desiredCamX =
+        (housePoseCam ? housePoseCam.x / T : outPoseCam ? outPoseCam.x / T : focusX) - Math.sin(yaw) * 0.12;
+      desiredCamY = baseFeetY + eyeOffset;
+      desiredCamZ =
+        (housePoseCam ? housePoseCam.y / T : outPoseCam ? outPoseCam.y / T : focusZ) - Math.cos(yaw) * 0.12;
       desiredTargetX = desiredCamX + lookX * 9;
       desiredTargetY = desiredCamY + lookY * 9;
       desiredTargetZ = desiredCamZ + lookZ * 9;
@@ -6494,9 +6695,9 @@ export class WorldRenderer3D {
     } else {
       const dioramaCfg: Record<'cozy' | 'close' | 'vista', { dist: number; height: number; lookAheadY: number }> = isHouse
         ? {
-            cozy: { dist: 9.8, height: 8.6, lookAheadY: 0.65 },
+            cozy: { dist: 10.6, height: 9.2, lookAheadY: 0.65 },
             close: { dist: 7.4, height: 5.8, lookAheadY: 0.72 },
-            vista: { dist: 15.8, height: 14.5, lookAheadY: 0.45 },
+            vista: { dist: 17.5, height: 15.8, lookAheadY: 0.45 },
           }
         : {
             cozy: { dist: 14.5, height: 12.8, lookAheadY: 0.55 },
@@ -6510,7 +6711,9 @@ export class WorldRenderer3D {
       const height = Math.max(2.6, cfg.height * zMul * (1 + Math.min(0.14, Math.max(0, jumpZWorld) * 0.018)) * (1 + pitch * 0.45));
       const dioramaAirFollow = housePoseCam ? 0 : THREE.MathUtils.clamp(jumpZWorld * 0.86, -0.4, 9.6);
       desiredTargetX = housePoseCam ? housePoseCam.x / T : focusX;
-      desiredTargetY = focusY + dioramaAirFollow + cfg.lookAheadY + (housePoseCam ? housePoseCam.elevationY * 0.65 : 0);
+      desiredTargetY = housePoseCam
+        ? housePoseCam.elevationY + cfg.lookAheadY * 0.7
+        : focusY + dioramaAirFollow + cfg.lookAheadY;
       desiredTargetZ = housePoseCam ? housePoseCam.y / T : focusZ;
       desiredCamX = desiredTargetX + Math.sin(yaw) * dist;
       desiredCamY = desiredTargetY + height;
@@ -6740,6 +6943,60 @@ export class WorldRenderer3D {
     return true;
   }
 
+  public raycastHouseWalkPoint(
+    clientX: number,
+    clientY: number,
+    rect: DOMRect,
+    fallbackFloorY: number,
+    out: { x: number; y: number; floorY: number }
+  ): boolean {
+    if (!this.houseInterior || !this.houseInterior.group.visible || rect.width <= 0 || rect.height <= 0) {
+      return false;
+    }
+    _ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    _ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    _raycaster.setFromCamera(_ndc, this.camera);
+
+    const targets = this.houseInterior.getWalkableTargets();
+    if (targets && targets.length > 0) {
+      const hits = _raycaster.intersectObjects(targets, true);
+      for (let i = 0; i < hits.length; i++) {
+        const hitObj = hits[i].object;
+        let p: THREE.Object3D | null = hitObj;
+        let vis = true;
+        let foundFloor: number | null = null;
+        while (p && p !== this.houseInterior.group) {
+          if (!p.visible) {
+            vis = false;
+            break;
+          }
+          if (foundFloor === null && typeof p.userData?.walkFloorY === 'number') {
+            foundFloor = p.userData.walkFloorY;
+          }
+          p = p.parent;
+        }
+        if (!vis) continue;
+        const pt = hits[i].point;
+        const clampedLx = Math.max(HOUSE_MIN_X + 0.55, Math.min(HOUSE_MAX_X - 0.55, pt.x - HOUSE_ORIGIN_TX));
+        const clampedLz = Math.max(-HOUSE_HALF_D + 0.55, Math.min(HOUSE_HALF_D - 0.55, pt.z - HOUSE_ORIGIN_TZ));
+        out.x = (HOUSE_ORIGIN_TX + clampedLx) * T;
+        out.y = (HOUSE_ORIGIN_TZ + clampedLz) * T;
+        out.floorY = foundFloor ?? fallbackFloorY;
+        return true;
+      }
+    }
+
+    _groundPlane.constant = -fallbackFloorY;
+    const planeHit = _raycaster.ray.intersectPlane(_groundPlane, _v3b);
+    if (!planeHit) return false;
+    const clampedLx = Math.max(HOUSE_MIN_X + 0.55, Math.min(HOUSE_MAX_X - 0.55, planeHit.x - HOUSE_ORIGIN_TX));
+    const clampedLz = Math.max(-HOUSE_HALF_D + 0.55, Math.min(HOUSE_HALF_D - 0.55, planeHit.z - HOUSE_ORIGIN_TZ));
+    out.x = (HOUSE_ORIGIN_TX + clampedLx) * T;
+    out.y = (HOUSE_ORIGIN_TZ + clampedLz) * T;
+    out.floorY = fallbackFloorY;
+    return true;
+  }
+
   public raycastHouseInteractable(
     clientX: number,
     clientY: number,
@@ -6756,15 +7013,23 @@ export class WorldRenderer3D {
     const hits = _raycaster.intersectObjects(targets, true);
     for (let i = 0; i < hits.length; i++) {
       let cur: THREE.Object3D | null = hits[i].object;
+      let vis = true;
+      let matched: { action?: HouseInteractionAction; decoId?: string } | null = null;
       while (cur && cur !== this.houseInterior.group) {
-        if (cur.userData?.houseDecoId) {
-          return { decoId: String(cur.userData.houseDecoId) };
+        if (!cur.visible) {
+          vis = false;
+          break;
         }
-        if (cur.userData?.houseAction) {
-          return { action: cur.userData.houseAction as HouseInteractionAction };
+        if (!matched) {
+          if (cur.userData?.houseDecoId) {
+            matched = { decoId: String(cur.userData.houseDecoId) };
+          } else if (cur.userData?.houseAction) {
+            matched = { action: cur.userData.houseAction as HouseInteractionAction };
+          }
         }
         cur = cur.parent;
       }
+      if (vis && matched) return matched;
     }
     return null;
   }

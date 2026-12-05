@@ -7,7 +7,7 @@
  */
 
 import * as THREE from 'three';
-import { PlayerLook } from './engine';
+import { HousePoseMode, PlayerLook } from './engine';
 import { resolveOutfitParts, resolveHairColor } from './constants';
 import {
   CoatFinishKind,
@@ -67,7 +67,8 @@ export interface MochiActorOptions {
   weatherBehavior?: 'dancing' | 'sheltering' | 'stargazing' | 'shivering' | 'idle';
   emoteAnim?: MochiEmoteAnim;
   fishingProgress?: number;
-  housePose?: 'sit' | 'sleep' | 'bath' | 'read' | 'stargaze';
+  housePose?: HousePoseMode;
+  houseSpotId?: string;
   cloudWings?: boolean;
   thermalWings?: boolean;
   isGliding?: boolean;
@@ -334,6 +335,13 @@ export interface MochiRig {
   fishingRodTipPivot?: THREE.Group;
   fishingRodTipMarker?: THREE.Object3D;
   fishingReelHandle?: THREE.Group;
+  propBookGroup?: THREE.Group;
+  propBrushGroup?: THREE.Group;
+  propPaletteGroup?: THREE.Group;
+  propCanGroup?: THREE.Group;
+  propCupGroup?: THREE.Group;
+  propPokerGroup?: THREE.Group;
+  propTreatGroup?: THREE.Group;
   frogLids?: THREE.Mesh[];
   torsoBaseScale: [number, number, number];
   bellyBaseScale: [number, number, number];
@@ -751,6 +759,93 @@ export function createMochiRig(): MochiRig {
 
   bodyPivot.add(fishingRodGroup);
 
+  // Pooled 3D Handheld House Props (toggled via .visible — zero GC allocation at runtime!)
+  const propBookGroup = new THREE.Group();
+  propBookGroup.position.set(0, 0.41, 0.34);
+  propBookGroup.rotation.x = -0.42;
+  propBookGroup.visible = false;
+  const bookCoverL = new THREE.Mesh(GEO.propBookCover, STATIC_MAT.wiz);
+  bookCoverL.position.set(-0.082, 0, 0);
+  bookCoverL.rotation.y = 0.28;
+  const bookCoverR = new THREE.Mesh(GEO.propBookCover, STATIC_MAT.wiz);
+  bookCoverR.position.set(0.082, 0, 0);
+  bookCoverR.rotation.y = -0.28;
+  const bookPageL = new THREE.Mesh(GEO.propBookPage, STATIC_MAT.cream);
+  bookPageL.position.set(-0.078, 0.008, 0.014);
+  bookPageL.rotation.y = 0.28;
+  const bookPageR = new THREE.Mesh(GEO.propBookPage, STATIC_MAT.cream);
+  bookPageR.position.set(0.078, 0.008, 0.014);
+  bookPageR.rotation.y = -0.28;
+  propBookGroup.add(bookCoverL, bookCoverR, bookPageL, bookPageR);
+  bodyPivot.add(propBookGroup);
+
+  const propBrushGroup = new THREE.Group();
+  propBrushGroup.position.set(0, -0.21, 0.06);
+  propBrushGroup.visible = false;
+  const brushHandle = new THREE.Mesh(GEO.propBrushHandle, STATIC_MAT.rodWood);
+  brushHandle.position.set(0, 0, 0.08);
+  const brushTip = new THREE.Mesh(GEO.propBrushTip, STATIC_MAT.flowerPink);
+  brushTip.position.set(0, 0, 0.24);
+  propBrushGroup.add(brushHandle, brushTip);
+  rightArmPivot.add(propBrushGroup);
+
+  const propPaletteGroup = new THREE.Group();
+  propPaletteGroup.position.set(0, -0.2, 0.08);
+  propPaletteGroup.rotation.set(0.28, 0, 0);
+  propPaletteGroup.visible = false;
+  const paletteBoard = new THREE.Mesh(GEO.propPaletteDisc, STATIC_MAT.rodCork);
+  const dab1 = new THREE.Mesh(GEO.propPaletteDab, STATIC_MAT.red);
+  dab1.position.set(-0.06, 0.018, -0.04);
+  const dab2 = new THREE.Mesh(GEO.propPaletteDab, STATIC_MAT.gold);
+  dab2.position.set(0.06, 0.018, -0.04);
+  const dab3 = new THREE.Mesh(GEO.propPaletteDab, STATIC_MAT.glass);
+  dab3.position.set(0.02, 0.018, 0.06);
+  propPaletteGroup.add(paletteBoard, dab1, dab2, dab3);
+  leftArmPivot.add(propPaletteGroup);
+
+  const propCanGroup = new THREE.Group();
+  propCanGroup.position.set(0.02, -0.22, 0.14);
+  propCanGroup.visible = false;
+  const canBody = new THREE.Mesh(GEO.propCanBody, STATIC_MAT.rodBrass);
+  const canSpout = new THREE.Mesh(GEO.propCanSpout, STATIC_MAT.rodBrass);
+  canSpout.position.set(0, 0.04, 0.13);
+  canSpout.rotation.x = 0.85;
+  const canHandle = new THREE.Mesh(GEO.propCanHandle, STATIC_MAT.rodBrass);
+  canHandle.position.set(0, 0.08, -0.04);
+  canHandle.rotation.y = Math.PI / 2;
+  propCanGroup.add(canBody, canSpout, canHandle);
+  rightArmPivot.add(propCanGroup);
+
+  const propCupGroup = new THREE.Group();
+  propCupGroup.position.set(0, -0.21, 0.08);
+  propCupGroup.visible = false;
+  const cupOuter = new THREE.Mesh(GEO.propCupBody, STATIC_MAT.leaf);
+  const cupRim = new THREE.Mesh(GEO.propPaletteDab, STATIC_MAT.cream);
+  cupRim.scale.set(2.2, 0.4, 2.2);
+  cupRim.position.y = 0.042;
+  propCupGroup.add(cupOuter, cupRim);
+  rightArmPivot.add(propCupGroup);
+
+  const propPokerGroup = new THREE.Group();
+  propPokerGroup.position.set(0, -0.21, 0.08);
+  propPokerGroup.visible = false;
+  const pokerShaft = new THREE.Mesh(GEO.propPokerShaft, STATIC_MAT.frameGold);
+  pokerShaft.position.set(0, 0, 0.22);
+  const pokerTip = new THREE.Mesh(GEO.rodGuide, STATIC_MAT.frameDark);
+  pokerTip.position.set(0, 0, 0.45);
+  propPokerGroup.add(pokerShaft, pokerTip);
+  rightArmPivot.add(propPokerGroup);
+
+  const propTreatGroup = new THREE.Group();
+  propTreatGroup.position.set(0, -0.21, 0.08);
+  propTreatGroup.visible = false;
+  const treatCup = new THREE.Mesh(GEO.propCupBody, STATIC_MAT.cream);
+  treatCup.scale.set(0.85, 0.85, 0.85);
+  const treatBerry = new THREE.Mesh(GEO.propTreatBerry, STATIC_MAT.red);
+  treatBerry.position.y = 0.055;
+  propTreatGroup.add(treatCup, treatBerry);
+  rightArmPivot.add(propTreatGroup);
+
   return {
     root,
     bodyPivot,
@@ -861,6 +956,13 @@ export function createMochiRig(): MochiRig {
     fishingRodTipPivot,
     fishingRodTipMarker,
     fishingReelHandle,
+    propBookGroup,
+    propBrushGroup,
+    propPaletteGroup,
+    propCanGroup,
+    propCupGroup,
+    propPokerGroup,
+    propTreatGroup,
     frogLids: undefined,
     torsoBaseScale: [1.06, 0.94, 0.96],
     bellyBaseScale: [0.95, 0.86, 0.72],
@@ -3574,6 +3676,7 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     weatherBehavior = 'idle',
     emoteAnim = 'idle',
     housePose,
+    houseSpotId,
   } = opts;
   const sp = look.sp || 'cat';
   const isSlime = sp === 'slime';
@@ -3861,7 +3964,15 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
   const isHouseBedSleep = housePose === 'sleep';
   const isHouseBath = housePose === 'bath';
   const isHouseStargaze = housePose === 'stargaze';
-  const isHouseSit = housePose === 'sit' || housePose === 'read';
+  const isHouseSeatedMode =
+    housePose === 'sit' ||
+    housePose === 'read' ||
+    housePose === 'piano' ||
+    housePose === 'harp' ||
+    housePose === 'feast' ||
+    housePose === 'tea' ||
+    (housePose === 'write' && houseSpotId === 'open_songweaver');
+  const isHouseStandingAction = Boolean(housePose) && !isHouseBedSleep && !isHouseBath && !isHouseStargaze && !isHouseSeatedMode;
   const effBlinking =
     isBlinking ||
     isHouseBedSleep ||
@@ -4025,8 +4136,19 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     hop = -0.14 + Math.sin(time * 2.1 + bobOffset) * 0.02;
   } else if (isHouseStargaze) {
     hop = 0.02 + Math.sin(time * 2.0 + bobOffset) * 0.008;
-  } else if (isHouseSit) {
-    hop = -0.11 + Math.sin(time * 2.2 + bobOffset) * 0.008;
+  } else if (isHouseSeatedMode) {
+    const isInstrument = housePose === 'piano' || housePose === 'harp';
+    const isSwing = housePose === 'sit' && houseSpotId === 'sit_swing';
+    hop = -0.11 + (isSwing ? Math.abs(Math.sin(time * 1.2)) * 0.04 : Math.sin(time * (isInstrument ? 4.4 : 2.2) + bobOffset) * (isInstrument ? 0.018 : 0.008));
+  } else if (isHouseStandingAction) {
+    hop =
+      housePose === 'plant' || housePose === 'tend_fire'
+        ? -0.05 + Math.abs(Math.sin(time * 6.0)) * 0.03
+        : housePose === 'pantry'
+        ? 0.04 + Math.abs(Math.sin(time * 4.5)) * 0.04
+        : housePose === 'clock' || housePose === 'wardrobe' || housePose === 'mirror'
+        ? Math.abs(Math.sin(time * 5.2)) * 0.05
+        : Math.sin(time * 3.2 + bobOffset) * 0.018;
   } else if (isFishingCelebrate) {
     hop = 0.22 + Math.abs(Math.sin(time * 7.8)) * 0.24;
   } else if (isFishingReel) {
@@ -4065,8 +4187,8 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
   const airStretch = isAirborne ? THREE.MathUtils.clamp(jumpVy * 0.032, -0.1, 0.16) : 0;
   const squash = isHouseBedSleep
     ? Math.sin(time * 1.6 + bobOffset) * 0.022
-    : isHouseBath || isHouseSit
-    ? Math.sin(time * 2.0 + bobOffset) * 0.014
+    : isHouseBath || isHouseSeatedMode || isHouseStandingAction
+    ? Math.sin(time * 2.4 + bobOffset) * 0.018
     : isFishingCelebrate
     ? Math.sin(time * 15.6) * 0.065
     : isFishingReel
@@ -4087,11 +4209,20 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
 
   const totalSquash = squash + ms.landSquash;
   const shiverX = isShivering ? Math.sin(time * 26 + bobOffset) * 0.025 : 0;
-  rig.bodyPivot.position.set(shiverX, (isHousePoseMode ? 0 : jumpZ) + hop, isHouseBedSleep ? 0.34 : 0);
+  const swingExtraZ = isHouseSeatedMode && houseSpotId === 'sit_swing' ? Math.sin(time * 1.2) * 0.14 : 0;
+  rig.bodyPivot.position.set(
+    shiverX,
+    (isHousePoseMode ? 0 : jumpZ) + hop,
+    (isHouseBedSleep ? 0.34 : 0) + swingExtraZ
+  );
   rig.bodyPivot.scale.set(1 + totalSquash * 0.85, 1 - totalSquash, 1 + totalSquash * 0.85);
   rig.bodyPivot.rotation.y =
     facingYaw +
-    (isFishingCelebrate
+    (housePose === 'mirror'
+      ? Math.sin(time * 2.8) * 0.36
+      : housePose === 'water'
+      ? Math.sin(time * 2.5) * 0.24
+      : isFishingCelebrate
       ? Math.sin(time * 6.5) * 0.24
       : isTwirling
       ? time * 4.2
@@ -4102,8 +4233,10 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     headYaw +
     (isHouseBedSleep
       ? Math.sin(time * 0.8 + bobOffset) * 0.06
-      : isHouseBath || isHouseSit
-      ? Math.sin(time * 1.1 + bobOffset) * 0.1
+      : housePose === 'mirror' || housePose === 'wardrobe' || housePose === 'pantry' || housePose === 'feed_fish'
+      ? Math.sin(time * 3.2) * 0.18
+      : isHouseBath || isHouseSeatedMode || isHouseStandingAction
+      ? Math.sin(time * 1.4 + bobOffset) * 0.1
       : isFishingIdle
       ? Math.sin(time * 0.95) * 0.11
       : isFishingReel
@@ -4168,13 +4301,35 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     rig.rightLeg.rotation.set(0, 0, 0);
     rig.leftArmPivot.rotation.set(-1.12 + peer, 0.22, 0.18);
     rig.rightArmPivot.rotation.set(-1.08 - peer, -0.22, -0.18);
-  } else if (isHouseSit) {
-    const isReading = housePose === 'read';
+  } else if (isHouseSeatedMode) {
     const sway = Math.sin(time * 2.0 + bobOffset) * 0.08;
-    rig.bodyPivot.rotation.x = isReading ? 0.09 : -0.03 + Math.sin(time * 1.5) * 0.015;
-    rig.bodyPivot.rotation.z = Math.sin(time * 1.2 + bobOffset) * 0.025;
-    rig.headGroup.rotation.x = isReading ? 0.16 : -0.02 + Math.sin(time * 1.4) * 0.025;
-    rig.headGroup.rotation.z = Math.sin(time * 1.1 + bobOffset) * 0.045;
+    const isReading = housePose === 'read';
+    const isPiano = housePose === 'piano';
+    const isHarp = housePose === 'harp';
+    const isFeast = housePose === 'feast';
+    const isTea = housePose === 'tea';
+    const isWriteSit = housePose === 'write';
+    const isSwing = housePose === 'sit' && houseSpotId === 'sit_swing';
+
+    rig.bodyPivot.rotation.x = isReading || isWriteSit
+      ? 0.12
+      : isPiano
+      ? 0.08 + Math.sin(time * 3.2) * 0.04
+      : isSwing
+      ? Math.sin(time * 1.2) * 0.14
+      : isTea || isFeast
+      ? 0.06 + Math.sin(time * 2.4) * 0.04
+      : -0.03 + Math.sin(time * 1.5) * 0.015;
+    rig.bodyPivot.rotation.z = isPiano || isHarp
+      ? Math.sin(time * 2.6 + bobOffset) * 0.075
+      : Math.sin(time * 1.2 + bobOffset) * 0.025;
+    rig.headGroup.rotation.x = isReading || isWriteSit
+      ? 0.18
+      : isTea && Math.sin(time * 2.1) > 0.25
+      ? -0.16
+      : -0.02 + Math.sin(time * 1.6) * 0.03;
+    rig.headGroup.rotation.z = isPiano || isHarp ? Math.sin(time * 3.2) * 0.11 : Math.sin(time * 1.1 + bobOffset) * 0.045;
+
     rig.leftFoot.position.set(-0.145, 0.04 + Math.max(0, sway) * 0.02, 0.31);
     rig.rightFoot.position.set(0.145, 0.04 + Math.max(0, -sway) * 0.02, 0.31);
     rig.leftFoot.rotation.set(0.55 + sway, 0, 0);
@@ -4183,12 +4338,153 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     rig.rightLeg.position.set(0.145, 0.14, 0.17);
     rig.leftLeg.rotation.set(-1.24 + sway * 0.4, 0, 0);
     rig.rightLeg.rotation.set(-1.24 - sway * 0.4, 0, 0);
-    if (isReading) {
+
+    if (isPiano) {
+      const keyL = Math.sin(time * 10.5);
+      const keyR = Math.cos(time * 11.2);
+      rig.leftArmPivot.rotation.set(-1.08 + keyL * 0.18, 0.16 + Math.sin(time * 3.1) * 0.22, 0.14);
+      rig.rightArmPivot.rotation.set(-1.08 + keyR * 0.18, -0.16 + Math.cos(time * 3.1) * 0.22, -0.14);
+    } else if (isHarp) {
+      const strum = Math.sin(time * 4.4);
+      rig.leftArmPivot.rotation.set(-0.98 + strum * 0.12, 0.28 + strum * 0.26, 0.18);
+      rig.rightArmPivot.rotation.set(-0.98 - strum * 0.12, -0.28 - strum * 0.26, -0.18);
+    } else if (isTea) {
+      const sipping = Math.sin(time * 2.1) > 0.25;
+      const whisk = Math.sin(time * 12);
+      rig.leftArmPivot.rotation.set(-0.76, 0.22, 0.22);
+      rig.rightArmPivot.rotation.set(sipping ? -1.42 : -0.92 + whisk * 0.08, sipping ? -0.35 : -0.18 + whisk * 0.12, -0.2);
+    } else if (isFeast) {
+      const toast = Math.sin(time * 3.4);
+      rig.leftArmPivot.rotation.set(-0.62, 0.18, -0.12);
+      rig.rightArmPivot.rotation.set(-1.18 + toast * 0.24, -0.22, -0.18);
+    } else if (isWriteSit) {
+      const conduct = Math.sin(time * 5.2);
+      rig.leftArmPivot.rotation.set(-0.78, 0.18, 0.18);
+      rig.rightArmPivot.rotation.set(-1.02 + conduct * 0.18, -0.16 + Math.cos(time * 4.2) * 0.2, -0.2);
+    } else if (isReading) {
       rig.leftArmPivot.rotation.set(-0.88, 0.25, 0.24);
       rig.rightArmPivot.rotation.set(-0.88, -0.25, -0.24);
     } else {
       rig.leftArmPivot.rotation.set(-0.34, 0.1, -0.32 + Math.sin(time * 2.1) * 0.04);
       rig.rightArmPivot.rotation.set(-0.34, -0.1, 0.32 - Math.sin(time * 2.1) * 0.04);
+    }
+  } else if (isHouseStandingAction) {
+    rig.leftFoot.position.set(-0.145, 0.086, 0.04);
+    rig.rightFoot.position.set(0.145, 0.086, 0.04);
+    rig.leftFoot.rotation.set(0, 0, 0);
+    rig.rightFoot.rotation.set(0, 0, 0);
+    rig.leftLeg.position.set(-0.145, 0.165, 0.02);
+    rig.rightLeg.position.set(0.145, 0.165, 0.02);
+    rig.leftLeg.rotation.set(0, 0, 0);
+    rig.rightLeg.rotation.set(0, 0, 0);
+
+    if (housePose === 'paint') {
+      const stroke = Math.sin(time * 5.2);
+      const sweep = Math.cos(time * 3.8);
+      rig.bodyPivot.rotation.set(0.06, facingYaw + sweep * 0.06, Math.sin(time * 2.2) * 0.05);
+      rig.headGroup.rotation.set(-0.08, headYaw + sweep * 0.12, Math.sin(time * 1.9) * 0.09);
+      rig.leftArmPivot.rotation.set(-0.92, 0.34, 0.22);
+      rig.rightArmPivot.rotation.set(-1.14 + stroke * 0.24, -0.18 + sweep * 0.28, -0.16);
+    } else if (housePose === 'water') {
+      const pour = Math.sin(time * 3.8);
+      rig.bodyPivot.rotation.x = 0.1;
+      rig.bodyPivot.rotation.z = Math.sin(time * 2.5) * 0.06;
+      rig.headGroup.rotation.x = 0.14;
+      rig.leftArmPivot.rotation.set(-0.35, 0, -0.36);
+      rig.rightArmPivot.rotation.set(-1.12 + pour * 0.12, -0.14, 0.18);
+    } else if (housePose === 'plant' || housePose === 'birdbath') {
+      const pat = Math.sin(time * 6.5);
+      rig.bodyPivot.rotation.x = 0.26 + pat * 0.05;
+      rig.bodyPivot.rotation.z = Math.sin(time * 3.2) * 0.04;
+      rig.headGroup.rotation.x = 0.18;
+      rig.leftArmPivot.rotation.set(-1.02 + pat * 0.22, 0.2, 0.18);
+      rig.rightArmPivot.rotation.set(-1.08 - pat * 0.22, -0.2, -0.18);
+    } else if (housePose === 'tend_fire') {
+      const poke = Math.sin(time * 5.8);
+      rig.bodyPivot.rotation.x = 0.22 + poke * 0.04;
+      rig.bodyPivot.rotation.z = 0;
+      rig.headGroup.rotation.x = 0.08;
+      rig.leftArmPivot.rotation.set(-0.45, 0.15, -0.26);
+      rig.rightArmPivot.rotation.set(-1.04 + poke * 0.28, -0.18, -0.12);
+    } else if (housePose === 'clock') {
+      rig.bodyPivot.rotation.x = -0.06;
+      rig.bodyPivot.rotation.z = Math.sin(time * 2.2) * 0.05;
+      rig.headGroup.rotation.x = -0.36 + Math.sin(time * 4.5) * 0.06;
+      rig.headGroup.rotation.z = 0.12;
+      rig.leftArmPivot.rotation.set(-0.36, 0.12, -0.3);
+      rig.rightArmPivot.rotation.set(-0.96, -0.22, 0.2);
+    } else if (housePose === 'wind_box') {
+      const crank = time * 11.5;
+      rig.bodyPivot.rotation.x = 0.18;
+      rig.bodyPivot.rotation.z = Math.sin(time * 3.5) * 0.05;
+      rig.headGroup.rotation.x = 0.16;
+      rig.leftArmPivot.rotation.set(-0.82, 0.22, 0.2);
+      rig.rightArmPivot.rotation.set(-0.96 + Math.sin(crank) * 0.22, -0.18 + Math.cos(crank) * 0.22, -0.18);
+    } else if (housePose === 'cook' || housePose === 'brew') {
+      const stir = time * 8.2;
+      rig.bodyPivot.rotation.x = 0.1 + Math.sin(time * 3.0) * 0.04;
+      rig.bodyPivot.rotation.z = Math.sin(time * 2.4) * 0.04;
+      rig.headGroup.rotation.x = 0.08;
+      rig.leftArmPivot.rotation.set(-0.74, 0.2, 0.18);
+      rig.rightArmPivot.rotation.set(-0.98 + Math.sin(stir) * 0.18, -0.15 + Math.cos(stir) * 0.22, -0.18);
+    } else if (housePose === 'pantry') {
+      const reach = Math.sin(time * 5.2);
+      rig.bodyPivot.rotation.x = -0.05;
+      rig.bodyPivot.rotation.z = Math.sin(time * 3.2) * 0.05;
+      rig.headGroup.rotation.x = -0.26;
+      rig.leftArmPivot.rotation.set(-0.4, 0.1, -0.35);
+      rig.rightArmPivot.rotation.set(-2.05 + reach * 0.18, -0.12, 0.2);
+    } else if (housePose === 'icebox') {
+      const nibble = Math.sin(time * 7.5);
+      rig.bodyPivot.rotation.x = 0.06;
+      rig.bodyPivot.rotation.z = Math.sin(time * 2.5) * 0.04;
+      rig.headGroup.rotation.x = -0.08 + Math.max(0, nibble) * 0.08;
+      rig.leftArmPivot.rotation.set(-0.95, 0.16, 0.2);
+      rig.rightArmPivot.rotation.set(-1.26 + nibble * 0.14, -0.32, -0.22);
+    } else if (housePose === 'wardrobe' || housePose === 'china') {
+      const wave = Math.sin(time * 5.2);
+      rig.bodyPivot.rotation.x = 0.08;
+      rig.bodyPivot.rotation.z = Math.sin(time * 3.1) * 0.06;
+      rig.headGroup.rotation.x = -0.08;
+      rig.leftArmPivot.rotation.set(-0.98 + wave * 0.14, 0.25, 0.24);
+      rig.rightArmPivot.rotation.set(-0.98 - wave * 0.14, -0.25, -0.24);
+    } else if (housePose === 'mirror') {
+      const primp = Math.sin(time * 6.5);
+      rig.bodyPivot.rotation.x = 0.03;
+      rig.bodyPivot.rotation.z = Math.sin(time * 2.8) * 0.08;
+      rig.headGroup.rotation.x = -0.06;
+      rig.headGroup.rotation.z = Math.sin(time * 3.0) * 0.11;
+      rig.leftArmPivot.rotation.set(-0.52, 0.12, -0.45);
+      rig.rightArmPivot.rotation.set(-1.35 + primp * 0.16, -0.34, 0.35 + primp * 0.14);
+    } else if (housePose === 'spin_globe' || housePose === 'orrery') {
+      const swipe = Math.sin(time * 7.0);
+      rig.bodyPivot.rotation.x = 0.12;
+      rig.bodyPivot.rotation.z = swipe * 0.05;
+      rig.headGroup.rotation.x = -0.06;
+      rig.leftArmPivot.rotation.set(-0.68, 0.16, 0.18);
+      rig.rightArmPivot.rotation.set(-1.08 + swipe * 0.26, -0.18 + Math.cos(time * 7.0) * 0.32, -0.22);
+    } else if (housePose === 'feed_fish') {
+      const sprinkle = Math.sin(time * 10.5);
+      rig.bodyPivot.rotation.x = 0.08;
+      rig.bodyPivot.rotation.z = Math.sin(time * 3.0) * 0.04;
+      rig.headGroup.rotation.x = -0.06;
+      rig.leftArmPivot.rotation.set(-0.42, 0.1, -0.32);
+      rig.rightArmPivot.rotation.set(-1.18 + sprinkle * 0.2, -0.18 + Math.cos(time * 9) * 0.16, -0.24);
+    } else if (housePose === 'write') {
+      const brush = Math.sin(time * 6.5);
+      rig.bodyPivot.rotation.x = 0.18;
+      rig.bodyPivot.rotation.z = Math.sin(time * 2.2) * 0.03;
+      rig.headGroup.rotation.x = 0.18;
+      rig.leftArmPivot.rotation.set(-0.82, 0.22, 0.2);
+      rig.rightArmPivot.rotation.set(-1.04 + brush * 0.14, -0.18 + Math.cos(time * 4.5) * 0.22, -0.18);
+    } else {
+      // incense or fallback standing interact
+      const wave = Math.sin(time * 4.8);
+      rig.bodyPivot.rotation.x = 0.12;
+      rig.bodyPivot.rotation.z = Math.sin(time * 2.5) * 0.03;
+      rig.headGroup.rotation.x = 0.04;
+      rig.leftArmPivot.rotation.set(-0.55, 0.15, -0.28);
+      rig.rightArmPivot.rotation.set(-1.02 + wave * 0.18, -0.18, 0.22);
     }
   } else if (isFishingMode) {
     if (isFishingCelebrate) {
@@ -4447,6 +4743,16 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
   rig.leftShoeGroup.rotation.copy(rig.leftFoot.rotation);
   rig.rightShoeGroup.position.copy(rig.rightFoot.position);
   rig.rightShoeGroup.rotation.copy(rig.rightFoot.rotation);
+
+  // Toggle pooled handheld house props (zero runtime allocation)
+  const hp = isHousePoseMode ? housePose : undefined;
+  if (rig.propBookGroup) rig.propBookGroup.visible = hp === 'read';
+  if (rig.propBrushGroup) rig.propBrushGroup.visible = hp === 'paint' || hp === 'write' || hp === 'cook';
+  if (rig.propPaletteGroup) rig.propPaletteGroup.visible = hp === 'paint';
+  if (rig.propCanGroup) rig.propCanGroup.visible = hp === 'water';
+  if (rig.propCupGroup) rig.propCupGroup.visible = hp === 'tea' || hp === 'feast' || hp === 'brew';
+  if (rig.propPokerGroup) rig.propPokerGroup.visible = hp === 'tend_fire';
+  if (rig.propTreatGroup) rig.propTreatGroup.visible = hp === 'icebox';
 
   // Update 3D Fishing Rod flex & spinning reel crank
   if (
@@ -4713,7 +5019,7 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
 
   const shadowScale = isFishingMode ? 0.78 : Math.max(0.22, 1 - Math.max(0, jumpZ) * 0.14 - hop * 0.95);
   rig.shadowMesh.visible = !isHouseBedSleep && !isHouseBath && jumpZ > -0.15;
-  rig.shadowMesh.scale.setScalar(isHouseSit ? 0.72 : shadowScale);
+  rig.shadowMesh.scale.setScalar(isHouseSeatedMode ? 0.72 : shadowScale);
   rig.shadowMesh.position.y = isFishingMode ? 0.2 : isSwimming && !isAirborne ? 0.14 : 0.02;
 
   rig.highlightRing.visible = highlighted;
