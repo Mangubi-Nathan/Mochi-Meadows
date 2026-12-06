@@ -16,7 +16,7 @@
  */
 
 import * as THREE from 'three';
-import { T, WeatherId } from './constants';
+import { T, WeatherId, HOUSE_DECOR_THEMES } from './constants';
 import { CottageDecoration, CottageState, HouseLiveEffects, HousePoseMode, HousePoseState, HouseRoomId } from './engine';
 import { ArchMaterialPack, TrackGeoFn, TrackMatFn } from './architecturePack3D';
 import { getWorldCausticTexture, getWorldTextureSet } from './worldTextures3D';
@@ -1053,6 +1053,9 @@ export function buildHouseInterior3D(
   const paintedWoodTex = getWorldTextureSet('paintedWood', 2, 2);
   const marbleTex = getWorldTextureSet('marble', 2, 2);
   const parchmentTex = getWorldTextureSet('parchment');
+  const wovenCarpetTex = getWorldTextureSet('wovenCarpet', 1, 2);
+  const shojiTex = getWorldTextureSet('shojiLattice', 2, 1.4);
+  const mirrorTex = getWorldTextureSet('mirrorGlass', 1, 1);
   const leafTex = getWorldTextureSet('foliage');
   const flowerTex = getWorldTextureSet('flower');
 
@@ -1080,11 +1083,13 @@ export function buildHouseInterior3D(
   const ironMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x426b5f, roughness: 0.36, metalness: 0.54 }));
   const mirrorReflectMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xeaf8ff,
-      emissive: 0x76b8e0,
-      emissiveIntensity: 0.22,
+      color: 0xf0faff,
+      emissive: 0x6eaed8,
+      emissiveIntensity: 0.18,
       roughness: 0.04,
-      metalness: 0.95,
+      metalness: 0.92,
+      map: mirrorTex.map,
+      roughnessMap: mirrorTex.roughnessMap,
     })
   );
   const glassMat = trackMat(
@@ -1099,6 +1104,8 @@ export function buildHouseInterior3D(
   );
   const brickMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xc57460, roughness: 0.86, map: brickTex.map, bumpMap: brickTex.bumpMap, bumpScale: 0.04 }));
   const creamCabinetMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xfff3e2, roughness: 0.54, map: paintedWoodTex.map, bumpMap: paintedWoodTex.bumpMap, bumpScale: 0.014, roughnessMap: paintedWoodTex.roughnessMap }));
+  const stairRunnerMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xd85e88, roughness: 0.78, map: wovenCarpetTex.map, bumpMap: wovenCarpetTex.bumpMap, bumpScale: 0.018 }));
+  const shojiScreenMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xfff8ea, emissive: 0xffe4b2, emissiveIntensity: 0.16, roughness: 0.74, map: shojiTex.map, bumpMap: shojiTex.bumpMap, bumpScale: 0.02, roughnessMap: shojiTex.roughnessMap }));
   const pastelPinkMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xffb8cf, roughness: 0.62, map: quiltTex.map, bumpMap: quiltTex.bumpMap, bumpScale: 0.022 }));
   const sofaCreamMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xffe0ea, roughness: 0.72, map: fabricTex.map, bumpMap: fabricTex.bumpMap, bumpScale: 0.018 }));
   const velvetCrimsonMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xb64166, roughness: 0.72, map: fabricTex.map, bumpMap: fabricTex.bumpMap, bumpScale: 0.02 }));
@@ -1114,6 +1121,10 @@ export function buildHouseInterior3D(
   const swayCurtains: THREE.Mesh[] = [];
   const hangingPlants: THREE.Group[] = [];
   const atriumDustMotes: THREE.Mesh[] = [];
+  const courtyardTrees: THREE.Group[] = [];
+  const pondRipples: THREE.Mesh[] = [];
+  const mantelCandleFlames: THREE.Mesh[] = [];
+  let observatoryMobile: THREE.Group | null = null;
 
   const addBox = (
     parent: THREE.Object3D,
@@ -1215,16 +1226,103 @@ export function buildHouseInterior3D(
     return g;
   };
 
-  // === 0. SURROUNDING GARDEN APRON & STONE PLINTH ===
-  const gardenApron = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(78, 54)), yardGrassMat);
+  // === 0. SURROUNDING STORYBOOK GARDEN APRON, STEPPING PATH, KOI POND & BLOSSOM COURTYARD ===
+  const gardenApron = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(82, 58)), yardGrassMat);
   gardenApron.rotation.x = -Math.PI / 2;
   gardenApron.position.set(4.5, -0.065, 0);
   gardenApron.receiveShadow = true;
   root.add(gardenApron);
 
+  // Winding Flagstone Stepping-Stone Path outside Front Walkway & Conservatory Windows
+  const stepStoneGeo = trackGeo(new THREE.CylinderGeometry(0.62, 0.68, 0.05, 10));
+  const stepPathCoords: [number, number][] = [
+    [0, 14.3], [0, 15.8], [0, 17.3],
+    [19.8, 14.5], [22.2, 15.1], [24.8, 15.3], [27.4, 14.7],
+    [29.8, 12.6], [30.2, 9.6], [30.4, 6.6], [30.2, 3.6], [30.2, -3.6], [30.4, -6.8], [30.1, -10.2],
+    [27.8, -14.5], [24.2, -15.2], [20.6, -15.0],
+  ];
+  for (const [sx, sz] of stepPathCoords) {
+    const st = new THREE.Mesh(stepStoneGeo, flagstoneMat);
+    st.position.set(sx, -0.04, sz);
+    st.rotation.y = (sx + sz) * 0.4;
+    st.receiveShadow = true;
+    root.add(st);
+  }
+
+  // Outdoor Koi & Lily Pond visible right through the Conservatory East Glasshouse!
+  const koiPondG = new THREE.Group();
+  koiPondG.position.set(33.4, -0.02, 0.0);
+  const pondRim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(2.35, 0.24, 8, 24)), pack.masonry);
+  pondRim.rotation.x = Math.PI / 2;
+  pondRim.scale.set(1.0, 1.38, 1);
+  const pondWater = new THREE.Mesh(
+    trackGeo(new THREE.CircleGeometry(2.26, 24)),
+    trackMat(new THREE.MeshStandardMaterial({ color: 0x45c8ea, emissive: 0x16688a, emissiveIntensity: 0.42, roughness: 0.1 }))
+  );
+  pondWater.rotation.x = -Math.PI / 2;
+  pondWater.scale.set(1.0, 1.38, 1);
+  pondWater.position.y = 0.02;
+  koiPondG.add(pondRim, pondWater);
+  const padGeo = trackGeo(new THREE.CircleGeometry(0.32, 12));
+  for (const [px, pz] of [[-0.7, -0.9], [0.65, 0.45], [-0.45, 1.15]]) {
+    const pad = new THREE.Mesh(padGeo, leafMat);
+    pad.rotation.x = -Math.PI / 2;
+    pad.position.set(px, 0.036, pz);
+    const lotus = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.11, 7, 5)), cherryPetalMat);
+    lotus.position.set(px, 0.1, pz);
+    koiPondG.add(pad, lotus);
+  }
+  const pondRippleMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xe6fbff, transparent: true, opacity: 0.55, depthWrite: false }));
+  for (let pr = 0; pr < 2; pr++) {
+    const rp = new THREE.Mesh(trackGeo(new THREE.RingGeometry(0.24, 0.3, 20)), pondRippleMat);
+    rp.rotation.x = -Math.PI / 2;
+    rp.position.y = 0.038;
+    koiPondG.add(rp);
+    pondRipples.push(rp);
+  }
+  root.add(koiPondG);
+
+  // 6 Multi-Part Courtyard Cherry Blossom & Cypress Trees visible through windows
+  const cTreeTrunkGeo = trackGeo(new THREE.CylinderGeometry(0.2, 0.32, 2.2, 8));
+  const cTreeCrownGeo = trackGeo(new THREE.SphereGeometry(1.35, 10, 8));
+  const cTreeAccentGeo = trackGeo(new THREE.SphereGeometry(0.92, 8, 6));
+  const courtyardTreeSpots: [number, number, boolean][] = [
+    [31.8, -10.4, true],
+    [32.2, 8.8, false],
+    [23.5, 16.6, true],
+    [11.2, -16.2, false],
+    [-11.5, -16.2, true],
+    [-22.2, -5.8, false],
+  ];
+  for (const [tx, tz, blossom] of courtyardTreeSpots) {
+    const tg = new THREE.Group();
+    tg.position.set(tx, -0.04, tz);
+    const trunk = new THREE.Mesh(cTreeTrunkGeo, pack.timber);
+    trunk.position.y = 1.1;
+    const crown = new THREE.Mesh(cTreeCrownGeo, leafMat);
+    crown.position.y = 2.65;
+    const accent = new THREE.Mesh(cTreeAccentGeo, blossom ? cherryPetalMat : leafMat);
+    accent.position.set(0.55, 3.1, 0.4);
+    tg.add(trunk, crown, accent);
+    root.add(tg);
+    courtyardTrees.push(tg);
+  }
+
+  // 8 Warm Garden Fairy Lantern Posts framing exterior paths & windows (zero extra PointLights)
+  const gardenLampCoords: [number, number][] = [
+    [-2.4, 14.5], [2.4, 14.5], [29.4, 11.4], [29.4, 4.4],
+    [29.4, -4.4], [29.4, -11.4], [-1.8, -15.4], [1.8, -15.4],
+  ];
+  for (const [lx, lz] of gardenLampCoords) {
+    const glPost = addBox(root, 0.1, 1.35, 0.1, lx, 0.65, lz, ironMat, false, false);
+    const glBulb = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.14, 8, 6)), sconceGlowMat);
+    glBulb.position.set(0, 0.74, 0);
+    glPost.add(glBulb);
+  }
+
   const flowerBedGeo = trackGeo(new THREE.SphereGeometry(0.24, 7, 5));
   for (let i = 0; i < 28; i++) {
-    const fx = 29.2 + (i % 3) * 0.85;
+    const fx = 28.8 + (i % 2) * 0.72;
     const fz = -12.2 + i * 0.9;
     const bush = new THREE.Mesh(flowerBedGeo, leafMat);
     bush.position.set(fx, 0.1, fz);
@@ -1299,6 +1397,11 @@ export function buildHouseInterior3D(
     addBox(g, 0.2, 2.55, 0.42, half + 0.06, 1.275, 0, pack.timber, true, true);
     addBox(g, width + 0.34, 0.9, 0.28, 0, 3.1, 0, warmWallMat, true, true);
     addBox(g, width + 0.4, 0.18, 0.44, 0, 2.56, 0, pack.timber, true, true);
+    // Carved angled archway corner corbels
+    const corbelL = addBox(g, 0.36, 0.36, 0.32, -half + 0.16, 2.34, 0, pack.timber, false, true);
+    corbelL.rotation.z = Math.PI / 4;
+    const corbelR = addBox(g, 0.36, 0.36, 0.32, half - 0.16, 2.34, 0, pack.timber, false, true);
+    corbelR.rotation.z = Math.PI / 4;
     addBox(g, width, 0.025, 0.42, 0, 0.015, 0, pack.timber, false, true);
     parent.add(g);
   };
@@ -1378,7 +1481,7 @@ export function buildHouseInterior3D(
   addBox(welcomeMatGroup, 2.05, 0.045, 0.85, 0, 0.032, 0, pack.gold, false, true);
   root.add(welcomeMatGroup);
 
-  // Lived-In Foyer: Cozy Pastel Mochi House Slippers parked neatly beside Welcome Mat + Coat/Hat Peg Rack
+  // Lived-In Foyer: Cozy Pastel Mochi House Slippers parked neatly beside Welcome Mat + Turned Coat Rack
   const slipperGeo = trackGeo(new THREE.SphereGeometry(0.11, 8, 6));
   for (const [sx, sz, sRot] of [[1.62, 11.45, 0.15], [1.88, 11.55, -0.08]]) {
     const sl = new THREE.Mesh(slipperGeo, pastelPinkMat);
@@ -1387,6 +1490,22 @@ export function buildHouseInterior3D(
     sl.rotation.y = sRot;
     root.add(sl);
   }
+  const coatTreeG = new THREE.Group();
+  coatTreeG.position.set(2.85, 0, 12.1);
+  const ctBase = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.32, 0.12, 10)), walnutFloorMat);
+  ctBase.position.y = 0.06;
+  const ctPole = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.045, 0.06, 1.72, 8)), pack.timber);
+  ctPole.position.y = 0.92;
+  const ctFinial = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.07, 8, 6)), pack.gold);
+  ctFinial.position.y = 1.82;
+  const ctScarf = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.12, 0.56, 0.06)), velvetCrimsonMat);
+  ctScarf.position.set(-0.14, 1.42, 0.06);
+  ctScarf.rotation.z = 0.14;
+  const ctHatBrim = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.22, 0.22, 0.03, 12)), creamCabinetMat);
+  ctHatBrim.position.set(0.16, 1.66, 0.04);
+  ctHatBrim.rotation.z = -0.5;
+  coatTreeG.add(ctBase, ctPole, ctFinial, ctScarf, ctHatBrim);
+  root.add(coatTreeG);
 
   // --- INTERNAL GROUND-FLOOR PARTITIONS ---
   // x = -7.0 (Bedroom <-> Study at z = -6.5; Kitchen <-> Living at z = +6.5)
@@ -1568,6 +1687,41 @@ export function buildHouseInterior3D(
   hearthGroup.add(hearthLight);
   root.add(hearthGroup);
 
+  // Cast-iron Fire Guard Rim, Stacked Birch Firewood Basket, Mantel Candlesticks & Companion Pet Bed
+  addBox(hearthGroup, 0.04, 0.65, 1.12, 0.94, 0.34, 0, ironMat, false, false);
+  for (const cz of [-0.62, 0.62]) {
+    const cStick = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.035, 0.065, 0.26, 8)), pack.gold);
+    cStick.position.set(0.76, 1.94, cz);
+    const cWax = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.024, 0.024, 0.16, 8)), creamCabinetMat);
+    cWax.position.set(0.76, 2.13, cz);
+    const cFlame = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.032, 6, 6)), flameMat2);
+    cFlame.position.set(0.76, 2.24, cz);
+    hearthGroup.add(cStick, cWax, cFlame);
+    mantelCandleFlames.push(cFlame);
+  }
+  const woodBasket = new THREE.Group();
+  woodBasket.position.set(0.45, 0, 1.25);
+  addBox(woodBasket, 0.52, 0.24, 0.44, 0, 0.12, 0, pack.timber);
+  for (let lw = 0; lw < 3; lw++) {
+    const bl = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.06, 0.06, 0.42, 7)), creamCabinetMat);
+    bl.rotation.x = Math.PI / 2;
+    bl.position.set((lw - 1) * 0.13, 0.25 + (lw % 2) * 0.05, 0);
+    woodBasket.add(bl);
+  }
+  hearthGroup.add(woodBasket);
+
+  const companionBedG = new THREE.Group();
+  companionBedG.position.set(-4.15, 0, 4.35);
+  const cbRim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.38, 0.09, 8, 18)), stairRunnerMat);
+  cbRim.rotation.x = Math.PI / 2;
+  cbRim.position.y = 0.09;
+  const cbPad = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.34, 0.34, 0.08, 14)), creamCabinetMat);
+  cbPad.position.y = 0.05;
+  const petBowl = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.11, 0.13, 0.08, 10)), mintFridgeMat);
+  petBowl.position.set(0.56, 0.04, 0.1);
+  companionBedG.add(cbRim, cbPad, petBowl);
+  root.add(companionBedG);
+
   // Oversized Cloud Sofa (x = -0.7, z = 3.0)
   const sofaGroup = tagInteractable(new THREE.Group(), 'lounge_sofa');
   sofaGroup.position.set(-0.7, 0, 3.0);
@@ -1588,12 +1742,18 @@ export function buildHouseInterior3D(
   sofaBlanketEdge.rotation.z = -0.08;
   root.add(sofaGroup);
 
-  // Rosewood Parlour Piano (x = -4.25, z = 8.65, clickable 'play_piano') with Individual Animated Keys
+  // Rosewood Parlour Piano (x = -4.25, z = 8.65, clickable 'play_piano') with Music Score, Sconces & Pedals
   const pianoGroup = tagInteractable(new THREE.Group(), 'play_piano');
   pianoGroup.position.set(-4.25, 0, 8.65);
   pianoGroup.rotation.y = Math.PI / 6;
   addBox(pianoGroup, 1.68, 1.36, 0.66, 0, 0.68, -0.14, walnutFloorMat);
   addBox(pianoGroup, 1.74, 0.14, 0.44, 0, 0.74, 0.24, walnutFloorMat);
+  for (const fx of [-0.78, 0.78]) {
+    addBox(pianoGroup, 0.1, 0.68, 0.22, fx, 0.34, 0.32, walnutFloorMat);
+  }
+  for (const pedX of [-0.14, 0, 0.14]) {
+    addBox(pianoGroup, 0.05, 0.04, 0.14, pedX, 0.06, 0.22, pack.gold);
+  }
   const pianoWhiteKeys: THREE.Mesh[] = [];
   const keyGeo = trackGeo(new THREE.BoxGeometry(0.17, 0.055, 0.25));
   for (let wk = 0; wk < 8; wk++) {
@@ -1606,9 +1766,14 @@ export function buildHouseInterior3D(
     if (bk % 3 === 0) continue;
     addBox(pianoGroup, 0.055, 0.045, 0.14, bk * 0.125, 0.85, 0.2, pianoEbonyMat);
   }
-  addBox(pianoGroup, 0.6, 0.04, 0.36, 0, 1.08, 0.18, creamCabinetMat);
+  addBox(pianoGroup, 0.62, 0.34, 0.04, 0, 1.08, 0.17, parchmentMat);
+  for (const psx of [-0.65, 0.65]) {
+    const pBulb = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.055, 6, 5)), sconceGlowMat);
+    pBulb.position.set(psx, 1.18, 0.24);
+    pianoGroup.add(pBulb);
+  }
   addBox(pianoGroup, 1.0, 0.1, 0.38, 0, 0.46, 0.72, pack.timber);
-  addBox(pianoGroup, 0.94, 0.06, 0.34, 0, 0.52, 0.72, softPlumMat);
+  addBox(pianoGroup, 0.94, 0.06, 0.34, 0, 0.52, 0.72, stairRunnerMat);
   const pianoNotes: THREE.Mesh[] = [];
   const pianoNoteMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xff8ab5, transparent: true, opacity: 0.9 }));
   for (let pn = 0; pn < 4; pn++) {
@@ -1732,19 +1897,23 @@ export function buildHouseInterior3D(
     // Closed solid mahogany riser-and-tread carriage so steps look grounded & sturdy!
     const tread = addBox(stairGroup, 2.62, topY, stepRun + 0.04, 5.3, topY * 0.5, sz, pack.timber, true, true);
     tagWalkable(tread, topY);
-    // Velvety crimson-pink center stair runner + brass stair rod
-    const runner = addBox(stairGroup, 1.65, 0.022, stepRun * 0.9, 5.3, topY + 0.011, sz, pastelPinkMat, false, true);
+    // Tailored crimson wool center stair runner + brass stair rod
+    const runner = addBox(stairGroup, 1.65, 0.022, stepRun * 0.9, 5.3, topY + 0.011, sz, stairRunnerMat, false, true);
     tagWalkable(runner, topY);
     const brassRod = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.016, 0.016, 1.72, 6)), pack.gold);
     brassRod.rotation.z = Math.PI / 2;
     brassRod.position.set(5.3, topY + 0.02, sz + stepRun * 0.42);
     stairGroup.add(brassRod);
   }
-  // Welcoming bottom newel lantern post at South-West corner ONLY (never blocking wide entry!)
+  // Welcoming bottom newel lantern post at South-West corner & Upper Landing Post (never blocking wide entry!)
   addBox(stairGroup, 0.22, 1.08, 0.22, 3.82, 0.54, 5.82, pack.timber);
   const bottomNewelOrb = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.14, 10, 8)), pack.warmWindow);
   bottomNewelOrb.position.set(3.82, 1.18, 5.82);
   stairGroup.add(bottomNewelOrb);
+  addBox(stairGroup, 0.22, 1.08, 0.22, 3.82, HOUSE_LOFT_ELEVATION + 0.5, -0.22, pack.timber);
+  const topNewelOrb = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.14, 10, 8)), pack.warmWindow);
+  topNewelOrb.position.set(3.82, HOUSE_LOFT_ELEVATION + 1.14, -0.22);
+  stairGroup.add(topNewelOrb);
   // Sweeping outer handrail strictly along x = 3.82 (angled neatly upward from z=+5.8 -> -0.2!)
   const railDx = 6.0;
   const railDy = HOUSE_LOFT_ELEVATION;
@@ -1753,11 +1922,14 @@ export function buildHouseInterior3D(
   handrail.position.set(3.82, railDy * 0.5 + 0.92, 2.8);
   handrail.rotation.x = Math.atan2(railDy, railDx);
   stairGroup.add(handrail);
-  for (let p = 1; p <= 5; p++) {
-    const t = p / 5;
+  const stairSpindleGeo = trackGeo(new THREE.CylinderGeometry(0.032, 0.044, 0.92, 8));
+  for (let p = 1; p <= 6; p++) {
+    const t = p / 7;
     const py = t * railDy;
     const pz = 5.8 - t * 6.0;
-    addBox(stairGroup, 0.075, 0.92, 0.075, 3.82, py + 0.46, pz, pack.gold);
+    const sp = new THREE.Mesh(stairSpindleGeo, pack.gold);
+    sp.position.set(3.82, py + 0.46, pz);
+    stairGroup.add(sp);
   }
   root.add(stairGroup);
 
@@ -1765,8 +1937,28 @@ export function buildHouseInterior3D(
   const kitchenCounter = new THREE.Group();
   kitchenCounter.position.set(-13.5, 0, 1.3);
   addBox(kitchenCounter, 10.2, 0.92, 1.2, 0, 0.46, 0, creamCabinetMat);
-  addBox(kitchenCounter, 10.4, 0.1, 1.3, 0, 0.97, 0, pack.timber);
+  addBox(kitchenCounter, 10.4, 0.1, 1.3, 0, 0.97, 0, marbleCounterMat);
   addBox(kitchenCounter, 10.0, 0.85, 0.05, 0, 1.44, -0.95, tileCreamMat, false, true);
+  // Paneled Shaker cabinet doors + Brass drawer pulls along front face + Copper Apron Sink + Glass Cake Cloche
+  for (let d = 0; d < 6; d++) {
+    const dx = -4.0 + d * 1.6;
+    if (d === 1) continue; // skip stove slot
+    addBox(kitchenCounter, 1.34, 0.68, 0.04, dx, 0.44, 0.61, creamCabinetMat, false, true);
+    const knob = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.036, 6, 5)), pack.gold);
+    knob.position.set(dx + 0.45, 0.62, 0.65);
+    kitchenCounter.add(knob);
+  }
+  addBox(kitchenCounter, 1.35, 0.42, 0.72, 3.85, 0.82, 0.32, pack.copper);
+  const kFaucet = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.14, 0.026, 6, 12, Math.PI)), pack.gold);
+  kFaucet.rotation.y = Math.PI / 2;
+  kFaucet.position.set(3.85, 1.18, -0.18);
+  const cakeStand = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.24, 0.16, 0.12, 14)), marbleCounterMat);
+  cakeStand.position.set(2.4, 1.08, -0.18);
+  const berryCake = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.17, 0.18, 0.14, 14)), pastelPinkMat);
+  berryCake.position.set(2.4, 1.2, -0.18);
+  const clocheDome = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.23, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55)), glassMat);
+  clocheDome.position.set(2.4, 1.14, -0.18);
+  kitchenCounter.add(kFaucet, cakeStand, berryCake, clocheDome);
 
   const pantryShelf = tagInteractable(new THREE.Group(), 'open_pantry');
   pantryShelf.position.set(3.9, 0, 0);
@@ -1939,6 +2131,7 @@ export function buildHouseInterior3D(
   const candStem = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.05, 0.14, 0.34, 10)), pack.gold);
   candStem.position.set(0, 1.08, 0);
   banquetGroup.add(candStem);
+  addBox(banquetGroup, 0.54, 0.035, 0.04, 0, 1.2, 0, pack.gold);
   const feastCandleFlames: THREE.Mesh[] = [];
   for (const cx of [-0.22, 0, 0.22]) {
     const cTip = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.025, 0.03, 0.18, 8)), creamCabinetMat);
@@ -1948,7 +2141,7 @@ export function buildHouseInterior3D(
     banquetGroup.add(cTip, fl);
     feastCandleFlames.push(fl);
   }
-  // Golden Honey Feast Roast & Berry Pie Platters + Warm Feast Steam
+  // Golden Honey Feast Roast & Berry Pie Platters + Warm Feast Steam + Complete Dinner Place Settings
   const feastPlatter = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.28, 0.22, 0.05, 14)), pack.gold);
   feastPlatter.position.set(-0.52, 0.94, 0.35);
   const feastPie = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.2, 0.22, 0.11, 14)), pack.shingleCoral);
@@ -1963,10 +2156,14 @@ export function buildHouseInterior3D(
     banquetGroup.add(fsp);
     feastSteams.push(fsp);
   }
-  for (const px of [-0.95, 0.95]) {
-    const dPlate = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.24, 0.2, 0.035, 14)), creamCabinetMat);
-    dPlate.position.set(px, 0.92, 0.42);
-    banquetGroup.add(dPlate);
+  for (const [px, pz] of [[-1.02, 0.56], [1.02, 0.56], [-1.02, -0.56], [1.02, -0.56]]) {
+    const dPlate = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.22, 0.18, 0.035, 14)), creamCabinetMat);
+    dPlate.position.set(px, 0.92, pz);
+    const napkin = addBox(banquetGroup, 0.14, 0.025, 0.2, px - 0.24, 0.92, pz, velvetCrimsonMat, false, true);
+    napkin.rotation.y = 0.08;
+    const cup = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.045, 0.03, 0.12, 8)), pack.gold);
+    cup.position.set(px + 0.22, 0.97, pz * 0.72);
+    banquetGroup.add(dPlate, cup);
   }
   const diningLight = new THREE.PointLight(0xffd78c, 1.8, 11.0, 1.4);
   diningLight.position.set(13.0, 2.6, 6.5);
@@ -2089,9 +2286,20 @@ export function buildHouseInterior3D(
     p.position.set(px, 1.24, pz);
     const fin = new THREE.Mesh(finialGeo, pack.gold);
     fin.position.set(px, 2.6, pz);
+    const drape = addBox(bedGroup, 0.26, 1.95, 0.22, px * 0.96, 1.48, pz * 0.96, softPlumMat, false, false);
+    drape.rotation.y = 0.25;
     bedGroup.add(p, fin);
   }
   addBox(bedGroup, 3.12, 0.18, 3.18, 0, 2.48, 0, pastelPinkMat);
+  addBox(bedGroup, 3.16, 0.18, 0.06, 0, 2.34, 1.58, creamCabinetMat);
+  addBox(bedGroup, 3.16, 0.18, 0.06, 0, 2.34, -1.58, creamCabinetMat);
+  const bolster = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.12, 0.12, 1.9, 10)), creamCabinetMat);
+  bolster.rotation.z = Math.PI / 2;
+  bolster.position.set(0, 0.88, -0.58);
+  bedGroup.add(bolster);
+  for (const mx of [-2.15, 2.15]) {
+    addBox(bedGroup, 0.85, 0.024, 1.35, mx, 0.015, 0.15, stairRunnerMat, false, true);
+  }
   const sleepMoteMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xe9d5ff, transparent: true, opacity: 0.82 }));
   const sleepMotes: THREE.Mesh[] = [];
   for (let m = 0; m < 4; m++) {
@@ -2193,6 +2401,17 @@ export function buildHouseInterior3D(
     }
     root.add(shelf);
   }
+  // Leaning Oak & Brass Rolling Library Ladder against East Bookcase
+  const ladderG = new THREE.Group();
+  ladderG.position.set(5.05, 0, -11.42);
+  ladderG.rotation.x = -0.18;
+  for (const lx of [-0.22, 0.22]) {
+    addBox(ladderG, 0.055, 2.35, 0.06, lx, 1.18, 0, pack.timber);
+  }
+  for (let r = 0; r < 6; r++) {
+    addBox(ladderG, 0.42, 0.04, 0.08, 0, 0.34 + r * 0.34, 0, pack.gold);
+  }
+  root.add(ladderG);
 
   const deskGroup = tagInteractable(new THREE.Group(), 'open_songweaver');
   deskGroup.position.set(0, 0, -5.2);
@@ -2206,6 +2425,9 @@ export function buildHouseInterior3D(
   addBox(deskGroup, 0.54, 0.02, 0.38, 0.1, 0.87, 0.14, parchmentMat);
   const inkwell = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.04, 0.05, 0.08, 8)), pack.gold);
   inkwell.position.set(0.68, 0.9, 0.24);
+  const quillPlume = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.028, 0.26, 5)), creamCabinetMat);
+  quillPlume.position.set(0.73, 1.04, 0.22);
+  quillPlume.rotation.z = -0.35;
   // Green-Shade Brass Banker's Desk Lamp + Crooked Floor Book Stack
   const bLampBase = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.11, 0.13, 0.04, 10)), pack.gold);
   bLampBase.position.set(0.86, 0.88, -0.26);
@@ -2220,7 +2442,7 @@ export function buildHouseInterior3D(
     const stackB = addBox(deskGroup, 0.34, 0.075, 0.24, 1.56, 0.04 + sb * 0.076, -0.1, bookMats[(sb * 2) % bookMats.length]);
     stackB.rotation.y = (sb - 1) * 0.18;
   }
-  deskGroup.add(gramHorn, inkwell, bLampBase, bLampNeck, bLampShade, bLampBulb);
+  deskGroup.add(gramHorn, inkwell, quillPlume, bLampBase, bLampNeck, bLampShade, bLampBulb);
   root.add(deskGroup);
 
   const studyChair = tagInteractable(new THREE.Group(), 'sit_study');
@@ -2242,7 +2464,10 @@ export function buildHouseInterior3D(
   const globeRing = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.32, 0.02, 6, 22)), pack.gold);
   globeRing.position.set(0, 1.24, 0);
   globeRing.rotation.x = 0.55;
-  globeGroup.add(globeBase, globeOrb, globeRing);
+  const globeMeridian = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.35, 0.018, 6, 22)), pack.gold);
+  globeMeridian.position.set(0, 1.24, 0);
+  globeMeridian.rotation.y = 0.4;
+  globeGroup.add(globeBase, globeOrb, globeRing, globeMeridian);
   root.add(globeGroup);
 
   const scrollTable = tagInteractable(new THREE.Group(), 'craft_scroll');
@@ -2456,9 +2681,18 @@ export function buildHouseInterior3D(
   ccTop.position.y = 0.74;
   const ccPed = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.12, 0.26, 0.72, 10)), ironMat);
   ccPed.position.y = 0.36;
-  const ccPot = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.18, 10, 8)), cherryPetalMat);
-  ccPot.position.y = 0.9;
-  consCafe.add(ccTop, ccPed, ccPot);
+  const ccTeapot = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.14, 10, 8)), creamCabinetMat);
+  ccTeapot.position.set(0, 0.88, 0);
+  const ccLid = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.055, 8, 6)), pack.gold);
+  ccLid.position.set(0, 1.02, 0);
+  const ccFlower = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.09, 8, 6)), cherryPetalMat);
+  ccFlower.position.set(-0.34, 0.85, -0.2);
+  for (const [tx, tz] of [[0.32, 0.24], [-0.24, 0.32]]) {
+    const cup = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.06, 0.045, 0.08, 10)), pastelPinkMat);
+    cup.position.set(tx, 0.82, tz);
+    consCafe.add(cup);
+  }
+  consCafe.add(ccTop, ccPed, ccTeapot, ccLid, ccFlower);
   root.add(consCafe);
 
   // === 9. ROOM 6: BATH & CORAL REEF SPA (x: +7..+19, z: -13..0) ===
@@ -2614,6 +2848,17 @@ export function buildHouseInterior3D(
     tubSteams.push(sm);
   }
   tubGroup.add(cedarHollowShell, tubHoopLower, tubHoopUpper, tubBasinFloor, faucetPipe, faucetNeck, tubWater, tubRipple1, tubRipple2, duckGroup, tubAquaLight);
+  // Cedar Bath Caddy Tray + Spa Candle & Sea Salt Jar + Fringed Spa Bathmat
+  addBox(tubGroup, 2.38, 0.05, 0.34, 0, 0.93, 0.28, walnutFloorMat);
+  const spaCandle = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.05, 0.055, 0.12, 8)), creamCabinetMat);
+  spaCandle.position.set(0.45, 1.01, 0.28);
+  const spaFlame = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.032, 6, 6)), flameMat2);
+  spaFlame.position.set(0.45, 1.1, 0.28);
+  mantelCandleFlames.push(spaFlame);
+  const saltJar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.065, 0.065, 0.14, 10)), mintFridgeMat);
+  saltJar.position.set(-0.35, 1.02, 0.28);
+  tubGroup.add(spaCandle, spaFlame, saltJar);
+  addBox(root, 1.8, 0.025, 0.95, 12.2, 0.014, -4.55, stairRunnerMat, false, true);
   root.add(tubGroup);
 
   const aqGroup = tagInteractable(new THREE.Group(), 'open_aquarium');
@@ -2628,6 +2873,13 @@ export function buildHouseInterior3D(
   kelpGreen.position.set(0.02, 1.1, 1.1);
   const kelpGreen2 = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.055, 0.075, 0.68, 6)), leafMat);
   kelpGreen2.position.set(-0.1, 1.0, 0.78);
+  // Sculpted Branching Coral Reef & Glowing Pearl Clam on Aquarium Sandbed
+  const coralPink = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.15, 0.44, 6)), cherryPetalMat);
+  coralPink.position.set(-0.08, 0.95, -0.95);
+  const coralPlum = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.16, 0)), softPlumMat);
+  coralPlum.position.set(0.06, 0.86, -0.58);
+  const pearlOrb = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.075, 8, 6)), sconceGlowMat);
+  pearlOrb.position.set(-0.08, 0.82, 0.15);
   const aqBubbles: THREE.Mesh[] = [];
   const aqBubbleGeo = trackGeo(new THREE.SphereGeometry(0.045, 6, 5));
   for (let ab = 0; ab < 5; ab++) {
@@ -2646,7 +2898,7 @@ export function buildHouseInterior3D(
   }
   const aqLight = new THREE.PointLight(0x4be0ff, 1.75, 8.5, 1.4);
   aqLight.position.set(-0.95, 1.55, 0);
-  aqGroup.add(kelpGreen, kelpGreen2, aqLight);
+  aqGroup.add(kelpGreen, kelpGreen2, coralPink, coralPlum, pearlOrb, aqLight);
   const fishBodyGeo = trackGeo(new THREE.SphereGeometry(0.11, 8, 6));
   const fishTailGeo = trackGeo(new THREE.ConeGeometry(0.085, 0.15, 4));
   fishTailGeo.rotateX(Math.PI / 2);
@@ -2675,7 +2927,9 @@ export function buildHouseInterior3D(
   addBox(secondFloorCenterGallery, 10.75, 0.1, 0.16, -1.62, 0.92, -0.22, pack.timber);
   addBox(secondFloorCenterGallery, 10.75, 0.07, 0.14, -1.62, 0.08, -0.22, pack.timber);
   for (let bx = -6.7; bx <= 3.65; bx += 0.72) {
-    addBox(secondFloorCenterGallery, 0.075, 0.86, 0.075, bx, 0.48, -0.22, pack.gold);
+    const sp = new THREE.Mesh(stairSpindleGeo, pack.gold);
+    sp.position.set(bx, 0.48, -0.22);
+    secondFloorCenterGallery.add(sp);
   }
   // Cozy Mezzanine Warm Fairy Bulbs draped along upper Balcony Rail
   const fairyBulbGeo = trackGeo(new THREE.SphereGeometry(0.055, 6, 5));
@@ -2709,7 +2963,9 @@ export function buildHouseInterior3D(
     addBox(secondFloorGroup, 11.8, 0.1, 0.16, cx, 0.92, -0.22, pack.timber);
     addBox(secondFloorGroup, 11.8, 0.07, 0.14, cx, 0.08, -0.22, pack.timber);
     for (let bx = cx - 5.4; bx <= cx + 5.4; bx += 0.78) {
-      addBox(secondFloorGroup, 0.075, 0.86, 0.075, bx, 0.48, -0.22, pack.gold);
+      const sp = new THREE.Mesh(stairSpindleGeo, pack.gold);
+      sp.position.set(bx, 0.48, -0.22);
+      secondFloorGroup.add(sp);
     }
   }
 
@@ -2735,9 +2991,29 @@ export function buildHouseInterior3D(
   loftRugRing.rotation.x = Math.PI / 2;
   loftRugRing.scale.set(1.45, 0.9, 1);
   loftRugRing.position.set(0, 0.03, -8.8);
-  const galleryRunner = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(9.6, 0.025, 1.4)), velvetCrimsonMat);
+  const galleryRunner = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(9.6, 0.025, 1.4)), stairRunnerMat);
   galleryRunner.position.set(-1.4, 0.015, -2.4);
-  secondFloorCenterGallery.add(loftRug, loftRugRing, galleryRunner);
+  // Sweeping Brass Observatory Meridian Arches overhead + Mini Planetarium Mobile
+  for (const archRot of [0, Math.PI / 2]) {
+    const domeRib = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(4.2, 0.055, 8, 32, Math.PI)), pack.gold);
+    domeRib.position.set(0, 0.4, -8.8);
+    domeRib.rotation.y = archRot;
+    secondFloorCenterGallery.add(domeRib);
+  }
+  observatoryMobile = new THREE.Group();
+  observatoryMobile.position.set(0, 2.85, -8.8);
+  const mobBar = addBox(observatoryMobile, 1.9, 0.025, 0.025, 0, 0, 0, pack.gold);
+  mobBar.rotation.y = 0.4;
+  for (let mo = 0; mo < 3; mo++) {
+    const mx = (mo - 1) * 0.72;
+    const mOrb = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(mo === 1 ? 0.13 : 0.085, 8, 6)),
+      mo === 0 ? cherryPetalMat : mo === 1 ? pack.gold : pack.crystalCyan
+    );
+    mOrb.position.set(mx, -0.22 - (mo % 2) * 0.14, 0);
+    observatoryMobile.add(mOrb);
+  }
+  secondFloorCenterGallery.add(loftRug, loftRugRing, galleryRunner, observatoryMobile);
 
   // Celestial Orrery & Star Map Table (x = -3.9, z = -10.5)
   const orreryTable = tagInteractable(new THREE.Group(), 'read_starmap');
@@ -2880,13 +3156,30 @@ export function buildHouseInterior3D(
     dab.position.set(-10.04 + pc * 0.09, 0.86, -10.75 + (pc % 2) * 0.08);
     secondFloorGroup.add(pot, dab);
   }
+  const brushJar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.08, 0.07, 0.18, 10)), pack.copper);
+  brushJar.position.set(-8.85, 0.91, -10.72);
+  const brushStem = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.014, 0.014, 0.34, 6)), pack.timber);
+  brushStem.position.set(-8.83, 1.06, -10.72);
+  brushStem.rotation.z = 0.18;
+  const leanCanvas1 = addBox(secondFloorGroup, 0.06, 0.92, 0.72, -8.52, 0.46, -10.9, creamCabinetMat);
+  leanCanvas1.rotation.z = 0.14;
+  const leanCanvas2 = addBox(secondFloorGroup, 0.05, 0.74, 0.56, -8.42, 0.38, -10.72, pastelPinkMat);
+  leanCanvas2.rotation.z = 0.18;
+  secondFloorGroup.add(brushJar, brushStem);
 
-  // Velvet Fainting Sofa ('lounge_atelier')
+  // Velvet Fainting Sofa ('lounge_atelier') + Standing Brass Reading Lamp
   const atelierLounge = tagInteractable(new THREE.Group(), 'lounge_atelier');
   atelierLounge.position.set(-15.5, 0, -2.8);
   addBox(atelierLounge, 2.2, 0.38, 1.02, 0, 0.25, 0, softPlumMat);
   addBox(atelierLounge, 0.35, 0.68, 1.04, -0.95, 0.56, 0, softPlumMat);
   addBox(atelierLounge, 2.2, 0.54, 0.24, 0, 0.56, -0.39, softPlumMat);
+  const floorLampBase = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.22, 0.05, 12)), pack.gold);
+  floorLampBase.position.set(-1.55, 0.025, -0.2);
+  const floorLampPole = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.028, 0.032, 1.65, 8)), pack.gold);
+  floorLampPole.position.set(-1.55, 0.85, -0.2);
+  const floorLampShade = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.26, 0.28, 12)), sconceGlowMat);
+  floorLampShade.position.set(-1.55, 1.72, -0.2);
+  atelierLounge.add(floorLampBase, floorLampPole, floorLampShade);
   const atelierLight = new THREE.PointLight(0xffe6ba, 1.55, 12.0, 1.4);
   atelierLight.position.set(-13.5, 2.4, -6.5);
   secondFloorGroup.add(atelierLounge, atelierLight);
@@ -2897,6 +3190,26 @@ export function buildHouseInterior3D(
   teaLoftRug.position.set(12.8, 0.02, -6.6);
   secondFloorGroup.add(teaLoftRug);
   addWallPainting(secondFloorGroup, 13.0, 2.1, -12.78, 0, 1.65, 1.05, softPlumMat, 'moon');
+  // Hinged 3-Panel Shoji Lattice Screen & 2 Hanging Chochin Paper Lanterns
+  const shojiScreenG = new THREE.Group();
+  shojiScreenG.position.set(11.6, 0, -10.55);
+  for (let sp = 0; sp < 3; sp++) {
+    const panel = new THREE.Group();
+    panel.position.set((sp - 1) * 0.92, 0, (sp % 2) * 0.14);
+    panel.rotation.y = sp === 0 ? 0.22 : sp === 2 ? -0.22 : 0;
+    addBox(panel, 0.88, 1.95, 0.04, 0, 0.98, 0, walnutFloorMat);
+    addBox(panel, 0.78, 1.78, 0.05, 0, 1.0, 0, shojiScreenMat);
+    shojiScreenG.add(panel);
+  }
+  secondFloorGroup.add(shojiScreenG);
+  for (const [lx, lz] of [[10.2, -9.2], [15.5, -3.5]]) {
+    const lShade = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.22, 12, 10)), sconceGlowMat);
+    lShade.scale.set(1, 1.35, 1);
+    lShade.position.set(lx, 2.38, lz);
+    const lCap = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.14, 0.14, 0.05, 10)), pack.copper);
+    lCap.position.set(lx, 2.66, lz);
+    secondFloorGroup.add(lShade, lCap);
+  }
 
   // Matcha Ceremonial Tea Table ('drink_matcha') + Rising Matcha Steam Wisps
   const matchaGroup = tagInteractable(new THREE.Group(), 'drink_matcha');
@@ -2907,6 +3220,10 @@ export function buildHouseInterior3D(
   }
   const matchaPot = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.18, 12, 10)), pack.copper);
   matchaPot.position.set(0, 0.5, 0);
+  const teaCaddy = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.075, 0.075, 0.15, 10)), walnutFloorMat);
+  teaCaddy.position.set(0.45, 0.46, 0.28);
+  const teaWhisk = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.04, 0.025, 0.12, 8)), creamCabinetMat);
+  teaWhisk.position.set(-0.26, 0.45, 0.32);
   const matchaBowl1 = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.11, 0.08, 0.1, 12)), leafMat);
   matchaBowl1.position.set(-0.48, 0.44, 0.24);
   const matchaBowl2 = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.11, 0.08, 0.1, 12)), creamCabinetMat);
@@ -2920,7 +3237,7 @@ export function buildHouseInterior3D(
     matchaGroup.add(mst);
     matchaSteams.push(mst);
   }
-  matchaGroup.add(matchaPot, matchaBowl1, matchaBowl2, teaCushionS);
+  matchaGroup.add(matchaPot, teaCaddy, teaWhisk, matchaBowl1, matchaBowl2, teaCushionS);
   secondFloorGroup.add(matchaGroup);
 
   // Golden Celestial Concert Harp ('play_harp') + Velvet Harp Stool & Vibrating Strings
@@ -2967,6 +3284,7 @@ export function buildHouseInterior3D(
   teaDaybed.position.set(9.8, 0, -3.2);
   addBox(teaDaybed, 1.35, 0.36, 1.35, 0, 0.18, 0, pack.timber);
   addBox(teaDaybed, 1.24, 0.14, 1.24, 0, 0.42, 0, softPlumMat);
+  addBox(teaDaybed, 0.56, 0.08, 1.08, 0.24, 0.52, 0, pastelPinkMat);
   secondFloorGroup.add(teaDaybed);
 
   // === 11. DYNAMIC CUSTOM PLACED 3D FURNITURE (cottage.decorationsPlaced) ===
@@ -3070,6 +3388,7 @@ export function buildHouseInterior3D(
   let ovenDoorAngle = 0;
   let wardrobeDoorAngle = 0;
   let chinaDoorAngle = 0;
+  let lastDecorThemeId = 'storybook';
   const activeKeys = new Set<string>();
 
   return {
@@ -3096,6 +3415,27 @@ export function buildHouseInterior3D(
     getWalkableTargets: () => walkableTargets,
     update: (time, cottage, weatherId, aquariumFishList, poseState, liveEffects, daylightInfo) => {
       const nowMs = Date.now();
+      const nextThemeId = cottage?.decorTheme || 'storybook';
+      if (nextThemeId !== lastDecorThemeId) {
+        lastDecorThemeId = nextThemeId;
+        const th = HOUSE_DECOR_THEMES.find((t) => t.id === nextThemeId) || HOUSE_DECOR_THEMES[0];
+        warmWallMat.color.setHex(th.warmWall);
+        kitchenWallMat.color.setHex(th.kitchenWall);
+        diningWallMat.color.setHex(th.diningWall);
+        bedroomWallMat.color.setHex(th.bedroomWall);
+        studyWallMat.color.setHex(th.studyWall);
+        bathWallMat.color.setHex(th.bathWall);
+        atelierWallMat.color.setHex(th.atelierWall);
+        teaLoftWallMat.color.setHex(th.teaLoftWall);
+        oakFloorMat.color.setHex(th.oakFloor);
+        walnutFloorMat.color.setHex(th.walnutFloor);
+        lavenderFloorMat.color.setHex(th.lavenderFloor);
+        wainscotMat.color.setHex(th.wainscot);
+        stairRunnerMat.color.setHex(th.stairRunner);
+        sofaCreamMat.color.setHex(th.sofa);
+        pastelPinkMat.color.setHex(th.pastelAccent);
+        velvetCrimsonMat.color.setHex(th.crimsonVelvet);
+      }
       const sunsetFactor = daylightInfo?.sunsetFactor ?? 0;
       const nightFactor = daylightInfo?.nightFactor ?? 0;
       const fireplaceLit = cottage ? cottage.fireplaceLit !== false : true;
@@ -3128,9 +3468,11 @@ export function buildHouseInterior3D(
       const musicPlaying = Boolean(liveEffects && liveEffects.musicNotesUntil > nowMs) || pianoPlaying || harpPlaying || poseState?.mode === 'wind_box';
       const stargazingNow = poseState?.mode === 'stargaze' || Boolean(liveEffects && liveEffects.telescopeGazeUntil > nowMs);
 
-      // Dynamic Day / Golden Hour / Starlit Night Windows, Sunbeams & Sconces
+      // Dynamic Day / Golden Hour / Starlit Night Windows, Sunbeams, Shoji & Sconces
       const eveningGlow = Math.min(1, nightFactor * 1.1 + sunsetFactor * 0.7);
       sconceGlowMat.emissiveIntensity = 0.62 + eveningGlow * 0.85 + Math.sin(time * 3.1) * 0.06;
+      shojiScreenMat.emissiveIntensity = 0.14 + eveningGlow * 0.24;
+      moonSkyMat.emissiveIntensity = 0.42 + eveningGlow * 0.65;
       sunbeamMat.opacity = Math.max(0.012, (0.062 - nightFactor * 0.048) + sunsetFactor * 0.015);
       if (nightFactor > 0.25 || weatherId === 'stardust' || weatherId === 'aurora') {
         skyPaneMat.color.setHex(0x28356b);
@@ -3150,7 +3492,20 @@ export function buildHouseInterior3D(
         skyPaneMat.emissiveIntensity = 0.42;
       }
 
-      // Gentle Ambient Home Life: Curtain Sway, Hanging Planters, Sunlit Dust Motes, Cocoa Steam, Firefly Jar & Butterflies
+      // Gentle Ambient Home & Courtyard Life: Courtyard Trees, Pond Ripples, Candles, Mobile, Curtains & Planters
+      for (let ct = 0; ct < courtyardTrees.length; ct++) {
+        courtyardTrees[ct].rotation.z = Math.sin(time * 0.7 + ct * 1.4) * 0.025;
+      }
+      for (let pr = 0; pr < pondRipples.length; pr++) {
+        const rph = (time * 0.35 + pr * 0.5) % 1;
+        pondRipples[pr].scale.setScalar(0.55 + rph * 1.35);
+      }
+      for (let mc = 0; mc < mantelCandleFlames.length; mc++) {
+        mantelCandleFlames[mc].scale.setScalar(0.88 + Math.sin(time * 7.8 + mc * 1.9) * 0.18);
+      }
+      if (observatoryMobile) {
+        observatoryMobile.rotation.y += 0.008;
+      }
       for (let sc = 0; sc < swayCurtains.length; sc++) {
         swayCurtains[sc].rotation.z = Math.sin(time * 1.15 + sc * 1.4) * 0.032;
       }

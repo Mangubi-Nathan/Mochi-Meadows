@@ -5,6 +5,20 @@ import { PlayerLook } from '../game/engine';
 import { createMochiRig, disposeMochiRig, MochiEmoteAnim, updateMochiRig } from '../game/mochiModel3D';
 import { multiTouchTap } from '../utils/touchTap';
 
+function detectSoftwareGl(gl: WebGLRenderingContext | WebGL2RenderingContext): boolean {
+  try {
+    let rendererStr = String(gl.getParameter(gl.RENDERER) || '');
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    if (dbg) {
+      const unmasked = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
+      if (unmasked) rendererStr += ' ' + String(unmasked);
+    }
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render|Mesa Offscreen/i.test(rendererStr);
+  } catch {
+    return false;
+  }
+}
+
 export type MirrorSurfaceKind = 'vanity_pearl' | 'bath_gold' | 'atelier_full';
 
 interface MirrorModalProps {
@@ -146,10 +160,17 @@ export const MirrorModal: React.FC<MirrorModalProps> = ({
     if (!container) return;
 
     const isCompact = typeof window !== 'undefined' && (window.innerWidth < 640 || window.innerHeight <= 520);
+    const probeCanvas = document.createElement('canvas');
+    const probeGl =
+      probeCanvas.getContext('webgl2', { powerPreference: 'high-performance' }) ||
+      probeCanvas.getContext('webgl');
+    const isSoftware = probeGl ? detectSoftwareGl(probeGl) : false;
+    probeGl?.getExtension('WEBGL_lose_context')?.loseContext();
+
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: !isCompact,
+        antialias: !isSoftware && !isCompact,
         powerPreference: isCompact ? 'default' : 'high-performance',
       });
     } catch {
@@ -157,12 +178,14 @@ export const MirrorModal: React.FC<MirrorModalProps> = ({
       return;
     }
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isCompact ? 1.25 : 2));
+    renderer.setPixelRatio(isSoftware ? 1 : Math.min(window.devicePixelRatio || 1, isCompact ? 1.25 : 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    if (!isSoftware) {
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    }
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     renderer.domElement.style.display = 'block';
@@ -213,8 +236,10 @@ export const MirrorModal: React.FC<MirrorModalProps> = ({
     const hemiLight = new THREE.HemisphereLight(0xfff4e0, 0x3b2c4e, 1.0);
     const keyLight = new THREE.DirectionalLight(0xffe0ad, 2.0);
     keyLight.position.set(2.8, 3.8, 4.0);
-    keyLight.castShadow = true;
-    keyLight.shadow.mapSize.set(512, 512);
+    if (!isSoftware) {
+      keyLight.castShadow = true;
+      keyLight.shadow.mapSize.set(512, 512);
+    }
     const fillLight = new THREE.DirectionalLight(0xdcb4ff, 0.9);
     fillLight.position.set(-3.2, 2.4, 2.6);
     const rimLight = new THREE.DirectionalLight(0xffb37d, 1.45);
@@ -222,18 +247,44 @@ export const MirrorModal: React.FC<MirrorModalProps> = ({
     scene.add(hemiLight, keyLight, fillLight, rimLight);
 
     // Ornate Velvet Mirror Alcove Pedestal + Gilded Arch Frame behind Mochi Reflection
-    const goldMat = trackM(new THREE.MeshStandardMaterial({ color: 0xf4c752, roughness: 0.24, metalness: 0.85 }));
-    const pearlMat = trackM(new THREE.MeshStandardMaterial({ color: 0xfff3f9, roughness: 0.18, metalness: 0.35 }));
-    const walnutMat = trackM(new THREE.MeshStandardMaterial({ color: 0x6f432c, roughness: 0.62 }));
-    const velvetMat = trackM(new THREE.MeshStandardMaterial({ color: 0xd96695, roughness: 0.78 }));
+    const goldMat = trackM(
+      new THREE.MeshPhysicalMaterial({
+        color: 0xf4c752,
+        roughness: 0.22,
+        metalness: 0.88,
+        clearcoat: 0.45,
+        clearcoatRoughness: 0.16,
+      })
+    );
+    const pearlMat = trackM(
+      new THREE.MeshPhysicalMaterial({
+        color: 0xfff3f9,
+        roughness: 0.16,
+        metalness: 0.28,
+        clearcoat: 0.9,
+        clearcoatRoughness: 0.08,
+      })
+    );
+    const walnutMat = trackM(new THREE.MeshStandardMaterial({ color: 0x6f432c, roughness: 0.58 }));
+    const velvetMat = trackM(
+      new THREE.MeshPhysicalMaterial({
+        color: 0xd96695,
+        roughness: 0.82,
+        sheen: 0.72,
+        sheenRoughness: 0.72,
+        sheenColor: new THREE.Color(0xffb8d4),
+      })
+    );
     const floorMat = trackM(new THREE.MeshStandardMaterial({ color: 0x3a2a4d, roughness: 0.68 }));
     const glassBackMat = trackM(
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshPhysicalMaterial({
         color: 0xdbf4ff,
         emissive: 0x5c8ab8,
         emissiveIntensity: 0.25,
-        roughness: 0.06,
+        roughness: 0.05,
         metalness: 0.92,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.04,
       })
     );
     const sconceBulbMat = trackM(
@@ -301,10 +352,9 @@ export const MirrorModal: React.FC<MirrorModalProps> = ({
       sparkleMotes.push(m);
     }
 
-    // Live 3D Mochi Mirror Reflection Rig (mirrored horizontally on X so waves/turns mirror naturally!)
+    // Live 3D Mochi Mirror Rig
     const mochiRig = createMochiRig();
     mochiRig.root.position.set(0, 0.06, 0.02);
-    mochiRig.root.scale.set(-1.15, 1.15, 1.15);
     scene.add(mochiRig.root);
 
     const handleResize = () => {
@@ -318,14 +368,52 @@ export const MirrorModal: React.FC<MirrorModalProps> = ({
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(handleResize) : null;
     ro?.observe(container);
 
+    let disposed = false;
     let raf = 0;
+    let softTimer: ReturnType<typeof setTimeout> | null = null;
+    let syncPollTimer: ReturnType<typeof setTimeout> | null = null;
     let lastNow = performance.now();
     let elapsed = 0;
     let camDistCur = stateRef.current.closeup ? 2.15 : 3.4;
     let camTargetYCur = stateRef.current.closeup ? 0.92 : 0.78;
 
+    const scheduleNextFrame = () => {
+      if (disposed || contextLost) return;
+      if (!isSoftware) {
+        raf = requestAnimationFrame(tick);
+        return;
+      }
+      const gl2 = renderer.getContext() as WebGL2RenderingContext;
+      if (typeof gl2.fenceSync === 'function') {
+        const sync = gl2.fenceSync(gl2.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        gl2.flush();
+        let checks = 0;
+        const pollSync = () => {
+          if (disposed || contextLost) {
+            if (sync) gl2.deleteSync(sync);
+            return;
+          }
+          checks++;
+          const status = sync ? gl2.clientWaitSync(sync, 0, 0) : gl2.ALREADY_SIGNALED;
+          if (status === gl2.TIMEOUT_EXPIRED && checks < 40) {
+            syncPollTimer = setTimeout(pollSync, 5);
+            return;
+          }
+          if (sync) gl2.deleteSync(sync);
+          softTimer = setTimeout(() => {
+            if (!disposed && !contextLost) raf = requestAnimationFrame(tick);
+          }, 80);
+        };
+        syncPollTimer = setTimeout(pollSync, 5);
+      } else {
+        softTimer = setTimeout(() => {
+          if (!disposed && !contextLost) raf = requestAnimationFrame(tick);
+        }, 80);
+      }
+    };
+
     const tick = (now: number) => {
-      if (contextLost) return;
+      if (disposed || contextLost) return;
       const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
       lastNow = now;
       elapsed += dt;
@@ -347,8 +435,8 @@ export const MirrorModal: React.FC<MirrorModalProps> = ({
 
       const targetDist = cur.closeup ? 2.15 : 3.4;
       const targetY = cur.closeup ? 0.92 : 0.78;
-      camDistCur += (targetDist - camDistCur) * Math.min(1, dt * 8);
-      camTargetYCur += (targetY - camTargetYCur) * Math.min(1, dt * 8);
+      camDistCur = THREE.MathUtils.damp(camDistCur, targetDist, 9, dt);
+      camTargetYCur = THREE.MathUtils.damp(camTargetYCur, targetY, 9, dt);
 
       const yaw = orbitRef.current.yaw;
       const pitch = orbitRef.current.pitch;
@@ -369,6 +457,7 @@ export const MirrorModal: React.FC<MirrorModalProps> = ({
         facingYaw: 0,
         headYaw: Math.sin(elapsed * 0.9) * 0.08,
         headPitch: Math.cos(elapsed * 0.7) * 0.05,
+        scale: 1.15,
         emoteAnim: cur.emote,
         dt,
       });
@@ -387,12 +476,15 @@ export const MirrorModal: React.FC<MirrorModalProps> = ({
       }
 
       renderer.render(scene, camera);
-      raf = requestAnimationFrame(tick);
+      scheduleNextFrame();
     };
     raf = requestAnimationFrame(tick);
 
     return () => {
+      disposed = true;
       cancelAnimationFrame(raf);
+      if (softTimer !== null) clearTimeout(softTimer);
+      if (syncPollTimer !== null) clearTimeout(syncPollTimer);
       ro?.disconnect();
       renderer.domElement.removeEventListener('webglcontextlost', onLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onRestored);

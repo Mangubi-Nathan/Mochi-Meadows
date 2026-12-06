@@ -264,6 +264,13 @@ export const OUTFIT_PRESETS: readonly OutfitPresetConfig[] = [
   { id: 31, label: '🔔 Canopy Chime Vest', category: 'classic', top: 'vest', bottom: 'trousers', layer: 'bell_collar', shoes: 'boots', defaultCol1: '#4c8c62', defaultCol2: '#ffd23f' },
   { id: 32, label: '🔭 Starfall Astronomer', category: 'classic', top: 'tunic', bottom: 'flared_skirt', layer: 'star_cloak', shoes: 'boots', defaultCol1: '#483475', defaultCol2: '#ffd23f' },
   { id: 33, label: '⚓ Sapphire Gale Mariner', category: 'classic', top: 'peacoat', bottom: 'trousers', layer: 'scarf', shoes: 'boots', defaultCol1: '#233b6e', defaultCol2: '#3f8fe0' },
+  // High-Fashion Glam & Popstar Runway Presets (34..39)
+  { id: 34, label: '✨ Popstar Sequin Dress', category: 'female', top: 'sequin_bodice', bottom: 'tulle_gown', layer: 'back_bow', shoes: 'star_heels', defaultCol1: '#ff6ba8', defaultCol2: '#ffd23f' },
+  { id: 35, label: '🩰 Ballet Tulle Tutu', category: 'female', top: 'ballerina_leotard', bottom: 'tulle_gown', layer: 'sash', shoes: 'mary_janes', defaultCol1: '#ffd4e6', defaultCol2: '#ffffff' },
+  { id: 36, label: '🌟 Velvet Runway Suit', category: 'male', top: 'velvet_jacket', bottom: 'high_waist_flare', layer: 'bowtie', shoes: 'loafers', defaultCol1: '#492e78', defaultCol2: '#ffd23f' },
+  { id: 37, label: '💖 Heartthrob Streetwear', category: 'classic', top: 'popstar_crop', bottom: 'sequin_mini', layer: 'none', shoes: 'platform_boots', defaultCol1: '#ff528e', defaultCol2: '#2d243b' },
+  { id: 38, label: '👑 Diamond Gala Gown', category: 'female', top: 'sequin_bodice', bottom: 'tulle_gown', layer: 'royal_cape', shoes: 'star_heels', defaultCol1: '#8fc8ff', defaultCol2: '#ffffff' },
+  { id: 39, label: '🪩 Disco Idol Set', category: 'classic', top: 'velvet_jacket', bottom: 'high_waist_flare', layer: 'star_cloak', shoes: 'platform_boots', defaultCol1: '#c870ff', defaultCol2: '#7de8ff' },
 ];
 
 export const OUTFIT_OPTIONS: readonly (readonly [number, string])[] = OUTFIT_PRESETS.map(
@@ -287,6 +294,10 @@ export const OUTFIT_TOP_OPTIONS: readonly OutfitPieceOption[] = [
   { id: 'overalls_bib', label: '👖 Overalls Bib', style: 'unisex' },
   { id: 'apron', label: '🍳 Apron Top', style: 'female' },
   { id: 'parka', label: '❄️ Fur Parka', style: 'unisex' },
+  { id: 'sequin_bodice', label: '✨ Sequin Glam Bodice', style: 'female' },
+  { id: 'velvet_jacket', label: '🌟 Velvet Stage Jacket', style: 'male' },
+  { id: 'popstar_crop', label: '🎤 Popstar Crop Hoodie', style: 'female' },
+  { id: 'ballerina_leotard', label: '🩰 Ballet Ribbon Bodice', style: 'female' },
 ];
 
 export const OUTFIT_BOTTOM_OPTIONS: readonly OutfitPieceOption[] = [
@@ -299,6 +310,9 @@ export const OUTFIT_BOTTOM_OPTIONS: readonly OutfitPieceOption[] = [
   { id: 'flared_skirt', label: '💃 Flared Gown', style: 'female' },
   { id: 'petal_skirt', label: '🌸 Petal Tutu', style: 'female' },
   { id: 'hakama', label: '👘 Wrap Hem', style: 'unisex' },
+  { id: 'sequin_mini', label: '✨ Sequin Stage Skirt', style: 'female' },
+  { id: 'tulle_gown', label: '🎀 Layered Tulle Tutu', style: 'female' },
+  { id: 'high_waist_flare', label: '🪩 Runway Flares', style: 'unisex' },
 ];
 
 export const OUTFIT_LAYER_OPTIONS: readonly OutfitPieceOption[] = [
@@ -324,7 +338,18 @@ export const OUTFIT_SHOE_OPTIONS: readonly OutfitPieceOption[] = [
   { id: 'loafers', label: '👞 Dress Loafers', style: 'male' },
   { id: 'mary_janes', label: '🥿 Mary Janes', style: 'female' },
   { id: 'slippers', label: '🧸 Plush Slippers', style: 'female' },
+  { id: 'star_heels', label: '👠 Glam Star Heels', style: 'female' },
+  { id: 'platform_boots', label: '🥾 Idol Platforms', style: 'unisex' },
 ];
+
+export const OUT_PATTERN_OPTIONS = [
+  ['solid', '🎨 Solid Couture'],
+  ['polka', '⚪ Polka Dots'],
+  ['plaid', '🧣 Tartan Plaid'],
+  ['stars', '✨ Starlight Print'],
+  ['hearts', '💗 Sweet Hearts'],
+  ['stripes', '💈 Boutique Stripes'],
+] as const;
 
 export const OUTFIT_COLOR_PALETTE = [
   '#2d3250', '#1f2937', '#3c5aa6', '#4c8c62',
@@ -417,6 +442,10 @@ export const HAIR_OPTIONS: readonly HairOption[] = [
   // Unisex Fluffy & Halo Styles
   { id: 'braid_crown', label: '🌼 Halo Braid Crown', style: 'unisex' },
   { id: 'fluffy_afro', label: '☁️ Cloud Puff Curls', style: 'unisex' },
+  { id: 'glam_waves', label: '💃 Hollywood Glam Waves', style: 'female' },
+  { id: 'idol_ponytail', label: '🌟 Popstar Cascade', style: 'female' },
+  { id: 'sleek_curtain', label: '✨ Silky Runway Part', style: 'unisex' },
+  { id: 'ribbon_halfup', label: '🎀 Half-Up Princess', style: 'female' },
 ];
 
 export const HAIR_COLOR_PALETTE = [
@@ -436,6 +465,98 @@ export function resolveHairColor(hairCol?: string, bodyCol?: string): string {
   return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
 }
 
+export const MAKEUP_PALETTE = [
+  '#ff7aa8', '#e64980', '#d94862', '#a62c53',
+  '#ff9ebb', '#ff9e7d', '#ffd23f', '#c284ff',
+  '#8c6eff', '#70d2ff', '#4fd1c5', '#52b788',
+  '#fff0d6', '#8d5b4c', '#4a3548', '#1f192b',
+] as const;
+
+export const EYESHADOW_OPTIONS = [
+  ['none', '— Natural Lid'],
+  ['shimmer', '✨ Soft Shimmer'],
+  ['smoky', '🖤 Velvet Smoky'],
+  ['sunset_cut', '🌅 Cut Crease'],
+  ['starlit', '🌟 Glitter Pop'],
+  ['pastel_wing', '🦋 Pastel Halo'],
+] as const;
+
+export const EYELINER_OPTIONS = [
+  ['none', '— Clean Lash'],
+  ['classic', '✏️ Crisp Line'],
+  ['winged', '🦋 Cat Wing'],
+  ['idol_lash', '🌟 Fluffy Lashes'],
+  ['dramatic', '🖤 Double Wing'],
+] as const;
+
+export const BROW_OPTIONS = [
+  ['soft', '🌿 Soft Arch'],
+  ['arched', '✨ Glam High Arch'],
+  ['fluffy', '☁️ Feathered Brow'],
+  ['bold', '🖋️ Defined Editorial'],
+] as const;
+
+export const LIP_STYLE_OPTIONS = [
+  ['none', '— Natural Cute'],
+  ['tint', '🍓 Berry Stain'],
+  ['gloss', '💄 Crystal Gloss'],
+  ['ombre_rose', '🌹 Gradient Ombré'],
+  ['heart_pop', '💋 Heart Pout'],
+] as const;
+
+export const FACE_DECAL_OPTIONS = [
+  ['none', '— Clean Skin'],
+  ['freckles', '☀️ Sunlit Freckles'],
+  ['rhinestones', '💎 Eye Rhinestones'],
+  ['star_gems', '⭐ Starlight Gems'],
+  ['cheek_hearts', '💖 Cheek Hearts'],
+  ['gold_foil', '✨ Golden Dew'],
+  ['mermaid_scales', '🧜 Pearl Scales'],
+] as const;
+
+export const HAIR_ACC_OPTIONS = [
+  ['none', '— No Clip'],
+  ['side_bow', '🎀 Side Silk Bow'],
+  ['pearl_clips', '🦪 Pearl Bobby Pins'],
+  ['star_pins', '⭐ Celestial Pins'],
+  ['tiara', '👑 Crystal Tiara'],
+  ['flower_crown', '🌸 Blossom Wreath'],
+  ['velvet_band', '〰️ Velvet Headband'],
+  ['butterfly_clips', '🦋 Butterfly Clips'],
+] as const;
+
+export const EYEWEAR_OPTIONS = [
+  ['none', '— None'],
+  ['round', '👓 Wire Rounds'],
+  ['shades', '😎 Aviator Shades'],
+  ['heart_shades', '💕 Heart Shades'],
+  ['star_shades', '⭐ Popstar Shades'],
+  ['cat_eye', '🐱 Parisian Cat-Eye'],
+  ['monocle', '🧐 Golden Monocle'],
+  ['sleep_mask', '😴 Cozy Eye Mask'],
+] as const;
+
+export const EYEWEAR_COLOR_PALETTE = [
+  '#2d243b', '#ffd23f', '#ff7aa8', '#e64980', '#70d2ff',
+  '#b89eff', '#ffffff', '#c9a27e', '#52d1a0', '#191624',
+] as const;
+
+export const NECK_ACC_OPTIONS = [
+  ['none', '— None'],
+  ['pearl_necklace', '🦪 Pearl Strand'],
+  ['ribbon_choker', '🎀 Velvet Choker'],
+  ['gem_pendant', '💎 Tear Pendant'],
+  ['heart_locket', '💖 Gold Locket'],
+  ['gold_chain', '⛓️ Idol Chain'],
+] as const;
+
+export function resolveEyewearId(look: { eyewear?: string; face?: number }): string {
+  if (look.eyewear !== undefined) return look.eyewear || 'none';
+  if (look.face === 1) return 'round';
+  if (look.face === 2) return 'shades';
+  return 'none';
+}
+
 export const FACE_OPTIONS = [
   [0, 'None'],
   [1, '👓 Wire Glasses'],
@@ -443,6 +564,164 @@ export const FACE_OPTIONS = [
   [3, '🌸 Cheerful Blush'],
   [4, '✨ Star Freckles'],
 ] as const;
+
+export interface HouseDecorThemeDef {
+  id: 'storybook' | 'paris_glam' | 'starlight_loft' | 'sakura_blossom' | 'mint_bakery' | 'sunlit_boho';
+  label: string;
+  swatch: string;
+  desc: string;
+  warmWall: number;
+  kitchenWall: number;
+  diningWall: number;
+  bedroomWall: number;
+  studyWall: number;
+  bathWall: number;
+  atelierWall: number;
+  teaLoftWall: number;
+  oakFloor: number;
+  walnutFloor: number;
+  lavenderFloor: number;
+  wainscot: number;
+  stairRunner: number;
+  sofa: number;
+  pastelAccent: number;
+  crimsonVelvet: number;
+}
+
+export const HOUSE_DECOR_THEMES: readonly HouseDecorThemeDef[] = [
+  {
+    id: 'storybook',
+    label: '🏡 Storybook Cream',
+    swatch: '#ffe9d2',
+    desc: 'Warm sunlit plaster, honey oak floors, and roseberry runner.',
+    warmWall: 0xfff5e8,
+    kitchenWall: 0xfff9ee,
+    diningWall: 0xfdecd9,
+    bedroomWall: 0xf7ebf9,
+    studyWall: 0xeee0cf,
+    bathWall: 0xe6f6f9,
+    atelierWall: 0xfef0e6,
+    teaLoftWall: 0xebeff7,
+    oakFloor: 0xc8956e,
+    walnutFloor: 0x8a583b,
+    lavenderFloor: 0xd5ab8f,
+    wainscot: 0xd7ae8d,
+    stairRunner: 0xd85e88,
+    sofa: 0xffe0ea,
+    pastelAccent: 0xffb8cf,
+    crimsonVelvet: 0xb64166,
+  },
+  {
+    id: 'paris_glam',
+    label: '💖 Parisian Boutique',
+    swatch: '#ff9ec4',
+    desc: 'Blush macaron walls, champagne oak floors, and rose-gold velvet.',
+    warmWall: 0xffe8f1,
+    kitchenWall: 0xfff1f6,
+    diningWall: 0xfcdde9,
+    bedroomWall: 0xfbe2f4,
+    studyWall: 0xf3dce6,
+    bathWall: 0xf5e8f6,
+    atelierWall: 0xffe4f0,
+    teaLoftWall: 0xf6e6f2,
+    oakFloor: 0xdcb89e,
+    walnutFloor: 0x9b6b5c,
+    lavenderFloor: 0xe6c8d8,
+    wainscot: 0xf2dce4,
+    stairRunner: 0xe85a98,
+    sofa: 0xffd1e6,
+    pastelAccent: 0xff8fbd,
+    crimsonVelvet: 0xc93b7b,
+  },
+  {
+    id: 'starlight_loft',
+    label: '🌌 Starlight Velvet',
+    swatch: '#7c6de6',
+    desc: 'Twilight plum-periwinkle walls, espresso timber, and indigo silk.',
+    warmWall: 0xd5cff2,
+    kitchenWall: 0xdce0f6,
+    diningWall: 0xc9c3ea,
+    bedroomWall: 0xc6bae8,
+    studyWall: 0xbeb7de,
+    bathWall: 0xc3ddf0,
+    atelierWall: 0xd0c6f0,
+    teaLoftWall: 0xbcc5e6,
+    oakFloor: 0x735b78,
+    walnutFloor: 0x4b3b54,
+    lavenderFloor: 0x8d7ca8,
+    wainscot: 0x8c7ca3,
+    stairRunner: 0x6f5ed9,
+    sofa: 0xbfb2f0,
+    pastelAccent: 0x9f8cf2,
+    crimsonVelvet: 0x5c47b3,
+  },
+  {
+    id: 'sakura_blossom',
+    label: '🌸 Sakura Matcha',
+    swatch: '#ffb7d0',
+    desc: 'Soft petal plaster, tatami bamboo wood, and matcha sage upholstery.',
+    warmWall: 0xfff0f4,
+    kitchenWall: 0xf5f9ee,
+    diningWall: 0xffeef2,
+    bedroomWall: 0xfdebf3,
+    studyWall: 0xf2efe2,
+    bathWall: 0xe9f6ef,
+    atelierWall: 0xfff0f5,
+    teaLoftWall: 0xeff6ea,
+    oakFloor: 0xd8c398,
+    walnutFloor: 0x9a825c,
+    lavenderFloor: 0xe2d2b5,
+    wainscot: 0xbcc79e,
+    stairRunner: 0xe87fa6,
+    sofa: 0xd9ecd0,
+    pastelAccent: 0xffa6c6,
+    crimsonVelvet: 0x6ba67a,
+  },
+  {
+    id: 'mint_bakery',
+    label: '🧁 Mint Patisserie',
+    swatch: '#7de0d0',
+    desc: 'Pistachio cream walls, bleached birch timber, and sky macaron trim.',
+    warmWall: 0xeaf9f4,
+    kitchenWall: 0xf2fcf8,
+    diningWall: 0xe6f7f5,
+    bedroomWall: 0xecf6fc,
+    studyWall: 0xe6f2ee,
+    bathWall: 0xe0f8fa,
+    atelierWall: 0xf0faf6,
+    teaLoftWall: 0xeaf3fa,
+    oakFloor: 0xdec4a4,
+    walnutFloor: 0xaa8664,
+    lavenderFloor: 0xcce3dc,
+    wainscot: 0x9bd6c8,
+    stairRunner: 0x45b8aa,
+    sofa: 0xc7f2e8,
+    pastelAccent: 0x7be0d2,
+    crimsonVelvet: 0x3b8f9c,
+  },
+  {
+    id: 'sunlit_boho',
+    label: '🌻 Sunlit Terracotta',
+    swatch: '#f3b363',
+    desc: 'Apricot plaster, warm walnut parquet, and saffron botanicals.',
+    warmWall: 0xfff0da,
+    kitchenWall: 0xfff5e4,
+    diningWall: 0xfde2c4,
+    bedroomWall: 0xfae6d2,
+    studyWall: 0xf2d9be,
+    bathWall: 0xf0ece0,
+    atelierWall: 0xfdebd4,
+    teaLoftWall: 0xf7e8d6,
+    oakFloor: 0xc68252,
+    walnutFloor: 0x7e482b,
+    lavenderFloor: 0xd49c74,
+    wainscot: 0xc27e54,
+    stairRunner: 0xd96b43,
+    sofa: 0xffd7a3,
+    pastelAccent: 0xf2a462,
+    crimsonVelvet: 0xb85235,
+  },
+];
 
 // 12 Magic Trails
 export const AURA_OPTIONS = [

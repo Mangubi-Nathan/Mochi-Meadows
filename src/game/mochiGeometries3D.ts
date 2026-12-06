@@ -7,22 +7,55 @@ import * as THREE from 'three';
 
 const HEAD_RADIUS = 0.405;
 
-function sculptChibiHeadVertex(v: THREE.Vector3, radialOffset = 0): void {
+function sculptChibiHeadVertex(v: THREE.Vector3, radialOffset = 0, includeFaceContours = true): void {
   const r0 = v.length() || 1;
   const nx = v.x / r0;
   const ny = v.y / r0;
   const nz = v.z / r0;
 
-  // Soft marshmallow chibi head: gentle plush lower cheeks, smooth round dome, clean chin
-  const cheekZone = Math.exp(-Math.pow((ny + 0.18) / 0.44, 2));
+  // Soft marshmallow chibi head: plush apple cheeks, subtle orbital eye recesses, brow ridge, nose bridge & tapered chin
+  const cheekZone = Math.exp(-Math.pow((ny + 0.19) / 0.42, 2));
   const crownSoft = ny > 0.34 ? 1 - (ny - 0.34) * 0.04 : 1;
-  const chinSoft = ny < -0.58 ? 1 - (-ny - 0.58) * 0.14 : 1;
-  const sideCheek = 1 + cheekZone * 0.068 * Math.abs(nx);
+  const chinSoft = ny < -0.56 ? 1 - (-ny - 0.56) * 0.16 : 1;
+  const sideCheek = 1 + cheekZone * 0.072 * Math.abs(nx);
   const frontSoft = nz > 0.45 ? 1 - (nz - 0.45) * 0.032 : 1;
 
   v.x *= sideCheek * crownSoft * chinSoft;
   v.y *= ny < -0.46 ? 0.94 : 1.0;
-  v.z *= frontSoft * (1 + cheekZone * 0.018 * Math.max(0, nz));
+  v.z *= frontSoft * (1 + cheekZone * 0.02 * Math.max(0, nz));
+
+  if (includeFaceContours && nz > 0.35) {
+    const absX = Math.abs(nx);
+    // Subtle orbital eye socket hollows so 3D corneas & eyelids nestle naturally
+    const eyeSocket =
+      Math.exp(-Math.pow((absX - 0.255) / 0.145, 2)) *
+      Math.exp(-Math.pow((ny - 0.02) / 0.17, 2)) *
+      Math.max(0, (nz - 0.55) / 0.45);
+    // Delicate upper brow ridge above the eye hollow
+    const browRidge =
+      Math.exp(-Math.pow((absX - 0.24) / 0.17, 2)) *
+      Math.exp(-Math.pow((ny - 0.27) / 0.11, 2)) *
+      Math.max(0, (nz - 0.55) / 0.45);
+    // Plush apple-cheek prominence beneath outer eye corners
+    const appleCheek =
+      Math.exp(-Math.pow((absX - 0.39) / 0.21, 2)) *
+      Math.exp(-Math.pow((ny + 0.18) / 0.18, 2)) *
+      Math.max(0, (nz - 0.4) / 0.6);
+    // Soft nose bridge & gentle lip/chin cushion along center line
+    const noseBridge =
+      Math.exp(-Math.pow(absX / 0.11, 2)) *
+      Math.exp(-Math.pow((ny + 0.02) / 0.14, 2)) *
+      Math.max(0, (nz - 0.72) / 0.28);
+    const lipCushion =
+      Math.exp(-Math.pow(absX / 0.18, 2)) *
+      Math.exp(-Math.pow((ny + 0.28) / 0.13, 2)) *
+      Math.max(0, (nz - 0.65) / 0.35);
+
+    const contourDelta = -eyeSocket * 0.015 + browRidge * 0.008 + appleCheek * 0.014 + noseBridge * 0.008 + lipCushion * 0.007;
+    v.x += nx * contourDelta * 0.35;
+    v.y += ny * contourDelta * 0.25;
+    v.z += nz * contourDelta;
+  }
 
   if (radialOffset !== 0) {
     v.x += nx * radialOffset;
@@ -32,12 +65,12 @@ function sculptChibiHeadVertex(v: THREE.Vector3, radialOffset = 0): void {
 }
 
 function createSculptedChibiHeadGeometry(): THREE.BufferGeometry {
-  const g = new THREE.SphereGeometry(HEAD_RADIUS, 32, 24);
+  const g = new THREE.SphereGeometry(HEAD_RADIUS, 44, 34);
   const pos = g.attributes.position;
   const v = new THREE.Vector3();
   for (let i = 0; i < pos.count; i++) {
     v.fromBufferAttribute(pos, i);
-    sculptChibiHeadVertex(v, 0);
+    sculptChibiHeadVertex(v, 0, true);
     pos.setXYZ(i, v.x, v.y, v.z);
   }
   g.computeVertexNormals();
@@ -45,11 +78,11 @@ function createSculptedChibiHeadGeometry(): THREE.BufferGeometry {
 }
 
 function createSculptedFaceShellGeometry(): THREE.BufferGeometry {
-  // Centered front patch (~79 deg wide x 79 deg tall) so eyes, blush & mouth map cleanly
+  // Centered front patch (~79 deg wide x 79 deg tall) hugging cheek/brow contours for airbrushed makeup & decals
   const g = new THREE.SphereGeometry(
     HEAD_RADIUS,
-    28,
-    20,
+    32,
+    24,
     Math.PI * 0.28,
     Math.PI * 0.44,
     Math.PI * 0.28,
@@ -59,7 +92,7 @@ function createSculptedFaceShellGeometry(): THREE.BufferGeometry {
   const v = new THREE.Vector3();
   for (let i = 0; i < pos.count; i++) {
     v.fromBufferAttribute(pos, i);
-    sculptChibiHeadVertex(v, 0.0028);
+    sculptChibiHeadVertex(v, 0.0032, true);
     pos.setXYZ(i, v.x, v.y, v.z);
   }
   g.computeVertexNormals();
@@ -67,8 +100,8 @@ function createSculptedFaceShellGeometry(): THREE.BufferGeometry {
 }
 
 function createSculptedHairCapGeometry(): THREE.BufferGeometry {
-  // Volumetric crown hair cap with sculpted temple curve & clean forehead arch
-  const g = new THREE.SphereGeometry(HEAD_RADIUS, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.47);
+  // Volumetric crown hair cap with sculpted part crease, temple curve & forehead arch
+  const g = new THREE.SphereGeometry(HEAD_RADIUS, 36, 22, 0, Math.PI * 2, 0, Math.PI * 0.49);
   const pos = g.attributes.position;
   const v = new THREE.Vector3();
   for (let i = 0; i < pos.count; i++) {
@@ -78,15 +111,19 @@ function createSculptedHairCapGeometry(): THREE.BufferGeometry {
     const ny = v.y / r0;
     const nz = v.z / r0;
 
-    // Gentle brow arch in front (+Z) and softer sideburn dip at temples (±X)
-    if (ny < 0.34 && nz > 0.18) {
-      const browArch = Math.exp(-Math.pow(nx / 0.52, 2)) * nz * 0.042;
+    // Gentle brow arch in front (+Z) and soft temple dip at ±X
+    if (ny < 0.34 && nz > 0.16) {
+      const browArch = Math.exp(-Math.pow(nx / 0.52, 2)) * nz * 0.044;
       v.y += browArch;
     }
 
+    // Subtle sculpted crown part groove & gentle side volume swell
+    const partDip = Math.exp(-Math.pow((nx - 0.05) / 0.12, 2)) * Math.max(0, ny - 0.45) * 0.022;
+    const lockFlute = Math.cos(Math.atan2(nx, nz) * 10) * Math.max(0, 0.72 - ny) * 0.0045;
+
     const edgeT = THREE.MathUtils.clamp((0.9 - ny) / 0.78, 0, 1);
-    const extraVol = 0.019 + Math.sin(edgeT * Math.PI) * 0.011;
-    sculptChibiHeadVertex(v, extraVol);
+    const extraVol = 0.022 + Math.sin(edgeT * Math.PI) * 0.013 - partDip + lockFlute;
+    sculptChibiHeadVertex(v, extraVol, false);
     pos.setXYZ(i, v.x, v.y, v.z);
   }
   g.computeVertexNormals();
@@ -94,21 +131,26 @@ function createSculptedHairCapGeometry(): THREE.BufferGeometry {
 }
 
 function createSculptedBackHairGeometry(): THREE.BufferGeometry {
-  // Smooth back-of-head hair shell wrapping crown down to nape with rounded volume
+  // Smooth back-of-head hair shell wrapping crown down to nape with layered strand fluting
   const g = new THREE.SphereGeometry(
     HEAD_RADIUS,
-    24,
-    14,
-    Math.PI * 0.68,
-    Math.PI * 1.64,
+    32,
+    18,
+    Math.PI * 0.66,
+    Math.PI * 1.68,
     Math.PI * 0.14,
-    Math.PI * 0.68
+    Math.PI * 0.7
   );
   const pos = g.attributes.position;
   const v = new THREE.Vector3();
   for (let i = 0; i < pos.count; i++) {
     v.fromBufferAttribute(pos, i);
-    sculptChibiHeadVertex(v, 0.022);
+    const r0 = v.length() || 1;
+    const nx = v.x / r0;
+    const ny = v.y / r0;
+    const nz = v.z / r0;
+    const flute = Math.cos(Math.atan2(nx, -nz) * 9) * Math.max(0, 0.45 - ny) * 0.007;
+    sculptChibiHeadVertex(v, 0.025 + flute, false);
     pos.setXYZ(i, v.x, v.y, v.z);
   }
   g.computeVertexNormals();
@@ -116,33 +158,36 @@ function createSculptedBackHairGeometry(): THREE.BufferGeometry {
 }
 
 function createSculptedTorsoGeometry(): THREE.BufferGeometry {
-  // Compact pear-chibi torso with softly filled neck crown (bottom-to-top for outward LatheGeometry winding)
+  // Sculpted organic chibi torso with contoured waist, soft rib/chest volume, shoulder slope & tapered neck collar
   const pts: THREE.Vector2[] = [
-    new THREE.Vector2(0.0, -0.22),
-    new THREE.Vector2(0.185, -0.214),
-    new THREE.Vector2(0.288, -0.15),
-    new THREE.Vector2(0.316, -0.05),
-    new THREE.Vector2(0.306, 0.05),
-    new THREE.Vector2(0.27, 0.138),
-    new THREE.Vector2(0.21, 0.198),
-    new THREE.Vector2(0.148, 0.228),
-    new THREE.Vector2(0.0, 0.242),
+    new THREE.Vector2(0.0, -0.222),
+    new THREE.Vector2(0.18, -0.214),
+    new THREE.Vector2(0.285, -0.155),
+    new THREE.Vector2(0.322, -0.065),
+    new THREE.Vector2(0.312, 0.02),
+    new THREE.Vector2(0.292, 0.092),
+    new THREE.Vector2(0.264, 0.152),
+    new THREE.Vector2(0.205, 0.198),
+    new THREE.Vector2(0.134, 0.228),
+    new THREE.Vector2(0.118, 0.258),
+    new THREE.Vector2(0.112, 0.285),
+    new THREE.Vector2(0.0, 0.295),
   ];
-  const g = new THREE.LatheGeometry(pts, 26);
+  const g = new THREE.LatheGeometry(pts, 32);
   g.computeVertexNormals();
   return g;
 }
 
 function createSculptedBellyGeometry(): THREE.BufferGeometry {
   // Plush contoured belly cushion curving smoothly over the front of the torso
-  const g = new THREE.SphereGeometry(0.215, 22, 16);
+  const g = new THREE.SphereGeometry(0.215, 26, 18);
   const pos = g.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const y = pos.getY(i);
     const z = pos.getZ(i);
-    const lowerPlump = y < 0 ? 1 + (-y / 0.215) * 0.1 : 1 - (y / 0.215) * 0.06;
-    const backTuck = z < 0 ? z * 0.55 : z * 1.06;
+    const lowerPlump = y < 0 ? 1 + (-y / 0.215) * 0.1 : 1 - (y / 0.215) * 0.07;
+    const backTuck = z < 0 ? z * 0.55 : z * 1.07;
     pos.setXYZ(i, x * lowerPlump, y, backTuck);
   }
   g.computeVertexNormals();
@@ -150,35 +195,38 @@ function createSculptedBellyGeometry(): THREE.BufferGeometry {
 }
 
 function createStubbyLegGeometry(): THREE.BufferGeometry {
-  // Short rounded chibi leg from hip down to ankle (bottom-to-top)
+  // Contoured chibi leg with gentle thigh fullness, knee taper, calf & rounded ankle (bottom-to-top)
   const pts: THREE.Vector2[] = [
-    new THREE.Vector2(0.0, -0.095),
-    new THREE.Vector2(0.068, -0.09),
-    new THREE.Vector2(0.088, -0.03),
-    new THREE.Vector2(0.098, 0.045),
-    new THREE.Vector2(0.082, 0.09),
-    new THREE.Vector2(0.0, 0.095),
+    new THREE.Vector2(0.0, -0.098),
+    new THREE.Vector2(0.062, -0.092),
+    new THREE.Vector2(0.074, -0.062),
+    new THREE.Vector2(0.086, -0.022),
+    new THREE.Vector2(0.092, 0.022),
+    new THREE.Vector2(0.102, 0.06),
+    new THREE.Vector2(0.086, 0.092),
+    new THREE.Vector2(0.0, 0.098),
   ];
-  const g = new THREE.LatheGeometry(pts, 16);
+  const g = new THREE.LatheGeometry(pts, 20);
   g.computeVertexNormals();
   return g;
 }
 
 function createShoulderArmGeometry(): THREE.BufferGeometry {
-  // Pivot is at shoulder (y = 0); points go BOTTOM-TO-TOP with a soft wrist tuck & plush mitten paw
+  // Pivot is at shoulder (y = 0); contoured deltoid cap, gentle forearm taper, wrist tuck & plush rounded hand palm
   const pts: THREE.Vector2[] = [
-    new THREE.Vector2(0.0, -0.228),
-    new THREE.Vector2(0.048, -0.223),
-    new THREE.Vector2(0.079, -0.202),
-    new THREE.Vector2(0.075, -0.184),
-    new THREE.Vector2(0.07, -0.165),
-    new THREE.Vector2(0.076, -0.12),
-    new THREE.Vector2(0.076, -0.065),
-    new THREE.Vector2(0.078, -0.022),
-    new THREE.Vector2(0.06, 0.028),
-    new THREE.Vector2(0.0, 0.04),
+    new THREE.Vector2(0.0, -0.224),
+    new THREE.Vector2(0.044, -0.219),
+    new THREE.Vector2(0.072, -0.198),
+    new THREE.Vector2(0.066, -0.18),
+    new THREE.Vector2(0.058, -0.166),
+    new THREE.Vector2(0.067, -0.135),
+    new THREE.Vector2(0.073, -0.085),
+    new THREE.Vector2(0.078, -0.032),
+    new THREE.Vector2(0.072, 0.012),
+    new THREE.Vector2(0.052, 0.038),
+    new THREE.Vector2(0.0, 0.046),
   ];
-  const g = new THREE.LatheGeometry(pts, 16);
+  const g = new THREE.LatheGeometry(pts, 20);
   g.computeVertexNormals();
   return g;
 }
@@ -193,22 +241,22 @@ function createPuffSleeveGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.088, 0.038),
     new THREE.Vector2(0.0, 0.05),
   ];
-  const g = new THREE.LatheGeometry(pts, 16);
+  const g = new THREE.LatheGeometry(pts, 20);
   g.computeVertexNormals();
   return g;
 }
 
 function createChibiFootGeometry(): THREE.BufferGeometry {
-  const g = new THREE.SphereGeometry(0.114, 18, 14);
+  const g = new THREE.SphereGeometry(0.114, 24, 16);
   const pos = g.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const y = pos.getY(i);
     const z = pos.getZ(i);
     const toeWide = z > 0 ? 1 + z * 1.48 : 1 + z * 0.42;
-    const archLift = z > 0.02 && y > 0 ? Math.sin(((z - 0.02) / 0.1) * Math.PI) * 0.008 : 0;
-    const nextY = (y < -0.028 ? -0.028 + (y + 0.028) * 0.36 : y * 0.94) + archLift;
-    pos.setXYZ(i, x * toeWide, nextY, z * 1.07);
+    const archLift = z > 0.02 && y > 0 ? Math.sin(((z - 0.02) / 0.1) * Math.PI) * 0.01 : 0;
+    const nextY = (y < -0.028 ? -0.028 + (y + 0.028) * 0.34 : y * 0.94) + archLift;
+    pos.setXYZ(i, x * toeWide, nextY, z * 1.08);
   }
   g.computeVertexNormals();
   return g;
@@ -698,6 +746,703 @@ function createShadesLensGeometry(): THREE.BufferGeometry {
   return createRoundedExtrudeBox(0.2, 0.135, 0.022, 0.048, 0.008);
 }
 
+function createHeartLensGeometry(): THREE.BufferGeometry {
+  const s = new THREE.Shape();
+  s.moveTo(0, -0.095);
+  s.bezierCurveTo(-0.125, -0.025, -0.115, 0.095, 0, 0.036);
+  s.bezierCurveTo(0.115, 0.095, 0.125, -0.025, 0, -0.095);
+  const g = new THREE.ExtrudeGeometry(s, {
+    depth: 0.018,
+    bevelEnabled: true,
+    bevelSegments: 2,
+    steps: 1,
+    bevelSize: 0.008,
+    bevelThickness: 0.008,
+  });
+  g.center();
+  return g;
+}
+
+function createStarLensGeometry(): THREE.BufferGeometry {
+  const s = new THREE.Shape();
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 === 0 ? 0.115 : 0.052;
+    const a = (i * Math.PI) / 5 - Math.PI / 2;
+    const x = Math.cos(a) * r;
+    const y = Math.sin(a) * r;
+    if (i === 0) s.moveTo(x, y);
+    else s.lineTo(x, y);
+  }
+  s.closePath();
+  const g = new THREE.ExtrudeGeometry(s, {
+    depth: 0.016,
+    bevelEnabled: true,
+    bevelSegments: 2,
+    steps: 1,
+    bevelSize: 0.006,
+    bevelThickness: 0.006,
+  });
+  g.center();
+  return g;
+}
+
+function createCatEyeRimGeometry(): THREE.BufferGeometry {
+  const s = new THREE.Shape();
+  s.moveTo(-0.095, 0.028);
+  s.quadraticCurveTo(-0.115, 0.078, -0.02, 0.064);
+  s.quadraticCurveTo(0.08, 0.052, 0.095, 0.01);
+  s.quadraticCurveTo(0.09, -0.065, -0.005, -0.062);
+  s.quadraticCurveTo(-0.09, -0.058, -0.095, 0.028);
+  const g = new THREE.ExtrudeGeometry(s, {
+    depth: 0.014,
+    bevelEnabled: true,
+    bevelSegments: 2,
+    steps: 1,
+    bevelSize: 0.006,
+    bevelThickness: 0.006,
+  });
+  g.center();
+  return g;
+}
+
+/**
+ * 2026 Sculpted 3D Eye, Eyelid, Lash, Brow & Lip Geometries
+ */
+function createEyeScleraGeometry(): THREE.BufferGeometry {
+  const g = new THREE.SphereGeometry(0.074, 24, 18);
+  const pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    // Soft almond-oval chibi eye cushion slightly tucked at back
+    const taperTop = y > 0 ? 1 - (y / 0.074) * 0.05 : 1 - (-y / 0.074) * 0.08;
+    pos.setXYZ(i, x * 0.96 * taperTop, y * 1.08, z < 0 ? z * 0.45 : z * 0.62);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function createEyeIrisDiscGeometry(): THREE.BufferGeometry {
+  // Slightly domed circular iris lens facing +Z with clean planar UVs (zero polar distortion)
+  const g = new THREE.CircleGeometry(0.056, 28);
+  const pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const r = Math.hypot(x, y) / 0.056;
+    const domeZ = Math.max(0, 1 - r * r) * 0.011;
+    pos.setXYZ(i, x * 0.95, y * 1.07, domeZ);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function createEyeCorneaDomeGeometry(): THREE.BufferGeometry {
+  // Glossy curved cornea dome sitting smoothly over sclera + iris for live studio reflections
+  const g = new THREE.SphereGeometry(0.076, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.44);
+  g.rotateX(Math.PI / 2);
+  const pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    pos.setXYZ(i, pos.getX(i) * 0.96, pos.getY(i) * 1.08, pos.getZ(i) * 0.66);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function createEyeLidDomeGeometry(isLower = false): THREE.BufferGeometry {
+  // Smooth hemispherical eyelid hood wrapping snugly around the eyeball; rotates around X to blink
+  const g = new THREE.SphereGeometry(
+    0.079,
+    22,
+    12,
+    0,
+    Math.PI,
+    0,
+    isLower ? Math.PI * 0.22 : Math.PI * 0.56
+  );
+  if (isLower) {
+    g.rotateZ(Math.PI);
+  }
+  const pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    pos.setXYZ(i, pos.getX(i) * 0.98, pos.getY(i) * 1.09, pos.getZ(i) * 0.68);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function createEyeLashArcGeometry(): THREE.BufferGeometry {
+  // Sculpted tapered curved lash-line hugging the upper eye contour
+  return createTaperedCurveGeometry(
+    [
+      new THREE.Vector3(-0.068, 0.008, 0.022),
+      new THREE.Vector3(-0.044, 0.058, 0.039),
+      new THREE.Vector3(0.0, 0.076, 0.045),
+      new THREE.Vector3(0.046, 0.058, 0.039),
+      new THREE.Vector3(0.072, 0.012, 0.022),
+    ],
+    0.0075,
+    0.0045,
+    14,
+    8,
+    0.75
+  );
+}
+
+function createBrowArcGeometry(): THREE.BufferGeometry {
+  return createTaperedCurveGeometry(
+    [
+      new THREE.Vector3(-0.042, -0.006, -0.004),
+      new THREE.Vector3(-0.016, 0.01, 0.006),
+      new THREE.Vector3(0.016, 0.011, 0.006),
+      new THREE.Vector3(0.044, -0.004, -0.004),
+    ],
+    0.0095,
+    0.0045,
+    12,
+    8,
+    0.68
+  );
+}
+
+function createEyeLashWingGeometry(): THREE.BufferGeometry {
+  // Anchored at lash corner (0,0,0), sweeping up & slightly back along +Y for symmetric ±Z rotation on left/right eyes
+  return createTaperedCurveGeometry(
+    [
+      new THREE.Vector3(0, 0, 0.003),
+      new THREE.Vector3(0, 0.016, 0.001),
+      new THREE.Vector3(0, 0.034, -0.004),
+      new THREE.Vector3(0, 0.048, -0.01),
+    ],
+    0.0072,
+    0.0014,
+    10,
+    7,
+    0.72
+  );
+}
+
+function createPlushNoseGeometry(): THREE.BufferGeometry {
+  // Softly beveled rounded-triangle plush nose with gentle forward cushion dome
+  const shape = new THREE.Shape();
+  shape.moveTo(0, -0.02);
+  shape.bezierCurveTo(0.012, -0.018, 0.032, 0.004, 0.028, 0.016);
+  shape.bezierCurveTo(0.022, 0.025, -0.022, 0.025, -0.028, 0.016);
+  shape.bezierCurveTo(-0.032, 0.004, -0.012, -0.018, 0, -0.02);
+
+  const g = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.018,
+    bevelEnabled: true,
+    bevelSegments: 3,
+    steps: 1,
+    bevelSize: 0.01,
+    bevelThickness: 0.01,
+  });
+  g.center();
+  const pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const dome = z > 0 ? Math.max(0, 1 - (x * x + y * y) * 320) * 0.007 : 0;
+    pos.setZ(i, z + dome);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function createContouredMuzzleGeometry(): THREE.BufferGeometry {
+  // Dual-cushioned plush muzzle pad with subtle philtrum contour
+  const g = new THREE.SphereGeometry(0.12, 20, 16);
+  const pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const nx = x / 0.12;
+    const ny = y / 0.12;
+    const lowerCheek = y < 0 ? 1 + (-ny) * 0.08 : 1 - ny * 0.05;
+    const backTuck = z < 0 ? z * 0.72 : z * 1.04;
+    pos.setXYZ(i, x * lowerCheek, y * (1 - Math.abs(nx) * 0.06), backTuck);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function createDishedEarDiscGeometry(): THREE.BufferGeometry {
+  // Rounded bear/otter ear cushion with gentle front hollow dish and tapered back
+  const g = new THREE.SphereGeometry(0.132, 20, 16);
+  const pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const rNorm = Math.min(1, Math.hypot(x, y) / 0.132);
+    const frontDish = z > 0 ? Math.max(0, 1 - rNorm * rNorm) * 0.022 : 0;
+    const baseTuck = y < -0.06 ? 0.92 : 1.0;
+    pos.setXYZ(i, x * baseTuck, y, (z < 0 ? z * 0.85 : z) - frontDish);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function createTeardropEarGeometry(): THREE.BufferGeometry {
+  // Sculpted plush bunny/deer/axolotl ear blade (bottom-to-top [-0.185..0.185] along Y)
+  const pts: THREE.Vector2[] = [
+    new THREE.Vector2(0.0, -0.185),
+    new THREE.Vector2(0.048, -0.172),
+    new THREE.Vector2(0.072, -0.115),
+    new THREE.Vector2(0.084, -0.03),
+    new THREE.Vector2(0.088, 0.045),
+    new THREE.Vector2(0.076, 0.115),
+    new THREE.Vector2(0.05, 0.16),
+    new THREE.Vector2(0.022, 0.18),
+    new THREE.Vector2(0.0, 0.185),
+  ];
+  const g = new THREE.LatheGeometry(pts, 18);
+  const pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const dish = z > 0 ? Math.max(0, 1 - Math.abs(x) / 0.075) * 0.012 : 0;
+    const tipCurve = Math.pow(Math.max(0, (y + 0.185) / 0.37), 2) * 0.012;
+    pos.setXYZ(i, x * 1.06, y, z * 0.78 - dish + tipCurve);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function createCamberedFeatherBladeGeometry(): THREE.BufferGeometry {
+  // Layered sculpted airfoil feather blade ([-0.17..0.17] along Y)
+  const pts: THREE.Vector2[] = [
+    new THREE.Vector2(0.0, -0.17),
+    new THREE.Vector2(0.028, -0.145),
+    new THREE.Vector2(0.056, -0.065),
+    new THREE.Vector2(0.064, 0.025),
+    new THREE.Vector2(0.052, 0.1),
+    new THREE.Vector2(0.028, 0.148),
+    new THREE.Vector2(0.0, 0.17),
+  ];
+  const g = new THREE.LatheGeometry(pts, 16);
+  const pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const camber = Math.max(0, 1 - (x * x) / 0.004) * 0.014;
+    const tipSweep = Math.pow(Math.max(0, (y + 0.17) / 0.34), 2) * 0.016;
+    pos.setXYZ(i, x * 1.15, y, z * 0.56 + camber - tipSweep);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function createCurvedAntlerStemGeometry(): THREE.BufferGeometry {
+  // Organic gently S-curved antler main beam ([-0.115..0.115] along Y)
+  return createTaperedCurveGeometry(
+    [
+      new THREE.Vector3(0, -0.115, 0.006),
+      new THREE.Vector3(0.006, -0.035, 0.0),
+      new THREE.Vector3(0.014, 0.045, -0.01),
+      new THREE.Vector3(0.008, 0.115, -0.016),
+    ],
+    0.028,
+    0.015,
+    12,
+    10
+  );
+}
+
+function createCurvedAntlerTineGeometry(): THREE.BufferGeometry {
+  // Curved secondary tine / botanical stem ([-0.07..0.07] along Y)
+  return createTaperedCurveGeometry(
+    [
+      new THREE.Vector3(0, -0.07, 0.004),
+      new THREE.Vector3(0.004, -0.015, 0.0),
+      new THREE.Vector3(0.009, 0.035, -0.006),
+      new THREE.Vector3(0.005, 0.07, -0.01),
+    ],
+    0.02,
+    0.009,
+    10,
+    9
+  );
+}
+
+function createCurvedWhiskerGeometry(): THREE.BufferGeometry {
+  // Delicate arched whisker / antenna filament centered at (0,0,0) along Y
+  return createTaperedCurveGeometry(
+    [
+      new THREE.Vector3(0, -0.07, -0.004),
+      new THREE.Vector3(0, -0.02, 0.005),
+      new THREE.Vector3(0, 0.02, 0.005),
+      new THREE.Vector3(0, 0.07, -0.004),
+    ],
+    0.0038,
+    0.0024,
+    8,
+    6
+  );
+}
+
+function createCurvedFingerGeometry(len = 0.032, rad = 0.0165): THREE.BufferGeometry {
+  const half = len * 0.5;
+  return createTaperedCurveGeometry(
+    [
+      new THREE.Vector3(0, -half, 0.002),
+      new THREE.Vector3(0, 0, -0.001),
+      new THREE.Vector3(0, half, -0.004),
+    ],
+    rad,
+    rad * 0.72,
+    8,
+    8
+  );
+}
+
+function createScallopedTutuGeometry(): THREE.BufferGeometry {
+  // Layered scalloped ballet tutu with crisp fluted pleats
+  const g = new THREE.CylinderGeometry(0.29, 0.455, 0.125, 36, 3, false);
+  const pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const r = Math.hypot(x, z);
+    if (r > 0.04) {
+      const ang = Math.atan2(z, x);
+      const tLow = THREE.MathUtils.clamp((0.0625 - y) / 0.125, 0, 1);
+      const wave = 1 + Math.cos(ang * 14) * 0.075 * tLow;
+      const lift = Math.sin(ang * 14) * 0.012 * tLow;
+      pos.setXYZ(i, x * wave, y + lift, z * wave);
+    }
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function createRuffledBallgownGeometry(): THREE.BufferGeometry {
+  // Voluminous princess ballgown skirt with draped vertical swag folds
+  const g = new THREE.CylinderGeometry(0.28, 0.565, 0.33, 40, 4, false);
+  const pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const r = Math.hypot(x, z);
+    if (r > 0.04) {
+      const ang = Math.atan2(z, x);
+      const tLow = THREE.MathUtils.clamp((0.165 - y) / 0.33, 0, 1);
+      const bellCurve = 0.94 + Math.sin(tLow * Math.PI * 0.6) * 0.09;
+      const fold = 1 + Math.cos(ang * 8) * 0.055 * tLow + Math.cos(ang * 16) * 0.018 * tLow;
+      const hemScallop = Math.cos(ang * 8) * 0.014 * Math.pow(tLow, 1.5);
+      pos.setXYZ(i, x * bellCurve * fold, y + hemScallop, z * bellCurve * fold);
+    }
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function createTailoredShoeSoleGeometry(): THREE.BufferGeometry {
+  // Anatomical shoe outsole following the chibi foot flare with beveled tread edge
+  const pts: THREE.Vector2[] = [
+    new THREE.Vector2(0.0, -0.022),
+    new THREE.Vector2(0.118, -0.02),
+    new THREE.Vector2(0.126, -0.008),
+    new THREE.Vector2(0.124, 0.012),
+    new THREE.Vector2(0.112, 0.021),
+    new THREE.Vector2(0.0, 0.022),
+  ];
+  const g = new THREE.LatheGeometry(pts, 22);
+  const pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const toeWide = z > 0 ? 1 + (z / 0.126) * 0.12 : 1 - (-z / 0.126) * 0.08;
+    const rocker = z > 0.06 ? ((z - 0.06) / 0.07) * 0.006 : 0;
+    pos.setXYZ(i, x * toeWide, y + rocker, z * 1.04);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function createFlaredShoeCuffGeometry(): THREE.BufferGeometry {
+  // Softly flared boot shaft / Mary-Jane strap cuff (bottom-to-top)
+  const pts: THREE.Vector2[] = [
+    new THREE.Vector2(0.0, -0.055),
+    new THREE.Vector2(0.102, -0.052),
+    new THREE.Vector2(0.095, -0.015),
+    new THREE.Vector2(0.094, 0.025),
+    new THREE.Vector2(0.104, 0.05),
+    new THREE.Vector2(0.092, 0.055),
+    new THREE.Vector2(0.0, 0.055),
+  ];
+  const g = new THREE.LatheGeometry(pts, 18);
+  g.computeVertexNormals();
+  return g;
+}
+
+function createSculptedTailPuffGeometry(): THREE.BufferGeometry {
+  // Fluffy multi-lobe cloud/rabbit tail pom instead of sterile sphere
+  const g = new THREE.SphereGeometry(0.138, 18, 14);
+  const pos = g.attributes.position;
+  const v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    const len = v.length() || 1;
+    const th = Math.atan2(v.z, v.x);
+    const ph = Math.acos(THREE.MathUtils.clamp(v.y / len, -1, 1));
+    const puff = 1 + 0.065 * Math.sin(th * 4 + ph * 2) * Math.sin(ph) + 0.035 * Math.cos(ph * 5);
+    v.multiplyScalar(puff);
+    pos.setXYZ(i, v.x, v.y, v.z);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function createSoftPartyHatGeometry(): THREE.BufferGeometry {
+  // Softly beveled cone with plush brim lip (bottom-to-top around Y=0)
+  const pts: THREE.Vector2[] = [
+    new THREE.Vector2(0.0, -0.2),
+    new THREE.Vector2(0.205, -0.195),
+    new THREE.Vector2(0.214, -0.175),
+    new THREE.Vector2(0.188, -0.11),
+    new THREE.Vector2(0.132, 0.0),
+    new THREE.Vector2(0.068, 0.115),
+    new THREE.Vector2(0.022, 0.188),
+    new THREE.Vector2(0.0, 0.2),
+  ];
+  const g = new THREE.LatheGeometry(pts, 22);
+  g.computeVertexNormals();
+  return g;
+}
+
+function createStratifiedRockGeometry(): THREE.BufferGeometry {
+  // Sculpted natural slate crag boulder with stratified ridges for Gary
+  const g = new THREE.IcosahedronGeometry(0.275, 1);
+  const pos = g.attributes.position;
+  const v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    const strata = 1 + 0.08 * Math.sin(v.y * 16 + v.x * 5) + 0.06 * Math.cos(v.z * 9 - v.x * 7);
+    v.x *= strata * 1.06;
+    v.y *= v.y < -0.1 ? 0.84 : strata * 0.94;
+    v.z *= strata;
+    pos.setXYZ(i, v.x, v.y, v.z);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function createCamberedWingPlaneGeometry(): THREE.BufferGeometry {
+  // Subdivided cambered wing membrane (same UV & 0.42x0.34 footprint as PlaneGeometry)
+  const g = new THREE.PlaneGeometry(0.42, 0.34, 8, 5);
+  const pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const u = x / 0.21; // -1..1
+    const v = y / 0.17; // -1..1
+    const arch = Math.cos(u * Math.PI * 0.45) * 0.022 + Math.cos(v * Math.PI * 0.45) * 0.012;
+    const ripple = Math.sin(u * 6.0) * 0.004 * Math.max(0, 1 - Math.abs(v));
+    pos.setZ(i, arch + ripple);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function createSweptFinBladeGeometry(): THREE.BufferGeometry {
+  // Swept hydrofoil whale flipper / tail fluke blade centered along Y ([-0.12..0.12])
+  return createTaperedCurveGeometry(
+    [
+      new THREE.Vector3(0, -0.12, 0.012),
+      new THREE.Vector3(0, -0.02, 0.004),
+      new THREE.Vector3(0, 0.06, -0.02),
+      new THREE.Vector3(0, 0.12, -0.056),
+    ],
+    0.072,
+    0.012,
+    12,
+    10,
+    0.42
+  );
+}
+
+function createMouthSmileArcGeometry(): THREE.BufferGeometry {
+  return createTaperedCurveGeometry(
+    [
+      new THREE.Vector3(-0.046, 0.014, -0.008),
+      new THREE.Vector3(-0.02, 0.0, 0.004),
+      new THREE.Vector3(0.0, -0.004, 0.008),
+      new THREE.Vector3(0.02, 0.0, 0.004),
+      new THREE.Vector3(0.046, 0.014, -0.008),
+    ],
+    0.0065,
+    0.0032,
+    12,
+    7,
+    0.8
+  );
+}
+
+function createMouthCatWGeometry(): THREE.BufferGeometry {
+  return createTaperedCurveGeometry(
+    [
+      new THREE.Vector3(-0.048, 0.012, -0.008),
+      new THREE.Vector3(-0.024, -0.009, 0.004),
+      new THREE.Vector3(0.0, 0.012, 0.009),
+      new THREE.Vector3(0.024, -0.009, 0.004),
+      new THREE.Vector3(0.048, 0.012, -0.008),
+    ],
+    0.0062,
+    0.0035,
+    16,
+    7,
+    0.8
+  );
+}
+
+function createLipCushionGeometry(): THREE.BufferGeometry {
+  // Plush sculpted heart-cupid lip pillow for Angela-2 glossy/ombre lipsticks
+  const g = new THREE.SphereGeometry(0.044, 18, 12);
+  const pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const cupidDip = y > 0.01 ? 1 - Math.exp(-Math.pow(x / 0.014, 2)) * 0.25 : 1;
+    pos.setXYZ(i, x * 1.18, y * 0.54 * cupidDip, z * 0.45);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+/**
+ * 2026 Sculpted Crescent-Section Hair Ribbons, Interwoven Braids & Coiled Ringlets
+ */
+function createSculptedHairRibbonGeometry(
+  curvePoints: THREE.Vector3[],
+  baseWidth: number,
+  tipWidth: number,
+  thickness = 0.28,
+  tubularSegs = 16,
+  radialSegs = 12
+): THREE.BufferGeometry {
+  const curve = new THREE.CatmullRomCurve3(curvePoints);
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  const tangents: THREE.Vector3[] = [];
+  for (let i = 0; i <= tubularSegs; i++) {
+    tangents.push(curve.getTangentAt(i / tubularSegs).normalize());
+  }
+
+  const normals: THREE.Vector3[] = [];
+  const binormals: THREE.Vector3[] = [];
+  const t0 = tangents[0];
+  const ref = Math.abs(t0.z) < 0.85 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0);
+  const n0 = new THREE.Vector3().crossVectors(ref, t0).normalize();
+  const b0 = new THREE.Vector3().crossVectors(t0, n0).normalize();
+  normals.push(n0);
+  binormals.push(b0);
+
+  const q = new THREE.Quaternion();
+  for (let i = 1; i <= tubularSegs; i++) {
+    const prevT = tangents[i - 1];
+    const curT = tangents[i];
+    q.setFromUnitVectors(prevT, curT);
+    const n = normals[i - 1].clone().applyQuaternion(q).normalize();
+    n.addScaledVector(curT, -n.dot(curT)).normalize();
+    const b = new THREE.Vector3().crossVectors(curT, n).normalize();
+    normals.push(n);
+    binormals.push(b);
+  }
+
+  const p = new THREE.Vector3();
+  for (let i = 0; i <= tubularSegs; i++) {
+    const u = i / tubularSegs;
+    curve.getPointAt(u, p);
+    const n = normals[i];
+    const b = binormals[i];
+
+    let wScale: number;
+    if (i === 0) {
+      wScale = baseWidth * 0.48;
+    } else if (i === tubularSegs) {
+      wScale = Math.max(0.002, tipWidth * 0.25);
+    } else if (u < 0.22) {
+      wScale = THREE.MathUtils.lerp(baseWidth * 0.72, baseWidth, u / 0.22);
+    } else {
+      wScale = THREE.MathUtils.lerp(baseWidth, tipWidth, Math.pow((u - 0.22) / 0.78, 1.35));
+    }
+
+    for (let j = 0; j <= radialSegs; j++) {
+      const ang = (j / radialSegs) * Math.PI * 2;
+      const cosA = Math.cos(ang);
+      const sinA = Math.sin(ang);
+      // Crescent almond-strand cross section + 3 subtle longitudinal hair flutes on outer face
+      const ridge = cosA > 0 ? 1 + Math.cos(ang * 3) * 0.14 : 1;
+      const crescent = (1 - cosA * cosA) * 0.28 * (sinA >= 0 ? 1 : 0.45);
+      const localN = wScale * (cosA * thickness * ridge + crescent * thickness);
+      const localB = wScale * sinA;
+      positions.push(
+        p.x + localN * n.x + localB * b.x,
+        p.y + localN * n.y + localB * b.y,
+        p.z + localN * n.z + localB * b.z
+      );
+      uvs.push(j / radialSegs, 1 - u);
+    }
+  }
+
+  for (let i = 0; i < tubularSegs; i++) {
+    for (let j = 0; j < radialSegs; j++) {
+      const a = i * (radialSegs + 1) + j;
+      const bIdx = (i + 1) * (radialSegs + 1) + j;
+      const c = (i + 1) * (radialSegs + 1) + (j + 1);
+      const d = i * (radialSegs + 1) + (j + 1);
+      indices.push(a, d, bIdx);
+      indices.push(bIdx, d, c);
+    }
+  }
+
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  g.setIndex(indices);
+  g.computeVertexNormals();
+  return g;
+}
+
+function createBraidedPlaitGeometry(): THREE.BufferGeometry {
+  // True 3D interwoven double-helix braid plait with tapered end
+  const pts: THREE.Vector3[] = [];
+  const segs = 26;
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs;
+    const waveX = Math.sin(t * Math.PI * 6) * THREE.MathUtils.lerp(0.022, 0.008, t);
+    const waveZ = Math.cos(t * Math.PI * 6) * THREE.MathUtils.lerp(0.016, 0.006, t);
+    pts.push(new THREE.Vector3(waveX, -t * 0.38, waveZ));
+  }
+  return createTaperedCurveGeometry(pts, 0.044, 0.012, 26, 10, 0.86);
+}
+
+function createCurlRingletGeometry(): THREE.BufferGeometry {
+  // Sculpted silky S-ringlet lock for natural curly hair without lumpy spheres
+  const pts: THREE.Vector3[] = [];
+  const steps = 20;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const ang = t * Math.PI * 2.8;
+    const rad = THREE.MathUtils.lerp(0.045, 0.016, t);
+    pts.push(new THREE.Vector3(Math.cos(ang) * rad, -t * 0.24, Math.sin(ang) * rad));
+  }
+  return createSculptedHairRibbonGeometry(pts, 0.042, 0.01, 0.56, 20, 10);
+}
+
 export const MOCHI_GEO = {
   shadow: new THREE.PlaneGeometry(1.12, 1.12),
   ring: new THREE.RingGeometry(0.5, 0.62, 28),
@@ -710,9 +1455,10 @@ export const MOCHI_GEO = {
   arm: createShoulderArmGeometry(),
   earCone: createPlushEarConeGeometry(),
   earInnerCone: createRoundedInnerEarGeometry(),
-  earCapsule: new THREE.CapsuleGeometry(0.082, 0.21, 8, 12),
-  earDisc: new THREE.SphereGeometry(0.132, 16, 12),
-  muzzle: new THREE.SphereGeometry(0.12, 18, 14),
+  earCapsule: createTeardropEarGeometry(),
+  earDisc: createDishedEarDiscGeometry(),
+  muzzle: createContouredMuzzleGeometry(),
+  plushNose: createPlushNoseGeometry(),
   snoutCone: createRoundedBeakGeometry(0.088, 0.155),
   beakCone: createRoundedBeakGeometry(0.068, 0.125),
   beakLower: createRoundedBeakGeometry(0.052, 0.092),
@@ -728,15 +1474,15 @@ export const MOCHI_GEO = {
     14,
     12
   ),
-  frogEyeDome: new THREE.SphereGeometry(0.142, 18, 14),
-  frogEyeball: new THREE.SphereGeometry(0.106, 18, 14),
+  frogEyeDome: new THREE.SphereGeometry(0.142, 20, 16),
+  frogEyeball: new THREE.SphereGeometry(0.106, 20, 16),
   frogPupil: new THREE.SphereGeometry(0.064, 14, 12),
-  frogEyelid: new THREE.SphereGeometry(0.112, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55),
-  whisker: new THREE.CylinderGeometry(0.004, 0.0022, 0.14, 6),
-  antlerStem: new THREE.CylinderGeometry(0.02, 0.028, 0.23, 8),
-  antlerTine: new THREE.CylinderGeometry(0.013, 0.02, 0.14, 8),
+  frogEyelid: new THREE.SphereGeometry(0.112, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55),
+  whisker: createCurvedWhiskerGeometry(),
+  antlerStem: createCurvedAntlerStemGeometry(),
+  antlerTine: createCurvedAntlerTineGeometry(),
   wingMembrane: createDragonWingGeometry(),
-  featherBlade: new THREE.CapsuleGeometry(0.06, 0.22, 8, 12),
+  featherBlade: createCamberedFeatherBladeGeometry(),
   dorsalRidge: createRoundedRidgeGeometry(),
   tailCurve: createTaperedCurveGeometry(
     [
@@ -787,12 +1533,21 @@ export const MOCHI_GEO = {
     10,
     0.46
   ),
-  tailPuff: new THREE.SphereGeometry(0.138, 16, 12),
+  tailPuff: createSculptedTailPuffGeometry(),
   spotDisc: new THREE.SphereGeometry(0.062, 12, 10),
   scarfTorus: new THREE.TorusGeometry(0.245, 0.058, 12, 24),
   glassesRim: createGlassesRimGeometry(),
   shadesLens: createShadesLensGeometry(),
+  heartLens: createHeartLensGeometry(),
+  starLens: createStarLensGeometry(),
+  catEyeRim: createCatEyeRimGeometry(),
+  sleepMask: createRoundedExtrudeBox(0.42, 0.155, 0.04, 0.055, 0.012),
   glassesBridge: new THREE.CylinderGeometry(0.0085, 0.0085, 0.068, 8),
+  // Sculpted Hair Accessories & Jewelry
+  tiaraArch: new THREE.TorusGeometry(0.18, 0.014, 8, 20, Math.PI * 0.85),
+  headbandArch: new THREE.TorusGeometry(0.32, 0.026, 10, 24, Math.PI * 1.1),
+  pearlBead: new THREE.SphereGeometry(0.028, 10, 8),
+  chokerBand: new THREE.TorusGeometry(0.215, 0.024, 10, 24),
   // Sculpted Clothing
   outfitCape: createDrapedCapeGeometry(),
   outfitTunic: createSculptedTunicGeometry(),
@@ -801,64 +1556,97 @@ export const MOCHI_GEO = {
   outfitStrap: createRoundedExtrudeBox(0.07, 0.24, 0.042, 0.022, 0.011),
   outfitBib: createRoundedExtrudeBox(0.265, 0.21, 0.064, 0.04, 0.014),
   outfitFlap: createRoundedExtrudeBox(0.34, 0.165, 0.048, 0.032, 0.012),
-  outfitRoll: new THREE.CylinderGeometry(0.068, 0.068, 0.31, 12),
+  outfitRoll: new THREE.CylinderGeometry(0.068, 0.068, 0.31, 14),
   outfitCuff: new THREE.TorusGeometry(0.084, 0.028, 10, 16),
   outfitPuffSleeve: createPuffSleeveGeometry(),
   packBox: createRoundedExtrudeBox(0.3, 0.32, 0.18, 0.06, 0.022),
   skirtCone: createPleatedSkirtGeometry(),
   skirtPleat: createRoundedExtrudeBox(0.062, 0.2, 0.04, 0.018, 0.009),
   skirtFlare: createFlaredGownGeometry(),
-  skirtTutu: new THREE.CylinderGeometry(0.295, 0.44, 0.12, 22),
-  pantLeg: new THREE.CylinderGeometry(0.106, 0.094, 0.18, 14),
-  shortSleeve: new THREE.SphereGeometry(0.11, 12, 10),
+  skirtTutu: createScallopedTutuGeometry(),
+  ballgownSkirt: createRuffledBallgownGeometry(),
+  pantLeg: new THREE.CylinderGeometry(0.106, 0.094, 0.18, 16),
+  shortSleeve: new THREE.SphereGeometry(0.11, 14, 12),
   tieBlade: createNecktieBladeGeometry(),
   wingPetal: createSculptedWingPetalGeometry(),
   flowerPetal: createFlowerPetalGeometry(),
   gemFacet: new THREE.OctahedronGeometry(0.072, 0),
   crescentMoon: createCrescentMoonGeometry(),
   shoeUpper: createChibiFootGeometry(),
-  shoeSole: new THREE.CylinderGeometry(0.122, 0.126, 0.04, 18),
-  shoeCuff: new THREE.CylinderGeometry(0.094, 0.102, 0.11, 14),
-  // Sculpted Hair Strands & Spirals
+  shoeSole: createTailoredShoeSoleGeometry(),
+  shoeCuff: createFlaredShoeCuffGeometry(),
+  heelPump: new THREE.ConeGeometry(0.032, 0.085, 10),
+  // Sculpted 3D Facial Features (eyes, corneas, eyelids, lashes, brows, lips, mouths)
+  eyeSclera: createEyeScleraGeometry(),
+  eyeIris: createEyeIrisDiscGeometry(),
+  eyeCornea: createEyeCorneaDomeGeometry(),
+  eyeUpperLid: createEyeLidDomeGeometry(false),
+  eyeLowerLid: createEyeLidDomeGeometry(true),
+  eyeLashArc: createEyeLashArcGeometry(),
+  eyeLashWing: createEyeLashWingGeometry(),
+  browArc: createBrowArcGeometry(),
+  mouthSmileArc: createMouthSmileArcGeometry(),
+  mouthCatW: createMouthCatWGeometry(),
+  lipCushion: createLipCushionGeometry(),
+  mouthOpenCup: new THREE.SphereGeometry(0.046, 16, 12, 0, Math.PI * 2, Math.PI * 0.45, Math.PI * 0.55),
+  handFinger: createCurvedFingerGeometry(0.034, 0.0165),
+  handThumb: createCurvedFingerGeometry(0.03, 0.0175),
+  handPawPad: new THREE.SphereGeometry(0.03, 12, 10),
+  // Sculpted Hair Strands, Ribbons, Braids & Spirals
   hairCap: createSculptedHairCapGeometry(),
   hairBackCap: createSculptedBackHairGeometry(),
-  hairLock: createTaperedCurveGeometry(
+  hairLock: createSculptedHairRibbonGeometry(
     [
-      new THREE.Vector3(0, 0.08, 0),
-      new THREE.Vector3(0.015, -0.02, 0.02),
-      new THREE.Vector3(0.008, -0.14, 0.008),
+      new THREE.Vector3(0, 0.085, -0.006),
+      new THREE.Vector3(0.014, -0.02, 0.022),
+      new THREE.Vector3(0.01, -0.145, 0.008),
     ],
-    0.068,
+    0.072,
     0.012,
-    12,
-    10,
-    0.72
+    0.34,
+    14,
+    10
   ),
-  hairSpike: createTaperedCurveGeometry(
+  hairWisp: createSculptedHairRibbonGeometry(
+    [
+      new THREE.Vector3(0, 0.075, -0.004),
+      new THREE.Vector3(0.018, -0.015, 0.018),
+      new THREE.Vector3(0.006, -0.135, 0.005),
+    ],
+    0.038,
+    0.005,
+    0.36,
+    12,
+    8
+  ),
+  hairSpike: createSculptedHairRibbonGeometry(
     [
       new THREE.Vector3(0, -0.09, 0),
       new THREE.Vector3(0.012, 0.02, 0.016),
-      new THREE.Vector3(0, 0.15, -0.008),
+      new THREE.Vector3(0, 0.155, -0.008),
     ],
-    0.076,
-    0.008,
+    0.078,
+    0.007,
+    0.42,
     12,
-    9,
-    0.75
+    10
   ),
   hairCurl: createFluffyCurlGeometry(),
-  hairTail: createTaperedCurveGeometry(
+  hairCurlRinglet: createCurlRingletGeometry(),
+  hairPlaitBraid: createBraidedPlaitGeometry(),
+  hairTail: createSculptedHairRibbonGeometry(
     [
       new THREE.Vector3(0, 0.12, 0),
-      new THREE.Vector3(0, -0.04, -0.022),
-      new THREE.Vector3(0, -0.22, -0.01),
-      new THREE.Vector3(0, -0.36, 0.032),
+      new THREE.Vector3(0, -0.03, -0.024),
+      new THREE.Vector3(0.012, -0.19, -0.006),
+      new THREE.Vector3(-0.008, -0.34, 0.028),
+      new THREE.Vector3(0.006, -0.43, 0.044),
     ],
-    0.092,
-    0.016,
-    16,
-    10,
-    0.85
+    0.098,
+    0.014,
+    0.38,
+    18,
+    12
   ),
   hairSpiral: createSpiralDrillGeometry(),
   hairAhoge: createTaperedCurveGeometry(
@@ -868,15 +1656,15 @@ export const MOCHI_GEO = {
       new THREE.Vector3(0.095, 0.11, 0.02),
       new THREE.Vector3(0.125, 0.065, 0.02),
     ],
-    0.034,
-    0.006,
+    0.03,
+    0.005,
     12,
     8
   ),
-  hairBraidBead: new THREE.SphereGeometry(0.078, 12, 10),
+  hairBraidBead: new THREE.SphereGeometry(0.072, 12, 10),
   hairBand: new THREE.TorusGeometry(0.1, 0.024, 10, 18),
   // Hats & Companions & Rod
-  hatCone: new THREE.ConeGeometry(0.21, 0.4, 20),
+  hatCone: createSoftPartyHatGeometry(),
   hatWizardCone: createCurvedWizardHatGeometry(),
   hatBrim: new THREE.CylinderGeometry(0.42, 0.44, 0.046, 28),
   hatDome: new THREE.SphereGeometry(0.27, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.55),
@@ -886,12 +1674,12 @@ export const MOCHI_GEO = {
   hatGills: new THREE.CylinderGeometry(0.32, 0.25, 0.06, 22),
   pom: new THREE.SphereGeometry(0.075, 14, 12),
   orb: new THREE.SphereGeometry(0.09, 12, 10),
-  compRockFacet: new THREE.DodecahedronGeometry(0.28, 0),
-  compWingPlane: new THREE.PlaneGeometry(0.42, 0.34),
+  compRockFacet: createStratifiedRockGeometry(),
+  compWingPlane: createCamberedWingPlaneGeometry(),
   compRippleTorus: new THREE.TorusGeometry(0.36, 0.018, 10, 28),
   compButtonDisc: new THREE.CylinderGeometry(0.11, 0.11, 0.032, 20),
   compNeckRing: new THREE.TorusGeometry(0.24, 0.055, 10, 22),
-  compFinBlade: new THREE.ConeGeometry(0.085, 0.24, 10),
+  compFinBlade: createSweptFinBladeGeometry(),
   rodGrip: new THREE.CylinderGeometry(0.032, 0.036, 0.28, 10),
   rodShaftBase: new THREE.CylinderGeometry(0.018, 0.025, 0.64, 8),
   rodShaftMid: new THREE.CylinderGeometry(0.013, 0.018, 0.58, 8),

@@ -822,7 +822,7 @@ export function buildDetailedHeroMochiHouse(
   const portholeGlass = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.135, 12)), reefGlowMat);
   portholeGlass.position.set(1.42, 0.66, 1.095);
 
-  // 6. Front Garden Picket Fence, Stepping Stones & Blue Mochi Mailbox
+  // 6. Front Garden Picket Fence, Gatehouse Lantern Pillars, Extended Stepping Stones & Blue Mochi Mailbox
   const postGeo = trackGeo(new THREE.BoxGeometry(0.09, 0.38, 0.08));
   const railGeo = trackGeo(new THREE.BoxGeometry(1.18, 0.06, 0.04));
   const railL = new THREE.Mesh(railGeo, fenceMat);
@@ -836,11 +836,28 @@ export function buildDetailedHeroMochiHouse(
     post.position.set(i * 0.44, 0.19, 1.44);
     group.add(post);
   }
+  const gatePillarGeo = trackGeo(new THREE.BoxGeometry(0.18, 0.48, 0.18));
+  const gateBulbGeo = trackGeo(new THREE.SphereGeometry(0.075, 8, 6));
+  const gateCapGeo = trackGeo(new THREE.ConeGeometry(0.11, 0.08, 6));
+  for (const gx of [-0.46, 0.46]) {
+    const pillar = new THREE.Mesh(gatePillarGeo, pack.masonry);
+    pillar.position.set(gx, 0.24, 1.44);
+    pillar.castShadow = true;
+    const gBulb = new THREE.Mesh(gateBulbGeo, pack.warmWindow);
+    gBulb.position.set(gx, 0.56, 1.44);
+    const gCap = new THREE.Mesh(gateCapGeo, pack.copper);
+    gCap.position.set(gx, 0.64, 1.44);
+    const shrub = new THREE.Mesh(bushGeo, herbLeafMat);
+    shrub.position.set(gx * 2.15, 0.16, 1.56);
+    const shrubFl = new THREE.Mesh(bloomDotGeo, blossomMat);
+    shrubFl.position.set(gx * 2.15, 0.28, 1.56);
+    group.add(pillar, gBulb, gCap, shrub, shrubFl);
+  }
 
-  const stoneGeo = trackGeo(new THREE.CylinderGeometry(0.2, 0.22, 0.045, 7));
-  for (let s = 0; s < 3; s++) {
+  const stoneGeo = trackGeo(new THREE.CylinderGeometry(0.22, 0.24, 0.045, 7));
+  for (let s = 0; s < 5; s++) {
     const stone = new THREE.Mesh(stoneGeo, pack.masonry);
-    stone.position.set((s % 2 === 0 ? -0.06 : 0.06), 0.038, 1.44 + s * 0.36);
+    stone.position.set((s % 2 === 0 ? -0.05 : 0.05), 0.038, 1.32 + s * 0.36);
     stone.receiveShadow = true;
     group.add(stone);
   }

@@ -10,7 +10,7 @@ import {
   PlayerLook,
 } from '../game/engine';
 import { audio } from '../game/audio';
-import { WeatherConfig, WeatherId } from '../game/constants';
+import { WeatherConfig, WeatherId, HOUSE_DECOR_THEMES } from '../game/constants';
 import { createArchMaterialPack } from '../game/architecturePack3D';
 import { createWorldShaderUniforms } from '../game/worldShaders3D';
 import {
@@ -1070,8 +1070,49 @@ export const CottageModal: React.FC<CottageModalProps> = ({
     }
   };
 
+  const activeDecorTheme = cottage.decorTheme || 'storybook';
+
   const controlsPanel = (
     <div className="space-y-3">
+      {/* Manor Interior Decor Theme Switcher */}
+      <div className="p-3 storybook-card rounded-2xl space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="font-black text-xs uppercase tracking-wide text-[#c94a77] dark:text-[#ff9ec0]">
+            🎨 Manor Style Theme
+          </h3>
+          <span className="text-[10px] font-bold opacity-75 truncate">
+            {HOUSE_DECOR_THEMES.find((t) => t.id === activeDecorTheme)?.label}
+          </span>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+          {HOUSE_DECOR_THEMES.map((theme) => {
+            const isSelected = activeDecorTheme === theme.id;
+            return (
+              <button
+                key={theme.id}
+                onClick={() => {
+                  onUpdateCottage({ decorTheme: theme.id });
+                  audio.pop();
+                  showRoomFeedback(`Restyled manor interior to ${theme.label}!`);
+                }}
+                title={theme.desc}
+                className={`min-h-[38px] px-2 py-1.5 rounded-xl border text-left flex items-center gap-1.5 text-[11px] font-black transition-all cursor-pointer ${
+                  isSelected
+                    ? 'bg-[#ff7aa8] text-white border-[#ff7aa8] shadow-xs'
+                    : 'storybook-well border-transparent hover:border-[#ff7aa8] text-[#4a3550] dark:text-[#fdeeff]'
+                }`}
+              >
+                <span
+                  className="w-3.5 h-3.5 rounded-full border border-black/20 shrink-0"
+                  style={{ backgroundColor: theme.swatch }}
+                />
+                <span className="truncate">{theme.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Room-Specific Interactive Appliances */}
       <div className="p-3.5 storybook-card rounded-2xl space-y-2.5">
         <div className="flex items-center justify-between gap-2">

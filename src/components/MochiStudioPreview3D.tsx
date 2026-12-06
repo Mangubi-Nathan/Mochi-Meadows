@@ -9,10 +9,11 @@ import {
   updateCompanionRig,
   disposeCompanionRig,
 } from '../game/mochiModel3D';
+import { MOCHI_GEO } from '../game/mochiGeometries3D';
 import { createOutdoorEnvScene } from '../game/worldShaders3D';
 
 export type StudioEmote = 'idle' | 'walk' | 'wave' | 'twirl' | 'dance';
-export type StudioLightingMood = 'day' | 'dawn' | 'starlight';
+export type StudioLightingMood = 'day' | 'dawn' | 'starlight' | 'boutique' | 'sakura';
 export type StudioCameraPreset = 'front' | 'three_quarter' | 'side' | 'back' | 'face' | 'companion';
 
 interface MochiStudioPreview3DProps {
@@ -63,6 +64,10 @@ const MOOD_THEMES: Record<
     rimCol: number;
     rimInt: number;
     moteCol: number;
+    turfCol: number;
+    stoneCol: number;
+    fillCol: number;
+    fillInt: number;
   }
 > = {
   day: {
@@ -76,6 +81,10 @@ const MOOD_THEMES: Record<
     rimCol: 0xffe4f0,
     rimInt: 0.75,
     moteCol: 0xfff3b0,
+    turfCol: 0x86d97e,
+    stoneCol: 0xf7efe4,
+    fillCol: 0xfff7f2,
+    fillInt: 0.54,
   },
   dawn: {
     bgTop: '#f39c9a',
@@ -88,6 +97,10 @@ const MOOD_THEMES: Record<
     rimCol: 0xff8ab8,
     rimInt: 0.95,
     moteCol: 0xffd166,
+    turfCol: 0x8fc973,
+    stoneCol: 0xf7e9dc,
+    fillCol: 0xffe2d1,
+    fillInt: 0.54,
   },
   starlight: {
     bgTop: '#1a153a',
@@ -100,6 +113,42 @@ const MOOD_THEMES: Record<
     rimCol: 0xff85c8,
     rimInt: 1.15,
     moteCol: 0xa2f5ff,
+    turfCol: 0x568b6b,
+    stoneCol: 0xc9c2df,
+    fillCol: 0xd0c6ff,
+    fillInt: 0.46,
+  },
+  boutique: {
+    bgTop: '#f2a2d0',
+    bgBottom: '#fff2f9',
+    hemiSky: 0xffe9f6,
+    hemiGround: 0xd9a0c4,
+    hemiInt: 1.24,
+    keyCol: 0xfff5fd,
+    keyInt: 1.95,
+    rimCol: 0xffd23f,
+    rimInt: 1.05,
+    moteCol: 0xffc6e8,
+    turfCol: 0xe88fc0,
+    stoneCol: 0xfff6fb,
+    fillCol: 0xfff0f8,
+    fillInt: 0.58,
+  },
+  sakura: {
+    bgTop: '#f5bdd8',
+    bgBottom: '#fff6f9',
+    hemiSky: 0xffdced,
+    hemiGround: 0xa4ce9b,
+    hemiInt: 1.18,
+    keyCol: 0xfff4ea,
+    keyInt: 1.85,
+    rimCol: 0xff94c2,
+    rimInt: 0.95,
+    moteCol: 0xffb3d1,
+    turfCol: 0x96d98c,
+    stoneCol: 0xfef1f5,
+    fillCol: 0xffedf3,
+    fillInt: 0.55,
   },
 };
 
@@ -150,13 +199,16 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
 
     let disposed = false;
     let rafId = 0;
+    let softTimer: ReturnType<typeof setTimeout> | null = null;
+    let syncPollTimer: ReturnType<typeof setTimeout> | null = null;
 
-    // Detect software WebGL once via temp context before constructing renderer
+    // Detect software WebGL once via temp context and immediately release the probe context slot
     const probeCanvas = document.createElement('canvas');
     const probeGl =
       probeCanvas.getContext('webgl2', { powerPreference: 'high-performance' }) ||
       probeCanvas.getContext('webgl');
     const isSoftware = probeGl ? detectSoftwareGl(probeGl) : false;
+    probeGl?.getExtension('WEBGL_lose_context')?.loseContext();
 
     const isCompactViewport = typeof window !== 'undefined' && (window.innerWidth < 640 || window.innerHeight <= 520);
     const renderer = new THREE.WebGLRenderer({
@@ -183,8 +235,10 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
       day: createStudioBgTexture(MOOD_THEMES.day.bgTop, MOOD_THEMES.day.bgBottom),
       dawn: createStudioBgTexture(MOOD_THEMES.dawn.bgTop, MOOD_THEMES.dawn.bgBottom),
       starlight: createStudioBgTexture(MOOD_THEMES.starlight.bgTop, MOOD_THEMES.starlight.bgBottom),
+      boutique: createStudioBgTexture(MOOD_THEMES.boutique.bgTop, MOOD_THEMES.boutique.bgBottom),
+      sakura: createStudioBgTexture(MOOD_THEMES.sakura.bgTop, MOOD_THEMES.sakura.bgBottom),
     };
-    scene.background = bgTextures[moodRef.current];
+    scene.background = bgTextures[moodRef.current] || bgTextures.day;
 
     let pmrem: THREE.PMREMGenerator | null = null;
     let envRT: THREE.WebGLRenderTarget | null = null;
@@ -248,7 +302,13 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
     studioGroup.add(stoneBase);
 
     const turfGeo = new THREE.CylinderGeometry(1.12, 1.15, 0.08, 40);
-    const turfMat = new THREE.MeshStandardMaterial({ color: 0x86d97e, roughness: 0.82 });
+    const turfMat = new THREE.MeshPhysicalMaterial({
+      color: 0x86d97e,
+      roughness: 0.84,
+      sheen: 0.45,
+      sheenRoughness: 0.8,
+      sheenColor: new THREE.Color(0xc4f5ba),
+    });
     const turfTop = new THREE.Mesh(turfGeo, turfMat);
     turfTop.position.y = 0.02;
     turfTop.receiveShadow = true;
@@ -256,24 +316,58 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
 
     const rimGeo = new THREE.TorusGeometry(1.14, 0.022, 10, 48);
     rimGeo.rotateX(Math.PI / 2);
-    const rimMat = new THREE.MeshStandardMaterial({ color: 0xffd23f, roughness: 0.35, metalness: 0.25 });
+    const rimMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffd23f,
+      roughness: 0.28,
+      metalness: 0.45,
+      clearcoat: 0.55,
+      clearcoatRoughness: 0.16,
+    });
     const rimRing = new THREE.Mesh(rimGeo, rimMat);
     rimRing.position.y = 0.055;
     studioGroup.add(rimRing);
 
-    // Decorative tufts & flowers around edge
-    const flowerGeo = new THREE.SphereGeometry(0.055, 8, 6);
+    // Decorative 5-petal sculpted blossoms around pedestal rim (uses shared MOCHI_GEO petal/orb)
     const flowerMats = [
-      new THREE.MeshStandardMaterial({ color: 0xff9ebb, roughness: 0.5 }),
-      new THREE.MeshStandardMaterial({ color: 0xfff5c0, roughness: 0.5 }),
-      new THREE.MeshStandardMaterial({ color: 0xa8e6ff, roughness: 0.5 }),
+      new THREE.MeshPhysicalMaterial({
+        color: 0xff9ebb,
+        roughness: 0.48,
+        sheen: 0.4,
+        sheenColor: new THREE.Color(0xffd6e6),
+      }),
+      new THREE.MeshPhysicalMaterial({
+        color: 0xfff5c0,
+        roughness: 0.48,
+        sheen: 0.4,
+        sheenColor: new THREE.Color(0xffffff),
+      }),
+      new THREE.MeshPhysicalMaterial({
+        color: 0xa8e6ff,
+        roughness: 0.48,
+        sheen: 0.4,
+        sheenColor: new THREE.Color(0xe2f7ff),
+      }),
     ];
+    const pistilMat = new THREE.MeshStandardMaterial({ color: 0xffd23f, roughness: 0.36 });
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2 + 0.45;
-      const fl = new THREE.Mesh(flowerGeo, flowerMats[i % flowerMats.length]);
-      fl.position.set(Math.cos(a) * 0.94, 0.07, Math.sin(a) * 0.94);
-      fl.scale.set(1.1, 0.65, 1.1);
-      studioGroup.add(fl);
+      const blossom = new THREE.Group();
+      blossom.position.set(Math.cos(a) * 0.94, 0.068, Math.sin(a) * 0.94);
+      blossom.rotation.y = a * 1.3;
+      const pMat = flowerMats[i % flowerMats.length];
+      for (let p = 0; p < 5; p++) {
+        const pa = (p / 5) * Math.PI * 2;
+        const petal = new THREE.Mesh(MOCHI_GEO.flowerPetal, pMat);
+        petal.position.set(Math.cos(pa) * 0.036, 0.008, Math.sin(pa) * 0.036);
+        petal.rotation.set(Math.PI * 0.42, -pa + Math.PI / 2, 0);
+        petal.scale.setScalar(0.36);
+        blossom.add(petal);
+      }
+      const center = new THREE.Mesh(MOCHI_GEO.orb, pistilMat);
+      center.position.y = 0.018;
+      center.scale.set(0.24, 0.16, 0.24);
+      blossom.add(center);
+      studioGroup.add(blossom);
     }
 
     // Floating Ambient Sparkle Motes
@@ -313,39 +407,57 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
     const ro = new ResizeObserver(updateSize);
     ro.observe(host);
 
-    // Pointer Drag Orbit + Wheel Zoom
-    let activePtrId: number | null = null;
-    let lastX = 0;
-    let lastY = 0;
+    // Pointer Drag Orbit + 2-Finger Touch Pinch Zoom + Wheel Zoom
+    const activePointers = new Map<number, { x: number; y: number }>();
+    let lastPinchDist: number | null = null;
+
+    const getPinchDist = () => {
+      if (activePointers.size < 2) return null;
+      const pts = Array.from(activePointers.values());
+      return Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+    };
 
     const onPointerDown = (e: PointerEvent) => {
-      activePtrId = e.pointerId;
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       isDraggingRef.current = true;
-      lastX = e.clientX;
-      lastY = e.clientY;
+      lastPinchDist = getPinchDist();
       renderer.domElement.setPointerCapture?.(e.pointerId);
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      if (activePtrId !== e.pointerId) return;
-      const dx = e.clientX - lastX;
-      const dy = e.clientY - lastY;
-      lastX = e.clientX;
-      lastY = e.clientY;
-      camTargetRef.current.yaw -= dx * 0.012;
-      camTargetRef.current.pitch = THREE.MathUtils.clamp(
-        camTargetRef.current.pitch + dy * 0.008,
-        -0.15,
-        0.65
-      );
+      const prev = activePointers.get(e.pointerId);
+      if (!prev) return;
+      const dx = e.clientX - prev.x;
+      const dy = e.clientY - prev.y;
+      prev.x = e.clientX;
+      prev.y = e.clientY;
+
+      if (activePointers.size >= 2) {
+        const curDist = getPinchDist();
+        if (curDist !== null && lastPinchDist !== null) {
+          const delta = curDist - lastPinchDist;
+          camTargetRef.current.dist = THREE.MathUtils.clamp(
+            camTargetRef.current.dist - delta * 0.0085,
+            1.45,
+            3.8
+          );
+        }
+        lastPinchDist = curDist;
+      } else {
+        camTargetRef.current.yaw -= dx * 0.012;
+        camTargetRef.current.pitch = THREE.MathUtils.clamp(
+          camTargetRef.current.pitch + dy * 0.008,
+          -0.15,
+          0.65
+        );
+      }
     };
 
     const onPointerUp = (e: PointerEvent) => {
-      if (activePtrId === e.pointerId) {
-        activePtrId = null;
-        isDraggingRef.current = false;
-        renderer.domElement.releasePointerCapture?.(e.pointerId);
-      }
+      activePointers.delete(e.pointerId);
+      lastPinchDist = getPinchDist();
+      isDraggingRef.current = activePointers.size > 0;
+      renderer.domElement.releasePointerCapture?.(e.pointerId);
     };
 
     const onWheel = (e: WheelEvent) => {
@@ -364,16 +476,57 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
     domEl.addEventListener('pointercancel', onPointerUp);
     domEl.addEventListener('wheel', onWheel, { passive: false });
 
+    let contextLost = false;
     const onContextLost = (e: Event) => {
       e.preventDefault();
+      contextLost = true;
+    };
+    const onContextRestored = () => {
+      contextLost = false;
     };
     domEl.addEventListener('webglcontextlost', onContextLost);
+    domEl.addEventListener('webglcontextrestored', onContextRestored);
 
     let lastMs = performance.now();
     let lastMood: StudioLightingMood | null = null;
 
+    const scheduleNextFrame = () => {
+      if (disposed || contextLost) return;
+      if (!isSoftware) {
+        rafId = requestAnimationFrame(animate);
+        return;
+      }
+      const gl2 = renderer.getContext() as WebGL2RenderingContext;
+      if (typeof gl2.fenceSync === 'function') {
+        const sync = gl2.fenceSync(gl2.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        gl2.flush();
+        let checks = 0;
+        const pollSync = () => {
+          if (disposed || contextLost) {
+            if (sync) gl2.deleteSync(sync);
+            return;
+          }
+          checks++;
+          const status = sync ? gl2.clientWaitSync(sync, 0, 0) : gl2.ALREADY_SIGNALED;
+          if (status === gl2.TIMEOUT_EXPIRED && checks < 40) {
+            syncPollTimer = setTimeout(pollSync, 5);
+            return;
+          }
+          if (sync) gl2.deleteSync(sync);
+          softTimer = setTimeout(() => {
+            if (!disposed && !contextLost) rafId = requestAnimationFrame(animate);
+          }, 80);
+        };
+        syncPollTimer = setTimeout(pollSync, 5);
+      } else {
+        softTimer = setTimeout(() => {
+          if (!disposed && !contextLost) rafId = requestAnimationFrame(animate);
+        }, 80);
+      }
+    };
+
     const animate = (nowMs: number) => {
-      if (disposed) return;
+      if (disposed || contextLost) return;
       const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastMs) / 1000));
       lastMs = nowMs;
       const t = nowMs / 1000;
@@ -382,8 +535,8 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
       const mood = moodRef.current;
       if (lastMood !== mood) {
         lastMood = mood;
-        const theme = MOOD_THEMES[mood];
-        scene.background = bgTextures[mood];
+        const theme = MOOD_THEMES[mood] || MOOD_THEMES.day;
+        scene.background = bgTextures[mood] || bgTextures.day;
         hemi.color.setHex(theme.hemiSky);
         hemi.groundColor.setHex(theme.hemiGround);
         hemi.intensity = theme.hemiInt;
@@ -391,21 +544,21 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
         keyLight.intensity = theme.keyInt;
         rimLight.color.setHex(theme.rimCol);
         rimLight.intensity = theme.rimInt;
-        fillLight.color.setHex(mood === 'starlight' ? 0xd0c6ff : mood === 'dawn' ? 0xffe2d1 : 0xfff7f2);
-        fillLight.intensity = mood === 'starlight' ? 0.46 : 0.54;
+        fillLight.color.setHex(theme.fillCol);
+        fillLight.intensity = theme.fillInt;
         moteMat.color.setHex(theme.moteCol);
-        turfMat.color.setHex(mood === 'starlight' ? 0x568b6b : mood === 'dawn' ? 0x8fc973 : 0x86d97e);
+        turfMat.color.setHex(theme.turfCol);
+        stoneMat.color.setHex(theme.stoneCol);
       }
 
-      // Subtle camera interpolation
+      // Frame-rate independent camera damping
       const tgt = camTargetRef.current;
-      const lerpFactor = Math.min(1, dt * 10);
-      camCur.yaw += (tgt.yaw - camCur.yaw) * lerpFactor;
-      camCur.pitch += (tgt.pitch - camCur.pitch) * lerpFactor;
-      camCur.dist += (tgt.dist - camCur.dist) * lerpFactor;
-      camCur.lookX += (tgt.lookX - camCur.lookX) * lerpFactor;
-      camCur.lookY += (tgt.lookY - camCur.lookY) * lerpFactor;
-      camCur.lookZ += (tgt.lookZ - camCur.lookZ) * lerpFactor;
+      camCur.yaw = THREE.MathUtils.damp(camCur.yaw, tgt.yaw, 10, dt);
+      camCur.pitch = THREE.MathUtils.damp(camCur.pitch, tgt.pitch, 10, dt);
+      camCur.dist = THREE.MathUtils.damp(camCur.dist, tgt.dist, 10, dt);
+      camCur.lookX = THREE.MathUtils.damp(camCur.lookX, tgt.lookX, 10, dt);
+      camCur.lookY = THREE.MathUtils.damp(camCur.lookY, tgt.lookY, 10, dt);
+      camCur.lookZ = THREE.MathUtils.damp(camCur.lookZ, tgt.lookZ, 10, dt);
 
       const cosP = Math.cos(camCur.pitch);
       camera.position.set(
@@ -449,7 +602,7 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
       updateCompanionRig(companionRig, compId, t, 0.25, isWalk);
 
       renderer.render(scene, camera);
-      rafId = requestAnimationFrame(animate);
+      scheduleNextFrame();
     };
 
     rafId = requestAnimationFrame(animate);
@@ -457,6 +610,8 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
     return () => {
       disposed = true;
       cancelAnimationFrame(rafId);
+      if (softTimer !== null) clearTimeout(softTimer);
+      if (syncPollTimer !== null) clearTimeout(syncPollTimer);
       ro.disconnect();
       domEl.removeEventListener('pointerdown', onPointerDown);
       domEl.removeEventListener('pointermove', onPointerMove);
@@ -464,16 +619,17 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
       domEl.removeEventListener('pointercancel', onPointerUp);
       domEl.removeEventListener('wheel', onWheel);
       domEl.removeEventListener('webglcontextlost', onContextLost);
+      domEl.removeEventListener('webglcontextrestored', onContextRestored);
 
-      // Clean disposal of studio-owned GPU assets (do not dispose shared GEO or face cache)
+      // Clean disposal of studio-owned GPU assets (do not dispose shared MOCHI_GEO or face cache)
       stoneGeo.dispose();
       stoneMat.dispose();
       turfGeo.dispose();
       turfMat.dispose();
       rimGeo.dispose();
       rimMat.dispose();
-      flowerGeo.dispose();
       flowerMats.forEach((m) => m.dispose());
+      pistilMat.dispose();
       moteGeo.dispose();
       moteMat.dispose();
       Object.values(bgTextures).forEach((t) => t.dispose());

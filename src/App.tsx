@@ -1645,6 +1645,64 @@ export default function App() {
       });
     });
 
+    // Helper: carve winding cobblestone & verge roads between landmarks/settlements, clearing trees & adding wayside lamps/benches
+    const carveCobbleRoad = (
+      ax: number,
+      ay: number,
+      bx: number,
+      by: number,
+      bendAmount: number,
+      roadVal: 1 | 2 = 1,
+      trimMargin = 3,
+      lampSpacing = 14
+    ) => {
+      const dx = bx - ax;
+      const dy = by - ay;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 1) return;
+      const steps = Math.max(8, Math.ceil(dist * 1.45));
+      const nx = -dy / dist;
+      const ny = dx / dist;
+      for (let s = trimMargin; s <= steps - trimMargin; s++) {
+        const tFrac = s / steps;
+        const bend = Math.sin(tFrac * Math.PI) * bendAmount;
+        const rx = Math.round(ax + dx * tFrac + nx * bend);
+        const ry = Math.round(ay + dy * tFrac + ny * bend);
+        for (let vy = -1; vy <= 2; vy++) {
+          for (let vx = -1; vx <= 2; vx++) {
+            const tx = rx + vx;
+            const ty = ry + vy;
+            if (tx < 2 || ty < 2 || tx >= N - 2 || ty >= N - 2) continue;
+            const idx = ty * N + tx;
+            if (W.B[idx] < 2) continue;
+            const existingDk = W.DK[idx];
+            if (existingDk >= 10) continue; // Never overwrite houses, lanterns, benches, or plaza props
+            const isCoreRoad = vx >= 0 && vx <= 1 && vy >= 0 && vy <= 1;
+            if (isCoreRoad) {
+              if (W.TW[idx] < roadVal) W.TW[idx] = roadVal;
+              if (existingDk > 0 && existingDk <= 9) W.DK[idx] = 0;
+            } else {
+              if (W.TW[idx] === 0) W.TW[idx] = 1;
+              if (existingDk > 0 && existingDk <= 8) W.DK[idx] = 0;
+            }
+          }
+        }
+        // Occasional roadside wrought-iron street lamp (turns on at night) or usable oak bench
+        if (lampSpacing > 0 && s > trimMargin + 2 && s < steps - trimMargin - 2 && s % lampSpacing === Math.floor(lampSpacing * 0.5)) {
+          const isBench = s % (lampSpacing * 2) === Math.floor(lampSpacing * 0.5);
+          const sideSign = Math.floor(s / lampSpacing) % 2 === 0 ? 1 : -1;
+          const lx = Math.round(rx + nx * sideSign * 2.2);
+          const ly = Math.round(ry + ny * sideSign * 2.2);
+          if (lx > 2 && ly > 2 && lx < N - 2 && ly < N - 2) {
+            const lIdx = ly * N + lx;
+            if (W.B[lIdx] >= 2 && W.DK[lIdx] === 0 && W.TW[lIdx] < 2) {
+              W.DK[lIdx] = isBench ? 11 : 13;
+            }
+          }
+        }
+      }
+    };
+
     // Connect neighboring Lantern Isle settlements with gentle winding cobblestone roads
     const roadPairs: [string, string][] = [
       ['Willowbrook', 'Mossgate'],
@@ -1662,40 +1720,7 @@ export default function App() {
       const a = W.towns.find((t) => t.n === fromName && t.w === 0);
       const b = W.towns.find((t) => t.n === toName && t.w === 0);
       if (!a || !b) return;
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const steps = Math.max(8, Math.ceil(Math.hypot(dx, dy) * 1.4));
-      for (let s = 3; s <= steps - 3; s++) {
-        const tFrac = s / steps;
-        const bend = Math.sin(tFrac * Math.PI) * (roadIdx % 2 === 0 ? 2.8 : -2.8);
-        const len = Math.hypot(dx, dy) || 1;
-        const rx = Math.round(a.x + dx * tFrac + (-dy / len) * bend);
-        const ry = Math.round(a.y + dy * tFrac + (dx / len) * bend);
-        for (let oy = 0; oy <= 1; oy++) {
-          for (let ox = 0; ox <= 1; ox++) {
-            const tx = rx + ox;
-            const ty = ry + oy;
-            if (tx < 2 || ty < 2 || tx >= N - 2 || ty >= N - 2) continue;
-            const idx = ty * N + tx;
-            if (W.B[idx] < 2) continue;
-            const existingDk = W.DK[idx];
-            if (existingDk >= 10) continue; // Never overwrite houses or plaza props
-            W.TW[idx] = 1;
-            if (existingDk > 0 && existingDk <= 9) W.DK[idx] = 0;
-          }
-        }
-        // Occasional roadside lamp post or wayside bench along winding trails
-        if (s % 14 === 7 || s % 28 === 21) {
-          const lx = rx + 2;
-          const ly = ry;
-          if (lx > 2 && ly > 2 && lx < N - 2 && ly < N - 2) {
-            const lIdx = ly * N + lx;
-            if (W.B[lIdx] >= 2 && W.DK[lIdx] === 0 && W.TW[lIdx] === 0) {
-              W.DK[lIdx] = s % 28 === 21 ? 11 : 13;
-            }
-          }
-        }
-      }
+      carveCobbleRoad(a.x, a.y, b.x, b.y, roadIdx % 2 === 0 ? 2.8 : -2.8, 1, 3, 14);
     });
 
     // Underwater Reef Towns & Outer Ocean Bubble Dome Outposts (Layer 1)
@@ -1929,10 +1954,18 @@ export default function App() {
         }
       }
 
-      // Clear small props around plot and lay cobblestone front stoop
-      for (let dy = -1; dy <= 2; dy++) {
-        for (let dx = -2; dx <= 2; dx++) {
-          W.DK[(homeTy + dy) * N + (homeTx + dx)] = 0;
+      // Clear generous homestead meadow glade around plot so forest frames the yard instead of swallowing the house
+      for (let dy = -3; dy <= 6; dy++) {
+        for (let dx = -5; dx <= 5; dx++) {
+          const hx = homeTx + dx;
+          const hy = homeTy + dy;
+          if (hx < 2 || hy < 2 || hx >= N - 2 || hy >= N - 2) continue;
+          const idx = hy * N + hx;
+          if (W.B[idx] < 2) W.B[idx] = 3;
+          W.DK[idx] = 0;
+          if (dx >= -4 && dx <= 4 && dy >= -2 && dy <= 4 && W.TW[idx] === 0) {
+            W.TW[idx] = 1;
+          }
         }
       }
       // Solid wall footprint behind the front porch (rows -1..0, cols -1..1)
@@ -1941,8 +1974,53 @@ export default function App() {
           W.DK[(homeTy + dy) * N + (homeTx + dx)] = 16;
         }
       }
-      W.TW[(homeTy + 1) * N + homeTx] = 2;
-      W.TW[(homeTy + 2) * N + homeTx] = 2;
+      // Grand cobblestone forecourt & front gate driveway leading south into the road network
+      for (let dy = 1; dy <= 4; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          W.TW[(homeTy + dy) * N + (homeTx + dx)] = 2;
+        }
+      }
+      for (let dy = 4; dy <= 7; dy++) {
+        for (let dx = 0; dx <= 1; dx++) {
+          W.TW[(homeTy + dy) * N + (homeTx + dx)] = 2;
+        }
+      }
+      // Flanking wrought-iron gate lanterns, usable front-yard oak bench, signpost & wildflowers
+      const placeHomesteadProp = (dx: number, dy: number, dkKind: number) => {
+        const px = homeTx + dx;
+        const py = homeTy + dy;
+        if (px > 2 && py > 2 && px < N - 2 && py < N - 2 && W.B[py * N + px] >= 2) {
+          W.DK[py * N + px] = dkKind;
+        }
+      };
+      placeHomesteadProp(-2, 4, 13); // West gate lantern
+      placeHomesteadProp(2, 4, 13);  // East gate lantern
+      placeHomesteadProp(2, 3, 11);  // Usable front garden bench
+      placeHomesteadProp(-2, 6, 12); // Carved hamlet road signpost
+      placeHomesteadProp(-4, 1, 9);
+      placeHomesteadProp(4, 1, 9);
+      placeHomesteadProp(-3, 3, 9);
+
+      // Carve crisp cobblestone roads connecting the house gate directly to Lantern Tree, Willowbrook, Bramblebridge & Oasis Rest
+      const gateForkX = homeTx;
+      const gateForkY = homeTy + 6;
+      const lanternCrossX = AT.lanternTree.tx;
+      const lanternCrossY = AT.lanternTree.ty + 4;
+      carveCobbleRoad(gateForkX, gateForkY, lanternCrossX, lanternCrossY, -2.0, 2, 0, 8);
+
+      const willowbrookTown = W.towns.find((t) => t.n === 'Willowbrook' && t.w === 0);
+      if (willowbrookTown) {
+        carveCobbleRoad(lanternCrossX, lanternCrossY, willowbrookTown.x, willowbrookTown.y, 1.8, 2, 0, 10);
+      }
+      const oasisTown = W.towns.find((t) => t.n === 'Oasis Rest' && t.w === 0);
+      if (oasisTown) {
+        carveCobbleRoad(gateForkX, gateForkY, oasisTown.x, oasisTown.y, -2.4, 2, 0, 11);
+      }
+      const brambleTown = W.towns.find((t) => t.n === 'Bramblebridge' && t.w === 0);
+      if (brambleTown) {
+        carveCobbleRoad(gateForkX, gateForkY, brambleTown.x, brambleTown.y, 2.6, 2, 0, 12);
+      }
+
       W.playerHomePortal = {
         x: homeTx * T + T / 2,
         y: homeTy * T + T - 2,
@@ -13513,6 +13591,14 @@ export default function App() {
       {activeModal === 'wardrobe' && (
         <WardrobeModal
           look={playerLook}
+          cottageDecorTheme={cottageState.decorTheme || 'storybook'}
+          onChangeDecorTheme={(decorTheme) => {
+            setCottageState((prev) => {
+              const next = { ...prev, decorTheme };
+              cottageStateRef.current = next;
+              return next;
+            });
+          }}
           onUpdateLook={(up) =>
             setPlayerLook((prev) => {
               const next = { ...prev, ...up };

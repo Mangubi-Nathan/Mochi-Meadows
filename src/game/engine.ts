@@ -9,6 +9,13 @@ export { N, T, SEED, BIOME_NAMES, BIOME_COLORS, FISH_SPECIES };
 
 export type CoatFinish = 'plush' | 'velvet' | 'pearl' | 'silk';
 export type CompanionId = 'none' | 'gloom' | 'gloria' | 'gary' | 'moth' | 'whale' | 'bee' | 'frog';
+export type HouseDecorThemeId =
+  | 'storybook'
+  | 'paris_glam'
+  | 'starlight_loft'
+  | 'sakura_blossom'
+  | 'mint_bakery'
+  | 'sunlit_boho';
 
 export interface PlayerLook {
   sp: string;
@@ -16,10 +23,18 @@ export interface PlayerLook {
   c2: string;
   ac: string;
   eyeCol?: string;
+  eyeCol2?: string;
   noseCol?: string;
   patCol?: string;
   hatCol?: string;
   cheeks?: number;
+  eyeshadow?: string;
+  eyeshadowCol?: string;
+  eyeliner?: string;
+  browStyle?: string;
+  lipStyle?: string;
+  lipCol?: string;
+  faceDecal?: string;
   coatFinish?: CoatFinish;
   earScale?: number;
   tailScale?: number;
@@ -38,8 +53,17 @@ export interface PlayerLook {
   outCol1?: string;
   outCol2?: string;
   outCol3?: string;
+  outPattern?: string;
   hair?: string;
   hairCol?: string;
+  hairTipCol?: string;
+  hairAcc?: string;
+  hairAccCol?: string;
+  eyewear?: string;
+  eyewearCol?: string;
+  neckAcc?: string;
+  jewelryCol?: string;
+  studioBackdrop?: string;
   face: number;
   aura: number;
   companion?: CompanionId;
@@ -340,6 +364,7 @@ export interface CottageState {
   bathScent?: 'lavender' | 'citrus' | 'rose';
   incenseLit?: boolean;
   ovenWarm?: boolean;
+  decorTheme?: HouseDecorThemeId;
   lastInteractedFurnitureId?: string;
   furnitureInteractCount?: number;
   telescopeDiscoveries?: string[];

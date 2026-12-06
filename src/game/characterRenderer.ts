@@ -7,7 +7,7 @@
  */
 
 import { PlayerLook, shadeColor } from './engine';
-import { resolveOutfitParts, resolveHairColor } from './constants';
+import { resolveOutfitParts, resolveHairColor, resolveEyewearId } from './constants';
 
 const shadeCache = new Map<string, string>();
 function fastShade(hex: string, amt: number): string {
@@ -70,6 +70,7 @@ export function drawMochi(
   const hairCol = rawHairCol;
   const hairShade = fastShade(hairCol, -0.2);
   const hairHi = fastShade(hairCol, 0.25);
+  const hairTipCol = look.hairTipCol || hairCol;
   const sw = isMoving ? Math.sin(safeTime * 12) : 0;
   const isSlime = sp === 'slime';
   const fy = isSlime ? 5 : 0;
@@ -304,26 +305,26 @@ export function drawMochi(
   // Hair Back Layer (draped behind head, torso & ears)
   if (hairId !== 'none') {
     const hairSwing = sw * 1.4 + Math.sin(safeTime * 2.6) * 0.65;
-    if (hairId === 'long_wavy' || hairId === 'hime') {
-      const lenBottom = isSlime ? 9 : 8;
-      ctx.fillStyle = hairShade;
+    if (hairId === 'long_wavy' || hairId === 'hime' || hairId === 'glam_waves' || hairId === 'ribbon_halfup') {
+      const lenBottom = isSlime ? 9 : hairId === 'glam_waves' ? 10 : 8;
+      ctx.fillStyle = hairId === 'glam_waves' ? hairTipCol : hairShade;
       ctx.strokeStyle = ou;
       ctx.lineWidth = 1.05;
       ctx.beginPath();
       ctx.moveTo(-12.5, -13 + fy);
-      ctx.quadraticCurveTo(-15.5 + hairSwing * 0.3, -2 + fy, -14 + hairSwing * 0.5, lenBottom);
+      ctx.quadraticCurveTo(-15.5 + hairSwing * 0.3, -2 + fy, -14.5 + hairSwing * 0.5, lenBottom);
       ctx.quadraticCurveTo(-6, lenBottom + 2.5, 0, lenBottom + 1.2);
-      ctx.quadraticCurveTo(6, lenBottom + 2.5, 14 + hairSwing * 0.5, lenBottom);
+      ctx.quadraticCurveTo(6, lenBottom + 2.5, 14.5 + hairSwing * 0.5, lenBottom);
       ctx.quadraticCurveTo(15.5 + hairSwing * 0.3, -2 + fy, 12.5, -13 + fy);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      if (hairId === 'long_wavy') {
+      if (hairId === 'long_wavy' || hairId === 'glam_waves') {
         for (const wx of [-9, 0, 9]) {
-          ellipse(wx + hairSwing * 0.35, lenBottom - 1, 4.2, 3.2, hairCol, 0, ou, 0.85);
+          ellipse(wx + hairSwing * 0.35, lenBottom - 1, 4.4, 3.3, hairTipCol, 0, ou, 0.85);
         }
       }
-    } else if (hairId === 'bob' || hairId === 'curtains' || hairId === 'braids') {
+    } else if (hairId === 'bob' || hairId === 'curtains' || hairId === 'braids' || hairId === 'sleek_curtain') {
       ellipse(0, -10 + fy, 13.8, 12.2, hairShade, 0, ou, 1.0);
     } else if (hairId === 'undercut') {
       // Jagged wolf-cut nape spikes fanning behind neck
@@ -348,22 +349,22 @@ export function drawMochi(
         ctx.stroke();
         ctx.restore();
       }
-    } else if (hairId === 'ponytail') {
+    } else if (hairId === 'ponytail' || hairId === 'idol_ponytail') {
       ctx.save();
       ctx.translate(-10.5, -14 + fy);
       ctx.rotate(0.45 + hairSwing * 0.09);
-      ellipse(-3, 6.5, 4.8, 9.8, hairShade, 0.2, ou, 1.05);
-      ellipse(-2, 5.5, 3.6, 7.6, hairCol, 0.18);
-      circle(0, 0, 2.3, ac);
+      ellipse(-3, 6.5, hairId === 'idol_ponytail' ? 5.6 : 4.8, hairId === 'idol_ponytail' ? 11.4 : 9.8, hairShade, 0.2, ou, 1.05);
+      ellipse(-2, 5.5, 3.8, 7.8, hairTipCol, 0.18);
+      circle(0, 0, 2.3, look.hairAccCol || ac);
       ctx.restore();
     } else if (hairId === 'twintails') {
       for (const k of [-1, 1]) {
         ctx.save();
         ctx.translate(k * 12.2, -12 + fy);
         ctx.rotate(-k * 0.25 + hairSwing * 0.1 * k);
-        ellipse(k * 2.5, 7.5, 4.3, 9.2, hairShade, k * -0.15, ou, 1.0);
+        ellipse(k * 2.5, 7.5, 4.3, 9.2, hairTipCol, k * -0.15, ou, 1.0);
         ellipse(k * 2.2, 6.5, 3.3, 7.2, hairCol, k * -0.12);
-        circle(k * 0.5, 0.4, 2.3, ac);
+        circle(k * 0.5, 0.4, 2.3, look.hairAccCol || ac);
         ctx.restore();
       }
     } else if (hairId === 'fluffy_afro') {
@@ -469,26 +470,29 @@ export function drawMochi(
       const fyFoot = 12.8 - lf;
       if (outfitParts.shoes !== 'none') {
         const shoeCol =
-          outfitParts.shoes === 'boots'
+          outfitParts.shoes === 'boots' || outfitParts.shoes === 'platform_boots'
             ? fastShade(outCol2, -0.35)
             : outfitParts.shoes === 'loafers'
             ? '#2f2438'
-            : outfitParts.shoes === 'sneakers'
+            : outfitParts.shoes === 'sneakers' || outfitParts.shoes === 'star_heels'
             ? outCol1
             : outCol2;
-        ellipse(k * 3.9, 9.6, 3.2, 4.1, outfitParts.shoes === 'boots' ? shoeCol : dk);
+        ellipse(k * 3.9, 9.6, 3.2, 4.1, outfitParts.shoes === 'boots' || outfitParts.shoes === 'platform_boots' ? shoeCol : dk);
         ellipse(fx, fyFoot, 4.6, 3.0, shoeCol, 0, ou, 1.05);
         if (outfitParts.shoes === 'sneakers') {
           ellipse(fx + 1.2, fyFoot + 0.5, 2.4, 1.8, '#ffffff');
-        } else if (outfitParts.shoes === 'mary_janes') {
-          ctx.fillStyle = outCol1;
+        } else if (outfitParts.shoes === 'mary_janes' || outfitParts.shoes === 'star_heels') {
+          ctx.fillStyle = outfitParts.shoes === 'star_heels' ? '#ffd23f' : outCol1;
           ctx.fillRect(fx - 2.8, fyFoot - 2.1, 5.6, 1.4);
-          circle(fx + 0.8, fyFoot - 1.4, 0.9, '#ffd23f');
+          circle(fx + 0.8, fyFoot - 1.4, 1.0, '#ffd23f');
         } else if (outfitParts.shoes === 'loafers') {
           ctx.fillStyle = '#ffd23f';
           ctx.fillRect(fx - 1.2, fyFoot - 1.4, 2.8, 1.1);
         } else if (outfitParts.shoes === 'slippers') {
           circle(fx + 1.8, fyFoot - 1.5, 1.5, '#ffffff');
+        } else if (outfitParts.shoes === 'platform_boots') {
+          ctx.fillStyle = '#1b1424';
+          ctx.fillRect(fx - 4.2, fyFoot + 1.1, 8.4, 1.6);
         }
       } else if (sp === 'penguin') {
         ellipse(k * 4.4, 13.5 - lf, 4.4, 2.5, '#ff9f43', 0, ou, 1.0);
@@ -549,26 +553,28 @@ export function drawMochi(
   const torsoW = isSlime ? 18.5 : 15;
   const { top, bottom, layer } = outfitParts;
 
-  // --- A. Bottoms (Trousers, Jeans, Shorts, Cargo, Pleated/Flared/Petal Skirts, Hakama) ---
-  if (bottom === 'trousers' || bottom === 'jeans' || bottom === 'shorts' || bottom === 'cargo_pants') {
+  // --- A. Bottoms (Trousers, Jeans, Shorts, Cargo, Pleated/Flared/Petal/Tulle/Sequin Skirts, Hakama) ---
+  if (bottom === 'trousers' || bottom === 'jeans' || bottom === 'shorts' || bottom === 'cargo_pants' || bottom === 'high_waist_flare') {
     ctx.fillStyle = outCol2;
     ctx.beginPath();
     ctx.roundRect(-torsoW / 2, torsoTop + 4.5, torsoW, bottom === 'shorts' ? 4.8 : 6.2, 2.5);
     ctx.fill();
     if (!isSlime && bottom !== 'shorts') {
-      ctx.fillRect(-6.2, torsoTop + 8.5, 4.8, 3.4);
-      ctx.fillRect(1.4, torsoTop + 8.5, 4.8, 3.4);
+      const flare = bottom === 'high_waist_flare' ? 1.2 : 0;
+      ctx.fillRect(-6.2 - flare, torsoTop + 8.5, 4.8 + flare, 3.4);
+      ctx.fillRect(1.4, torsoTop + 8.5, 4.8 + flare, 3.4);
     }
     ctx.fillStyle = fastShade(outCol2, -0.35);
     ctx.fillRect(-torsoW / 2, torsoTop + 4.2, torsoW, 1.5);
-  } else if (bottom === 'pleated_skirt' || bottom === 'flared_skirt' || bottom === 'petal_skirt' || bottom === 'hakama') {
+  } else if (bottom === 'pleated_skirt' || bottom === 'flared_skirt' || bottom === 'petal_skirt' || bottom === 'hakama' || bottom === 'sequin_mini' || bottom === 'tulle_gown') {
     const skirtCol = bottom === 'hakama' ? outCol1 : outCol2;
+    const widen = bottom === 'tulle_gown' ? 6.2 : bottom === 'flared_skirt' ? 5 : 3.2;
     ctx.fillStyle = skirtCol;
     ctx.beginPath();
     ctx.moveTo(-torsoW / 2 + 0.5, torsoTop + 3.5);
     ctx.lineTo(torsoW / 2 - 0.5, torsoTop + 3.5);
-    ctx.lineTo(torsoW / 2 + (bottom === 'flared_skirt' ? 5 : 3.2), torsoTop + 11.2);
-    ctx.lineTo(-torsoW / 2 - (bottom === 'flared_skirt' ? 5 : 3.2), torsoTop + 11.2);
+    ctx.lineTo(torsoW / 2 + widen, torsoTop + (bottom === 'sequin_mini' ? 9.4 : 11.4));
+    ctx.lineTo(-torsoW / 2 - widen, torsoTop + (bottom === 'sequin_mini' ? 9.4 : 11.4));
     ctx.closePath();
     ctx.fill();
     ctx.strokeStyle = ou;
@@ -584,19 +590,19 @@ export function drawMochi(
         ctx.lineTo(px * 1.15, torsoTop + 10.8);
         ctx.stroke();
       }
-    } else if (bottom === 'flared_skirt' || bottom === 'petal_skirt') {
+    } else if (bottom === 'flared_skirt' || bottom === 'petal_skirt' || bottom === 'tulle_gown' || bottom === 'sequin_mini') {
       ctx.fillStyle = outCol1;
       for (let i = -2; i <= 2; i++) {
-        circle(i * 3.4, torsoTop + (bottom === 'petal_skirt' ? 8.8 : 5.2), 2.2, i % 2 === 0 ? outCol1 : '#ffffff');
+        circle(i * 3.4, torsoTop + (bottom === 'petal_skirt' || bottom === 'tulle_gown' ? 8.8 : 6.0), bottom === 'sequin_mini' ? 1.3 : 2.2, i % 2 === 0 ? outCol1 : '#ffffff');
       }
     }
   }
 
   // --- B. Tops ---
-  if (top === 'tshirt') {
+  if (top === 'tshirt' || top === 'popstar_crop') {
     ctx.fillStyle = outCol1;
     ctx.beginPath();
-    ctx.roundRect(-torsoW / 2, torsoTop - 1.5, torsoW, 7.2, 2.5);
+    ctx.roundRect(-torsoW / 2, torsoTop - 1.5, torsoW, top === 'popstar_crop' ? 5.6 : 7.2, 2.5);
     ctx.fill();
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 1.2;
@@ -629,19 +635,19 @@ export function drawMochi(
     ctx.fillRect(-1.8, torsoTop - 1.5, 3.6, 7.5);
     circle(1.8, torsoTop + 1.2, 0.85, '#fff4e0');
     circle(1.8, torsoTop + 3.6, 0.85, '#fff4e0');
-  } else if (top === 'blazer' || top === 'peacoat') {
+  } else if (top === 'blazer' || top === 'peacoat' || top === 'velvet_jacket') {
     ctx.fillStyle = outCol1;
     ctx.beginPath();
     ctx.roundRect(-torsoW / 2 - 0.5, torsoTop - 2, torsoW + 1, 9.2, 3);
     ctx.fill();
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = top === 'velvet_jacket' ? '#ffd23f' : '#ffffff';
     ctx.beginPath();
     ctx.moveTo(-3.2, torsoTop - 2);
     ctx.lineTo(3.2, torsoTop - 2);
     ctx.lineTo(0, torsoTop + 3.5);
     ctx.closePath();
     ctx.fill();
-    if (top === 'peacoat') {
+    if (top === 'peacoat' || top === 'velvet_jacket') {
       circle(-2.4, torsoTop + 3.2, 0.9, '#ffd23f');
       circle(2.4, torsoTop + 3.2, 0.9, '#ffd23f');
       circle(-2.4, torsoTop + 5.6, 0.9, '#ffd23f');
@@ -683,8 +689,8 @@ export function drawMochi(
     ctx.arc(0, torsoTop - 1.6, 5.2, 0.1, Math.PI - 0.1);
     ctx.stroke();
     circle(0, torsoTop + 1.5, 1.3, outCol2);
-  } else if (top === 'corset_top') {
-    ctx.fillStyle = '#ffffff';
+  } else if (top === 'corset_top' || top === 'sequin_bodice' || top === 'ballerina_leotard') {
+    ctx.fillStyle = top === 'corset_top' ? '#ffffff' : outCol1;
     ctx.beginPath();
     ctx.roundRect(-torsoW / 2, torsoTop - 1.8, torsoW, 6.2, 2.5);
     ctx.fill();
@@ -692,14 +698,22 @@ export function drawMochi(
     ctx.beginPath();
     ctx.roundRect(-torsoW / 2 + 0.5, torsoTop + 0.8, torsoW - 1, 6.5, 2.2);
     ctx.fill();
-    ctx.strokeStyle = outCol2;
-    ctx.lineWidth = 1.1;
-    ctx.beginPath();
-    ctx.moveTo(-2, torsoTop + 1.8);
-    ctx.lineTo(2, torsoTop + 3.2);
-    ctx.moveTo(2, torsoTop + 1.8);
-    ctx.lineTo(-2, torsoTop + 3.2);
-    ctx.stroke();
+    if (top === 'sequin_bodice') {
+      circle(-2.5, torsoTop + 2.5, 0.85, '#ffffff');
+      circle(2.2, torsoTop + 3.4, 0.85, '#ffd23f');
+      circle(0, torsoTop + 1.8, 0.9, '#ffffff');
+    } else if (top === 'ballerina_leotard') {
+      ellipse(0, torsoTop + 4.2, 3.2, 1.0, outCol2);
+    } else {
+      ctx.strokeStyle = outCol2;
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(-2, torsoTop + 1.8);
+      ctx.lineTo(2, torsoTop + 3.2);
+      ctx.moveTo(2, torsoTop + 1.8);
+      ctx.lineTo(-2, torsoTop + 3.2);
+      ctx.stroke();
+    }
   } else if (top === 'overalls_bib') {
     ctx.fillStyle = outCol1;
     ctx.beginPath();
@@ -817,6 +831,33 @@ export function drawMochi(
     circle(0, torsoTop + 4.7, 1.5, '#ffd23f');
   }
 
+  // Neck Jewelry Accessory Layer
+  if (look.neckAcc && look.neckAcc !== 'none') {
+    const jCol = look.jewelryCol || '#ffd23f';
+    if (look.neckAcc === 'pearl_necklace') {
+      for (let pi = -3; pi <= 3; pi++) {
+        circle(pi * 2.1, torsoTop - 1.0 + Math.abs(pi) * 0.25, 1.1, '#fffafc');
+      }
+    } else if (look.neckAcc === 'ribbon_choker') {
+      ctx.fillStyle = jCol;
+      ctx.fillRect(-5.6, torsoTop - 2.0, 11.2, 1.6);
+      circle(0, torsoTop - 1.0, 1.5, jCol);
+    } else if (look.neckAcc === 'gem_pendant' || look.neckAcc === 'heart_locket') {
+      ctx.strokeStyle = '#ffd23f';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.arc(0, torsoTop - 2.2, 4.8, 0.2, Math.PI - 0.2);
+      ctx.stroke();
+      circle(0, torsoTop + 2.4, 1.8, look.neckAcc === 'gem_pendant' ? '#70d2ff' : jCol);
+    } else if (look.neckAcc === 'gold_chain') {
+      ctx.strokeStyle = jCol;
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.arc(0, torsoTop - 2.0, 5.2, 0.2, Math.PI - 0.2);
+      ctx.stroke();
+    }
+  }
+
   // Paws / Arms / Flippers (with long sleeves synced across all tops!)
   const hasLongSleeves =
     top === 'hoodie' ||
@@ -828,7 +869,9 @@ export function drawMochi(
     top === 'kimono_top' ||
     top === 'blouse' ||
     top === 'sailor_top' ||
-    top === 'parka';
+    top === 'parka' ||
+    top === 'velvet_jacket' ||
+    top === 'popstar_crop';
 
   if (!isSlime) {
     for (const k of [-1, 1]) {
@@ -1015,10 +1058,31 @@ export function drawMochi(
     ellipse(k * 6.8 + gz, ey + 3.0, 2.2, 1.25, 'rgba(255, 130, 170, 0.42)');
   }
 
-  // Eyes (8 Eye Styles with enhanced specular shine)
+  // Eyes (12 Eye Styles + Eyeshadow + Eyeliner + Brows + Odd-Eye)
   for (const k of [-1, 1]) {
     const X = k * 4.3 + gz;
-    const eyeFill = look.eyeCol || ou;
+    const eyeFill = (k > 0 && look.eyeCol2 ? look.eyeCol2 : look.eyeCol) || ou;
+
+    // Eyeshadow halo behind open eye
+    if (look.eyeshadow && look.eyeshadow !== 'none' && !isBlinking) {
+      ellipse(X + k * 0.4, ey - 1.4, 3.8, 2.3, look.eyeshadowCol || '#c284ff', -k * 0.15);
+    }
+
+    // Eyebrow Sculpt
+    if (look.browStyle) {
+      ctx.strokeStyle = hairCol;
+      ctx.lineWidth = look.browStyle === 'bold' ? 1.6 : 1.1;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      if (look.browStyle === 'arched') {
+        ctx.moveTo(X - 2.2, ey - 3.6);
+        ctx.quadraticCurveTo(X, ey - 4.9, X + 2.2, ey - 3.3);
+      } else {
+        ctx.moveTo(X - 2.1, ey - 3.7);
+        ctx.quadraticCurveTo(X, ey - 4.3, X + 2.1, ey - 3.6);
+      }
+      ctx.stroke();
+    }
 
     if (isBlinking) {
       ctx.strokeStyle = eyeFill;
@@ -1028,12 +1092,10 @@ export function drawMochi(
       ctx.lineTo(X + 2.4, ey);
       ctx.stroke();
     } else if (look.eyes === 1) {
-      // Sparkle Eyes
       circle(X, ey, 3.1, eyeFill);
       circle(X + 0.9, ey - 1.0, 1.3, '#ffffff');
       circle(X - 0.8, ey + 0.9, 0.75, '#ffffff');
-    } else if (look.eyes === 2) {
-      // Happy ^
+    } else if (look.eyes === 2 || (look.eyes === 8 && k > 0)) {
       ctx.strokeStyle = eyeFill;
       ctx.lineWidth = 1.8;
       ctx.lineCap = 'round';
@@ -1041,7 +1103,6 @@ export function drawMochi(
       ctx.arc(X, ey + 1, 2.5, Math.PI, 0);
       ctx.stroke();
     } else if (look.eyes === 3) {
-      // Sleepy –
       ctx.strokeStyle = eyeFill;
       ctx.lineWidth = 1.7;
       ctx.lineCap = 'round';
@@ -1050,7 +1111,6 @@ export function drawMochi(
       ctx.lineTo(X + 2.4, ey);
       ctx.stroke();
     } else if (look.eyes === 4) {
-      // Star ★
       ctx.fillStyle = '#ffd23f';
       ctx.beginPath();
       for (let i = 0; i < 10; i++) {
@@ -1063,7 +1123,6 @@ export function drawMochi(
       ctx.fill();
       circle(X, ey, 0.95, '#ffffff');
     } else if (look.eyes === 5) {
-      // Heart ♥
       ctx.fillStyle = '#ff6fa0';
       circle(X - 1.1, ey - 0.6, 1.5, '#ff6fa0');
       circle(X + 1.1, ey - 0.6, 1.5, '#ff6fa0');
@@ -1074,7 +1133,6 @@ export function drawMochi(
       ctx.closePath();
       ctx.fill();
     } else if (look.eyes === 6) {
-      // Curious Eyes
       circle(X, ey - 0.3, 2.9, eyeFill);
       circle(X + 0.8, ey - 1.1, 1.15, '#ffffff');
       ctx.strokeStyle = eyeFill;
@@ -1083,8 +1141,7 @@ export function drawMochi(
       ctx.arc(X, ey - 2.9, 2.2, Math.PI * 1.1, Math.PI * 1.9);
       ctx.stroke();
     } else if (look.eyes === 7) {
-      // Crystal Eyes
-      ctx.fillStyle = '#6ecbff';
+      ctx.fillStyle = look.eyeCol || '#6ecbff';
       ctx.beginPath();
       ctx.moveTo(X, ey - 3.3);
       ctx.lineTo(X + 2.4, ey);
@@ -1093,22 +1150,47 @@ export function drawMochi(
       ctx.closePath();
       ctx.fill();
       circle(X, ey - 0.5, 0.95, '#ffffff');
+    } else if (look.eyes === 9) {
+      circle(X, ey, 2.9, look.eyeCol || '#4f46e5');
+      circle(X, ey + 0.9, 1.3, '#ffe066');
+      circle(X + 0.8, ey - 1.0, 0.9, '#ffffff');
+    } else if (look.eyes === 10) {
+      circle(X, ey, 2.85, look.eyeCol || '#ffd23f');
+      ellipse(X, ey, 0.75, 2.0, '#1b1026');
+      circle(X + 0.8, ey - 0.9, 0.85, '#ffffff');
+    } else if (look.eyes === 11) {
+      const jewelCol = k < 0 ? (look.eyeCol || '#58b8ff') : (look.eyeCol2 || '#ff70a6');
+      circle(X, ey, 2.9, jewelCol);
+      circle(X + 0.9, ey - 0.9, 1.1, '#ffffff');
     } else {
-      // 0 Classic Storybook Plush Eyes (rich depth + twin catchlights + lower bounce gleam)
       circle(X, ey, 2.85, eyeFill);
       circle(X + 0.9, ey - 0.9, 1.15, '#ffffff');
       circle(X - 0.75, ey + 0.85, 0.55, 'rgba(255,255,255,0.82)');
       circle(X - 0.3, ey - 1.35, 0.42, 'rgba(255,255,255,0.65)');
     }
+
+    // Winged Eyeliner
+    if (look.eyeliner && look.eyeliner !== 'none' && !isBlinking) {
+      ctx.strokeStyle = '#1f152a';
+      ctx.lineWidth = look.eyeliner === 'dramatic' ? 1.5 : 1.1;
+      ctx.beginPath();
+      ctx.arc(X, ey, 2.95, Math.PI * 1.1, Math.PI * 1.9);
+      if (look.eyeliner === 'winged' || look.eyeliner === 'dramatic' || look.eyeliner === 'idol_lash') {
+        ctx.moveTo(X + k * 2.5, ey - 1.2);
+        ctx.lineTo(X + k * 4.2, ey - 2.4);
+      }
+      ctx.stroke();
+    }
   }
 
-  // Face Gear (5 Options: None, Wire Glasses, Cool Shades, Cheerful Blush, Star Freckles)
+  // Dedicated Eyewear Slot + Legacy Face Blush/Decals
   const fyFace = ey;
-  if (look.face === 1) {
-    // 👓 Wire Glasses
-    ctx.strokeStyle = '#3b2a45';
+  const eyewearId = resolveEyewearId(look);
+  const frameCol = look.eyewearCol || '#2d243b';
+  if (eyewearId === 'round' || eyewearId === 'monocle') {
+    ctx.strokeStyle = eyewearId === 'monocle' ? '#ffd23f' : frameCol;
     ctx.lineWidth = 1.25;
-    for (const k of [-1, 1]) {
+    for (const k of eyewearId === 'monocle' ? [1] : [-1, 1]) {
       const gx = k * 4.3 + gz;
       ctx.beginPath();
       ctx.arc(gx, fyFace, 3.6, 0, Math.PI * 2);
@@ -1116,42 +1198,61 @@ export function drawMochi(
       ctx.fillStyle = 'rgba(200, 240, 255, 0.28)';
       ctx.fill();
     }
-    ctx.beginPath();
-    ctx.moveTo(-0.7 + gz, fyFace);
-    ctx.lineTo(0.7 + gz, fyFace);
-    ctx.stroke();
-  } else if (look.face === 2) {
-    // 😎 Cool Shades
-    ctx.fillStyle = '#1f192b';
+    if (eyewearId === 'round') {
+      ctx.beginPath();
+      ctx.moveTo(-0.7 + gz, fyFace);
+      ctx.lineTo(0.7 + gz, fyFace);
+      ctx.stroke();
+    }
+  } else if (eyewearId === 'shades' || eyewearId === 'cat_eye') {
+    ctx.fillStyle = frameCol === '#2d243b' ? '#1f192b' : frameCol;
     ctx.strokeStyle = '#ffd23f';
     ctx.lineWidth = 0.9;
     for (const k of [-1, 1]) {
       const gx = k * 4.3 + gz;
       ctx.beginPath();
-      ctx.roundRect(gx - 3.6, fyFace - 2.4, 7.2, 4.8, 1.5);
+      ctx.roundRect(gx - 3.6, fyFace - 2.4, 7.2, 4.8, eyewearId === 'cat_eye' ? 2.4 : 1.5);
       ctx.fill();
       ctx.stroke();
-      // Lens shine
-      ctx.strokeStyle = 'rgba(255,255,255,0.65)';
-      ctx.beginPath();
-      ctx.moveTo(gx - 2, fyFace + 1.2);
-      ctx.lineTo(gx + 0.5, fyFace - 1.5);
-      ctx.stroke();
-      ctx.strokeStyle = '#ffd23f';
     }
     ctx.fillRect(-1 + gz, fyFace - 1.2, 2.2, 1.2);
-  } else if (look.face === 3) {
-    // 🌸 Cheerful Blush
+  } else if (eyewearId === 'heart_shades' || eyewearId === 'star_shades') {
+    const lensCol = look.eyewearCol || (eyewearId === 'heart_shades' ? '#ff6fa0' : '#ffd23f');
     for (const k of [-1, 1]) {
-      ellipse(k * 7.2 + gz, fyFace + 3.2, 2.6, 1.5, 'rgba(255, 110, 155, 0.6)');
+      const gx = k * 4.3 + gz;
+      circle(gx, fyFace, 3.4, lensCol);
+      circle(gx - 1.0, fyFace - 1.0, 0.85, 'rgba(255,255,255,0.65)');
     }
-  } else if (look.face === 4) {
-    // ✨ Star Freckles
+    ctx.fillStyle = '#ffd23f';
+    ctx.fillRect(-1 + gz, fyFace - 0.6, 2.0, 1.0);
+  } else if (eyewearId === 'sleep_mask') {
+    ctx.fillStyle = look.eyewearCol || '#ffa6c9';
+    ctx.beginPath();
+    ctx.roundRect(-9.2 + gz, fyFace - 2.8, 18.4, 5.4, 2.5);
+    ctx.fill();
+    ctx.strokeStyle = ou;
+    ctx.lineWidth = 0.85;
+    ctx.stroke();
+  }
+
+  if (look.face === 3 || look.cheeks) {
+    for (const k of [-1, 1]) {
+      ellipse(k * 7.2 + gz, fyFace + 3.2, 2.6, 1.5, 'rgba(255, 110, 155, 0.56)');
+    }
+  }
+  const activeDecal = look.faceDecal && look.faceDecal !== 'none' ? look.faceDecal : look.face === 4 ? 'star_gems' : 'none';
+  if (activeDecal !== 'none') {
     for (const k of [-1, 1]) {
       const fx = k * 6.8 + gz;
-      circle(fx, fyFace + 2.8, 1.0, '#ffd23f');
-      circle(fx + k * 1.8, fyFace + 3.8, 0.85, '#ff7aa8');
-      circle(fx - k * 1.4, fyFace + 4.1, 0.8, '#ffffff');
+      if (activeDecal === 'cheek_hearts') {
+        circle(fx, fyFace + 3.2, 1.2, '#ff528e');
+      } else if (activeDecal === 'freckles') {
+        circle(fx, fyFace + 2.8, 0.6, '#b86b4b');
+        circle(fx + k * 1.4, fyFace + 3.5, 0.55, '#b86b4b');
+      } else {
+        circle(fx, fyFace + 2.8, 1.0, activeDecal === 'rhinestones' ? '#70d2ff' : '#ffd23f');
+        circle(fx + k * 1.6, fyFace + 3.8, 0.8, '#ffffff');
+      }
     }
   }
 
@@ -1168,32 +1269,41 @@ export function drawMochi(
     circle(gz, -8.6 + fy * 0.6, 1.2, noseColor);
   }
 
-  // Mouth / Smiles (6 Styles)
+  // Lipstick Cushion behind Smile
   const my = -6.8 + fy * 0.6;
+  if (look.lipStyle && look.lipStyle !== 'none') {
+    const lCol = look.lipCol || '#ff5288';
+    ellipse(gz, my + 0.6, look.lipStyle === 'heart_pop' ? 2.4 : 2.9, 1.35, lCol);
+    if (look.lipStyle === 'gloss') {
+      circle(gz - 0.7, my + 0.4, 0.45, '#ffffff');
+    }
+  }
+
+  // Mouth / Smiles (9 Styles)
   ctx.strokeStyle = ou;
   ctx.lineWidth = 1.4;
   ctx.lineCap = 'round';
   ctx.beginPath();
-  if (look.mouth === 1) {
-    // Happy Grin
-    ctx.arc(gz, my, 3, 0, Math.PI);
+  if (look.mouth === 1 || look.mouth === 6) {
+    ctx.arc(gz, my, look.mouth === 6 ? 3.2 : 3, 0, Math.PI);
   } else if (look.mouth === 2) {
-    // Little Oh
     circle(gz, my + 0.3, 1.4, ou);
   } else if (look.mouth === 3) {
-    // Playful Smirk
     ctx.moveTo(gz - 2, my + 0.3);
     ctx.quadraticCurveTo(gz + 1, my + 1.2, gz + 3.2, my - 1.2);
-  } else if (look.mouth === 4) {
-    // Cat Mouf :3
+  } else if (look.mouth === 4 || look.mouth === 7) {
     ctx.arc(gz - 1.5, my, 1.6, 0, Math.PI);
     ctx.arc(gz + 1.5, my, 1.6, 0, Math.PI);
+    if (look.mouth === 7) {
+      circle(gz + 1.6, my + 1.4, 0.65, '#ffffff');
+    }
   } else if (look.mouth === 5) {
-    // Bunny Pout ω
     ctx.arc(gz - 1.3, my + 0.5, 1.3, Math.PI * 0.1, Math.PI * 0.9);
     ctx.arc(gz + 1.3, my + 0.5, 1.3, Math.PI * 0.1, Math.PI * 0.9);
+  } else if (look.mouth === 8) {
+    ctx.arc(gz, my - 0.4, 2.4, 0.2, Math.PI - 0.2);
+    ellipse(gz + 0.6, my + 1.9, 1.2, 0.9, '#ff7aa8');
   } else {
-    // 0 Sweet smile
     ctx.arc(gz, my - 0.4, 2.4, 0.2, Math.PI - 0.2);
   }
   ctx.stroke();
@@ -1395,17 +1505,29 @@ export function drawMochi(
       ctx.fill();
       ctx.stroke();
       ellipse(-3, -19.6 + hy, 4.0, 0.9, hairHi);
-    } else if (hairId === 'twintails' || hairId === 'ponytail') {
+    } else if (hairId === 'twintails' || hairId === 'ponytail' || hairId === 'idol_ponytail' || hairId === 'ribbon_halfup') {
       drawCrownArch(9.2, 12.6);
       drawPartedBangs(2.8);
       for (const k of [-1, 1]) {
-        ellipse(k * 11.8, -11.5 + hy, 1.7, 4.2, hairCol, k * -0.12, ou, 0.85);
+        ellipse(k * 11.8, -11.5 + hy, 1.8, 4.6, hairId === 'ribbon_halfup' ? hairTipCol : hairCol, k * -0.12, ou, 0.85);
       }
-    } else if (hairId === 'long_wavy') {
+      if (hairId === 'ribbon_halfup') {
+        const ribCol = look.hairAccCol || ac;
+        ellipse(-2.8, -20.5 + hy, 2.5, 1.6, ribCol, -0.2);
+        ellipse(2.8, -20.5 + hy, 2.5, 1.6, ribCol, 0.2);
+        circle(0, -20.5 + hy, 1.2, '#ffffff');
+      }
+    } else if (hairId === 'long_wavy' || hairId === 'glam_waves') {
       drawCrownArch(9.4, 12.8);
       drawPartedBangs(3.4);
       for (const k of [-1, 1]) {
-        ellipse(k * 12.2, -8.5 + hy, 2.0, 7.0, hairCol, k * -0.08, ou, 0.9);
+        ellipse(k * 12.2, -8.5 + hy, 2.1, 7.2, hairId === 'glam_waves' ? hairTipCol : hairCol, k * -0.08, ou, 0.9);
+      }
+    } else if (hairId === 'sleek_curtain') {
+      drawCrownArch(9.2, 12.6);
+      drawPartedBangs(3.6);
+      for (const k of [-1, 1]) {
+        ellipse(k * 12.0, -9.8 + hy, 2.0, 6.2, hairTipCol, k * -0.06, ou, 0.88);
       }
     } else if (hairId === 'space_buns') {
       const bunX = isDomeHat ? 11.2 : 9.4;
@@ -1428,13 +1550,13 @@ export function drawMochi(
             -10.5 + hy + b * 3.8,
             2.3 - b * 0.22,
             2.1 - b * 0.18,
-            b % 2 === 0 ? hairCol : hairShade,
+            b % 2 === 0 ? hairCol : hairTipCol,
             0,
             ou,
             0.82
           );
         }
-        circle(k * 13.0, -10.5 + hy + 14.5, 1.5, ac);
+        circle(k * 13.0, -10.5 + hy + 14.5, 1.5, look.hairAccCol || ac);
       }
     } else if (hairId === 'hime') {
       drawCrownArch(9.4, 12.8);
@@ -1446,7 +1568,7 @@ export function drawMochi(
       ctx.fill();
       ctx.stroke();
       for (const k of [-1, 1]) {
-        ctx.fillStyle = hairCol;
+        ctx.fillStyle = hairTipCol;
         ctx.strokeStyle = ou;
         ctx.lineWidth = 0.9;
         ctx.beginPath();
@@ -1466,7 +1588,7 @@ export function drawMochi(
       ctx.quadraticCurveTo(2.5, -17.4 + hy, -9.5, -18.4 + hy);
       ctx.fill();
       ctx.stroke();
-      ellipse(11.6, -12 + hy, 2.1, 3.8, hairCol, -0.22, ou, 0.85);
+      ellipse(11.6, -12 + hy, 2.1, 3.8, hairTipCol, -0.22, ou, 0.85);
       ellipse(-2, -20.5 + hy, 3.2, 1.0, hairHi, -0.15);
     } else if (hairId === 'fluffy_afro') {
       const topCurls: [number, number, number, number][] = isDomeHat
@@ -1488,6 +1610,43 @@ export function drawMochi(
         ellipse(cx, cy + hy, rx, ry, i % 2 === 0 ? hairCol : hairShade, 0, ou, 0.9);
       }
       if (!isDomeHat) ellipse(-2.5, -22.8 + hy, 3.4, 1.2, hairHi, -0.18);
+    }
+  }
+
+  // Hair Accessories (Bows, Clips, Tiaras, Flower Crowns, Butterfly Pins)
+  if (look.hairAcc && look.hairAcc !== 'none') {
+    const hAccCol = look.hairAccCol || ac;
+    const hAccY = -19.2 + fy;
+    if (look.hairAcc === 'side_bow' || look.hairAcc === 'butterfly_clips') {
+      ellipse(7.2, hAccY + 1.4, 2.6, 1.5, hAccCol, -0.35, ou, 0.75);
+      ellipse(9.8, hAccY + 0.6, 2.4, 1.5, hAccCol, 0.35, ou, 0.75);
+      circle(8.6, hAccY + 1.0, 1.1, '#ffffff');
+    } else if (look.hairAcc === 'pearl_clips' || look.hairAcc === 'star_pins') {
+      const pinCol = look.hairAcc === 'pearl_clips' ? '#fffafc' : '#ffd23f';
+      circle(6.8, hAccY + 1.6, 1.2, pinCol);
+      circle(8.8, hAccY + 2.4, 1.05, hAccCol);
+    } else if (look.hairAcc === 'tiara') {
+      ctx.fillStyle = '#ffd23f';
+      ctx.beginPath();
+      ctx.moveTo(-4.8, hAccY - 1.2);
+      ctx.lineTo(-2.5, hAccY - 5.2);
+      ctx.lineTo(0, hAccY - 3.2);
+      ctx.lineTo(2.5, hAccY - 5.2);
+      ctx.lineTo(4.8, hAccY - 1.2);
+      ctx.closePath();
+      ctx.fill();
+      circle(0, hAccY - 4.2, 1.2, hAccCol);
+    } else if (look.hairAcc === 'flower_crown') {
+      for (const fx of [-6, -2, 2, 6]) {
+        circle(fx, hAccY - 1.2, 1.8, hAccCol);
+        circle(fx, hAccY - 1.2, 0.7, '#ffd23f');
+      }
+    } else if (look.hairAcc === 'velvet_band') {
+      ctx.strokeStyle = hAccCol;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(0, -12 + fy, 11.8, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.stroke();
     }
   }
 

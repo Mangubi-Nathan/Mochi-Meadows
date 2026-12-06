@@ -3419,8 +3419,11 @@ export class WorldRenderer3D {
             }
           }
 
-          // Cozy village plaza flower planters & moored coastal rowboats
-          if (tw === 2 && !dk && h1 < 0.06 && h2 > 0.35) {
+          // Cozy village plaza flower planters & moored coastal rowboats (keep Mochi's immediate gate aisle clear)
+          const nearHomeDoor =
+            W.playerHomePortal &&
+            Math.hypot(wx - W.playerHomePortal.x / T, wz - (W.playerHomePortal.y / T + 1.5)) < 3.4;
+          if (tw === 2 && !dk && !nearHomeDoor && h1 < 0.06 && h2 > 0.35) {
             this.pushInstance('rocks', wx + 0.28, gy + 0.12, wz + 0.28, 0.34, 0.24, 0.34, 0, h3 * 3, 0, '#b57b56');
             this.pushInstance('glowSpheres', wx + 0.28, gy + 0.29, wz + 0.28, 0.38, 0.26, 0.38, 0, 0, 0, wt.flowerPetals[h3 > 0.5 ? 0 : 1]);
           }
@@ -5296,10 +5299,10 @@ export class WorldRenderer3D {
         const hz = W.playerHomePortal.y / T;
         nextSurface.push({
           tx: hx,
-          tz: hz,
+          tz: hz + 0.9,
           baseH: Math.max(0.24, getRawSurfaceTerrainH(hx, hz, W.B, W.iceMap)),
-          innerR: 3.2,
-          outerR: 6.6,
+          innerR: 4.4,
+          outerR: 9.0,
         });
       }
       if (lanternTree) {
