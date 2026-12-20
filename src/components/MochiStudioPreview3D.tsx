@@ -22,6 +22,8 @@ interface MochiStudioPreview3DProps {
   lightingMood: StudioLightingMood;
   cameraPreset: StudioCameraPreset;
   presetTrigger: number;
+  forceShowWings?: boolean;
+  wingRevealScale?: number;
   className?: string;
 }
 
@@ -43,12 +45,12 @@ const PRESET_ANGLES: Record<
   StudioCameraPreset,
   { yaw: number; pitch: number; dist: number; lookX: number; lookY: number; lookZ: number }
 > = {
-  front: { yaw: 0, pitch: 0.14, dist: 2.55, lookX: 0, lookY: 0.74, lookZ: 0 },
-  three_quarter: { yaw: 0.56, pitch: 0.2, dist: 2.5, lookX: 0, lookY: 0.74, lookZ: 0 },
-  side: { yaw: Math.PI * 0.5, pitch: 0.15, dist: 2.55, lookX: 0, lookY: 0.74, lookZ: 0 },
-  back: { yaw: Math.PI, pitch: 0.18, dist: 2.55, lookX: 0, lookY: 0.74, lookZ: 0 },
-  face: { yaw: 0.12, pitch: 0.08, dist: 1.68, lookX: 0, lookY: 0.91, lookZ: 0 },
-  companion: { yaw: -0.32, pitch: 0.22, dist: 1.52, lookX: -0.62, lookY: 0.44, lookZ: 0.14 },
+  front: { yaw: 0, pitch: 0.11, dist: 3.1, lookX: 0, lookY: 0.92, lookZ: 0 },
+  three_quarter: { yaw: 0.56, pitch: 0.16, dist: 3.05, lookX: 0, lookY: 0.92, lookZ: 0 },
+  side: { yaw: Math.PI * 0.5, pitch: 0.12, dist: 3.1, lookX: 0, lookY: 0.92, lookZ: 0 },
+  back: { yaw: Math.PI, pitch: 0.15, dist: 3.1, lookX: 0, lookY: 0.92, lookZ: 0 },
+  face: { yaw: 0.12, pitch: 0.06, dist: 1.32, lookX: 0, lookY: 1.38, lookZ: 0 },
+  companion: { yaw: -0.32, pitch: 0.22, dist: 1.56, lookX: -0.62, lookY: 0.48, lookZ: 0.14 },
 };
 
 const MOOD_THEMES: Record<
@@ -71,84 +73,84 @@ const MOOD_THEMES: Record<
   }
 > = {
   day: {
-    bgTop: '#8cd3ff',
-    bgBottom: '#eef9ff',
+    bgTop: '#4a78a8',
+    bgBottom: '#c9dff2',
     hemiSky: 0xdcf4ff,
-    hemiGround: 0x9cd88c,
-    hemiInt: 1.18,
-    keyCol: 0xfff8e6,
-    keyInt: 1.9,
-    rimCol: 0xffe4f0,
-    rimInt: 0.75,
-    moteCol: 0xfff3b0,
-    turfCol: 0x86d97e,
-    stoneCol: 0xf7efe4,
-    fillCol: 0xfff7f2,
-    fillInt: 0.54,
+    hemiGround: 0x6c826e,
+    hemiInt: 1.15,
+    keyCol: 0xfff6e3,
+    keyInt: 1.95,
+    rimCol: 0xffe6b8,
+    rimInt: 0.85,
+    moteCol: 0xf4dc8a,
+    turfCol: 0x3b495e,
+    stoneCol: 0xd6cfc2,
+    fillCol: 0xeef5fc,
+    fillInt: 0.56,
   },
   dawn: {
-    bgTop: '#f39c9a',
-    bgBottom: '#ffe7cb',
-    hemiSky: 0xffd5bd,
-    hemiGround: 0xb78b72,
-    hemiInt: 1.1,
-    keyCol: 0xffcb8c,
-    keyInt: 2.1,
-    rimCol: 0xff8ab8,
-    rimInt: 0.95,
-    moteCol: 0xffd166,
-    turfCol: 0x8fc973,
-    stoneCol: 0xf7e9dc,
-    fillCol: 0xffe2d1,
+    bgTop: '#7a444d',
+    bgBottom: '#dfb394',
+    hemiSky: 0xffd2b8,
+    hemiGround: 0x6f4d43,
+    hemiInt: 1.08,
+    keyCol: 0xffc682,
+    keyInt: 2.15,
+    rimCol: 0xff9a6e,
+    rimInt: 1.05,
+    moteCol: 0xf6c96e,
+    turfCol: 0x453b4a,
+    stoneCol: 0xd9cbbd,
+    fillCol: 0xffe0cb,
     fillInt: 0.54,
   },
   starlight: {
-    bgTop: '#1a153a',
-    bgBottom: '#432e6e',
-    hemiSky: 0x9b86e8,
-    hemiGround: 0x3b2d56,
-    hemiInt: 0.98,
-    keyCol: 0xd9e8ff,
-    keyInt: 1.55,
-    rimCol: 0xff85c8,
-    rimInt: 1.15,
-    moteCol: 0xa2f5ff,
-    turfCol: 0x568b6b,
-    stoneCol: 0xc9c2df,
-    fillCol: 0xd0c6ff,
-    fillInt: 0.46,
+    bgTop: '#0b0e18',
+    bgBottom: '#1e2640',
+    hemiSky: 0x8d9ce8,
+    hemiGround: 0x1e2235,
+    hemiInt: 1.0,
+    keyCol: 0xdbe7ff,
+    keyInt: 1.65,
+    rimCol: 0xc89b3c,
+    rimInt: 1.25,
+    moteCol: 0x9de6ff,
+    turfCol: 0x1f2639,
+    stoneCol: 0x73798c,
+    fillCol: 0xbac7f0,
+    fillInt: 0.48,
   },
   boutique: {
-    bgTop: '#f2a2d0',
-    bgBottom: '#fff2f9',
-    hemiSky: 0xffe9f6,
-    hemiGround: 0xd9a0c4,
-    hemiInt: 1.24,
-    keyCol: 0xfff5fd,
-    keyInt: 1.95,
-    rimCol: 0xffd23f,
-    rimInt: 1.05,
-    moteCol: 0xffc6e8,
-    turfCol: 0xe88fc0,
-    stoneCol: 0xfff6fb,
-    fillCol: 0xfff0f8,
+    bgTop: '#1c1528',
+    bgBottom: '#3e2d50',
+    hemiSky: 0xf3dff0,
+    hemiGround: 0x4a3552,
+    hemiInt: 1.16,
+    keyCol: 0xfff3e6,
+    keyInt: 2.0,
+    rimCol: 0xe6ba46,
+    rimInt: 1.2,
+    moteCol: 0xf0cf7b,
+    turfCol: 0x261f33,
+    stoneCol: 0x9b8da3,
+    fillCol: 0xf2e4f0,
     fillInt: 0.58,
   },
   sakura: {
-    bgTop: '#f5bdd8',
-    bgBottom: '#fff6f9',
-    hemiSky: 0xffdced,
-    hemiGround: 0xa4ce9b,
-    hemiInt: 1.18,
-    keyCol: 0xfff4ea,
-    keyInt: 1.85,
-    rimCol: 0xff94c2,
-    rimInt: 0.95,
-    moteCol: 0xffb3d1,
-    turfCol: 0x96d98c,
-    stoneCol: 0xfef1f5,
-    fillCol: 0xffedf3,
-    fillInt: 0.55,
+    bgTop: '#4e3f5b',
+    bgBottom: '#cfb2bf',
+    hemiSky: 0xfce0ec,
+    hemiGround: 0x5c5266,
+    hemiInt: 1.14,
+    keyCol: 0xfff2e6,
+    keyInt: 1.9,
+    rimCol: 0xf4a8c4,
+    rimInt: 1.0,
+    moteCol: 0xf7d08a,
+    turfCol: 0x3b354a,
+    stoneCol: 0xded2d7,
+    fillCol: 0xfcebf2,
+    fillInt: 0.56,
   },
 };
 
@@ -176,18 +178,24 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
   lightingMood,
   cameraPreset,
   presetTrigger,
+  forceShowWings = false,
+  wingRevealScale,
   className = '',
 }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const lookRef = useRef(look);
   const emoteRef = useRef(emote);
   const moodRef = useRef(lightingMood);
+  const forceWingsRef = useRef(forceShowWings);
+  const wingRevealRef = useRef<number | undefined>(wingRevealScale);
   const camTargetRef = useRef({ ...PRESET_ANGLES[cameraPreset] });
   const isDraggingRef = useRef(false);
 
   lookRef.current = look;
   emoteRef.current = emote;
   moodRef.current = lightingMood;
+  forceWingsRef.current = forceShowWings;
+  wingRevealRef.current = wingRevealScale;
 
   useEffect(() => {
     camTargetRef.current = { ...PRESET_ANGLES[cameraPreset] };
@@ -266,8 +274,8 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
     const hemi = new THREE.HemisphereLight(0xdcf4ff, 0x9cd88c, 1.18);
     scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(0xfff8e6, 1.9);
-    keyLight.position.set(2.4, 4.2, 3.2);
+    const keyLight = new THREE.DirectionalLight(0xfff8e6, 2.05);
+    keyLight.position.set(2.2, 4.4, 2.8);
     if (!isSoftware) {
       keyLight.castShadow = true;
       keyLight.shadow.mapSize.set(1024, 1024);
@@ -275,97 +283,128 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
       keyLight.shadow.camera.far = 12;
       keyLight.shadow.camera.left = -2;
       keyLight.shadow.camera.right = 2;
-      keyLight.shadow.camera.top = 2.4;
+      keyLight.shadow.camera.top = 2.8;
       keyLight.shadow.camera.bottom = -1.2;
       keyLight.shadow.bias = -0.0008;
+      keyLight.shadow.normalBias = 0.022;
+      keyLight.shadow.radius = 2.0;
     }
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0xffe4f0, 0.75);
-    rimLight.position.set(-2.8, 2.2, -2.6);
+    const rimLight = new THREE.DirectionalLight(0xd8ecff, 1.25);
+    rimLight.position.set(-2.6, 2.4, -2.5);
     scene.add(rimLight);
 
-    // Gentle front fill eliminates harsh dark under-chin shadows on cheeks and outfits
-    const fillLight = new THREE.DirectionalLight(0xfff7f2, 0.52);
-    fillLight.position.set(-1.4, 1.15, 3.4);
+    // Soft sculpted front fill preserves crisp Nintendo cheek & outfit planes without flattening shadows
+    const fillLight = new THREE.DirectionalLight(0xfff6f0, 0.44);
+    fillLight.position.set(-1.5, 1.15, 3.2);
     scene.add(fillLight);
 
-    // Stylized Studio Pedestal (owned geometries/materials disposed on unmount)
+    // Carved Architectural Observatory Astrolabe Plinth (owned geometries/materials disposed on unmount)
     const studioGroup = new THREE.Group();
     scene.add(studioGroup);
 
-    const stoneGeo = new THREE.CylinderGeometry(1.18, 1.28, 0.16, 40);
-    const stoneMat = new THREE.MeshStandardMaterial({ color: 0xf7efe4, roughness: 0.78 });
+    const plinthProfile = [
+      new THREE.Vector2(0.0, -0.22),
+      new THREE.Vector2(1.36, -0.22),
+      new THREE.Vector2(1.34, -0.14),
+      new THREE.Vector2(1.26, -0.09),
+      new THREE.Vector2(1.24, -0.02),
+      new THREE.Vector2(1.16, 0.045),
+      new THREE.Vector2(0.0, 0.045),
+    ];
+    const stoneGeo = new THREE.LatheGeometry(plinthProfile, 48);
+    const stoneMat = new THREE.MeshPhysicalMaterial({
+      color: 0xd6cfc2,
+      roughness: 0.62,
+      metalness: 0.06,
+      clearcoat: 0.14,
+      clearcoatRoughness: 0.45,
+    });
     const stoneBase = new THREE.Mesh(stoneGeo, stoneMat);
-    stoneBase.position.y = -0.08;
     stoneBase.receiveShadow = true;
     studioGroup.add(stoneBase);
 
-    const turfGeo = new THREE.CylinderGeometry(1.12, 1.15, 0.08, 40);
+    const turfGeo = new THREE.CylinderGeometry(1.06, 1.08, 0.032, 48);
     const turfMat = new THREE.MeshPhysicalMaterial({
-      color: 0x86d97e,
-      roughness: 0.84,
-      sheen: 0.45,
-      sheenRoughness: 0.8,
-      sheenColor: new THREE.Color(0xc4f5ba),
+      color: 0x3b495e,
+      roughness: 0.42,
+      metalness: 0.12,
+      clearcoat: 0.28,
+      clearcoatRoughness: 0.28,
     });
     const turfTop = new THREE.Mesh(turfGeo, turfMat);
-    turfTop.position.y = 0.02;
+    turfTop.position.y = 0.045;
     turfTop.receiveShadow = true;
     studioGroup.add(turfTop);
 
-    const rimGeo = new THREE.TorusGeometry(1.14, 0.022, 10, 48);
+    const rimGeo = new THREE.TorusGeometry(1.15, 0.018, 12, 56);
     rimGeo.rotateX(Math.PI / 2);
     const rimMat = new THREE.MeshPhysicalMaterial({
-      color: 0xffd23f,
-      roughness: 0.28,
-      metalness: 0.45,
-      clearcoat: 0.55,
-      clearcoatRoughness: 0.16,
+      color: 0xd4a842,
+      roughness: 0.24,
+      metalness: 0.78,
+      clearcoat: 0.45,
+      clearcoatRoughness: 0.14,
     });
     const rimRing = new THREE.Mesh(rimGeo, rimMat);
-    rimRing.position.y = 0.055;
+    rimRing.position.y = 0.052;
     studioGroup.add(rimRing);
 
-    // Decorative 5-petal sculpted blossoms around pedestal rim (uses shared MOCHI_GEO petal/orb)
+    const innerRingGeo = new THREE.TorusGeometry(0.84, 0.009, 10, 56);
+    innerRingGeo.rotateX(Math.PI / 2);
+    const innerRing = new THREE.Mesh(innerRingGeo, rimMat);
+    innerRing.position.y = 0.062;
+    studioGroup.add(innerRing);
+
+    const tickGeo = new THREE.BoxGeometry(0.02, 0.008, 0.14);
+    for (let k = 0; k < 8; k++) {
+      const ka = (k / 8) * Math.PI * 2;
+      const tick = new THREE.Mesh(tickGeo, rimMat);
+      tick.position.set(Math.sin(ka) * 0.96, 0.062, Math.cos(ka) * 0.96);
+      tick.rotation.y = ka;
+      studioGroup.add(tick);
+    }
+
+    // Symmetrical gilded botanical alcoves around plinth perimeter (shared MOCHI_GEO petal/orb)
     const flowerMats = [
       new THREE.MeshPhysicalMaterial({
-        color: 0xff9ebb,
-        roughness: 0.48,
-        sheen: 0.4,
-        sheenColor: new THREE.Color(0xffd6e6),
+        color: 0xf4a8c4,
+        roughness: 0.46,
+        sheen: 0.45,
+        sheenColor: new THREE.Color(0xffe4ee),
       }),
       new THREE.MeshPhysicalMaterial({
-        color: 0xfff5c0,
-        roughness: 0.48,
-        sheen: 0.4,
+        color: 0xf5e3ae,
+        roughness: 0.46,
+        sheen: 0.45,
         sheenColor: new THREE.Color(0xffffff),
       }),
       new THREE.MeshPhysicalMaterial({
-        color: 0xa8e6ff,
-        roughness: 0.48,
-        sheen: 0.4,
-        sheenColor: new THREE.Color(0xe2f7ff),
+        color: 0x9cd2eb,
+        roughness: 0.46,
+        sheen: 0.45,
+        sheenColor: new THREE.Color(0xe2f5ff),
       }),
     ];
-    const pistilMat = new THREE.MeshStandardMaterial({ color: 0xffd23f, roughness: 0.36 });
+    const pistilMat = new THREE.MeshStandardMaterial({ color: 0xe6ba46, roughness: 0.28, metalness: 0.65 });
     for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * Math.PI * 2 + 0.45;
+      const a = (i / 6) * Math.PI * 2 + 0.52;
       const blossom = new THREE.Group();
-      blossom.position.set(Math.cos(a) * 0.94, 0.068, Math.sin(a) * 0.94);
+      blossom.position.set(Math.cos(a) * 1.12, 0.064, Math.sin(a) * 1.12);
       blossom.rotation.y = a * 1.3;
       const pMat = flowerMats[i % flowerMats.length];
       for (let p = 0; p < 5; p++) {
         const pa = (p / 5) * Math.PI * 2;
         const petal = new THREE.Mesh(MOCHI_GEO.flowerPetal, pMat);
-        petal.position.set(Math.cos(pa) * 0.036, 0.008, Math.sin(pa) * 0.036);
+        petal.position.set(Math.cos(pa) * 0.032, 0.006, Math.sin(pa) * 0.032);
         petal.rotation.set(Math.PI * 0.42, -pa + Math.PI / 2, 0);
-        petal.scale.setScalar(0.36);
+        petal.scale.setScalar(0.32);
         blossom.add(petal);
       }
       const center = new THREE.Mesh(MOCHI_GEO.orb, pistilMat);
-      center.position.y = 0.018;
-      center.scale.set(0.24, 0.16, 0.24);
+      center.position.y = 0.015;
+      center.scale.set(0.22, 0.14, 0.22);
       blossom.add(center);
       studioGroup.add(blossom);
     }
@@ -596,6 +635,8 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
         facingYaw: 0,
         scale: 1,
         emoteAnim: curEmote,
+        forceShowWings: forceWingsRef.current,
+        wingRevealScale: wingRevealRef.current,
       });
 
       const compId = curLook.companion ?? 'gloom';
@@ -627,6 +668,8 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
       turfGeo.dispose();
       turfMat.dispose();
       rimGeo.dispose();
+      innerRingGeo.dispose();
+      tickGeo.dispose();
       rimMat.dispose();
       flowerMats.forEach((m) => m.dispose());
       pistilMat.dispose();

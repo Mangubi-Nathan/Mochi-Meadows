@@ -74,80 +74,84 @@ const ROOM_LOCAL_BOUNDS: Record<
   tea_loft: { minX: 7.0, maxX: 19.0, minZ: -13.0, maxZ: -0.2, floorPadX: 1.2, floorPadZ: 1.1, elevY: HOUSE_LOFT_ELEVATION },
 };
 
-// Partition walls with extra-wide 3.0-unit arched doorways + furniture footprints.
+// Partition walls with grand 3.6–4.4 unit timber colonnade archways + cohesive furniture footprints.
 // Colliders are cleanly separated by elevation floorY (1F <= 1.8 vs 2F >= 2.0) and never pinch stairways!
 const INTERIOR_COLLIDERS: LocalBoxCollider[] = [
   // === 1F PARTITIONS (only active at ground height or full height where wall rises cleanly) ===
-  // North-South partition x = -7.0: doorway at z = -6.5 (-8.0..-5.0) and z = +6.5 (+5.0..+8.0)
-  { minX: -7.24, maxX: -6.76, minZ: -13.0, maxZ: -8.0, maxFloor: 2.0 },
-  { minX: -7.24, maxX: -6.76, minZ: -5.0, maxZ: 5.0, maxFloor: 2.0 },
-  { minX: -7.24, maxX: -6.76, minZ: 8.0, maxZ: 13.0, maxFloor: 2.0 },
+  // North-South partition x = -7.0: Bedroom<->Study arch at z = -6.5 (-8.3..-4.7), Kitchen<->Living arch at z = +9.0 (+7.0..+11.0)
+  { minX: -7.24, maxX: -6.76, minZ: -13.0, maxZ: -8.3, maxFloor: 2.0 },
+  { minX: -7.24, maxX: -6.76, minZ: -4.7, maxZ: 7.0, maxFloor: 2.0 },
+  { minX: -7.24, maxX: -6.76, minZ: 11.0, maxZ: 13.0, maxFloor: 2.0 },
 
-  // North-South partition x = +7.0: doorway at z = -6.5 (-8.0..-5.0) and z = +8.5 (+7.0..+10.0)
-  { minX: 6.76, maxX: 7.24, minZ: -13.0, maxZ: -8.0, maxFloor: 2.0 },
-  { minX: 6.76, maxX: 7.24, minZ: -5.0, maxZ: 7.0, maxFloor: 2.0 },
-  { minX: 6.76, maxX: 7.24, minZ: 10.0, maxZ: 13.0, maxFloor: 2.0 },
+  // North-South partition x = +7.0: Study<->Bath arch at z = -6.5 (-8.3..-4.7), Living<->Dining arch at z = +8.5 (+6.5..+10.5)
+  { minX: 6.76, maxX: 7.24, minZ: -13.0, maxZ: -8.3, maxFloor: 2.0 },
+  { minX: 6.76, maxX: 7.24, minZ: -4.7, maxZ: 6.5, maxFloor: 2.0 },
+  { minX: 6.76, maxX: 7.24, minZ: 10.5, maxZ: 13.0, maxFloor: 2.0 },
 
-  // East Wing conservatory glass partition x = +19.0 (z: -13..+13): doorways at z = -6.5 and z = +6.5
-  { minX: 18.76, maxX: 19.24, minZ: -13.0, maxZ: -8.0 },
-  { minX: 18.76, maxX: 19.24, minZ: -5.0, maxZ: 5.0 },
-  { minX: 18.76, maxX: 19.24, minZ: 8.0, maxZ: 13.0 },
+  // East Wing conservatory glass partition x = +19.0 (z: -13..+13): French doorways at z = -6.5 (-8.5..-4.5) and z = +6.5 (+4.3..+8.7)
+  { minX: 18.76, maxX: 19.24, minZ: -13.0, maxZ: -8.5 },
+  { minX: 18.76, maxX: 19.24, minZ: -4.5, maxZ: 4.3 },
+  { minX: 18.76, maxX: 19.24, minZ: 8.7, maxZ: 13.0 },
 
-  // East-West partition z = 0: doorways at x = -13.0 (-14.5..-11.5), x = -1.5 (-3.0..0.0), x = +13.0 (+11.5..+14.5)
-  // Notice: stairwell occupies x = +3.85..+6.76 across z = +5.8..-0.2! Guard Study back-under-stairs at z = -0.35 (maxFloor 1.6)
-  { minX: -19.0, maxX: -14.5, minZ: -0.24, maxZ: 0.24, maxFloor: 2.0 },
-  { minX: -11.5, maxX: -3.0, minZ: -0.24, maxZ: 0.24, maxFloor: 2.0 },
-  { minX: 0.0, maxX: 3.82, minZ: -0.24, maxZ: 0.24, maxFloor: 2.0 },
+  // East-West partition z = 0: arches at x = -13.0 (-14.8..-11.2), x = -1.5 (-3.4..+0.4), x = +13.0 (+11.1..+14.9)
+  // Stairwell occupies x = +3.85..+6.76 across z = +5.8..-0.2! Guard Study back-under-stairs at z = -0.35 (maxFloor 1.45)
+  { minX: -19.0, maxX: -14.8, minZ: -0.24, maxZ: 0.24, maxFloor: 2.0 },
+  { minX: -11.2, maxX: -3.4, minZ: -0.24, maxZ: 0.24, maxFloor: 2.0 },
+  { minX: 0.4, maxX: 3.82, minZ: -0.24, maxZ: 0.24, maxFloor: 2.0 },
   { minX: 3.85, maxX: 6.76, minZ: -0.5, maxZ: -0.1, maxFloor: 1.45 }, // Prevents ground Study walking under top stair tread, NEVER blocks 2F descent!
-  { minX: 7.24, maxX: 11.5, minZ: -0.24, maxZ: 0.24, maxFloor: 2.0 },
-  { minX: 14.5, maxX: 19.0, minZ: -0.24, maxZ: 0.24, maxFloor: 2.0 },
+  { minX: 7.24, maxX: 11.1, minZ: -0.24, maxZ: 0.24, maxFloor: 2.0 },
+  { minX: 14.9, maxX: 19.0, minZ: -0.24, maxZ: 0.24, maxFloor: 2.0 },
 
   // Grand Atrium Staircase left-side balustrade rail ONLY (x = +3.72, z = -0.15 .. +5.55)
-  // Bottom approach at z >= +5.8 and Top landing at z <= -0.2 are 100% open & wide (2.65 units wide)!
   { minX: 3.58, maxX: 3.86, minZ: -0.15, maxZ: 5.55, minFloor: 0, maxFloor: 3.9 },
 
-  // === 1F FURNITURE: LIVING ATRIUM (x: -7..+7, z: 0..+13) ===
-  { minX: -6.75, maxX: -4.85, minZ: 2.1, maxZ: 4.1, maxFloor: 2.0 }, // Brick Hearth Fireplace
-  { minX: -2.4, maxX: 1.0, minZ: 2.35, maxZ: 3.65, maxFloor: 2.0 }, // Cloud Sofa
-  { minX: -5.3, maxX: -3.2, minZ: 7.9, maxZ: 9.7, maxFloor: 2.0 }, // Parlour Piano & Bench
-  { minX: -5.3, maxX: -3.95, minZ: 5.5, maxZ: 6.9, maxFloor: 2.0 }, // Wingback Armchair
-  { minX: -1.65, maxX: 0.25, minZ: 5.05, maxZ: 6.05, maxFloor: 2.0 }, // Cedar Coffee Table
-  { minX: 1.25, maxX: 2.35, minZ: 7.6, maxZ: 8.8, maxFloor: 2.0 }, // Carousel Music Box Table
-  { minX: -2.7, maxX: -1.7, minZ: 5.2, maxZ: 6.2, maxFloor: 2.0 }, // Velvet Cushion
-  { minX: 4.8, maxX: 6.1, minZ: 10.6, maxZ: 11.9, maxFloor: 2.0 }, // Corner Blossom Tree
+  // === 1F FURNITURE: HEARTH-CENTERED LIVING ATRIUM (x: -7..+7, z: 0..+13) ===
+  { minX: -6.8, maxX: -4.9, minZ: 3.4, maxZ: 5.4, maxFloor: 2.0 }, // Brick Hearth Fireplace
+  { minX: -2.32, maxX: -1.18, minZ: 2.85, maxZ: 5.95, maxFloor: 2.0 }, // Cloud Sofa facing West into Fireplace
+  { minX: -4.32, maxX: -3.48, minZ: 3.62, maxZ: 5.18, maxFloor: 2.0 }, // Cedar Coffee Table on Hearth Rug
+  { minX: -4.55, maxX: -3.35, minZ: 6.25, maxZ: 7.45, maxFloor: 2.0 }, // Wingback Hearth Armchair
+  { minX: -4.4, maxX: -3.4, minZ: 1.55, maxZ: 2.55, maxFloor: 2.0 }, // Velvet Hearth Cushion
+  { minX: -5.15, maxX: -3.25, minZ: 10.5, maxZ: 12.05, maxFloor: 2.0 }, // Rosewood Parlour Piano & Bench (SW bay)
+  { minX: 1.8, maxX: 2.9, minZ: 9.1, maxZ: 10.1, maxFloor: 2.0 }, // Carousel Music Box Table
+  { minX: 4.9, maxX: 6.1, minZ: 10.8, maxZ: 12.0, maxFloor: 2.0 }, // Corner Blossom Tree
 
-  // === 1F FURNITURE: KITCHEN & PATISSERIE (x: -19..-7, z: 0..+13) ===
-  { minX: -18.7, maxX: -8.2, minZ: 0.55, maxZ: 2.05, maxFloor: 2.0 }, // Kitchen Counter, Oven, Kettle, Spice Rack
+  // === 1F FURNITURE: L-SHAPED KITCHEN & BREAKFAST NOOK (x: -19..-7, z: 0..+13) ===
+  { minX: -18.6, maxX: -8.5, minZ: 0.55, maxZ: 2.05, maxFloor: 2.0 }, // North Counter, Oven, Kettle, Spice Rack
+  { minX: -18.8, maxX: -17.3, minZ: 2.1, maxZ: 5.9, maxFloor: 2.0 }, // L-Return Pantry & Herb Counter
   { minX: -18.7, maxX: -16.9, minZ: 6.2, maxZ: 8.2, maxFloor: 2.0 }, // Cold-Mist Icebox
-  { minX: -14.2, maxX: -10.8, minZ: 5.5, maxZ: 7.7, maxFloor: 2.0 }, // Baking Island & Dining Table
+  { minX: -13.8, maxX: -11.0, minZ: 7.3, maxZ: 9.1, maxFloor: 2.0 }, // Baking Island & Breakfast Nook Table
+  { minX: -14.1, maxX: -10.9, minZ: 11.75, maxZ: 12.85, maxFloor: 2.0 }, // South Kitchen Window Seat
 
   // === 1F FURNITURE: DINING BANQUET HALL (x: +7..+19, z: 0..+13) ===
-  { minX: 10.9, maxX: 15.1, minZ: 5.1, maxZ: 7.9, maxFloor: 2.0 }, // Grand Oak Banquet Table
-  { minX: 16.9, maxX: 18.4, minZ: 4.8, maxZ: 8.2, maxFloor: 2.0 }, // China Hutch Display Cabinet
-  { minX: 11.2, maxX: 14.8, minZ: 0.7, maxZ: 2.1, maxFloor: 2.0 }, // Dessert Buffet Sideboard
+  { minX: 11.0, maxX: 15.0, minZ: 5.6, maxZ: 8.0, maxFloor: 2.0 }, // Grand Oak Banquet Table
+  { minX: 15.1, maxX: 18.1, minZ: 0.7, maxZ: 2.0, maxFloor: 2.0 }, // Porcelain China Hutch (North-East wall, keeping Conservatory doors open!)
+  { minX: 9.2, maxX: 12.0, minZ: 0.7, maxZ: 1.9, maxFloor: 2.0 }, // Dessert Buffet Sideboard (North-West wall)
 
   // === 1F FURNITURE: BEDROOM SUITE (x: -19..-7, z: -13..0) ===
-  { minX: -18.5, maxX: -16.5, minZ: -10.6, maxZ: -8.0, maxFloor: 2.0 }, // Carved Wardrobe
-  { minX: -14.8, maxX: -11.2, minZ: -11.5, maxZ: -7.9, maxFloor: 2.0 }, // Canopy Four-Poster Bed
-  { minX: -10.2, maxX: -8.6, minZ: -11.0, maxZ: -9.4, maxFloor: 2.0 }, // Nightstand Lamp
-  { minX: -18.4, maxX: -16.1, minZ: -4.2, maxZ: -2.4, maxFloor: 2.0 }, // Pearl Vanity Mirror Dresser
-  { minX: -11.2, maxX: -9.7, minZ: -4.5, maxZ: -3.1, maxFloor: 2.0 }, // Moon Pouf
+  { minX: -14.75, maxX: -11.25, minZ: -11.6, maxZ: -8.0, maxFloor: 2.0 }, // Canopy Four-Poster Bed
+  { minX: -10.1, maxX: -8.7, minZ: -11.0, maxZ: -9.6, maxFloor: 2.0 }, // East Nightstand Lamp & Firefly Jar
+  { minX: -17.3, maxX: -15.9, minZ: -11.0, maxZ: -9.6, maxFloor: 2.0 }, // West Matching Book Nightstand
+  { minX: -18.8, maxX: -17.5, minZ: -7.5, maxZ: -4.9, maxFloor: 2.0 }, // West Cushioned Bay Window Seat
+  { minX: -18.6, maxX: -16.4, minZ: -3.8, maxZ: -1.2, maxFloor: 2.0 }, // Carved Wardrobe (SW dressing nook)
+  { minX: -9.0, maxX: -7.6, minZ: -3.6, maxZ: -1.4, maxFloor: 2.0 }, // Pearl Vanity Mirror Dresser (SE dressing wall)
+  { minX: -11.4, maxX: -10.2, minZ: -4.2, maxZ: -3.0, maxFloor: 2.0 }, // Moon Pouf
 
   // === 1F FURNITURE: STUDY & LIBRARY (x: -7..+7, z: -13..0) ===
-  { minX: -5.4, maxX: -3.0, minZ: -12.6, maxZ: -11.4, maxFloor: 2.0 }, // West Bookcase
-  { minX: -1.2, maxX: 1.2, minZ: -12.6, maxZ: -11.4, maxFloor: 2.0 }, // Center Bookcase
-  { minX: 3.0, maxX: 5.4, minZ: -12.6, maxZ: -11.4, maxFloor: 2.0 }, // East Bookcase
-  { minX: -1.4, maxX: 1.4, minZ: -6.1, maxZ: -4.3, maxFloor: 2.0 }, // Song Weaver Desk
-  { minX: -0.6, maxX: 0.6, minZ: -4.0, maxZ: -3.1, maxFloor: 2.0 }, // Study Chair
-  { minX: -5.4, maxX: -4.0, minZ: -4.1, maxZ: -2.7, maxFloor: 2.0 }, // Armillary Globe
-  { minX: -5.5, maxX: -4.0, minZ: -8.0, maxZ: -6.4, maxFloor: 2.0 }, // Scroll Bureau
+  { minX: -5.5, maxX: -2.9, minZ: -12.6, maxZ: -11.4, maxFloor: 2.0 }, // West Bookcase
+  { minX: -1.3, maxX: 1.3, minZ: -12.6, maxZ: -11.4, maxFloor: 2.0 }, // Center Bookcase
+  { minX: 2.9, maxX: 5.5, minZ: -12.6, maxZ: -11.4, maxFloor: 2.0 }, // East Bookcase
+  { minX: -1.4, maxX: 1.4, minZ: -6.4, maxZ: -4.8, maxFloor: 2.0 }, // Song Weaver Desk
+  { minX: -0.55, maxX: 0.55, minZ: -4.35, maxZ: -3.45, maxFloor: 2.0 }, // Study Chair
+  { minX: -5.5, maxX: -4.3, minZ: -3.6, maxZ: -2.4, maxFloor: 2.0 }, // Armillary Globe
+  { minX: -5.5, maxX: -4.3, minZ: -9.4, maxZ: -8.2, maxFloor: 2.0 }, // Scroll Bureau
+  { minX: 3.6, maxX: 5.2, minZ: -9.7, maxZ: -8.7, maxFloor: 2.0 }, // East Library Reading Settee
 
-  // === 1F FURNITURE: BATH & REEF SPA (x: +7..+19, z: -13..0) ===
-  { minX: 8.8, maxX: 11.2, minZ: -12.5, maxZ: -10.8, maxFloor: 2.0 }, // Vanity Sink & Gold Mirror
-  { minX: 14.5, maxX: 16.3, minZ: -11.6, maxZ: -10.0, maxFloor: 2.0 }, // Incense Table
-  { minX: 10.6, maxX: 13.8, minZ: -7.5, maxZ: -4.7, maxFloor: 2.0 }, // Cedar Soaking Tub
-  { minX: 9.0, maxX: 10.1, minZ: -6.6, maxZ: -5.5, maxFloor: 2.0 }, // Bath Stool
-  { minX: 16.9, maxX: 18.6, minZ: -4.6, maxZ: -0.6, maxFloor: 2.0 }, // Wall Reef Aquarium
+  // === 1F FURNITURE: HINOKI BATHHOUSE & REEF SPA (x: +7..+19, z: -13..0) ===
+  { minX: 9.2, maxX: 11.6, minZ: -12.5, maxZ: -10.8, maxFloor: 2.0 }, // Vanity Sink & Gold Mirror
+  { minX: 14.5, maxX: 16.3, minZ: -11.8, maxZ: -10.2, maxFloor: 2.0 }, // Incense Shrine Table
+  { minX: 11.5, maxX: 14.9, minZ: -7.2, maxZ: -4.4, maxFloor: 2.0 }, // Cedar Soaking Tub on Slatted Dais
+  { minX: 10.1, maxX: 11.1, minZ: -6.3, maxZ: -5.3, maxFloor: 2.0 }, // Bath Stool
+  { minX: 7.4, maxX: 8.8, minZ: -4.5, maxZ: -0.5, maxFloor: 2.0 }, // West-Wall Glowing Coral Reef Aquarium (facing East!)
 
   // === 1F FURNITURE: BOTANICAL SUNROOM (x: +19..+28, z: -13..+13) ===
   { minX: 20.5, maxX: 26.6, minZ: -11.8, maxZ: -10.1, maxFloor: 2.0 }, // Planter Potting Bench
@@ -272,70 +276,70 @@ export const HOUSE_INTERACTABLES: HouseInteractable[] = [
     label: 'Hearth Fire',
     icon: '🔥',
     room: 'living',
-    localX: -5.0,
-    localZ: 3.1,
+    localX: -4.85,
+    localZ: 4.4,
     radius: 2.2,
-    poseSpot: { mode: 'tend_fire', localX: -4.45, localZ: 3.1, elevationY: 0, facingYaw: -Math.PI / 2, exitLocalX: -4.3, exitLocalZ: 3.1 },
+    poseSpot: { mode: 'tend_fire', localX: -4.55, localZ: 4.4, elevationY: 0, facingYaw: -Math.PI / 2, exitLocalX: -4.48, exitLocalZ: 5.55 },
   },
   {
     id: 'check_clock',
     label: 'Mantel Clock',
     icon: '🕰️',
     room: 'living',
-    localX: -4.4,
-    localZ: 3.8,
+    localX: -4.5,
+    localZ: 5.1,
     radius: 1.75,
-    poseSpot: { mode: 'clock', localX: -4.45, localZ: 3.1, elevationY: 0, facingYaw: -Math.PI / 2, exitLocalX: -4.3, exitLocalZ: 3.1 },
+    poseSpot: { mode: 'clock', localX: -4.55, localZ: 4.4, elevationY: 0, facingYaw: -Math.PI / 2, exitLocalX: -4.48, exitLocalZ: 5.55 },
   },
   {
     id: 'lounge_sofa',
     label: 'Sit on Cloud Sofa',
     icon: '🛋️',
     room: 'living',
-    localX: -0.7,
-    localZ: 4.1,
-    radius: 2.0,
-    poseSpot: { mode: 'sit', localX: -0.7, localZ: 3.0, elevationY: 0.49, facingYaw: 0.1, exitLocalX: -0.7, exitLocalZ: 4.35 },
+    localX: -2.85,
+    localZ: 4.4,
+    radius: 2.1,
+    poseSpot: { mode: 'sit', localX: -1.9, localZ: 4.4, elevationY: 0.49, facingYaw: -Math.PI / 2, exitLocalX: -2.9, exitLocalZ: 5.65 },
   },
   {
     id: 'sit_hearth_chair',
     label: 'Sit in Hearth Armchair',
     icon: '🪑',
     room: 'living',
-    localX: -4.1,
-    localZ: 6.7,
+    localX: -3.25,
+    localZ: 6.85,
     radius: 1.9,
-    poseSpot: { mode: 'sit', localX: -4.65, localZ: 6.2, elevationY: 0.44, facingYaw: 2.35, exitLocalX: -3.55, exitLocalZ: 6.95 },
+    poseSpot: { mode: 'sit', localX: -3.95, localZ: 6.85, elevationY: 0.44, facingYaw: -2.45, exitLocalX: -2.9, exitLocalZ: 6.85 },
   },
   {
     id: 'sit_cushion',
     label: 'Sit on Velvet Cushion',
     icon: '🟣',
     room: 'living',
-    localX: -2.2,
-    localZ: 5.7,
+    localX: -3.9,
+    localZ: 2.05,
     radius: 1.65,
-    poseSpot: { mode: 'sit', localX: -2.2, localZ: 5.7, elevationY: 0.25, facingYaw: -0.5, exitLocalX: -2.2, exitLocalZ: 6.9 },
+    poseSpot: { mode: 'sit', localX: -3.9, localZ: 2.05, elevationY: 0.25, facingYaw: -0.75, exitLocalX: -2.9, exitLocalZ: 2.05 },
   },
   {
     id: 'play_piano',
     label: 'Play Parlour Piano',
     icon: '🎹',
     room: 'living',
-    localX: -4.1,
-    localZ: 9.8,
+    localX: -4.2,
+    localZ: 10.1,
     radius: 2.0,
-    poseSpot: { mode: 'piano', localX: -3.89, localZ: 9.27, elevationY: 0.49, facingYaw: -2.618, exitLocalX: -2.8, exitLocalZ: 9.85 },
+    poseSpot: { mode: 'piano', localX: -4.2, localZ: 10.73, elevationY: 0.49, facingYaw: 0, exitLocalX: -4.2, exitLocalZ: 9.75 },
   },
   {
     id: 'play_music_box',
     label: 'Play Music Box',
     icon: '🎠',
     room: 'living',
-    localX: 1.8,
-    localZ: 9.1,
+    localX: 2.35,
+    localZ: 8.65,
     radius: 1.9,
-    poseSpot: { mode: 'wind_box', localX: 1.8, localZ: 9.1, elevationY: 0, facingYaw: Math.PI, exitLocalX: 1.8, exitLocalZ: 9.3 },
+    poseSpot: { mode: 'wind_box', localX: 2.35, localZ: 8.65, elevationY: 0, facingYaw: 0, exitLocalX: 2.35, exitLocalZ: 8.45 },
   },
 
   // === KITCHEN & PATISSERIE (x: -19..-7, z: 0..+13) ===
@@ -344,30 +348,30 @@ export const HOUSE_INTERACTABLES: HouseInteractable[] = [
     label: 'Cloud Pastry Oven',
     icon: '🧁',
     room: 'kitchen',
-    localX: -15.6,
+    localX: -15.5,
     localZ: 2.45,
     radius: 2.0,
-    poseSpot: { mode: 'cook', localX: -15.6, localZ: 2.45, elevationY: 0, facingYaw: Math.PI, exitLocalX: -15.6, exitLocalZ: 2.6 },
+    poseSpot: { mode: 'cook', localX: -15.5, localZ: 2.45, elevationY: 0, facingYaw: Math.PI, exitLocalX: -15.5, exitLocalZ: 2.6 },
   },
   {
     id: 'brew_tea',
     label: 'Steep Copper Kettle',
     icon: '🫖',
     room: 'kitchen',
-    localX: -12.6,
+    localX: -12.3,
     localZ: 2.45,
     radius: 2.0,
-    poseSpot: { mode: 'brew', localX: -12.6, localZ: 2.45, elevationY: 0, facingYaw: Math.PI, exitLocalX: -12.6, exitLocalZ: 2.6 },
+    poseSpot: { mode: 'brew', localX: -12.3, localZ: 2.45, elevationY: 0, facingYaw: Math.PI, exitLocalX: -12.3, exitLocalZ: 2.6 },
   },
   {
     id: 'open_pantry',
     label: 'Pantry & Spice Shelf',
     icon: '🫙',
     room: 'kitchen',
-    localX: -9.6,
+    localX: -9.8,
     localZ: 2.45,
     radius: 1.9,
-    poseSpot: { mode: 'pantry', localX: -9.6, localZ: 2.45, elevationY: 0, facingYaw: Math.PI, exitLocalX: -9.6, exitLocalZ: 2.6 },
+    poseSpot: { mode: 'pantry', localX: -9.8, localZ: 2.45, elevationY: 0, facingYaw: Math.PI, exitLocalX: -9.8, exitLocalZ: 2.6 },
   },
   {
     id: 'icebox_snack',
@@ -384,20 +388,20 @@ export const HOUSE_INTERACTABLES: HouseInteractable[] = [
     label: 'Sit at Kitchen Bar (East)',
     icon: '🥐',
     room: 'kitchen',
-    localX: -10.3,
-    localZ: 6.6,
+    localX: -10.2,
+    localZ: 8.2,
     radius: 1.85,
-    poseSpot: { mode: 'sit', localX: -10.6, localZ: 6.6, elevationY: 0.48, facingYaw: -Math.PI / 2, exitLocalX: -9.7, exitLocalZ: 6.6 },
+    poseSpot: { mode: 'sit', localX: -10.5, localZ: 8.2, elevationY: 0.48, facingYaw: -Math.PI / 2, exitLocalX: -9.6, exitLocalZ: 8.2 },
   },
   {
     id: 'sit_dining_west',
     label: 'Sit at Kitchen Bar (West)',
     icon: '🍯',
     room: 'kitchen',
-    localX: -14.7,
-    localZ: 6.6,
+    localX: -14.6,
+    localZ: 8.2,
     radius: 1.85,
-    poseSpot: { mode: 'sit', localX: -14.4, localZ: 6.6, elevationY: 0.48, facingYaw: Math.PI / 2, exitLocalX: -15.3, exitLocalZ: 6.6 },
+    poseSpot: { mode: 'sit', localX: -14.3, localZ: 8.2, elevationY: 0.48, facingYaw: Math.PI / 2, exitLocalX: -15.2, exitLocalZ: 8.2 },
   },
 
   // === DINING BANQUET HALL (x: +7..+19, z: 0..+13) ===
@@ -407,9 +411,9 @@ export const HOUSE_INTERACTABLES: HouseInteractable[] = [
     icon: '🍽️',
     room: 'dining',
     localX: 13.0,
-    localZ: 8.3,
+    localZ: 8.6,
     radius: 2.3,
-    poseSpot: { mode: 'feast', localX: 13.0, localZ: 4.9, elevationY: 0.48, facingYaw: 0, exitLocalX: 13.0, exitLocalZ: 3.9 },
+    poseSpot: { mode: 'feast', localX: 13.0, localZ: 5.1, elevationY: 0.48, facingYaw: 0, exitLocalX: 13.0, exitLocalZ: 4.1 },
   },
   {
     id: 'sit_dining_chair',
@@ -417,19 +421,19 @@ export const HOUSE_INTERACTABLES: HouseInteractable[] = [
     icon: '🪑',
     room: 'dining',
     localX: 13.0,
-    localZ: 4.5,
+    localZ: 4.6,
     radius: 1.9,
-    poseSpot: { mode: 'sit', localX: 13.0, localZ: 4.9, elevationY: 0.48, facingYaw: 0, exitLocalX: 13.0, exitLocalZ: 3.9 },
+    poseSpot: { mode: 'sit', localX: 13.0, localZ: 5.1, elevationY: 0.48, facingYaw: 0, exitLocalX: 13.0, exitLocalZ: 4.1 },
   },
   {
     id: 'admire_china',
     label: 'Porcelain Hutch',
     icon: '🏺',
     room: 'dining',
-    localX: 16.4,
-    localZ: 6.5,
+    localX: 16.6,
+    localZ: 2.55,
     radius: 2.0,
-    poseSpot: { mode: 'china', localX: 16.4, localZ: 6.5, elevationY: 0, facingYaw: Math.PI / 2, exitLocalX: 16.2, exitLocalZ: 6.5 },
+    poseSpot: { mode: 'china', localX: 16.6, localZ: 2.55, elevationY: 0, facingYaw: Math.PI, exitLocalX: 16.6, exitLocalZ: 2.75 },
   },
 
   // === BEDROOM SUITE (x: -19..-7, z: -13..0) ===
@@ -441,17 +445,17 @@ export const HOUSE_INTERACTABLES: HouseInteractable[] = [
     localX: -13.0,
     localZ: -7.2,
     radius: 2.4,
-    poseSpot: { mode: 'sleep', localX: -13.0, localZ: -9.7, elevationY: 0.82, facingYaw: 0, exitLocalX: -13.0, exitLocalZ: -7.0 },
+    poseSpot: { mode: 'sleep', localX: -13.0, localZ: -9.8, elevationY: 0.82, facingYaw: 0, exitLocalX: -13.0, exitLocalZ: -7.1 },
   },
   {
     id: 'open_wardrobe',
     label: 'Carved Wardrobe',
     icon: '👒',
     room: 'bedroom',
-    localX: -16.0,
-    localZ: -9.3,
+    localX: -15.95,
+    localZ: -2.5,
     radius: 2.0,
-    poseSpot: { mode: 'wardrobe', localX: -16.0, localZ: -9.3, elevationY: 0, facingYaw: -Math.PI / 2, exitLocalX: -15.85, exitLocalZ: -9.3 },
+    poseSpot: { mode: 'wardrobe', localX: -15.95, localZ: -2.5, elevationY: 0, facingYaw: -Math.PI / 2, exitLocalX: -15.8, exitLocalZ: -2.5 },
   },
   {
     id: 'toggle_lamp',
@@ -459,29 +463,29 @@ export const HOUSE_INTERACTABLES: HouseInteractable[] = [
     icon: '💡',
     room: 'bedroom',
     localX: -9.4,
-    localZ: -9.0,
+    localZ: -9.1,
     radius: 1.9,
-    poseSpot: { mode: 'incense', localX: -9.4, localZ: -9.0, elevationY: 0, facingYaw: Math.PI, exitLocalX: -9.4, exitLocalZ: -8.85 },
+    poseSpot: { mode: 'incense', localX: -9.4, localZ: -9.1, elevationY: 0, facingYaw: Math.PI, exitLocalX: -9.4, exitLocalZ: -8.9 },
   },
   {
     id: 'use_dresser',
     label: 'Pearl Vanity Mirror',
     icon: '🪞',
     room: 'bedroom',
-    localX: -15.65,
-    localZ: -3.3,
+    localX: -9.45,
+    localZ: -2.5,
     radius: 2.0,
-    poseSpot: { mode: 'mirror', localX: -15.65, localZ: -3.3, elevationY: 0, facingYaw: -Math.PI / 2, exitLocalX: -15.45, exitLocalZ: -3.3 },
+    poseSpot: { mode: 'mirror', localX: -9.45, localZ: -2.5, elevationY: 0, facingYaw: Math.PI / 2, exitLocalX: -9.65, exitLocalZ: -2.5 },
   },
   {
     id: 'sit_bedroom_pouf',
     label: 'Sit on Moon Pouf',
     icon: '🌙',
     room: 'bedroom',
-    localX: -10.45,
-    localZ: -3.8,
+    localX: -10.8,
+    localZ: -3.6,
     radius: 1.75,
-    poseSpot: { mode: 'sit', localX: -10.45, localZ: -3.8, elevationY: 0.34, facingYaw: 0.3, exitLocalX: -10.45, exitLocalZ: -2.4 },
+    poseSpot: { mode: 'sit', localX: -10.8, localZ: -3.6, elevationY: 0.34, facingYaw: 0.3, exitLocalX: -10.8, exitLocalZ: -2.3 },
   },
 
   // === STUDY & LIBRARY (x: -7..+7, z: -13..0) ===
@@ -491,9 +495,9 @@ export const HOUSE_INTERACTABLES: HouseInteractable[] = [
     icon: '🎼',
     room: 'study',
     localX: 0.0,
-    localZ: -6.4,
+    localZ: -6.8,
     radius: 2.0,
-    poseSpot: { mode: 'write', localX: 0.0, localZ: -3.55, elevationY: 0.46, facingYaw: Math.PI, exitLocalX: -1.4, exitLocalZ: -2.9 },
+    poseSpot: { mode: 'write', localX: 0.0, localZ: -3.9, elevationY: 0.46, facingYaw: Math.PI, exitLocalX: -1.45, exitLocalZ: -3.2 },
   },
   {
     id: 'sit_study',
@@ -501,9 +505,9 @@ export const HOUSE_INTERACTABLES: HouseInteractable[] = [
     icon: '📖',
     room: 'study',
     localX: 0.0,
-    localZ: -2.7,
+    localZ: -3.0,
     radius: 1.9,
-    poseSpot: { mode: 'read', localX: 0.0, localZ: -3.55, elevationY: 0.46, facingYaw: Math.PI, exitLocalX: -1.4, exitLocalZ: -2.9 },
+    poseSpot: { mode: 'read', localX: 0.0, localZ: -3.9, elevationY: 0.46, facingYaw: Math.PI, exitLocalX: -1.45, exitLocalZ: -3.2 },
   },
   {
     id: 'read_book',
@@ -520,20 +524,20 @@ export const HOUSE_INTERACTABLES: HouseInteractable[] = [
     label: 'Spin Starlight Globe',
     icon: '🔮',
     room: 'study',
-    localX: -3.8,
-    localZ: -3.4,
+    localX: -3.85,
+    localZ: -3.0,
     radius: 2.0,
-    poseSpot: { mode: 'spin_globe', localX: -3.65, localZ: -3.4, elevationY: 0, facingYaw: -Math.PI / 2, exitLocalX: -3.5, exitLocalZ: -3.4 },
+    poseSpot: { mode: 'spin_globe', localX: -3.85, localZ: -3.0, elevationY: 0, facingYaw: -Math.PI / 2, exitLocalX: -3.7, exitLocalZ: -3.0 },
   },
   {
     id: 'craft_scroll',
     label: 'Calligraphy Table',
     icon: '📜',
     room: 'study',
-    localX: -3.8,
-    localZ: -7.2,
+    localX: -3.85,
+    localZ: -8.8,
     radius: 2.0,
-    poseSpot: { mode: 'write', localX: -3.65, localZ: -7.2, elevationY: 0, facingYaw: -Math.PI / 2, exitLocalX: -3.5, exitLocalZ: -7.2 },
+    poseSpot: { mode: 'write', localX: -3.85, localZ: -8.8, elevationY: 0, facingYaw: -Math.PI / 2, exitLocalX: -3.7, exitLocalZ: -8.8 },
   },
 
   // === BATH & REEF SPA (x: +7..+19, z: -13..0) ===
@@ -542,10 +546,10 @@ export const HOUSE_INTERACTABLES: HouseInteractable[] = [
     label: 'Look in Gold Bath Mirror',
     icon: '🪞',
     room: 'bath',
-    localX: 10.0,
-    localZ: -10.35,
+    localX: 10.4,
+    localZ: -10.3,
     radius: 2.0,
-    poseSpot: { mode: 'mirror', localX: 10.0, localZ: -10.35, elevationY: 0, facingYaw: Math.PI, exitLocalX: 10.0, exitLocalZ: -10.15 },
+    poseSpot: { mode: 'mirror', localX: 10.4, localZ: -10.3, elevationY: 0, facingYaw: Math.PI, exitLocalX: 10.4, exitLocalZ: -10.1 },
   },
   {
     id: 'toggle_incense',
@@ -553,39 +557,39 @@ export const HOUSE_INTERACTABLES: HouseInteractable[] = [
     icon: '🪔',
     room: 'bath',
     localX: 15.4,
-    localZ: -9.55,
+    localZ: -9.7,
     radius: 1.9,
-    poseSpot: { mode: 'incense', localX: 15.4, localZ: -9.55, elevationY: 0, facingYaw: Math.PI, exitLocalX: 15.4, exitLocalZ: -9.4 },
+    poseSpot: { mode: 'incense', localX: 15.4, localZ: -9.7, elevationY: 0, facingYaw: Math.PI, exitLocalX: 15.4, exitLocalZ: -9.5 },
   },
   {
     id: 'soak_tub',
     label: 'Bathe in Cedar Tub',
     icon: '🛁',
     room: 'bath',
-    localX: 12.2,
-    localZ: -8.0,
+    localX: 13.2,
+    localZ: -7.8,
     radius: 2.35,
-    poseSpot: { mode: 'bath', localX: 12.2, localZ: -6.1, elevationY: 0.28, facingYaw: -0.22, exitLocalX: 12.2, exitLocalZ: -8.2 },
+    poseSpot: { mode: 'bath', localX: 13.2, localZ: -5.8, elevationY: 0.39, facingYaw: -Math.PI / 2, exitLocalX: 13.2, exitLocalZ: -7.9 },
   },
   {
     id: 'sit_bath',
     label: 'Sit on Bath Stool',
     icon: '🪑',
     room: 'bath',
-    localX: 9.55,
-    localZ: -7.2,
+    localX: 10.6,
+    localZ: -7.1,
     radius: 1.75,
-    poseSpot: { mode: 'sit', localX: 9.55, localZ: -6.1, elevationY: 0.44, facingYaw: Math.PI / 2, exitLocalX: 9.55, exitLocalZ: -7.5 },
+    poseSpot: { mode: 'sit', localX: 10.6, localZ: -5.8, elevationY: 0.44, facingYaw: Math.PI / 2, exitLocalX: 10.6, exitLocalZ: -7.2 },
   },
   {
     id: 'open_aquarium',
     label: 'Feed Reef Aquarium',
     icon: '🐠',
     room: 'bath',
-    localX: 16.35,
-    localZ: -2.6,
+    localX: 9.45,
+    localZ: -2.5,
     radius: 2.2,
-    poseSpot: { mode: 'feed_fish', localX: 16.35, localZ: -2.6, elevationY: 0, facingYaw: Math.PI / 2, exitLocalX: 16.15, exitLocalZ: -2.6 },
+    poseSpot: { mode: 'feed_fish', localX: 9.45, localZ: -2.5, elevationY: 0, facingYaw: -Math.PI / 2, exitLocalX: 9.65, exitLocalZ: -2.5 },
   },
 
   // === BOTANICAL SUNROOM (x: +19..+28, z: -13..+13) ===
@@ -871,12 +875,12 @@ export function getHouseRoomAt(worldX: number, worldY: number, floorY = 0): Hous
 
 export function getHouseRoomCenterWorld(room: HouseRoomId): { x: number; y: number; floorY: number } {
   const centers: Record<HouseRoomId, [number, number, number]> = {
-    living: [-0.4, 8.6, 0],
-    kitchen: [-12.5, 4.3, 0],
-    dining: [13.0, 9.2, 0],
+    living: [-0.2, 8.8, 0],
+    kitchen: [-12.5, 5.2, 0],
+    dining: [13.0, 9.6, 0],
     bedroom: [-13.0, -5.6, 0],
-    study: [0.0, -2.1, 0],
-    bath: [12.5, -9.2, 0],
+    study: [0.0, -2.0, 0],
+    bath: [13.2, -9.2, 0],
     conservatory: [23.5, -5.6, 0],
     observatory: [0.0, -6.5, HOUSE_LOFT_ELEVATION],
     atelier: [-13.0, -6.4, HOUSE_LOFT_ELEVATION],
@@ -1507,41 +1511,41 @@ export function buildHouseInterior3D(
   coatTreeG.add(ctBase, ctPole, ctFinial, ctScarf, ctHatBrim);
   root.add(coatTreeG);
 
-  // --- INTERNAL GROUND-FLOOR PARTITIONS ---
-  // x = -7.0 (Bedroom <-> Study at z = -6.5; Kitchen <-> Living at z = +6.5)
-  addWallSegment(root, 5.0, 0.26, -7.0, -10.5, Math.PI / 2, bedroomWallMat);
-  addWallSegment(root, 10.0, 0.26, -7.0, 0.0, Math.PI / 2, warmWallMat);
-  addWallSegment(root, 5.0, 0.26, -7.0, 10.5, Math.PI / 2, kitchenWallMat);
-  addDoorwayFrame(root, -7.0, -6.5, Math.PI / 2, 3.0, 0);
-  addDoorwayFrame(root, -7.0, 6.5, Math.PI / 2, 3.0, 0);
+  // --- INTERNAL GROUND-FLOOR PARTITIONS (Wide 3.6–4.4u Timber Colonnade Archways!) ---
+  // x = -7.0 (Bedroom <-> Study at z = -6.5 [-8.3..-4.7]; Kitchen <-> Living at z = +9.0 [+7.0..+11.0])
+  addWallSegment(root, 4.7, 0.26, -7.0, -10.65, Math.PI / 2, bedroomWallMat);
+  addWallSegment(root, 11.7, 0.26, -7.0, 1.15, Math.PI / 2, warmWallMat);
+  addWallSegment(root, 2.0, 0.26, -7.0, 12.0, Math.PI / 2, kitchenWallMat);
+  addDoorwayFrame(root, -7.0, -6.5, Math.PI / 2, 3.6, 0);
+  addDoorwayFrame(root, -7.0, 9.0, Math.PI / 2, 4.0, 0);
 
-  // x = +7.0 (Study <-> Bath at z = -6.5; Living <-> Dining at z = +8.5)
-  addWallSegment(root, 5.0, 0.26, 7.0, -10.5, Math.PI / 2, studyWallMat);
-  addWallSegment(root, 12.0, 0.26, 7.0, 1.0, Math.PI / 2, warmWallMat);
-  addWallSegment(root, 3.0, 0.26, 7.0, 11.5, Math.PI / 2, diningWallMat);
-  addDoorwayFrame(root, 7.0, -6.5, Math.PI / 2, 3.0, 0);
-  addDoorwayFrame(root, 7.0, 8.5, Math.PI / 2, 3.0, 0);
+  // x = +7.0 (Study <-> Bath at z = -6.5 [-8.3..-4.7]; Living <-> Dining at z = +8.5 [+6.5..+10.5])
+  addWallSegment(root, 4.7, 0.26, 7.0, -10.65, Math.PI / 2, studyWallMat);
+  addWallSegment(root, 11.2, 0.26, 7.0, 0.9, Math.PI / 2, warmWallMat);
+  addWallSegment(root, 2.5, 0.26, 7.0, 11.75, Math.PI / 2, diningWallMat);
+  addDoorwayFrame(root, 7.0, -6.5, Math.PI / 2, 3.6, 0);
+  addDoorwayFrame(root, 7.0, 8.5, Math.PI / 2, 4.0, 0);
 
-  // x = +19.0 (Conservatory Glass Partition: doorways to Bath z = -6.5 and Dining z = +6.5)
-  addBox(root, 0.26, 0.72, 5.0, 19.0, 0.36, -10.5, pack.masonry, true, true);
-  addBox(root, 0.08, 2.75, 5.0, 19.0, 2.1, -10.5, glassMat, false, false);
-  addBox(root, 0.26, 0.72, 10.0, 19.0, 0.36, 0.0, pack.masonry, true, true);
-  addBox(root, 0.08, 2.75, 10.0, 19.0, 2.1, 0.0, glassMat, false, false);
-  addBox(root, 0.26, 0.72, 5.0, 19.0, 0.36, 10.5, pack.masonry, true, true);
-  addBox(root, 0.08, 2.75, 5.0, 19.0, 2.1, 10.5, glassMat, false, false);
-  addDoorwayFrame(root, 19.0, -6.5, Math.PI / 2, 3.0, 0);
-  addDoorwayFrame(root, 19.0, 6.5, Math.PI / 2, 3.0, 0);
+  // x = +19.0 (Conservatory Glass Partition: wide French arches to Bath z = -6.5 [-8.5..-4.5] and Dining z = +6.5 [+4.3..+8.7])
+  addBox(root, 0.26, 0.72, 4.5, 19.0, 0.36, -10.75, pack.masonry, true, true);
+  addBox(root, 0.08, 2.75, 4.5, 19.0, 2.1, -10.75, glassMat, false, false);
+  addBox(root, 0.26, 0.72, 8.8, 19.0, 0.36, -0.1, pack.masonry, true, true);
+  addBox(root, 0.08, 2.75, 8.8, 19.0, 2.1, -0.1, glassMat, false, false);
+  addBox(root, 0.26, 0.72, 4.3, 19.0, 0.36, 10.85, pack.masonry, true, true);
+  addBox(root, 0.08, 2.75, 4.3, 19.0, 2.1, 10.85, glassMat, false, false);
+  addDoorwayFrame(root, 19.0, -6.5, Math.PI / 2, 4.0, 0);
+  addDoorwayFrame(root, 19.0, 6.5, Math.PI / 2, 4.4, 0);
 
-  // z = 0 (Bedroom <-> Kitchen at x = -13.0; Study <-> Living at x = -1.5; Bath <-> Dining at x = +13.0)
+  // z = 0 (Bedroom <-> Kitchen at x = -13.0 [-14.8..-11.2]; Study <-> Living at x = -1.5 [-3.4..+0.4]; Bath <-> Dining at x = +13.0 [+11.1..+14.9])
   // NOTE: x: +3.85..+6.76 stays OPEN at z = 0 above ground stairs so stairwell flows unimpeded!
-  addWallSegment(root, 4.5, 0.26, -16.75, 0, 0, kitchenWallMat);
-  addWallSegment(root, 8.5, 0.26, -7.25, 0, 0, warmWallMat);
-  addWallSegment(root, 3.8, 0.26, 1.9, 0, 0, warmWallMat);
-  addWallSegment(root, 4.2, 0.26, 9.3, 0, 0, diningWallMat);
-  addWallSegment(root, 4.5, 0.26, 16.75, 0, 0, diningWallMat);
-  addDoorwayFrame(root, -13.0, 0, 0, 3.0, 0);
-  addDoorwayFrame(root, -1.5, 0, 0, 3.0, 0);
-  addDoorwayFrame(root, 13.0, 0, 0, 3.0, 0);
+  addWallSegment(root, 4.2, 0.26, -16.9, 0, 0, kitchenWallMat);
+  addWallSegment(root, 7.8, 0.26, -7.3, 0, 0, warmWallMat);
+  addWallSegment(root, 3.42, 0.26, 2.11, 0, 0, warmWallMat);
+  addWallSegment(root, 3.86, 0.26, 9.17, 0, 0, diningWallMat);
+  addWallSegment(root, 4.1, 0.26, 16.95, 0, 0, diningWallMat);
+  addDoorwayFrame(root, -13.0, 0, 0, 3.6, 0);
+  addDoorwayFrame(root, -1.5, 0, 0, 3.8, 0);
+  addDoorwayFrame(root, 13.0, 0, 0, 3.8, 0);
 
   // Full-house Roof Beams, Sunroom Sky-Glass & Grand Atrium Chandeliers (visible when not cutaway)
   for (const bz of [-9.5, -3.5, 3.5, 9.5]) {
@@ -1569,30 +1573,34 @@ export function buildHouseInterior3D(
     ceilingGroup.add(lOrb);
   }
 
-  // === 3. ROOM 1: GRAND LIVING ATRIUM & UNOBSTRUCTED GRAND STAIRCASE (x: -7..+7, z: 0..+13) ===
+  // === 3. ROOM 1: HEARTH-CENTERED LIVING ATRIUM & GRAND STAIRCASE (x: -7..+7, z: 0..+13) ===
   const braidedTex = getWorldTextureSet('braidedRug');
   const rugOuterMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, map: braidedTex.map, bumpMap: braidedTex.bumpMap, bumpScale: 0.024 }));
   const rugTrimMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xe67099, roughness: 0.9 }));
-  const braidedRug = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(2.85, 2.85, 0.035, 32)), rugOuterMat);
-  braidedRug.scale.set(1.3, 1, 0.95);
-  braidedRug.position.set(-1.3, 0.025, 6.2);
+  const braidedRug = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(2.65, 2.65, 0.035, 32)), rugOuterMat);
+  braidedRug.scale.set(1.25, 1, 1.15);
+  braidedRug.position.set(-3.2, 0.025, 4.4);
   braidedRug.receiveShadow = true;
-  const rugBorder = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(2.78, 0.08, 6, 32)), rugTrimMat);
+  const rugBorder = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(2.58, 0.075, 6, 32)), rugTrimMat);
   rugBorder.rotation.x = Math.PI / 2;
-  rugBorder.scale.set(1.3, 0.95, 1);
-  rugBorder.position.set(-1.3, 0.036, 6.2);
-  root.add(braidedRug, rugBorder);
+  rugBorder.scale.set(1.25, 1.15, 1);
+  rugBorder.position.set(-3.2, 0.036, 4.4);
+  // Warm woven Foyer Promenade Runner leading from Welcome Mat into Atrium
+  const foyerRunner = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.1, 0.025, 4.4)), stairRunnerMat);
+  foyerRunner.position.set(0.0, 0.016, 9.2);
+  foyerRunner.receiveShadow = true;
+  root.add(braidedRug, rugBorder, foyerRunner);
 
-  // Ambient Wall Sconces & Framed Gallery Art in Atrium
-  addWallPainting(root, -4.5, 2.0, 0.18, 0, 1.75, 1.15, mintFridgeMat, 'sun');
-  addWallSconce(root, -2.9, 2.1, 0.16, 0);
-  addWallSconce(root, 1.5, 2.1, 0.16, 0);
-  addDrapedWindow(root, 2.4, 2.0, 0.16, 0, 1.5, 1.25, velvetCrimsonMat);
+  // Ambient Wall Sconces & Framed Gallery Art in Atrium (clean separation, zero overlapping frames!)
+  addWallPainting(root, -4.6, 2.0, 0.18, 0, 1.75, 1.15, mintFridgeMat, 'sun');
+  addWallSconce(root, -5.8, 2.1, 0.16, 0);
+  addWallSconce(root, 0.95, 2.1, 0.16, 0);
+  addWallSconce(root, 3.25, 2.1, 0.16, 0);
 
-  // Weather Picture Window (in Atrium Living North Wall beside Study arch)
+  // Weather Picture Window (cleanly framed at x = 2.1, z = 0.22 beside Study arch)
   const weatherWinMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x7bc6f7, emissive: 0x3b8ed6, emissiveIntensity: 0.45, roughness: 0.2 }));
   const weatherWinGroup = new THREE.Group();
-  weatherWinGroup.position.set(1.9, 1.98, 0.22);
+  weatherWinGroup.position.set(2.1, 1.98, 0.22);
   addBox(weatherWinGroup, 1.65, 1.32, 0.08, 0, 0, 0, pack.timber);
   const weatherPane = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(1.42, 1.1)), weatherWinMat);
   weatherPane.position.z = 0.048;
@@ -1622,9 +1630,9 @@ export function buildHouseInterior3D(
   root.add(atriumHang);
   hangingPlants.push(atriumHang);
 
-  // Towering Brick Hearth Fireplace (x = -5.85, z = 3.1) with Honed Marble Slab
+  // Towering Brick Hearth Fireplace (x = -5.9, z = 4.4) anchored cleanly against West partition wall
   const hearthGroup = tagInteractable(new THREE.Group(), 'toggle_fireplace');
-  hearthGroup.position.set(-5.85, 0, 3.1);
+  hearthGroup.position.set(-5.9, 0, 4.4);
   addBox(hearthGroup, 1.85, 0.2, 1.8, 0.14, 0.1, 0, marbleCounterMat);
   addBox(hearthGroup, 1.48, 3.4, 1.55, 0, 1.7, 0, brickMat);
   addBox(hearthGroup, 1.72, 0.18, 1.72, 0.08, 1.72, 0, pack.timber);
@@ -1647,9 +1655,9 @@ export function buildHouseInterior3D(
   emberBed.position.set(0.68, 0.23, 0);
   hearthGroup.add(log1, log2, emberBed);
 
-  // Interactive Mantel Clock ('check_clock') with Swinging Brass Pendulum
+  // Interactive Mantel Clock ('check_clock') with Swinging Brass Pendulum atop the Fireplace Mantel
   const mantelClockG = tagInteractable(new THREE.Group(), 'check_clock');
-  mantelClockG.position.set(-5.6, 1.82, 3.1);
+  mantelClockG.position.set(-5.65, 1.82, 4.4);
   addBox(mantelClockG, 0.24, 0.48, 0.32, 0, 0.24, 0, walnutFloorMat);
   const mantelClockFace = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.12, 0.12, 0.06, 14)), creamCabinetMat);
   mantelClockFace.rotation.z = Math.PI / 2;
@@ -1711,7 +1719,7 @@ export function buildHouseInterior3D(
   hearthGroup.add(woodBasket);
 
   const companionBedG = new THREE.Group();
-  companionBedG.position.set(-4.15, 0, 4.35);
+  companionBedG.position.set(-5.35, 0, 2.15);
   const cbRim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.38, 0.09, 8, 18)), stairRunnerMat);
   cbRim.rotation.x = Math.PI / 2;
   cbRim.position.y = 0.09;
@@ -1722,9 +1730,10 @@ export function buildHouseInterior3D(
   companionBedG.add(cbRim, cbPad, petBowl);
   root.add(companionBedG);
 
-  // Oversized Cloud Sofa (x = -0.7, z = 3.0)
+  // Oversized Cloud Sofa (x = -1.75, z = 4.4) turned West (-Math.PI / 2) to face warmly into the Hearth Fire!
   const sofaGroup = tagInteractable(new THREE.Group(), 'lounge_sofa');
-  sofaGroup.position.set(-0.7, 0, 3.0);
+  sofaGroup.position.set(-1.75, 0, 4.4);
+  sofaGroup.rotation.y = -Math.PI / 2;
   addBox(sofaGroup, 3.1, 0.36, 1.08, 0, 0.27, 0, pastelPinkMat);
   addBox(sofaGroup, 3.1, 0.72, 0.3, 0, 0.71, -0.39, pastelPinkMat);
   addBox(sofaGroup, 0.34, 0.58, 1.12, -1.48, 0.5, 0, pastelPinkMat);
@@ -1742,10 +1751,10 @@ export function buildHouseInterior3D(
   sofaBlanketEdge.rotation.z = -0.08;
   root.add(sofaGroup);
 
-  // Rosewood Parlour Piano (x = -4.25, z = 8.65, clickable 'play_piano') with Music Score, Sconces & Pedals
+  // Rosewood Parlour Piano tucked cleanly into the South-West Parlor Bay (-4.2, 0, 11.45), keys & bench facing North
   const pianoGroup = tagInteractable(new THREE.Group(), 'play_piano');
-  pianoGroup.position.set(-4.25, 0, 8.65);
-  pianoGroup.rotation.y = Math.PI / 6;
+  pianoGroup.position.set(-4.2, 0, 11.45);
+  pianoGroup.rotation.y = Math.PI;
   addBox(pianoGroup, 1.68, 1.36, 0.66, 0, 0.68, -0.14, walnutFloorMat);
   addBox(pianoGroup, 1.74, 0.14, 0.44, 0, 0.74, 0.24, walnutFloorMat);
   for (const fx of [-0.78, 0.78]) {
@@ -1784,10 +1793,10 @@ export function buildHouseInterior3D(
   }
   root.add(pianoGroup);
 
-  // Wingback Armchair (x = -4.65, z = 6.2)
+  // Wingback Hearth Armchair (-3.95, 0, 6.85) angled warmly North-West toward Fireplace & Coffee Table
   const armchairGroup = tagInteractable(new THREE.Group(), 'sit_hearth_chair');
-  armchairGroup.position.set(-4.65, 0, 6.2);
-  armchairGroup.rotation.y = 2.25;
+  armchairGroup.position.set(-3.95, 0, 6.85);
+  armchairGroup.rotation.y = -2.45;
   addBox(armchairGroup, 1.04, 0.28, 0.98, 0, 0.24, 0, pack.shingleCoral);
   addBox(armchairGroup, 1.04, 0.72, 0.24, 0, 0.68, -0.37, pack.shingleCoral);
   addBox(armchairGroup, 0.18, 0.48, 0.92, -0.46, 0.46, 0.02, pack.shingleCoral);
@@ -1795,9 +1804,9 @@ export function buildHouseInterior3D(
   addBox(armchairGroup, 0.74, 0.14, 0.74, 0, 0.42, 0.06, creamCabinetMat);
   root.add(armchairGroup);
 
-  // Velvet Cushion (x = -2.2, z = 5.7)
+  // Velvet Hearth Cushion (-3.9, 0, 2.05) completing the U-shaped Fireside Circle
   const velvetCushion = tagInteractable(new THREE.Group(), 'sit_cushion');
-  velvetCushion.position.set(-2.2, 0, 5.7);
+  velvetCushion.position.set(-3.9, 0, 2.05);
   const vcDisc = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.48, 0.54, 0.24, 16)), softPlumMat);
   vcDisc.position.y = 0.12;
   const vcButton = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.065, 8, 6)), pack.gold);
@@ -1805,9 +1814,10 @@ export function buildHouseInterior3D(
   velvetCushion.add(vcDisc, vcButton);
   root.add(velvetCushion);
 
-  // Cedar Coffee Table (x = -0.7, z = 5.55) with Open Illustrated Storybook, Steaming Cocoa Mug & Vase
+  // Cedar Coffee Table (-3.9, 0, 4.4) rotated along Hearth Sofa axis, leaving clear rug walkway beside sofa
   const coffeeTable = new THREE.Group();
-  coffeeTable.position.set(-0.7, 0, 5.55);
+  coffeeTable.position.set(-3.9, 0, 4.4);
+  coffeeTable.rotation.y = Math.PI / 2;
   addBox(coffeeTable, 1.56, 0.1, 0.82, 0, 0.42, 0, pack.timber);
   for (const [cx, cz] of [[-0.64, -0.3], [0.64, -0.3], [-0.64, 0.3], [0.64, 0.3]]) {
     const leg = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.045, 0.032, 0.4, 8)), walnutFloorMat);
@@ -1840,9 +1850,9 @@ export function buildHouseInterior3D(
   coffeeTable.add(ctVase, ctBloom, cocoaMug, cocoaTop);
   root.add(coffeeTable);
 
-  // Carousel Music Box Table (x = +1.8, z = 8.2)
+  // Carousel Music Box Table (x = +2.35, z = 9.6) beside East Foyer & Stair approach
   const musicTableGroup = tagInteractable(new THREE.Group(), 'play_music_box');
-  musicTableGroup.position.set(1.8, 0, 8.2);
+  musicTableGroup.position.set(2.35, 0, 9.6);
   addBox(musicTableGroup, 1.06, 0.1, 0.86, 0, 0.62, 0, pack.timber);
   for (const [lx, lz] of [[-0.42, -0.32], [0.42, -0.32], [-0.42, 0.32], [0.42, 0.32]]) {
     addBox(musicTableGroup, 0.09, 0.58, 0.09, lx, 0.29, lz, pack.timber);
@@ -1872,9 +1882,9 @@ export function buildHouseInterior3D(
   musicTableGroup.add(mbBase, mbCanopy, mbSpire, musicBoxRotor);
   root.add(musicTableGroup);
 
-  // Corner Cherry Blossom Tree (x = +5.45, z = +11.25)
+  // Corner Cherry Blossom Tree (x = +5.5, z = +11.4)
   const cornerPotG = new THREE.Group();
-  cornerPotG.position.set(5.45, 0, 11.25);
+  cornerPotG.position.set(5.5, 0, 11.4);
   const cPot = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.36, 0.26, 0.44, 12)), pack.copper);
   cPot.position.y = 0.22;
   const cStem = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.06, 0.09, 0.68, 8)), pack.timber);
@@ -1933,35 +1943,35 @@ export function buildHouseInterior3D(
   }
   root.add(stairGroup);
 
-  // === 4. ROOM 2: KITCHEN & PATISSERIE HALL (x: -19..-7, z: 0..+13) ===
+  // === 4. ROOM 2: L-SHAPED FARMHOUSE KITCHEN & BREAKFAST NOOK (x: -19..-7, z: 0..+13) ===
   const kitchenCounter = new THREE.Group();
-  kitchenCounter.position.set(-13.5, 0, 1.3);
-  addBox(kitchenCounter, 10.2, 0.92, 1.2, 0, 0.46, 0, creamCabinetMat);
-  addBox(kitchenCounter, 10.4, 0.1, 1.3, 0, 0.97, 0, marbleCounterMat);
-  addBox(kitchenCounter, 10.0, 0.85, 0.05, 0, 1.44, -0.95, tileCreamMat, false, true);
+  kitchenCounter.position.set(-13.4, 0, 1.3);
+  addBox(kitchenCounter, 9.6, 0.92, 1.2, 0, 0.46, 0, creamCabinetMat);
+  addBox(kitchenCounter, 9.8, 0.1, 1.3, 0, 0.97, 0, marbleCounterMat);
+  addBox(kitchenCounter, 9.4, 0.85, 0.05, 0, 1.44, -0.95, tileCreamMat, false, true);
   // Paneled Shaker cabinet doors + Brass drawer pulls along front face + Copper Apron Sink + Glass Cake Cloche
   for (let d = 0; d < 6; d++) {
-    const dx = -4.0 + d * 1.6;
+    const dx = -3.8 + d * 1.5;
     if (d === 1) continue; // skip stove slot
-    addBox(kitchenCounter, 1.34, 0.68, 0.04, dx, 0.44, 0.61, creamCabinetMat, false, true);
+    addBox(kitchenCounter, 1.28, 0.68, 0.04, dx, 0.44, 0.61, creamCabinetMat, false, true);
     const knob = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.036, 6, 5)), pack.gold);
-    knob.position.set(dx + 0.45, 0.62, 0.65);
+    knob.position.set(dx + 0.42, 0.62, 0.65);
     kitchenCounter.add(knob);
   }
-  addBox(kitchenCounter, 1.35, 0.42, 0.72, 3.85, 0.82, 0.32, pack.copper);
+  addBox(kitchenCounter, 1.35, 0.42, 0.72, 3.65, 0.82, 0.32, pack.copper);
   const kFaucet = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.14, 0.026, 6, 12, Math.PI)), pack.gold);
   kFaucet.rotation.y = Math.PI / 2;
-  kFaucet.position.set(3.85, 1.18, -0.18);
+  kFaucet.position.set(3.65, 1.18, -0.18);
   const cakeStand = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.24, 0.16, 0.12, 14)), marbleCounterMat);
-  cakeStand.position.set(2.4, 1.08, -0.18);
+  cakeStand.position.set(2.3, 1.08, -0.18);
   const berryCake = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.17, 0.18, 0.14, 14)), pastelPinkMat);
-  berryCake.position.set(2.4, 1.2, -0.18);
+  berryCake.position.set(2.3, 1.2, -0.18);
   const clocheDome = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.23, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55)), glassMat);
-  clocheDome.position.set(2.4, 1.14, -0.18);
+  clocheDome.position.set(2.3, 1.14, -0.18);
   kitchenCounter.add(kFaucet, cakeStand, berryCake, clocheDome);
 
   const pantryShelf = tagInteractable(new THREE.Group(), 'open_pantry');
-  pantryShelf.position.set(3.9, 0, 0);
+  pantryShelf.position.set(3.6, 0, 0);
   addBox(pantryShelf, 2.3, 0.08, 0.44, 0, 1.88, -0.36, pack.timber);
   const pantryJars: THREE.Mesh[] = [];
   for (let j = 0; j < 5; j++) {
@@ -2042,11 +2052,23 @@ export function buildHouseInterior3D(
   // Lived-in Kitchen Counter Clutter: Glazed Plates Stack & Pinned Parchment Recipe Card
   for (let pl = 0; pl < 3; pl++) {
     const plate = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.19, 0.16, 0.03, 14)), marbleCounterMat);
-    plate.position.set(2.4, 1.04 + pl * 0.036, 0.08);
+    plate.position.set(2.3, 1.04 + pl * 0.036, 0.08);
     kitchenCounter.add(plate);
   }
-  addBox(kitchenCounter, 0.42, 0.52, 0.02, 2.2, 1.56, -0.92, parchmentMat, false, true);
+  addBox(kitchenCounter, 0.42, 0.52, 0.02, 2.1, 1.56, -0.92, parchmentMat, false, true);
   root.add(kitchenCounter);
+
+  // L-Shaped West Butcher-Block Return Counter + Draped Kitchen Window + Herb Pots
+  addBox(root, 1.25, 0.92, 3.8, -18.05, 0.46, 4.0, creamCabinetMat);
+  addBox(root, 1.32, 0.1, 3.9, -18.05, 0.97, 4.0, pack.timber);
+  addDrapedWindow(root, -18.82, 2.08, 4.0, Math.PI / 2, 1.55, 1.15, pastelPinkMat);
+  for (const hz of [3.2, 4.8]) {
+    const hPot = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.14, 0.1, 0.18, 8)), pack.copper);
+    hPot.position.set(-18.05, 1.11, hz);
+    const hBush = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.18, 8, 6)), leafMat);
+    hBush.position.set(-18.05, 1.26, hz);
+    root.add(hPot, hBush);
+  }
 
   const fridgeGroup = tagInteractable(new THREE.Group(), 'icebox_snack');
   fridgeGroup.position.set(-17.8, 0, 7.2);
@@ -2072,8 +2094,17 @@ export function buildHouseInterior3D(
   }
   root.add(fridgeGroup);
 
+  // Woven Rag Rug beneath Breakfast Nook Table + South Cushioned Window Bench
+  const kitchenRug = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(2.2, 2.2, 0.03, 24)), rugOuterMat);
+  kitchenRug.scale.set(1.25, 1, 0.9);
+  kitchenRug.position.set(-12.4, 0.022, 8.2);
+  kitchenRug.receiveShadow = true;
+  root.add(kitchenRug);
+  addBox(root, 3.0, 0.44, 0.9, -12.5, 0.22, 12.3, wainscotMat);
+  addBox(root, 2.86, 0.12, 0.78, -12.5, 0.49, 12.3, pastelPinkMat);
+
   const bTableGroup = tagInteractable(new THREE.Group(), 'sit_kitchen');
-  bTableGroup.position.set(-12.5, 0, 6.6);
+  bTableGroup.position.set(-12.4, 0, 8.2);
   addBox(bTableGroup, 2.5, 0.12, 1.56, 0, 0.76, 0, pack.timber);
   for (const [tx, tz] of [[-1.02, -0.6], [1.02, -0.6], [-1.02, 0.6], [1.02, 0.6]]) {
     addBox(bTableGroup, 0.11, 0.74, 0.11, tx, 0.37, tz, walnutFloorMat);
@@ -2097,7 +2128,7 @@ export function buildHouseInterior3D(
   root.add(bTableGroup);
 
   const stoolW = tagInteractable(new THREE.Group(), 'sit_dining_west');
-  stoolW.position.set(-14.4, 0, 6.6);
+  stoolW.position.set(-14.3, 0, 8.2);
   const stoolTopW = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.3, 0.28, 0.09, 12)), softPlumMat);
   stoolTopW.position.y = 0.46;
   const stoolLegW = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.09, 0.13, 0.44, 8)), pack.timber);
@@ -2105,22 +2136,22 @@ export function buildHouseInterior3D(
   stoolW.add(stoolTopW, stoolLegW);
   root.add(stoolW);
 
-  // === 5. NEW GROUND ROOM: BANQUET DINING HALL (x: +7..+19, z: 0..+13) ===
+  // === 5. BANQUET DINING HALL (x: +7..+19, z: 0..+13) — Open Sightlines Straight Out to Conservatory! ===
   const diningRug = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(2.6, 2.6, 0.03, 28)), emeraldVelvetMat);
   diningRug.scale.set(1.4, 1, 0.95);
-  diningRug.position.set(13.0, 0.02, 6.5);
+  diningRug.position.set(13.0, 0.02, 6.8);
   const diningRugRim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(2.52, 0.06, 6, 28)), pack.gold);
   diningRugRim.rotation.x = Math.PI / 2;
   diningRugRim.scale.set(1.4, 0.95, 1);
-  diningRugRim.position.set(13.0, 0.03, 6.5);
+  diningRugRim.position.set(13.0, 0.03, 6.8);
   root.add(diningRug, diningRugRim);
 
-  addWallPainting(root, 10.2, 2.0, 0.22, 0, 1.5, 1.0, pastelPinkMat, 'blossom');
-  addWallSconce(root, 15.8, 2.1, 0.2, 0);
+  addWallPainting(root, 9.6, 2.0, 0.22, 0, 1.5, 1.0, pastelPinkMat, 'blossom');
+  addWallSconce(root, 15.2, 2.1, 0.2, 0);
 
   // Grand Oak Banquet Table & Candelabra ('dining_feast')
   const banquetGroup = tagInteractable(new THREE.Group(), 'dining_feast');
-  banquetGroup.position.set(13.0, 0, 6.5);
+  banquetGroup.position.set(13.0, 0, 6.8);
   addBox(banquetGroup, 3.4, 0.14, 1.8, 0, 0.82, 0, walnutFloorMat);
   addBox(banquetGroup, 3.0, 0.03, 0.72, 0, 0.9, 0, creamCabinetMat); // Lace runner
   for (const lx of [-1.2, 1.2]) {
@@ -2166,19 +2197,19 @@ export function buildHouseInterior3D(
     banquetGroup.add(dPlate, cup);
   }
   const diningLight = new THREE.PointLight(0xffd78c, 1.8, 11.0, 1.4);
-  diningLight.position.set(13.0, 2.6, 6.5);
+  diningLight.position.set(13.0, 2.6, 6.8);
   root.add(banquetGroup, diningLight);
 
   // Dining Chairs + North Host Chair ('sit_dining_chair')
   const hostChair = tagInteractable(new THREE.Group(), 'sit_dining_chair');
-  hostChair.position.set(13.0, 0, 4.9);
+  hostChair.position.set(13.0, 0, 5.1);
   addBox(hostChair, 0.72, 0.12, 0.68, 0, 0.46, 0, velvetCrimsonMat);
   addBox(hostChair, 0.72, 0.68, 0.12, 0, 0.84, -0.28, velvetCrimsonMat);
   for (const [cx, cz] of [[-0.28, -0.25], [0.28, -0.25], [-0.28, 0.25], [0.28, 0.25]]) {
     addBox(hostChair, 0.08, 0.44, 0.08, cx, 0.22, cz, walnutFloorMat);
   }
   root.add(hostChair);
-  for (const [chx, chz, rot] of [[11.9, 8.15, Math.PI + 0.14], [14.1, 8.12, Math.PI - 0.16], [10.55, 6.5, Math.PI / 2 - 0.12]]) {
+  for (const [chx, chz, rot] of [[11.9, 8.45, Math.PI + 0.14], [14.1, 8.42, Math.PI - 0.16], [10.55, 6.8, Math.PI / 2 - 0.12]]) {
     const ch = new THREE.Group();
     ch.position.set(chx, 0, chz);
     ch.rotation.y = rot;
@@ -2190,9 +2221,10 @@ export function buildHouseInterior3D(
     root.add(ch);
   }
 
-  // Porcelain Hutch Display Cabinet ('admire_china') with Hinged Glass Doors
+  // Porcelain Hutch Display Cabinet ('admire_china') tucked flush against North-East Dining Wall so Conservatory French Doors stay 100% open!
   const chinaHutch = tagInteractable(new THREE.Group(), 'admire_china');
-  chinaHutch.position.set(17.6, 0, 6.5);
+  chinaHutch.position.set(16.6, 0, 1.35);
+  chinaHutch.rotation.y = Math.PI / 2;
   addBox(chinaHutch, 1.1, 2.35, 2.8, 0, 1.175, 0, walnutFloorMat);
   const chinaDoorL = new THREE.Group();
   chinaDoorL.position.set(-0.56, 1.65, -1.24);
@@ -2210,29 +2242,34 @@ export function buildHouseInterior3D(
   }
   root.add(chinaHutch);
 
-  // Sideboard Dessert Buffet (x = +13.0, z = +1.3) with Marble Top & Berry Punch Chalices
-  addBox(root, 3.0, 0.88, 0.96, 13.0, 0.44, 1.3, pack.timber);
-  addBox(root, 3.08, 0.07, 1.02, 13.0, 0.915, 1.3, marbleCounterMat);
+  // Sideboard Dessert Buffet (x = +10.6, z = +1.3) with Marble Top & Berry Punch Chalices
+  addBox(root, 2.6, 0.88, 0.96, 10.6, 0.44, 1.3, pack.timber);
+  addBox(root, 2.68, 0.07, 1.02, 10.6, 0.915, 1.3, marbleCounterMat);
   const punchBowl = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.24, 12, 8)), glassMat);
-  punchBowl.position.set(13.0, 1.07, 1.3);
-  for (const gx of [-0.62, 0.62]) {
+  punchBowl.position.set(10.6, 1.07, 1.3);
+  for (const gx of [-0.56, 0.56]) {
     const chal = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.055, 0.04, 0.14, 8)), pack.gold);
-    chal.position.set(13.0 + gx, 1.02, 1.32);
+    chal.position.set(10.6 + gx, 1.02, 1.32);
     root.add(chal);
   }
   root.add(punchBowl);
 
-  // === 6. ROOM 3: MASTER CANOPY BEDROOM (x: -19..-7, z: -13..0) ===
+  // === 6. ROOM 3: SANCTUARY CANOPY BEDROOM SUITE (x: -19..-7, z: -13..0) ===
   const bedRug = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(2.55, 2.55, 0.03, 28)), softPlumMat);
   bedRug.position.set(-13.0, 0.02, -5.8);
   bedRug.scale.set(1.28, 1, 0.9);
   root.add(bedRug);
 
-  addWallPainting(root, -16.2, 2.05, -12.76, 0, 1.45, 0.98, pastelPinkMat, 'blossom');
-  addDrapedWindow(root, -18.82, 2.0, -6.2, Math.PI / 2, 1.55, 1.25, softPlumMat);
+  addWallPainting(root, -16.6, 2.05, -12.76, 0, 1.45, 0.98, pastelPinkMat, 'blossom');
+  addWallPainting(root, -9.4, 2.05, -12.76, 0, 1.45, 0.98, mintFridgeMat, 'moon');
+  addDrapedWindow(root, -18.82, 2.0, -6.2, Math.PI / 2, 1.65, 1.25, softPlumMat);
+  // Cushioned West Bay Window Seat right beneath the draped bedroom window
+  addBox(root, 0.96, 0.42, 2.4, -18.15, 0.21, -6.2, walnutFloorMat);
+  addBox(root, 0.84, 0.12, 2.26, -18.15, 0.48, -6.2, pastelPinkMat);
 
+  // Carved Wardrobe tucked cleanly in the South-West Dressing Corner (-17.4, 0, -2.5)
   const wardrobeGroup = tagInteractable(new THREE.Group(), 'open_wardrobe');
-  wardrobeGroup.position.set(-17.5, 0, -9.3);
+  wardrobeGroup.position.set(-17.4, 0, -2.5);
   addBox(wardrobeGroup, 1.38, 2.55, 2.1, -0.05, 1.275, 0, pack.timber);
   // Hanging Garment Rail & Pastel Outfits revealed when double doors swing open!
   addBox(wardrobeGroup, 0.05, 0.05, 1.75, 0.35, 2.02, 0, pack.gold);
@@ -2256,7 +2293,7 @@ export function buildHouseInterior3D(
   root.add(wardrobeGroup);
 
   const bedGroup = tagInteractable(new THREE.Group(), 'rest_bed');
-  bedGroup.position.set(-13.0, 0, -9.7);
+  bedGroup.position.set(-13.0, 0, -9.8);
   addBox(bedGroup, 3.05, 0.5, 3.15, 0, 0.28, 0, pack.timber);
   addBox(bedGroup, 3.05, 1.32, 0.22, 0, 0.94, -1.52, walnutFloorMat);
   addBox(bedGroup, 2.8, 0.32, 2.88, 0, 0.6, 0.02, creamCabinetMat);
@@ -2310,8 +2347,18 @@ export function buildHouseInterior3D(
   }
   root.add(bedGroup);
 
+  // Matching West Book & Tea Nightstand framing the symmetrical Canopy Bed
+  const westStandG = new THREE.Group();
+  westStandG.position.set(-16.6, 0, -10.3);
+  addBox(westStandG, 1.02, 0.76, 1.02, 0, 0.38, 0, walnutFloorMat);
+  addBox(westStandG, 0.44, 0.08, 0.32, -0.1, 0.8, 0.05, velvetCrimsonMat);
+  const wCup = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.075, 0.055, 0.12, 10)), mintFridgeMat);
+  wCup.position.set(0.24, 0.82, -0.12);
+  westStandG.add(wCup);
+  root.add(westStandG);
+
   const lampTableGroup = tagInteractable(new THREE.Group(), 'toggle_lamp');
-  lampTableGroup.position.set(-9.4, 0, -10.2);
+  lampTableGroup.position.set(-9.4, 0, -10.3);
   addBox(lampTableGroup, 1.02, 0.76, 1.02, 0, 0.38, 0, walnutFloorMat);
   const lampStem = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.055, 0.12, 0.38, 8)), pack.gold);
   lampStem.position.y = 0.93;
@@ -2336,10 +2383,10 @@ export function buildHouseInterior3D(
   lampTableGroup.add(lampStem, lampShade, jarGlass, jarLid, bedroomLampLight);
   root.add(lampTableGroup);
 
-  // Pearl Vanity Dresser & Reflective Gold Mirror (x = -17.2, z = -3.3, clickable 'use_dresser')
+  // Pearl Vanity Dresser & Reflective Gold Mirror (x = -8.4, z = -2.5, facing West into Dressing Area)
   const dresserGroup = tagInteractable(new THREE.Group(), 'use_dresser');
-  dresserGroup.position.set(-17.2, 0, -3.3);
-  dresserGroup.rotation.y = Math.PI / 2;
+  dresserGroup.position.set(-8.4, 0, -2.5);
+  dresserGroup.rotation.y = -Math.PI / 2;
   addBox(dresserGroup, 1.9, 0.86, 0.82, 0, 0.43, 0, creamCabinetMat);
   addBox(dresserGroup, 1.98, 0.08, 0.88, 0, 0.9, 0, marbleCounterMat);
   // Perfume Flacons & Pearl Comb Box on Vanity
@@ -2355,7 +2402,7 @@ export function buildHouseInterior3D(
   root.add(dresserGroup);
 
   const bedPouf = tagInteractable(new THREE.Group(), 'sit_bedroom_pouf');
-  bedPouf.position.set(-10.45, 0, -3.8);
+  bedPouf.position.set(-10.8, 0, -3.6);
   const bpBase = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.5, 0.56, 0.32, 16)), pastelPinkMat);
   bpBase.position.y = 0.16;
   const bpTrim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.48, 0.045, 6, 18)), pack.gold);
@@ -2376,7 +2423,7 @@ export function buildHouseInterior3D(
   // === 7. ROOM 4: STUDY & GRAND LIBRARY (x: -7..+7, z: -13..0) ===
   const studyRugTex = getWorldTextureSet('studyRug');
   const studyRugMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, map: studyRugTex.map, bumpMap: studyRugTex.bumpMap, bumpScale: 0.022 }));
-  addBox(root, 6.2, 0.025, 4.4, 0, 0.016, -4.8, studyRugMat, false, true);
+  addBox(root, 6.4, 0.025, 4.6, 0, 0.016, -5.2, studyRugMat, false, true);
 
   const bookCols = [0xff7aa8, 0x52d6c6, 0xffd23f, 0x9a82f6, 0x7bd88f, 0xf49b6c];
   const bookMats = bookCols.map((hex) => trackMat(new THREE.MeshStandardMaterial({ color: hex, roughness: 0.62 })));
@@ -2385,10 +2432,11 @@ export function buildHouseInterior3D(
   for (const bx of [-4.2, 0.0, 4.2]) {
     const shelf = tagInteractable(new THREE.Group(), 'read_book');
     shelf.position.set(bx, 0, -12.0);
-    addBox(shelf, 2.1, 2.55, 0.68, 0, 1.275, 0, walnutFloorMat);
+    addBox(shelf, 2.2, 2.55, 0.68, 0, 1.275, 0, walnutFloorMat);
+    addBox(shelf, 2.34, 0.14, 0.78, 0, 2.6, 0.02, pack.timber);
     for (let tier = 0; tier < 3; tier++) {
       const sy = 0.62 + tier * 0.66;
-      addBox(shelf, 1.94, 0.07, 0.62, 0, sy, 0.04, pack.timber);
+      addBox(shelf, 2.02, 0.07, 0.62, 0, sy, 0.04, pack.timber);
       for (let b = 0; b < 9; b++) {
         const book = new THREE.Mesh(bookGeo, bookMats[(b + tier) % bookMats.length]);
         book.position.set(-0.78 + b * 0.195, sy + 0.22, 0.12);
@@ -2401,6 +2449,10 @@ export function buildHouseInterior3D(
     }
     root.add(shelf);
   }
+  addBox(root, 10.8, 0.12, 0.72, 0, 2.68, -12.0, pack.timber);
+  addWallSconce(root, -2.1, 2.05, -12.42, 0);
+  addWallSconce(root, 2.1, 2.05, -12.42, 0);
+
   // Leaning Oak & Brass Rolling Library Ladder against East Bookcase
   const ladderG = new THREE.Group();
   ladderG.position.set(5.05, 0, -11.42);
@@ -2414,7 +2466,7 @@ export function buildHouseInterior3D(
   root.add(ladderG);
 
   const deskGroup = tagInteractable(new THREE.Group(), 'open_songweaver');
-  deskGroup.position.set(0, 0, -5.2);
+  deskGroup.position.set(0, 0, -5.6);
   addBox(deskGroup, 2.45, 0.12, 1.24, 0, 0.8, 0, pack.timber);
   addBox(deskGroup, 0.56, 0.76, 1.06, -0.88, 0.38, 0, walnutFloorMat);
   addBox(deskGroup, 0.56, 0.76, 1.06, 0.88, 0.38, 0, walnutFloorMat);
@@ -2446,7 +2498,7 @@ export function buildHouseInterior3D(
   root.add(deskGroup);
 
   const studyChair = tagInteractable(new THREE.Group(), 'sit_study');
-  studyChair.position.set(0, 0, -3.55);
+  studyChair.position.set(0, 0, -3.9);
   addBox(studyChair, 0.68, 0.12, 0.64, 0, 0.46, 0, softPlumMat);
   addBox(studyChair, 0.68, 0.6, 0.12, 0, 0.78, 0.26, softPlumMat);
   for (const [cx, cz] of [[-0.25, -0.23], [0.25, -0.23], [-0.25, 0.23], [0.25, 0.23]]) {
@@ -2455,7 +2507,7 @@ export function buildHouseInterior3D(
   root.add(studyChair);
 
   const globeGroup = tagInteractable(new THREE.Group(), 'spin_globe');
-  globeGroup.position.set(-4.7, 0, -3.4);
+  globeGroup.position.set(-4.9, 0, -3.0);
   addBox(globeGroup, 0.84, 0.84, 0.84, 0, 0.42, 0, walnutFloorMat);
   const globeBase = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.16, 0.22, 0.18, 12)), pack.gold);
   globeBase.position.set(0, 0.92, 0);
@@ -2471,7 +2523,7 @@ export function buildHouseInterior3D(
   root.add(globeGroup);
 
   const scrollTable = tagInteractable(new THREE.Group(), 'craft_scroll');
-  scrollTable.position.set(-4.75, 0, -7.2);
+  scrollTable.position.set(-4.9, 0, -8.8);
   addBox(scrollTable, 1.0, 0.76, 0.92, 0, 0.38, 0, pack.timber);
   const scrollSheet = addBox(scrollTable, 0.44, 0.04, 0.58, -0.1, 0.79, 0.02, creamCabinetMat);
   const scrollRoll = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.06, 0.06, 0.54, 8)), pack.gold);
@@ -2487,6 +2539,16 @@ export function buildHouseInterior3D(
   }
   scrollTable.add(scrollRoll);
   root.add(scrollTable);
+
+  // Cozy Velvet Reading Settee & Warm Brass Floor Lamp balancing Study East Reading Corner (x = +4.4, z = -9.2)
+  addBox(root, 1.4, 0.38, 0.78, 4.4, 0.19, -9.2, walnutFloorMat);
+  addBox(root, 1.32, 0.14, 0.7, 4.4, 0.44, -9.2, emeraldVelvetMat);
+  addBox(root, 1.32, 0.42, 0.14, 4.4, 0.64, -9.52, emeraldVelvetMat);
+  const stLampP = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.026, 0.032, 1.65, 8)), pack.gold);
+  stLampP.position.set(5.4, 0.82, -9.35);
+  const stLampS = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.24, 0.26, 12)), sconceGlowMat);
+  stLampS.position.set(5.4, 1.66, -9.35);
+  root.add(stLampP, stLampS);
 
   // === 8. ROOM 5: BOTANICAL GLASS CONSERVATORY (East Wing x: +19..+28, z: -13..+13) ===
   const benchGroup = tagInteractable(new THREE.Group(), 'open_sunroom');
@@ -2613,6 +2675,16 @@ export function buildHouseInterior3D(
   birdbath.add(bbPed, bbBowl, bbWater, bbSpout, bbRipple1, bbRipple2);
   root.add(birdbath);
 
+  // Botanical Conservatory Wrought-Iron Roof Rib Arches & Overhead Fairy Lanterns
+  for (const rz of [-9.5, -3.2, 3.2, 9.5]) {
+    const ribArc = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(4.35, 0.065, 8, 28, Math.PI)), ironMat);
+    ribArc.position.set(23.5, 2.25, rz);
+    ribArc.scale.set(1.0, 0.3, 1.0);
+    const ribBulb = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.11, 8, 6)), sconceGlowMat);
+    ribBulb.position.set(23.5, 3.36, rz);
+    root.add(ribArc, ribBulb);
+  }
+
   // Subtle Conservatory & Atrium Sunbeam Shafts (lightweight additive-feel planes, zero extra PointLights!)
   const sunbeamMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xfff3c4, transparent: true, opacity: 0.06, depthWrite: false, side: THREE.DoubleSide }));
   for (const [sbx, sbz] of [[23.8, -7.0], [23.8, 0.0], [23.8, 7.0], [-1.8, 4.4], [1.6, 5.2]]) {
@@ -2695,9 +2767,9 @@ export function buildHouseInterior3D(
   consCafe.add(ccTop, ccPed, ccTeapot, ccLid, ccFlower);
   root.add(consCafe);
 
-  // === 9. ROOM 6: BATH & CORAL REEF SPA (x: +7..+19, z: -13..0) ===
+  // === 9. ROOM 6: HINOKI CEDAR BATHHOUSE & CORAL REEF SPA (x: +7..+19, z: -13..0) ===
   const vanityGroup = tagInteractable(new THREE.Group(), 'freshen_mirror');
-  vanityGroup.position.set(10.0, 0, -11.75);
+  vanityGroup.position.set(10.4, 0, -11.75);
   addBox(vanityGroup, 1.75, 0.84, 0.82, 0, 0.42, 0, creamCabinetMat);
   addBox(vanityGroup, 1.84, 0.08, 0.88, 0, 0.87, 0, marbleCounterMat);
   const sinkBasin = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.38, 0.26, 0.16, 16)), marbleCounterMat);
@@ -2728,7 +2800,7 @@ export function buildHouseInterior3D(
   root.add(vanityGroup);
 
   const incenseGroup = tagInteractable(new THREE.Group(), 'toggle_incense');
-  incenseGroup.position.set(15.4, 0, -10.8);
+  incenseGroup.position.set(15.4, 0, -11.0);
   addBox(incenseGroup, 1.12, 0.74, 0.92, 0, 0.37, 0, walnutFloorMat);
   const censerBowl = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.21, 0.15, 0.18, 12)), pack.copper);
   censerBowl.position.set(0, 0.83, 0);
@@ -2745,7 +2817,7 @@ export function buildHouseInterior3D(
   root.add(incenseGroup);
 
   const bathStool = tagInteractable(new THREE.Group(), 'sit_bath');
-  bathStool.position.set(9.55, 0, -6.1);
+  bathStool.position.set(10.6, 0, -5.8);
   const bStoolTop = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.36, 0.33, 0.09, 14)), pack.timber);
   bStoolTop.position.y = 0.42;
   const bStoolBase = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.14, 0.25, 0.4, 10)), walnutFloorMat);
@@ -2761,8 +2833,12 @@ export function buildHouseInterior3D(
   bathStool.add(bStoolTop, bStoolBase);
   root.add(bathStool);
 
+  // Slatted Hinoki Cedar & River-Stone Spa Dais elevating the Soaking Tub cleanly
+  addBox(root, 4.1, 0.08, 3.0, 13.2, 0.04, -5.8, pack.masonry, false, true);
+  addBox(root, 3.7, 0.06, 2.6, 13.2, 0.09, -5.8, walnutFloorMat, false, true);
+
   const tubGroup = tagInteractable(new THREE.Group(), 'soak_tub');
-  tubGroup.position.set(12.2, 0, -6.1);
+  tubGroup.position.set(13.2, 0.11, -5.8);
   const tubProfile = [
     new THREE.Vector2(0.0, 0.02),
     new THREE.Vector2(1.08, 0.02),
@@ -2858,11 +2934,13 @@ export function buildHouseInterior3D(
   const saltJar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.065, 0.065, 0.14, 10)), mintFridgeMat);
   saltJar.position.set(-0.35, 1.02, 0.28);
   tubGroup.add(spaCandle, spaFlame, saltJar);
-  addBox(root, 1.8, 0.025, 0.95, 12.2, 0.014, -4.55, stairRunnerMat, false, true);
+  addBox(root, 1.8, 0.025, 0.95, 13.2, 0.014, -7.8, stairRunnerMat, false, true);
   root.add(tubGroup);
 
+  // Glowing Coral Reef Aquarium mounted along West Bath Wall (x = 8.1, z = -2.5), rotated to shine East over the Cedar Tub & keep Conservatory French Doors unobstructed!
   const aqGroup = tagInteractable(new THREE.Group(), 'open_aquarium');
-  aqGroup.position.set(17.9, 0, -2.6);
+  aqGroup.position.set(8.1, 0, -2.5);
+  aqGroup.rotation.y = Math.PI;
   addBox(aqGroup, 1.05, 0.66, 3.8, 0, 0.33, 0, pack.timber);
   const aqWaterBackMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x0d5c86, emissive: 0x1680b8, emissiveIntensity: 0.64, roughness: 0.16 }));
   addBox(aqGroup, 0.82, 1.65, 3.55, 0.06, 1.48, 0, aqWaterBackMat);

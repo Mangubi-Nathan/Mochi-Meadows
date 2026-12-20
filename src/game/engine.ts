@@ -8,6 +8,7 @@ import { N, T, SEED, BIOME_NAMES, BIOME_COLORS, FISH_SPECIES } from './constants
 export { N, T, SEED, BIOME_NAMES, BIOME_COLORS, FISH_SPECIES };
 
 export type CoatFinish = 'plush' | 'velvet' | 'pearl' | 'silk';
+export type BodyTypeId = 'balanced' | 'slender' | 'athletic' | 'curvy' | 'broad' | 'plush';
 export type CompanionId = 'none' | 'gloom' | 'gloria' | 'gary' | 'moth' | 'whale' | 'bee' | 'frog';
 export type HouseDecorThemeId =
   | 'storybook'
@@ -40,6 +41,7 @@ export interface PlayerLook {
   tailScale?: number;
   chonk?: number;
   dye2?: string;
+  bodyType?: BodyTypeId;
   size?: 'tiny' | 'small' | 'normal' | 'plump';
   hat: string;
   eyes: number;
@@ -54,6 +56,22 @@ export interface PlayerLook {
   outCol2?: string;
   outCol3?: string;
   outPattern?: string;
+  outFabricFinish?: string;
+  outHemScale?: number;
+  outFlareScale?: number;
+  outPatternScale?: number;
+  outNeckline?: string;
+  outSleeveCut?: string;
+  customGarmentId?: string;
+  wingStyle?: string;
+  wingShape?: string;
+  wingCol1?: string;
+  wingCol2?: string;
+  wingGlowCol?: string;
+  wingSize?: number;
+  wingOpacity?: number;
+  wingIridescent?: boolean;
+  wingTransformOn?: boolean;
   hair?: string;
   hairCol?: string;
   hairTipCol?: string;
@@ -149,6 +167,7 @@ export interface NPC {
   pat?: number;
   eyes?: number;
   mouth?: number;
+  bodyType?: BodyTypeId;
   cultureNote?: string;
 }
 

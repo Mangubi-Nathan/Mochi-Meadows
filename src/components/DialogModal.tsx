@@ -165,6 +165,7 @@ export const DialogModal: React.FC<DialogModalProps> = ({
       hair: npc.hair ?? 'none',
       hairCol: npc.hairCol ?? '',
       face: npc.face ?? 0,
+      bodyType: npc.bodyType ?? 'balanced',
       aura: 0,
       name: npc.n,
     };
@@ -339,42 +340,46 @@ export const DialogModal: React.FC<DialogModalProps> = ({
   };
 
   return (
-    <div className={`fixed inset-0 z-30 flex items-end justify-center p-modal-safe pointer-events-auto bg-[#160f24]/45 ${isCompact ? 'pb-1.5' : 'sm:pb-6'}`}>
+    <div className={`fixed inset-0 z-30 flex items-end justify-center p-modal-safe pointer-events-auto bg-[#0b0e18]/60 ${isCompact ? 'pb-1.5' : 'sm:pb-6'}`}>
       <div
-        className={`w-full max-w-2xl storybook-modal rounded-2xl sm:rounded-3xl flex flex-col max-h-[96dvh] sm:max-h-[92dvh] overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-200 ${
-          isCompact ? 'p-2.5 gap-2' : 'p-3 sm:p-5 gap-2.5 sm:gap-3'
+        className={`w-full max-w-2xl storybook-modal rounded-xl sm:rounded-2xl flex flex-col max-h-[96dvh] sm:max-h-[92dvh] overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-200 ${
+          isCompact ? 'p-2.5 gap-2' : 'p-3.5 sm:p-5 gap-2.5 sm:gap-3'
         }`}
       >
         {/* Header: Portrait, Name & Role, Close */}
-        <div className={`flex items-center gap-2.5 sm:gap-3 border-b border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 shrink-0 ${isCompact ? 'pb-1.5' : 'pb-2'}`}>
+        <div className={`flex items-center gap-2.5 sm:gap-3 border-b border-[var(--bd)]/55 shrink-0 ${isCompact ? 'pb-1.5' : 'pb-2.5'}`}>
           <canvas
             ref={portraitRef}
             width={88}
             height={88}
-            className={`${isCompact ? 'w-9 h-9 rounded-xl' : 'w-11 h-11 sm:w-13 sm:h-13 rounded-xl sm:rounded-2xl'} storybook-well shrink-0`}
+            className={`${isCompact ? 'w-9 h-9 rounded-lg' : 'w-11 h-11 sm:w-13 sm:h-13 rounded-xl'} storybook-well shrink-0`}
           />
           <div className="flex flex-col min-w-0 flex-1">
-            <div className="flex items-center gap-1.5 truncate">
-              <span className={`font-black text-[#4a3550] dark:text-[#fdeeff] truncate ${isCompact ? 'text-sm sm:text-base' : 'text-base sm:text-lg'}`}>
+            <div className="flex items-center gap-2 truncate">
+              <span className={`font-display font-bold tracking-tight text-[var(--fg)] truncate ${isCompact ? 'text-sm sm:text-base' : 'text-base sm:text-lg'}`}>
                 {npc.n}
               </span>
-              {isFriend && <span className="text-xs sm:text-sm text-[#ff6fa0] shrink-0" title="Heart Friend">❤️</span>}
+              {isFriend && (
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#d9a84e] shrink-0" title="Heart Friend">
+                  · Companion
+                </span>
+              )}
             </div>
-            <span className="text-[10.5px] sm:text-xs text-[#4a3550]/75 dark:text-[#fdeeff]/75 font-bold truncate">{npc.r}</span>
+            <span className="text-[10.5px] sm:text-xs text-[#9c7830] dark:text-[#e6c36e] font-semibold truncate">{npc.r}</span>
           </div>
           <button
             onClick={onClose}
-            className="ml-auto w-8 h-8 rounded-full storybook-card hover:bg-[#ffd3e2]/50 text-[#4a3550] dark:text-[#fdeeff] font-black text-xs flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            className="ml-auto w-8 h-8 rounded-lg storybook-well hover:border-[#e6c36e] text-[var(--fg)] font-bold text-xs flex items-center justify-center transition-colors cursor-pointer shrink-0"
           >
             ✕
           </button>
         </div>
 
-        {/* Speech Bubble */}
+        {/* Speech Chronicle Box */}
         <div
           className={`${
-            isCompact ? 'min-h-[48px] max-h-[24dvh] p-2.5 text-xs' : 'min-h-[64px] max-h-[28dvh] p-3 sm:p-3.5 text-xs sm:text-sm'
-          } overflow-y-auto storybook-card rounded-2xl font-bold text-[#4a3550] dark:text-[#fdeeff] leading-relaxed whitespace-pre-wrap overscroll-contain shrink-0`}
+            isCompact ? 'min-h-[48px] max-h-[24dvh] p-2.5 text-xs' : 'min-h-[64px] max-h-[28dvh] p-3.5 sm:p-4 text-xs sm:text-sm'
+          } overflow-y-auto storybook-card rounded-xl font-medium text-[var(--fg)] leading-relaxed whitespace-pre-wrap overscroll-contain shrink-0`}
         >
           {displayedText}
         </div>
@@ -390,7 +395,7 @@ export const DialogModal: React.FC<DialogModalProps> = ({
                   animateText(line);
                   audio.chime();
                 }}
-                className="text-xs sm:text-sm font-black px-3.5 py-1.5 rounded-xl border-2 border-[#ff7aa8] bg-linear-to-r from-[#ffd3e2]/70 to-[#ffe4a0]/70 dark:from-[#6b4a7a]/70 dark:to-[#4a3550]/70 hover:from-[#ffd3e2] hover:to-[#ffe4a0] text-[#4a3550] dark:text-[#fdeeff] shadow-sm flex items-center gap-1.5 transition-transform hover:scale-105 active:scale-95"
+                className="text-xs sm:text-sm font-bold px-3 py-1.5 rounded-lg border border-[#c89b3c]/65 bg-[#c89b3c]/12 hover:bg-[#c89b3c]/22 text-[var(--fg)] shadow-xs flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer"
               >
                 <span>{weather.icon}</span>
                 <span>The {weather.name}</span>
@@ -407,7 +412,7 @@ export const DialogModal: React.FC<DialogModalProps> = ({
                   );
                   audio.chime();
                 }}
-                className="text-xs sm:text-sm font-black px-3 py-1.5 rounded-xl border-2 border-[#ffd3e2] dark:border-[#6b4a7a] bg-[#fffaf2] dark:bg-[#33283fe0] hover:border-[#ff7aa8] text-[#4a3550] dark:text-[#fdeeff] shadow-xs flex items-center gap-1.5 transition-transform hover:scale-105 active:scale-95"
+                className="text-xs sm:text-sm font-bold px-3 py-1.5 rounded-lg storybook-card hover:border-[#e6c36e] text-[var(--fg)] shadow-xs flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer"
               >
                 <span>{homeCulture.icon}</span>
                 <span>{homeCulture.townName} Lore & Food</span>
@@ -423,13 +428,14 @@ export const DialogModal: React.FC<DialogModalProps> = ({
                     onSelectTopic(idx);
                     animateText(reply);
                   }}
-                  className={`text-xs sm:text-sm font-black px-3 py-1.5 rounded-xl border-2 transition-transform active:scale-95 ${
+                  className={`text-xs sm:text-sm font-bold px-3 py-1.5 rounded-lg border transition-all active:scale-95 cursor-pointer ${
                     alreadyHeard
-                      ? 'bg-[#ffd3e2]/30 border-[#ffd3e2] text-[#4a3550] dark:text-[#fdeeff]'
-                      : 'bg-[#ff7aa8] text-white border-[#ff7aa8] shadow-sm hover:scale-105'
+                      ? 'storybook-well text-[var(--fg)]/75 hover:border-[#e6c36e]'
+                      : 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b] shadow-sm hover:brightness-105'
                   }`}
                 >
-                  {alreadyHeard ? '✓ ' : '💬 '} {prompt}
+                  {alreadyHeard ? '✓ ' : ''}
+                  {prompt}
                 </button>
               );
             })}
@@ -441,9 +447,9 @@ export const DialogModal: React.FC<DialogModalProps> = ({
                   onDeliverQuest(deliverableQuest);
                   if (deliverableQuest.dl) animateText(deliverableQuest.dl);
                 }}
-                className="text-xs sm:text-sm font-black px-3 py-1.5 rounded-xl border-2 border-[#ffb347] bg-[#ffd23f] text-[#4a3550] shadow-sm hover:scale-105 active:scale-95"
+                className="text-xs sm:text-sm font-bold px-3 py-1.5 rounded-lg border border-[#e6c36e] bg-linear-to-b from-[#e8c66e] to-[#c49232] text-[#14110a] shadow-sm hover:brightness-105 active:scale-95 cursor-pointer"
               >
-                📦 Deliver {deliverableQuest.it}
+                Deliver {deliverableQuest.it}
               </button>
             )}
 
@@ -454,9 +460,9 @@ export const DialogModal: React.FC<DialogModalProps> = ({
                   onAcceptQuest(activeQuest);
                   animateText(activeQuest.d);
                 }}
-                className="text-xs sm:text-sm font-black px-3 py-1.5 rounded-xl border-2 border-[#7bd88f] bg-[#7bd88f] text-white shadow-sm hover:scale-105 active:scale-95"
+                className="text-xs sm:text-sm font-bold px-3 py-1.5 rounded-lg border border-[#5ec474] bg-linear-to-b from-[#499f62] to-[#347848] text-white shadow-sm hover:brightness-105 active:scale-95 cursor-pointer"
               >
-                📜 Accept: {activeQuest.t}
+                Accept: {activeQuest.t}
               </button>
             )}
 
@@ -469,9 +475,9 @@ export const DialogModal: React.FC<DialogModalProps> = ({
                       : `Please take it to ${activeQuest.to}.`;
                   animateText(hint);
                 }}
-                className="text-xs sm:text-sm font-black px-3 py-1.5 rounded-xl border-2 border-[#ffd3e2] dark:border-[#6b4a7a] bg-[#fffaf2] dark:bg-[#33283fe0] text-[#4a3550] dark:text-[#fdeeff]"
+                className="text-xs sm:text-sm font-bold px-3 py-1.5 rounded-lg storybook-card hover:border-[#e6c36e] text-[var(--fg)] cursor-pointer"
               >
-                📜 {activeQuest.t} ({activeQuest.k === 'c' ? `${activeQuest.c}/${activeQuest.n}` : 'Deliver'})
+                {activeQuest.t} <span className="font-mono-num">({activeQuest.k === 'c' ? `${activeQuest.c}/${activeQuest.n}` : 'Deliver'})</span>
               </button>
             )}
 
@@ -481,9 +487,9 @@ export const DialogModal: React.FC<DialogModalProps> = ({
                   onTurnInQuest(activeQuest);
                   animateText(activeQuest.e);
                 }}
-                className="text-xs sm:text-sm font-black px-3 py-1.5 rounded-xl border-2 border-[#ff7aa8] bg-[#ff7aa8] text-white shadow-sm hover:scale-105 active:scale-95"
+                className="text-xs sm:text-sm font-bold px-3 py-1.5 rounded-lg border border-[#f0cf7b] bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] shadow-sm hover:brightness-105 active:scale-95 cursor-pointer"
               >
-                🎁 Turn in: {activeQuest.t}!
+                Turn in: {activeQuest.t}
               </button>
             )}
 
@@ -493,9 +499,9 @@ export const DialogModal: React.FC<DialogModalProps> = ({
                 onClick={() => {
                   onSingDawnDuet();
                 }}
-                className="text-xs sm:text-sm font-black px-3.5 py-1.5 rounded-xl border-2 border-[#fff3a8] bg-linear-to-r from-[#ffd23f] via-[#ff9f43] to-[#ff7aa8] text-[#3b2a45] shadow-md hover:scale-105 active:scale-95 cursor-pointer"
+                className="text-xs sm:text-sm font-display font-bold px-3.5 py-1.5 rounded-lg border border-[#fff3a8] bg-linear-to-r from-[#e6c36e] via-[#d99d3b] to-[#b58932] text-[#14110a] shadow-md hover:brightness-105 active:scale-95 cursor-pointer"
               >
-                🎶 Sing the Dawn Duet!
+                Sing the Dawn Duet
               </button>
             )}
 
@@ -503,22 +509,24 @@ export const DialogModal: React.FC<DialogModalProps> = ({
             {hasShop && (
               <button
                 onClick={() => setCurrentShopOpen(true)}
-                className="text-xs sm:text-sm font-black px-3 py-1.5 rounded-xl border-2 border-[#c26bff] bg-[#c26bff] text-white shadow-sm hover:scale-105 active:scale-95"
+                className="text-xs sm:text-sm font-bold px-3 py-1.5 rounded-lg border border-[#8e6ee6] bg-linear-to-b from-[#7a54cf] to-[#5837a6] text-white shadow-sm hover:brightness-110 active:scale-95 cursor-pointer"
               >
-                🛍 Shop
+                Merchant Goods
               </button>
             )}
           </div>
         ) : (
           /* Shop View */
           <div className="flex-1 min-h-0 flex flex-col gap-2 overflow-hidden">
-            <div className="text-xs font-black text-[#4a3550]/85 dark:text-[#fdeeff]/85 flex justify-between items-center shrink-0">
-              <span>Town Goods ({coins} 🪙 coins available):</span>
+            <div className="text-xs font-bold text-[var(--fg)]/85 flex justify-between items-center shrink-0">
+              <span>
+                Merchant Stock · <span className="font-mono-num text-[#c89b3c] dark:text-[#e6c36e]">{coins} 🪙</span>
+              </span>
               <button
                 onClick={() => setCurrentShopOpen(false)}
-                className="text-xs font-black text-[#d85784] dark:text-[#ff9ec0] underline cursor-pointer whitespace-nowrap"
+                className="text-xs font-bold text-[#c89b3c] dark:text-[#e6c36e] hover:underline cursor-pointer whitespace-nowrap"
               >
-                ← Back to Chat
+                ← Back to Dialogue
               </button>
             </div>
             <div className="flex-1 min-h-0 grid grid-cols-1 sm:grid-cols-2 gap-2 overflow-y-auto pr-1 overscroll-contain">
@@ -533,12 +541,12 @@ export const DialogModal: React.FC<DialogModalProps> = ({
                     key={item.id}
                     disabled={owned || coins < finalPrice}
                     onClick={() => onBuyItem(item.id, finalPrice)}
-                    className={`flex items-center justify-between gap-2 text-xs font-black px-3 py-2 rounded-xl border transition-all text-left cursor-pointer ${
+                    className={`flex items-center justify-between gap-2 text-xs font-bold px-3 py-2 rounded-lg border transition-all text-left cursor-pointer ${
                       owned
-                        ? 'bg-gray-200/80 dark:bg-white/10 border-gray-300 dark:border-gray-700 text-gray-500 cursor-not-allowed'
+                        ? 'storybook-well opacity-55 cursor-not-allowed'
                         : coins < finalPrice
-                        ? 'opacity-60 border-[#f0c7d8] bg-[#fffaf2] dark:bg-[#2b2137] text-[#4a3550] dark:text-[#fdeeff]'
-                        : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#ff7aa8] hover:bg-[#ff7aa8] hover:text-white active:scale-95 text-[#4a3550] dark:text-[#fdeeff]'
+                        ? 'storybook-card opacity-50 text-[var(--fg)]'
+                        : 'storybook-card hover:border-[#e6c36e] active:scale-95 text-[var(--fg)]'
                     }`}
                     title={item.desc}
                   >
@@ -546,7 +554,9 @@ export const DialogModal: React.FC<DialogModalProps> = ({
                       <span>{item.icon}</span>
                       <span className="truncate">{item.name}</span>
                     </span>
-                    <span className="shrink-0 whitespace-nowrap">({owned ? 'Owned ✓' : `${finalPrice} 🪙`})</span>
+                    <span className="shrink-0 whitespace-nowrap font-mono-num text-[#c89b3c] dark:text-[#e6c36e]">
+                      {owned ? 'Owned ✓' : `${finalPrice} 🪙`}
+                    </span>
                   </button>
                 );
               })}
@@ -554,22 +564,22 @@ export const DialogModal: React.FC<DialogModalProps> = ({
           </div>
         )}
 
-        {/* AI Natural Chat Input (Powered by Gemini) */}
-        <div className="flex gap-2 pt-2 border-t border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 shrink-0">
+        {/* AI Natural Chat Input */}
+        <div className="flex gap-2 pt-2 border-t border-[var(--bd)]/55 shrink-0">
           <input
             type="text"
             value={chatInput}
             onChange={(e) => setChatInput(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && handleSendChat()}
             maxLength={120}
-            placeholder={`Say anything to ${npc.n}…`}
+            placeholder={`Speak with ${npc.n}…`}
             disabled={isTypingAI}
-            className="flex-1 min-w-0 bg-[#fffaf2] dark:bg-[#2b2137] border border-[#f0c7d8] dark:border-[#6b4a7a] focus:border-[#ff7aa8] rounded-xl px-3 py-2 text-xs sm:text-sm font-bold text-[#4a3550] dark:text-[#fdeeff] outline-none"
+            className="flex-1 min-w-0 storybook-well border focus:border-[#e6c36e] rounded-lg px-3 py-2 text-xs sm:text-sm font-medium text-[var(--fg)] outline-none"
           />
           <button
             onClick={handleSendChat}
             disabled={isTypingAI || !chatInput.trim()}
-            className="bg-linear-to-r from-[#ff7aa8] to-[#f46496] hover:brightness-105 disabled:opacity-50 text-white font-black text-xs sm:text-sm px-4 py-2 rounded-xl transition-transform active:scale-95 shadow-sm shrink-0 cursor-pointer"
+            className="bg-linear-to-b from-[#d9b35f] to-[#b58932] hover:brightness-105 disabled:opacity-45 text-[#14110a] font-bold text-xs sm:text-sm px-4 py-2 rounded-lg transition-all active:scale-95 shadow-sm shrink-0 cursor-pointer"
           >
             {isTypingAI ? '…' : 'Send'}
           </button>

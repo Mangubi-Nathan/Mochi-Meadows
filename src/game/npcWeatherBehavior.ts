@@ -553,7 +553,7 @@ function pickTownWanderTarget(
     if (towns && towns.length > 0 && attempt < 4 && Math.random() < 0.55) {
       const npcLayer = getNpcLayer(n);
       let nearTown: Town | null = null;
-      let bestD2 = 280 * 280;
+      let bestD2 = 520 * 520;
       for (let i = 0; i < towns.length; i++) {
         const tw = towns[i];
         if (tw.w !== npcLayer) continue;
@@ -568,7 +568,7 @@ function pickTownWanderTarget(
       if (nearTown) {
         cx = nearTown.x * T + T / 2;
         cy = nearTown.y * T + T / 2;
-        r = 24 + Math.random() * 58;
+        r = 45 + Math.random() * 230;
       }
     }
     const a = Math.random() * Math.PI * 2;

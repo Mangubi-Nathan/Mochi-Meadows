@@ -193,13 +193,13 @@ export function createSkyDomeMaterial(uniforms: SharedWorldShaderUniforms): THRE
           vec3 nebCol = mix(vec3(0.24, 0.14, 0.56), vec3(0.66, 0.46, 0.96), nebNoise);
           nebCol = mix(nebCol, vec3(0.95, 0.60, 0.84), smoothstep(0.55, 0.88, nebCore) * 0.48);
           col += nebCol * nebBand * 0.62;
-          // Two-tier twinkling starfield
-          vec2 stCell = floor(dir.xz / max(0.25, abs(y) + 0.35) * 44.0);
+          // Two-tier twinkling starfield + jewel dust
+          vec2 stCell = floor(dir.xz / max(0.25, abs(y) + 0.35) * 46.0);
           float st = skyHash(stCell);
-          if (st > 0.968) {
-            float tw = 0.58 + 0.42 * sin(uTime * 3.2 + st * 90.0);
-            vec3 stCol = st > 0.992 ? vec3(0.76, 0.92, 1.0) : vec3(1.0, 0.94, 0.78);
-            col += stCol * tw * (st > 0.986 ? 1.05 : 0.72);
+          if (st > 0.964) {
+            float tw = 0.56 + 0.44 * sin(uTime * 3.4 + st * 90.0);
+            vec3 stCol = st > 0.992 ? vec3(0.76, 0.94, 1.0) : st > 0.980 ? vec3(1.0, 0.94, 0.78) : vec3(0.92, 0.84, 1.0);
+            col += stCol * tw * (st > 0.986 ? 1.24 : 0.80);
           }
         } else {
           // --- SURFACE & SKY KINGDOM: Atmospheric Sky + Sun/Moon + Silver-Lined Cumulus + Wispy Cirrus ---
@@ -208,17 +208,18 @@ export function createSkyDomeMaterial(uniforms: SharedWorldShaderUniforms): THRE
           col = mix(uSkyHorizon, uSkyZenith, pow(max(up, 0.0001), 0.54));
           col = mix(col, uSkyBottom, pow(max(down, 0.0001), 0.62));
 
-          // Soft Rayleigh / Mie horizon scatter glow toward sun azimuth
+          // Soft Rayleigh / Mie horizon scatter glow toward sun azimuth + twilight belt
           float sunDot = max(dot(dir, sunD), 0.0001);
-          float horizonBand = exp(-abs(y) * 5.6);
-          col += uSunColor * pow(sunDot, 4.2) * (0.36 + uSunsetFactor * 0.48) * (0.45 + 0.55 * horizonBand);
+          float horizonBand = exp(-abs(y) * 5.2);
+          col += uSunColor * pow(sunDot, 3.8) * (0.40 + uSunsetFactor * 0.56) * (0.45 + 0.55 * horizonBand);
+          col = mix(col, mix(col, vec3(0.98, 0.62, 0.58), 0.24), horizonBand * uSunsetFactor * (1.0 - uNightFactor));
 
           // Glowing Sun / Night Moon Orb with delicate corona bloom
           if (y > -0.14) {
             float orbCore = smoothstep(0.9964, 0.9988, sunDot);
-            float orbHalo = pow(sunDot, 32.0) * 0.56 + pow(sunDot, 9.0) * 0.24;
+            float orbHalo = pow(sunDot, 36.0) * 0.64 + pow(sunDot, 9.5) * 0.28;
             vec3 orbTint = mix(uSunColor, vec3(0.92, 0.96, 1.0), uNightFactor);
-            col += orbTint * (orbHalo * (1.0 - uWeatherMode * 0.35) + orbCore * 1.48);
+            col += orbTint * (orbHalo * (1.0 - uWeatherMode * 0.35) + orbCore * 1.65);
           }
 
           // Twinkling night / stardust stars
@@ -301,7 +302,7 @@ export function applyTerrainShader(
   mat: THREE.MeshStandardMaterial,
   uniforms: SharedWorldShaderUniforms
 ): void {
-  mat.customProgramCacheKey = () => 'mochi_terrain_pbr_v8';
+  mat.customProgramCacheKey = () => 'mochi_terrain_pbr_v9';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = uniforms.uTime;
     shader.uniforms.uLayer = uniforms.uLayer;
@@ -492,15 +493,15 @@ export function applyTerrainShader(
           // 1. Chamfered Ashlar Cobblestone Streets & Sandy Verge Borders
           if (roadEdgeMask > 0.04) {
             vec3 cob = mochiVoronoiBevel(wp * 2.55);
-            float mortar = smoothstep(0.035, 0.145, cob.y);
-            float stoneBody = mix(0.84, 1.15, cob.z) * mix(0.92, 1.06, nMicro);
-            vec3 warmCobble = diffuseColor.rgb * stoneBody * vec3(1.03, 1.01, 0.96);
-            vec3 recessedGrout = diffuseColor.rgb * vec3(0.54, 0.50, 0.46);
+            float mortar = smoothstep(0.032, 0.14, cob.y);
+            float stoneBody = mix(0.82, 1.17, cob.z) * mix(0.91, 1.07, nMicro);
+            vec3 warmCobble = diffuseColor.rgb * stoneBody * vec3(1.04, 1.01, 0.95);
+            vec3 recessedGrout = diffuseColor.rgb * vec3(0.49, 0.45, 0.42);
             vec3 stoneTint = mix(recessedGrout, warmCobble, mortar);
             // Subtle grassy moss peeking into road border edges
             float vergeMoss = (1.0 - roadEdgeMask) * smoothstep(0.42, 0.78, nMed);
             stoneTint = mix(stoneTint, diffuseColor.rgb * vec3(0.76, 0.96, 0.68), vergeMoss * 0.45);
-            diffuseColor.rgb = mix(diffuseColor.rgb, stoneTint, roadEdgeMask * mix(0.5, 1.0, detailFade));
+            diffuseColor.rgb = mix(diffuseColor.rgb, stoneTint, roadEdgeMask * mix(0.55, 1.0, detailFade));
           } else {
             // 2. Wind-Sculpted Dunes & Quartz-Speckled Beach Sand
             if (sandMask > 0.04) {
@@ -557,10 +558,10 @@ export function applyTerrainShader(
             if (snowMask > 0.04) {
               float driftWave = sin(wp.x * 1.8 - wp.y * 1.4 + nMed * 3.0) * 0.5 + 0.5;
               float snowSun = clamp(dot(wNorm, normalize(uSunDir + vec3(0.0, 1e-5, 0.0))) * 0.5 + 0.5, 0.0, 1.0);
-              float glint = pow(max(mochiHash21(floor(wp * 16.0)), 0.0001), 15.0) * detailFade;
-              vec3 snowTint = mix(vec3(0.76, 0.88, 1.0), vec3(1.05, 1.03, 1.0), snowSun);
-              diffuseColor.rgb = mix(diffuseColor.rgb * vec3(0.86, 0.93, 1.0), diffuseColor.rgb * 1.06, driftWave * 0.55) * mix(vec3(1.0), snowTint, snowMask * 0.75);
-              diffuseColor.rgb += vec3(0.54, 0.78, 0.96) * glint * snowMask;
+              float glint = pow(max(mochiHash21(floor(wp * 16.0)), 0.0001), 13.5) * detailFade;
+              vec3 snowTint = mix(vec3(0.76, 0.88, 1.0), vec3(1.06, 1.03, 1.0), snowSun);
+              diffuseColor.rgb = mix(diffuseColor.rgb * vec3(0.86, 0.93, 1.0), diffuseColor.rgb * 1.07, driftWave * 0.55) * mix(vec3(1.0), snowTint, snowMask * 0.75);
+              diffuseColor.rgb += vec3(0.68, 0.88, 1.05) * glint * snowMask * 1.25;
             }
           }
 
@@ -585,8 +586,8 @@ export function applyTerrainShader(
           }
 
           // Alpine snow accumulation on high mountain crowns (and seasonal winter frost)
-          float snowAlt = uSeason > 2.5 ? 1.48 : 2.28;
-          float summitSnow = smoothstep(snowAlt, snowAlt + 0.82, elev + (nMed - 0.5) * 0.38) *
+          float snowAlt = uSeason > 2.5 ? 1.95 : 2.85;
+          float summitSnow = smoothstep(snowAlt, snowAlt + 0.95, elev + (nMed - 0.5) * 0.42) *
             (1.0 - smoothstep(0.17, 0.38, slope)) * nonDesert;
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.95, 0.98, 1.0), clamp(summitSnow, 0.0, 0.92));
 
@@ -723,7 +724,7 @@ export function applyTerrainShader(
             roughnessFactor = mix(roughnessFactor, 0.64, smoothstep(0.16, 0.36, slR));
           }
           // Tundra / high mountain snow sheen
-          float snowAltR = uSeason > 2.5 ? 1.48 : 2.28;
+          float snowAltR = uSeason > 2.5 ? 1.95 : 2.85;
           if (vMochiWorldPos.y > snowAltR || (vTerrainMeta.x > 5.55 && vTerrainMeta.x < 6.45)) {
             roughnessFactor = mix(roughnessFactor, 0.26, 0.55);
           }
@@ -738,22 +739,21 @@ export function applyTerrainShader(
         '#include <fog_fragment>',
         /* glsl */ `
         #include <fog_fragment>
-        // Warm golden sunlit crest warmth + cool distant aerial scatter + chunk perimeter fade
-        float sunCrest = max(dot(normalize(vMochiWorldNorm + vec3(0.0, 1e-5, 0.0)), normalize(uSunDir + vec3(0.0, 1e-5, 0.0))), 0.0001);
+        // Warm golden sunlit crest warmth + authentic Rayleigh aerial scatter toward distant horizon
+        vec3 nWorldF = normalize(vMochiWorldNorm + vec3(0.0, 1e-5, 0.0));
+        vec3 sDirF = normalize(uSunDir + vec3(0.0, 1e-5, 0.0));
+        float sunCrest = max(dot(nWorldF, sDirF), 0.0001);
         if (uLayer < 0.5) {
-          gl_FragColor.rgb += uSunColor * pow(sunCrest, 3.0) * 0.062;
+          gl_FragColor.rgb += uSunColor * pow(sunCrest, 2.6) * 0.095;
         } else if (uLayer > 0.5 && uLayer < 1.5) {
-          gl_FragColor.rgb += uSunColor * pow(sunCrest, 2.5) * 0.068;
+          gl_FragColor.rgb += uSunColor * pow(sunCrest, 2.5) * 0.095;
         }
-        vec2 chunkDelta = abs(vMochiWorldPos.xz - uFocusPos.xz);
-        float chunkBorderDist = max(chunkDelta.x, chunkDelta.y);
-        float chunkEdgeFade = smoothstep(24.2, 29.4, chunkBorderDist);
-        if (uLayer < 0.5 && vMochiWorldPos.y < -0.02) {
-          float subFade = smoothstep(18.5, 27.5, chunkBorderDist);
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, uHorizonFogColor, max(chunkEdgeFade, subFade * 0.85));
-        } else {
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, uHorizonFogColor, chunkEdgeFade);
-        }
+        vec3 viewToFrag = vMochiWorldPos - cameraPosition;
+        float fragDist = length(viewToFrag);
+        float aerialScatter = smoothstep(42.0, 215.0, fragDist) * (1.0 - smoothstep(1.5, 2.5, uLayer));
+        float mieSun = pow(max(dot(normalize(viewToFrag + vec3(0.0, 1e-5, 0.0)), sDirF), 0.0), 4.0);
+        vec3 scatterColor = mix(uHorizonFogColor, mix(uHorizonFogColor, uSunColor, 0.34), mieSun * (uLayer < 1.5 ? 0.55 : 0.0));
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, scatterColor, aerialScatter * 0.44);
         `
       );
   };
@@ -770,7 +770,7 @@ export function applyWaterShader(
   mat: THREE.MeshStandardMaterial,
   uniforms: SharedWorldShaderUniforms
 ): void {
-  mat.customProgramCacheKey = () => 'mochi_water_pbr_v5';
+  mat.customProgramCacheKey = () => 'mochi_water_pbr_v6';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = uniforms.uTime;
     shader.uniforms.uVibrant = uniforms.uVibrant;
@@ -885,10 +885,11 @@ export function applyWaterShader(
         float r2 = cos(wp.y * 2.4 - uTime * 1.7 + sin(wp.x * 1.7 + uTime * 1.4));
         float shimmer = pow(clamp(1.0 - abs(r1 + r2) * 0.40, 0.0001, 1.0), 2.8);
 
-        // Capillary micro-ripples for crisp high-frequency reflections
+        // Multi-scale capillary micro-ripples for crisp high-frequency reflections
         float capA = wNoise2(wp * 3.4 + vec2(uTime * 0.45, -uTime * 0.32)) - 0.5;
         float capB = wNoise2(wp * 6.8 - vec2(uTime * 0.35, uTime * 0.48)) - 0.5;
-        vec3 N_world = normalize(vWaterWorldNormal + vec3((r1 * 0.11 + capA * 0.16 + capB * 0.08), 1e-5, (r2 * 0.11 + capB * 0.16 - capA * 0.08)));
+        float capC = wNoise2(wp * 13.5 + vec2(uTime * 0.62, uTime * 0.24)) - 0.5;
+        vec3 N_world = normalize(vWaterWorldNormal + vec3((r1 * 0.11 + capA * 0.16 + capB * 0.09 + capC * 0.05), 1e-5, (r2 * 0.11 + capB * 0.16 - capA * 0.09 + capC * 0.05)));
 
         vec3 V_world = normalize(cameraPosition - vWaterWorldPos + vec3(0.0, 1e-5, 0.0));
         float fresnel = pow(max(1.0 - clamp(abs(dot(V_world, N_world)), 0.0, 1.0), 0.0001), 3.0);
@@ -947,17 +948,21 @@ export function applyWaterShader(
           float totalFoam = clamp(lacyFoam * 0.75 + edgeFoamLine * 0.92, 0.0, 1.0) * inMap;
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.96, 0.99, 1.0), totalFoam);
 
-          // Crisp sunlit specular glitter on capillary wave facets
+          // Crisp dual-lobe sunlit specular glitter on capillary wave facets
           vec3 H_world = normalize(sunNormW + V_world + vec3(0.0, 1e-5, 0.0));
-          float sunSpec = pow(max(dot(N_world, H_world), 0.0001), 62.0);
-          diffuseColor.rgb += uSunColor * sunSpec * 1.38;
+          float nh = max(dot(N_world, H_world), 0.0001);
+          float sunSpec = pow(nh, 86.0) * 1.55 + pow(nh, 18.0) * 0.24;
+          diffuseColor.rgb += uSunColor * sunSpec;
 
           // Crystal clear shallows letting seabed caustics & sand show through cleanly -> luminous deep clarity
           float baseAlpha = mix(0.16, 0.74, smoothstep(0.03, 1.05, waterDepth));
           diffuseColor.a = clamp(max(mix(baseAlpha, 0.90, fresnel * 0.62), totalFoam * 0.92), 0.14, 0.94);
         }
-        // Softly feather wide ocean edge smoothly into distant horizon sky dome / fog
-        float waterEdgeFade = 1.0 - smoothstep(68.0, 96.0, length(cameraPosition.xz - vWaterWorldPos.xz));
+        // Softly blend distant ocean water seamlessly into horizon sky dome & distant mountain haze
+        float waterHorizonDist = length(cameraPosition.xz - vWaterWorldPos.xz);
+        float farMirrorBlend = smoothstep(55.0, 185.0, waterHorizonDist) * (1.0 - step(2.5, uLayer));
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(uSkyHorizon, uSunColor, 0.14), farMirrorBlend * 0.55);
+        float waterEdgeFade = 1.0 - smoothstep(160.0, 228.0, waterHorizonDist);
         diffuseColor.a *= waterEdgeFade;
         `
       );
@@ -1161,7 +1166,7 @@ export function applyFoliageShader(
   mat: THREE.MeshStandardMaterial,
   uniforms: SharedWorldShaderUniforms
 ): void {
-  mat.customProgramCacheKey = () => 'mochi_foliage_pbr_v3';
+  mat.customProgramCacheKey = () => 'mochi_foliage_pbr_v4';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = uniforms.uTime;
     shader.uniforms.uVibrant = uniforms.uVibrant;
@@ -1192,11 +1197,12 @@ export function applyFoliageShader(
         float fPhase = foliageAnchor.x * 0.65 + foliageAnchor.z * 0.85;
         float travelGust = sin(foliageAnchor.x * 0.22 + foliageAnchor.z * 0.16 - uTime * 1.45) * 0.5 + 0.5;
         float gustStrength = 0.65 + travelGust * 0.9;
-        float swayW = clamp(transformed.y + 0.45, 0.0, 1.65);
-        transformed.x += (sin(uTime * 2.1 + fPhase + transformed.y * 1.5) * 0.082 + cos(uTime * 4.3 + transformed.z * 3.0 + fPhase) * 0.028) * swayW * gustStrength;
-        transformed.z += (cos(uTime * 1.75 + fPhase * 1.18 + transformed.y * 1.2) * 0.064 + sin(uTime * 3.7 + transformed.x * 3.0) * 0.022) * swayW * gustStrength;
-        float breath = 1.0 + sin(uTime * 2.3 + fPhase) * 0.03;
-        transformed *= vec3(breath, 1.0 + sin(uTime * 2.8 + fPhase) * 0.02, breath);
+        float swayW = clamp(transformed.y + 0.45, 0.0, 1.75);
+        float tipFlutter = length(transformed.xz);
+        transformed.x += (sin(uTime * 2.1 + fPhase + transformed.y * 1.5) * 0.085 + cos(uTime * 4.6 + transformed.z * 3.4 + fPhase) * 0.032 * tipFlutter) * swayW * gustStrength;
+        transformed.z += (cos(uTime * 1.75 + fPhase * 1.18 + transformed.y * 1.2) * 0.068 + sin(uTime * 3.9 + transformed.x * 3.4) * 0.026 * tipFlutter) * swayW * gustStrength;
+        float breath = 1.0 + sin(uTime * 2.3 + fPhase) * 0.025;
+        transformed *= vec3(breath, 1.0 + sin(uTime * 2.8 + fPhase) * 0.018, breath);
         vFoliageLocalY = transformed.y;
         vFoliageGust = travelGust;
         `
@@ -1234,18 +1240,19 @@ export function applyFoliageShader(
         '#include <color_fragment>',
         /* glsl */ `
         #include <color_fragment>
-        // Leaf cluster dappled texture, directional sunlit crown translucency & cool underside bounce
+        // Painterly BotW/Switch crown shading: soft spherical ambient occlusion + sunlit backlit leaf translucency
         float leafPattern = sin(vFoliageWorldPos.x * 11.0 + vFoliageWorldPos.y * 7.0 + uTime * 1.2) *
           cos(vFoliageWorldPos.z * 11.0 - vFoliageWorldPos.y * 5.0 - uTime * 0.9);
         float crownAO = smoothstep(-0.55, 0.58, vFoliageLocalY);
-        vec3 folNorm = normalize(vFoliageWorldNorm + vec3(0.0, 1e-5, 0.0));
-        float sunWrap = clamp(dot(folNorm, normalize(uSunDir + vec3(0.0, 1e-5, 0.0))) * 0.5 + 0.5, 0.0, 1.0);
+        vec3 folNorm = normalize(vFoliageWorldNorm + vec3(0.0, 1e-5, 0.0)) * (gl_FrontFacing ? 1.0 : -1.0);
+        vec3 sunU = normalize(uSunDir + vec3(0.0, 1e-5, 0.0));
+        float sunWrap = clamp(dot(folNorm, sunU) * 0.5 + 0.5, 0.0, 1.0);
+        float backLight = pow(clamp(dot(-folNorm, sunU) * 0.5 + 0.5, 0.0, 1.0), 2.2);
         float crownTop = smoothstep(-0.35, 0.72, folNorm.y);
-        diffuseColor.rgb *= mix(0.74, 1.16, crownAO) * (0.95 + leafPattern * 0.07);
-        diffuseColor.rgb = mix(diffuseColor.rgb * vec3(0.84, 0.96, 1.04), diffuseColor.rgb * vec3(1.09, 1.05, 0.92), sunWrap * 0.72 + crownTop * 0.28);
-        // Subtle warm backlit leaf edge luminescence pulsing softly in breeze gusts
-        diffuseColor.rgb += diffuseColor.rgb * (0.14 + uVibrant * 0.08 + vFoliageGust * 0.10) * crownAO * (0.65 + 0.35 * sunWrap);
-        diffuseColor.rgb += uSunColor * pow(sunWrap, 3.0) * crownTop * 0.065;
+        diffuseColor.rgb *= mix(0.70, 1.18, crownAO) * (0.95 + leafPattern * 0.06);
+        diffuseColor.rgb = mix(diffuseColor.rgb * vec3(0.76, 0.92, 1.04), diffuseColor.rgb * vec3(1.12, 1.06, 0.90), sunWrap * 0.68 + crownTop * 0.32);
+        diffuseColor.rgb += diffuseColor.rgb * (0.14 + uVibrant * 0.08 + vFoliageGust * 0.11 + backLight * 0.12) * crownAO * (0.62 + 0.38 * sunWrap);
+        diffuseColor.rgb += uSunColor * pow(sunWrap, 2.8) * crownTop * 0.07;
         `
       );
   };
@@ -1509,87 +1516,136 @@ export function createCumulusCloudGeometry(): THREE.BufferGeometry {
 }
 
 /**
- * Flared-root gnarled storybook trunk with 2 forked upper branches (pivoted at y = 0).
+ * Tall sweeping BotW-style forest tree trunk with flared buttress roots & 4 spreading limbs (pivoted at y = 0).
  */
 export function createOrganicTreeTrunkGeometry(): THREE.BufferGeometry {
-  const rootCollar = new THREE.CylinderGeometry(0.18, 0.3, 0.28, 9);
-  rootCollar.translate(0, 0.14, 0);
+  const parts: THREE.BufferGeometry[] = [];
+  const rootCollar = new THREE.CylinderGeometry(0.16, 0.32, 0.34, 9);
+  rootCollar.translate(0, 0.17, 0);
+  parts.push(rootCollar);
 
-  const mainStem = new THREE.CylinderGeometry(0.115, 0.185, 0.92, 9);
-  mainStem.translate(0, 0.62, 0);
-  mainStem.rotateZ(0.05);
+  const lowerStem = new THREE.CylinderGeometry(0.125, 0.17, 0.96, 8);
+  lowerStem.translate(0, 0.78, 0);
+  lowerStem.rotateZ(0.035);
+  parts.push(lowerStem);
 
-  const limbA = new THREE.CylinderGeometry(0.065, 0.105, 0.56, 7);
-  limbA.translate(0, 0.28, 0);
-  limbA.rotateZ(0.54);
-  limbA.rotateY(0.35);
-  limbA.translate(-0.02, 0.92, 0.02);
+  const upperStem = new THREE.CylinderGeometry(0.088, 0.128, 0.92, 8);
+  upperStem.translate(-0.02, 1.64, 0.01);
+  upperStem.rotateZ(-0.04);
+  parts.push(upperStem);
 
-  const limbB = new THREE.CylinderGeometry(0.06, 0.095, 0.5, 7);
-  limbB.translate(0, 0.25, 0);
-  limbB.rotateZ(-0.58);
-  limbB.rotateY(-0.45);
-  limbB.translate(0.03, 0.88, -0.02);
+  const branchSpecs: [number, number, number, number, number, number][] = [
+    [-0.03, 1.56, 0.02, 0.62, 0.4, 0.72],
+    [0.03, 1.62, -0.02, -0.58, -0.5, 0.68],
+    [0.01, 1.72, 0.03, 0.48, 1.85, 0.64],
+    [-0.01, 1.86, -0.02, -0.36, -1.7, 0.56],
+  ];
+  for (const [bx, by, bz, tiltZ, rotY, len] of branchSpecs) {
+    const limb = new THREE.CylinderGeometry(0.032, 0.068, len, 6);
+    limb.translate(0, len * 0.5, 0);
+    limb.rotateZ(tiltZ);
+    limb.rotateY(rotY);
+    limb.translate(bx, by, bz);
+    parts.push(limb);
+  }
 
-  const limbC = new THREE.CylinderGeometry(0.045, 0.075, 0.38, 6);
-  limbC.translate(0, 0.19, 0);
-  limbC.rotateX(0.48);
-  limbC.translate(0, 0.96, 0.03);
-
-  const merged = mergeNormalizedGeometries([rootCollar, mainStem, limbA, limbB, limbC]);
-  rootCollar.dispose();
-  mainStem.dispose();
-  limbA.dispose();
-  limbB.dispose();
-  limbC.dispose();
+  const merged = mergeNormalizedGeometries(parts);
+  for (const p of parts) p.dispose();
   return merged;
 }
 
 /**
- * Scalloped multi-lobe organic leaf cluster puff (replaces flat dodecahedron balls).
+ * Painterly Switch-grade multi-plane crossed leaf-frond spray cluster (mapped cleanly to alphaTest foliageFrond texture).
  */
 export function createOrganicLeafClusterGeometry(): THREE.BufferGeometry {
-  const geo = new THREE.IcosahedronGeometry(0.56, 1);
-  const pos = geo.getAttribute('position');
-  for (let i = 0; i < pos.count; i++) {
-    const vx = pos.getX(i);
-    const vy = pos.getY(i);
-    const vz = pos.getZ(i);
-    const lobe =
-      1.0 +
-      0.16 * Math.sin(vx * 5.2 + vy * 3.8) +
-      0.13 * Math.cos(vz * 5.6 - vx * 3.1) +
-      0.08 * Math.sin((vx + vz) * 7.5);
-    const flatBottom = vy < 0 ? 0.78 : 1.04;
-    pos.setXYZ(i, vx * lobe, vy * lobe * flatBottom, vz * lobe);
+  const cards: THREE.BufferGeometry[] = [];
+  const cardConfigs: [number, number, number, number, number, number, number][] = [
+    [0, 0.04, 0, 1.32, 1.02, 0.18, 0.0],
+    [0, 0.04, 0, 1.32, 1.02, 0.18, Math.PI * 0.34],
+    [0, 0.04, 0, 1.32, 1.02, -0.18, Math.PI * 0.67],
+    [0, 0.18, 0, 1.18, 1.12, Math.PI * 0.42, 0.25],
+    [-0.14, 0.08, 0.1, 1.04, 0.92, -0.45, Math.PI * 0.18],
+    [0.14, 0.08, -0.1, 1.04, 0.92, 0.45, Math.PI * 0.82],
+  ];
+  for (const [cx, cy, cz, w, h, rx, ry] of cardConfigs) {
+    const card = new THREE.PlaneGeometry(w, h, 2, 2);
+    const p = card.getAttribute('position');
+    for (let i = 0; i < p.count; i++) {
+      const vx = p.getX(i);
+      const vy = p.getY(i);
+      // Gentle convex camber so every leaf plane catches directional sky light
+      const r2 = (vx * vx) / (w * w * 0.25 + 0.01) + (vy * vy) / (h * h * 0.25 + 0.01);
+      p.setZ(i, Math.max(-0.14, 0.14 - r2 * 0.12));
+    }
+    card.rotateX(rx);
+    card.rotateY(ry);
+    card.translate(cx, cy, cz);
+    // Point vertex normals outward along spherical dome for soft painterly BotW canopy lighting!
+    const cp = card.getAttribute('position');
+    const cn = card.getAttribute('normal');
+    const vNorm = new THREE.Vector3();
+    for (let i = 0; i < cp.count; i++) {
+      vNorm.set(cp.getX(i), cp.getY(i) + 0.24, cp.getZ(i));
+      if (vNorm.lengthSq() > 1e-8) {
+        vNorm.normalize();
+      } else {
+        vNorm.set(0, 1, 0);
+      }
+      cn.setXYZ(i, vNorm.x, vNorm.y, vNorm.z);
+    }
+    cards.push(card);
   }
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
-  return geo;
+  const merged = mergeNormalizedGeometries(cards);
+  for (const c of cards) c.dispose();
+  merged.computeBoundingSphere();
+  return merged;
 }
 
 /**
- * Fluted scalloped evergreen pine bough skirt (pivoted at y = 0).
+ * Radiating layered evergreen spruce bough fan (mapped cleanly to alphaTest pineFrond texture, pivoted at y = 0).
  */
 export function createFlutedPineBoughGeometry(): THREE.BufferGeometry {
-  const geo = new THREE.ConeGeometry(0.64, 0.88, 12, 3);
-  geo.translate(0, 0.44, 0);
-  const pos = geo.getAttribute('position');
-  for (let i = 0; i < pos.count; i++) {
-    const vx = pos.getX(i);
-    const vy = pos.getY(i);
-    const vz = pos.getZ(i);
-    const r = Math.hypot(vx, vz);
-    if (r > 0.05) {
-      const ang = Math.atan2(vz, vx);
-      const rib = 0.84 + 0.24 * Math.abs(Math.cos(ang * 3.0));
-      const skirtDrop = vy < 0.16 ? -0.07 * Math.cos(ang * 3.0) : 0;
-      pos.setXYZ(i, vx * rib, vy + skirtDrop, vz * rib);
+  const fronds: THREE.BufferGeometry[] = [];
+  const rays = 8;
+  const vNorm = new THREE.Vector3();
+  for (let r = 0; r < rays; r++) {
+    const yaw = (r / rays) * Math.PI * 2 + (r % 2) * 0.12;
+    const pitchDrop = r % 2 === 0 ? 0.34 : 0.18;
+    const tierY = r % 2 === 0 ? 0.26 : 0.42;
+    const len = r % 2 === 0 ? 0.88 : 0.72;
+    const width = r % 2 === 0 ? 0.68 : 0.56;
+
+    // 2x2 subdivided frond card with UV v=0 at inner trunk stem, v=1 at outer drooping needle tips
+    const card = new THREE.PlaneGeometry(width, len, 2, 2);
+    card.translate(0, len * 0.5, 0);
+    const p = card.getAttribute('position');
+    for (let i = 0; i < p.count; i++) {
+      const vx = p.getX(i);
+      const vy = p.getY(i);
+      const t = Math.max(0, Math.min(1, vy / len)); // Clamp Float32 rounding at base so Math.pow never receives -epsilon
+      // Graceful gravity droop + slight V-ridge crease down the bough spine
+      const droopY = Math.pow(t, 1.55) * pitchDrop;
+      const creaseZ = Math.abs(vx / (width * 0.5)) * -0.06;
+      p.setXYZ(i, vx * (0.45 + 0.55 * t), tierY + t * 0.22 - droopY, 0.08 + vy + creaseZ);
     }
+    card.rotateY(yaw);
+    const cp = card.getAttribute('position');
+    const cn = card.getAttribute('normal');
+    for (let i = 0; i < cp.count; i++) {
+      vNorm.set(cp.getX(i), cp.getY(i) + 0.35, cp.getZ(i));
+      if (vNorm.lengthSq() > 1e-8) {
+        vNorm.normalize();
+      } else {
+        vNorm.set(0, 1, 0);
+      }
+      cn.setXYZ(i, vNorm.x, vNorm.y, vNorm.z);
+    }
+    fronds.push(card);
   }
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
-  return geo;
+  const merged = mergeNormalizedGeometries(fronds);
+  for (const f of fronds) f.dispose();
+  merged.computeBoundingSphere();
+  return merged;
 }
 
 /**
@@ -1837,3 +1893,236 @@ export function createLilyPadGeometry(): THREE.BufferGeometry {
   geo.computeBoundingSphere();
   return geo;
 }
+
+/**
+ * Coarse World LOD Terrain Shader:
+ * Renders the outer 420x420 islands, distant peaks, and archipelagos smoothly outside
+ * the 60x60 active high-resolution terrain chunk without overlap or Z-fighting.
+ */
+export function applyFarTerrainShader(
+  mat: THREE.MeshStandardMaterial,
+  uniforms: SharedWorldShaderUniforms
+): void {
+  mat.customProgramCacheKey = () => 'mochi_far_terrain_v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uFocusPos = uniforms.uFocusPos;
+    shader.uniforms.uLayer = uniforms.uLayer;
+    shader.uniforms.uHorizonFogColor = uniforms.uHorizonFogColor;
+    shader.uniforms.uSunDir = uniforms.uSunDir;
+    shader.uniforms.uSunColor = uniforms.uSunColor;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `
+        #include <common>
+        varying vec3 vFarWorldPos;
+        varying vec3 vFarWorldNorm;
+        `
+      )
+      .replace(
+        '#include <project_vertex>',
+        /* glsl */ `
+        #include <project_vertex>
+        vFarWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vFarWorldNorm = normalize(mat3(modelMatrix) * objectNormal + vec3(0.0, 1e-5, 0.0));
+        `
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `
+        #include <common>
+        uniform vec3 uFocusPos;
+        uniform float uLayer;
+        uniform vec3 uHorizonFogColor;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunColor;
+        varying vec3 vFarWorldPos;
+        varying vec3 vFarWorldNorm;
+
+        float farHash21(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+
+        float farNoise2(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(farHash21(i), farHash21(i + vec2(1.0, 0.0)), u.x),
+            mix(farHash21(i + vec2(0.0, 1.0)), farHash21(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }
+        `
+      )
+      .replace(
+        '#include <color_fragment>',
+        /* glsl */ `
+        #include <color_fragment>
+        vec2 farDelta = abs(vFarWorldPos.xz - uFocusPos.xz);
+        if (max(farDelta.x, farDelta.y) < 28.8) {
+          discard;
+        }
+        if (uLayer > 0.5 && uLayer < 1.5 && vFarWorldPos.y < -0.30) {
+          discard;
+        }
+        float macro = farNoise2(vFarWorldPos.xz * 0.14);
+        diffuseColor.rgb *= mix(0.88, 1.12, macro);
+        if (uLayer < 0.5 && vFarWorldPos.y > 2.45) {
+          float snowMix = smoothstep(2.45, 3.4, vFarWorldPos.y) * smoothstep(0.42, 0.72, vFarWorldNorm.y);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.95, 0.97, 1.0), snowMix * 0.74);
+        }
+        `
+      )
+      .replace(
+        '#include <fog_fragment>',
+        /* glsl */ `
+        #include <fog_fragment>
+        vec3 sDirFar = normalize(uSunDir + vec3(0.0, 1e-5, 0.0));
+        vec3 viewToFar = vFarWorldPos - cameraPosition;
+        float farCamDist = length(viewToFar);
+        float aerial = smoothstep(32.0, 195.0, farCamDist) * (1.0 - smoothstep(1.5, 2.5, uLayer));
+        float sunHalo = pow(max(dot(normalize(viewToFar + vec3(0.0, 1e-5, 0.0)), sDirFar), 0.0), 4.0);
+        vec3 farHaze = mix(uHorizonFogColor, mix(uHorizonFogColor, uSunColor, 0.34), sunHalo * (uLayer < 1.5 ? 0.55 : 0.0));
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, farHaze, aerial * 0.48);
+        `
+      );
+  };
+}
+
+/**
+ * Distant Horizon Mountain & Archipelago Silhouette Shader:
+ * Softly snow-caps high peaks, blends rocky ridges with sunlight, and fades peak bases
+ * into Rayleigh horizon haze so the world stretches seamlessly to the sky dome.
+ */
+export function applyHorizonRidgeShader(
+  mat: THREE.MeshStandardMaterial,
+  uniforms: SharedWorldShaderUniforms
+): void {
+  mat.customProgramCacheKey = () => 'mochi_horizon_ridge_v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uLayer = uniforms.uLayer;
+    shader.uniforms.uHorizonFogColor = uniforms.uHorizonFogColor;
+    shader.uniforms.uSunDir = uniforms.uSunDir;
+    shader.uniforms.uSunColor = uniforms.uSunColor;
+    shader.uniforms.uNightFactor = uniforms.uNightFactor;
+    shader.uniforms.uSunsetFactor = uniforms.uSunsetFactor;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `
+        #include <common>
+        varying vec3 vRidgeWorldPos;
+        varying vec3 vRidgeLocalPos;
+        varying vec3 vRidgeNorm;
+        `
+      )
+      .replace(
+        '#include <project_vertex>',
+        /* glsl */ `
+        #include <project_vertex>
+        vRidgeLocalPos = position;
+        vRidgeWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        #ifdef USE_INSTANCING
+          vRidgeWorldPos = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
+          vRidgeNorm = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal + vec3(0.0, 1e-5, 0.0));
+        #else
+          vRidgeNorm = normalize(mat3(modelMatrix) * objectNormal + vec3(0.0, 1e-5, 0.0));
+        #endif
+        `
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `
+        #include <common>
+        uniform float uLayer;
+        uniform vec3 uHorizonFogColor;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunColor;
+        uniform float uNightFactor;
+        uniform float uSunsetFactor;
+        varying vec3 vRidgeWorldPos;
+        varying vec3 vRidgeLocalPos;
+        varying vec3 vRidgeNorm;
+        `
+      )
+      .replace(
+        '#include <color_fragment>',
+        /* glsl */ `
+        #include <color_fragment>
+        float heightNorm = clamp(vRidgeLocalPos.y, 0.0, 1.0);
+        if (uLayer < 0.5) {
+          // Verdant forest foothills rising to craggy slate and sunlit alpine snow peaks
+          vec3 foothill = diffuseColor.rgb * vec3(0.62, 0.78, 0.72);
+          vec3 ridgeRock = diffuseColor.rgb * vec3(0.84, 0.84, 0.94);
+          vec3 snowCap = vec3(0.96, 0.98, 1.0);
+          diffuseColor.rgb = mix(foothill, ridgeRock, smoothstep(0.18, 0.56, heightNorm));
+          float snowLine = smoothstep(0.58, 0.86, heightNorm) * smoothstep(0.15, 0.55, vRidgeNorm.y);
+          diffuseColor.rgb = mix(diffuseColor.rgb, snowCap, snowLine * (1.0 - uNightFactor * 0.45));
+        } else if (uLayer > 0.5 && uLayer < 1.5) {
+          // Floating distant sky-citadel spires & luminous cumulus-crowned ridges
+          diffuseColor.rgb = mix(vec3(0.76, 0.89, 1.0), vec3(1.0, 0.98, 0.94), smoothstep(0.35, 0.85, heightNorm));
+        } else if (uLayer > 1.5 && uLayer < 2.5) {
+          // Abyssal oceanic sea-mounts & distant sunken reefs
+          diffuseColor.rgb = mix(vec3(0.06, 0.25, 0.44), vec3(0.14, 0.48, 0.66), heightNorm);
+        } else if (uLayer > 3.5) {
+          // Astral crystal monoliths along Moon Road horizon
+          diffuseColor.rgb = mix(vec3(0.16, 0.10, 0.40), vec3(0.58, 0.48, 0.96), smoothstep(0.4, 0.95, heightNorm));
+        }
+        `
+      )
+      .replace(
+        '#include <fog_fragment>',
+        /* glsl */ `
+        #include <fog_fragment>
+        float baseHaze = 1.0 - smoothstep(0.02, 0.46, vRidgeLocalPos.y);
+        vec3 sDirR = normalize(uSunDir + vec3(0.0, 1e-5, 0.0));
+        vec3 vToR = normalize(vRidgeWorldPos - cameraPosition + vec3(0.0, 1e-5, 0.0));
+        float sunGlowR = pow(max(dot(vToR, sDirR), 0.0), 4.0);
+        float sunFaceR = pow(max(dot(normalize(vRidgeNorm), sDirR), 0.0), 2.0);
+        gl_FragColor.rgb += uSunColor * sunFaceR * (0.10 + uSunsetFactor * 0.16);
+        vec3 horizonMist = mix(uHorizonFogColor, mix(uHorizonFogColor, uSunColor, 0.40), sunGlowR * (0.45 + uSunsetFactor * 0.4));
+        float distMist = smoothstep(90.0, 320.0, length(vRidgeWorldPos - cameraPosition));
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, horizonMist, clamp(max(baseHaze * 0.72, distMist * 0.68), 0.0, 0.92));
+        `
+      );
+  };
+}
+
+/**
+ * Sculpted asymmetrical multi-peak mountain massif geometry pivoted at base (y = 0, height 0..1).
+ */
+export function createHorizonPeakGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.ConeGeometry(1.0, 1.0, 11, 5);
+  geo.translate(0, 0.5, 0);
+  const pos = geo.getAttribute('position');
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    const z = pos.getZ(i);
+    const ang = Math.atan2(z, x);
+    const r = Math.hypot(x, z);
+    // Faceted geological ridges, asymmetric shoulder spurs & natural saddle valleys
+    const ridgeWarp = 1.0 + 0.34 * Math.sin(ang * 3.0 + y * 2.4) + 0.18 * Math.cos(ang * 5.0 - y * 3.1);
+    const baseSpread = y < 0.05 ? 1.24 : 1.0;
+    x *= ridgeWarp * baseSpread;
+    const zW = z * ridgeWarp * baseSpread * 0.78;
+    // Slight summit ridge tilt so peaks look sculpted rather than pure geometry cones
+    if (y > 0.25 && r > 0.05) {
+      y = Math.min(1.0, y + 0.06 * Math.sin(ang * 2.0) * (1.0 - y));
+    }
+    pos.setXYZ(i, x, y, zW);
+  }
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  return geo;
+}
+

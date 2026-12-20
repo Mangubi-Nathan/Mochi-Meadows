@@ -1079,7 +1079,7 @@ export function buildDetailedGreatLanternTree(
 } {
   const ltGroup = new THREE.Group();
   const barkTex = getWorldTextureSet('bark', 2, 2);
-  const leafTex = getWorldTextureSet('foliage', 2, 2);
+  const leafTex = getWorldTextureSet('foliageFrond');
   const barkMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x804f3d,
@@ -1096,7 +1096,9 @@ export function buildDetailedGreatLanternTree(
       roughness: 0.66,
       map: leafTex.map,
       bumpMap: leafTex.bumpMap,
-      bumpScale: 0.025,
+      bumpScale: 0.022,
+      alphaTest: 0.42,
+      side: THREE.DoubleSide,
     })
   );
   const crownMat2 = trackMat(
@@ -1105,11 +1107,21 @@ export function buildDetailedGreatLanternTree(
       roughness: 0.6,
       map: leafTex.map,
       bumpMap: leafTex.bumpMap,
-      bumpScale: 0.025,
+      bumpScale: 0.022,
+      alphaTest: 0.42,
+      side: THREE.DoubleSide,
     })
   );
   applyFoliageShader(crownMat1, uniforms);
   applyFoliageShader(crownMat2, uniforms);
+  const crownDepthMat = trackMat(
+    new THREE.MeshDepthMaterial({
+      depthPacking: THREE.RGBADepthPacking,
+      map: leafTex.map,
+      alphaTest: 0.42,
+      side: THREE.DoubleSide,
+    })
+  );
   const orbMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xffe98f,
@@ -1168,6 +1180,7 @@ export function buildDetailedGreatLanternTree(
     lobe.scale.setScalar(r / 0.56);
     lobe.rotation.y = cx * 0.9 + cz;
     lobe.castShadow = true;
+    lobe.customDepthMaterial = crownDepthMat;
     ltGroup.add(lobe);
   }
 

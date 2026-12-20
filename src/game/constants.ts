@@ -59,8 +59,10 @@ export const BIOME_COLORS = [
   '#ffe37a', // 20 Dawn Spire
 ];
 
-// 12 Playable Species (6 original + 6 new in MM2)
+// 14 Playable Species (6 original + 6 new creatures + distinct Male & Female Humans)
 export const SPECIES_LIST = [
+  ['human_m', '🧑 Human (Male)'],
+  ['human_f', '👩 Human (Female)'],
   ['cat', '🐱 Cat'],
   ['bunny', '🐰 Bunny'],
   ['bear', '🐻 Bear'],
@@ -73,6 +75,31 @@ export const SPECIES_LIST = [
   ['otter', '🦦 Otter (New)'],
   ['penguin', '🐧 Penguin (New)'],
   ['deer', '🦌 Deer (New)'],
+] as const;
+
+export function isHumanSpecies(sp?: string): boolean {
+  return sp === 'human_m' || sp === 'human_f';
+}
+
+export function isMaleHumanSpecies(sp?: string): boolean {
+  return sp === 'human_m';
+}
+
+export function isFemaleHumanSpecies(sp?: string): boolean {
+  return sp === 'human_f';
+}
+
+export const HUMAN_SKIN_PALETTE = [
+  '#fde7d6', // Fair porcelain peach
+  '#f7d2b8', // Warm ivory
+  '#eec19b', // Sunlit honey peach
+  '#dfab81', // Golden apricot
+  '#cc8e63', // Warm terracotta tan
+  '#b4754d', // Bronze caramel
+  '#8c5538', // Rich sienna
+  '#633a27', // Deep espresso
+  '#f9dbd2', // Cool rose fair
+  '#e6b99c', // Olive sunlit beige
 ] as const;
 
 export const COLOR_PALETTE = [
@@ -122,6 +149,15 @@ export const SIZE_OPTIONS = [
   ['small', '🐣 Petite'],
   ['normal', '🐾 Standard'],
   ['plump', '🍡 Plump'],
+] as const;
+
+export const BODY_TYPE_OPTIONS = [
+  ['balanced', '✨ Balanced'],
+  ['slender', '🎋 Lithe & Lean'],
+  ['athletic', '🏃 Athletic'],
+  ['curvy', '🌸 Curvy'],
+  ['broad', '🛡️ Broad & Heroic'],
+  ['plush', '🍡 Soft & Cozy'],
 ] as const;
 
 // 30 Hats and Hairpieces
@@ -271,6 +307,36 @@ export const OUTFIT_PRESETS: readonly OutfitPresetConfig[] = [
   { id: 37, label: '💖 Heartthrob Streetwear', category: 'classic', top: 'popstar_crop', bottom: 'sequin_mini', layer: 'none', shoes: 'platform_boots', defaultCol1: '#ff528e', defaultCol2: '#2d243b' },
   { id: 38, label: '👑 Diamond Gala Gown', category: 'female', top: 'sequin_bodice', bottom: 'tulle_gown', layer: 'royal_cape', shoes: 'star_heels', defaultCol1: '#8fc8ff', defaultCol2: '#ffffff' },
   { id: 39, label: '🪩 Disco Idol Set', category: 'classic', top: 'velvet_jacket', bottom: 'high_waist_flare', layer: 'star_cloak', shoes: 'platform_boots', defaultCol1: '#c870ff', defaultCol2: '#7de8ff' },
+
+  // Floor-Length Formal, Bridal & Cultural Gowns (40..49)
+  { id: 40, label: 'Midnight Gala Ballgown', category: 'female', top: 'velvet_bodice', bottom: 'floor_ballgown', layer: 'sash', shoes: 'star_heels', defaultCol1: '#1d2754', defaultCol2: '#ffd23f' },
+  { id: 41, label: 'Siren Mermaid Gown', category: 'female', top: 'sequin_bodice', bottom: 'mermaid_gown', layer: 'none', shoes: 'star_heels', defaultCol1: '#1f7a8c', defaultCol2: '#89e2e8' },
+  { id: 42, label: 'Cathedral Bridal Gown', category: 'female', top: 'lace_bodice', bottom: 'floor_ballgown', layer: 'royal_train', shoes: 'star_heels', defaultCol1: '#fffdf9', defaultCol2: '#f4e6d2' },
+  { id: 43, label: 'Olympus Goddess Maxi', category: 'female', top: 'draped_top', bottom: 'column_maxi', layer: 'sash', shoes: 'mary_janes', defaultCol1: '#fff7e8', defaultCol2: '#e6b84c' },
+  { id: 44, label: 'Velvet Opera Gown', category: 'female', top: 'corset_top', bottom: 'floor_ballgown', layer: 'back_bow', shoes: 'star_heels', defaultCol1: '#7c1d35', defaultCol2: '#ffd23f' },
+  { id: 45, label: 'Starfall Empress Gown', category: 'female', top: 'velvet_bodice', bottom: 'mermaid_gown', layer: 'royal_train', shoes: 'star_heels', defaultCol1: '#31215e', defaultCol2: '#e6c36e' },
+  { id: 46, label: 'Imperial Silk Hanfu', category: 'classic', top: 'hanfu_top', bottom: 'hanfu_robe', layer: 'sash', shoes: 'slippers', defaultCol1: '#d9536f', defaultCol2: '#f6d58e' },
+  { id: 47, label: 'Kyoto Furisode Kimono', category: 'female', top: 'kimono_top', bottom: 'hanfu_robe', layer: 'back_bow', shoes: 'slippers', defaultCol1: '#c43e6d', defaultCol2: '#ffd8e4' },
+  { id: 48, label: 'Noir Trench Overcoat', category: 'male', top: 'trench_top', bottom: 'trench_coat_hem', layer: 'scarf', shoes: 'boots', defaultCol1: '#363b48', defaultCol2: '#1f232c' },
+  { id: 49, label: 'Arcane Archmage Robe', category: 'male', top: 'mage_robe_top', bottom: 'hanfu_robe', layer: 'royal_train', shoes: 'boots', defaultCol1: '#372b66', defaultCol2: '#e6c36e' },
+
+  // Streetwear, Athletic, Resort & Everyday Couture (50..55)
+  { id: 50, label: 'Tokyo Street Techwear', category: 'classic', top: 'bomber_crop', bottom: 'cargo_pants', layer: 'backpack', shoes: 'platform_boots', defaultCol1: '#232833', defaultCol2: '#50d8c8' },
+  { id: 51, label: 'Match-Point Tennis Set', category: 'female', top: 'polo_top', bottom: 'pleated_skirt', layer: 'none', shoes: 'sneakers', defaultCol1: '#ffffff', defaultCol2: '#2d7a5e' },
+  { id: 52, label: 'Skater Oversized Fit', category: 'male', top: 'hoodie', bottom: 'wide_cargo', layer: 'none', shoes: 'sneakers', defaultCol1: '#6e7f91', defaultCol2: '#2c3540' },
+  { id: 53, label: 'Cozy Autumn Knit Set', category: 'female', top: 'cardigan', bottom: 'pleated_maxi', layer: 'scarf', shoes: 'boots', defaultCol1: '#b86f43', defaultCol2: '#f0dfc4' },
+  { id: 54, label: 'Harajuku Pastel Pop', category: 'female', top: 'popstar_crop', bottom: 'tulle_gown', layer: 'back_bow', shoes: 'platform_boots', defaultCol1: '#ffb3d9', defaultCol2: '#9de5ff' },
+  { id: 55, label: 'Riviera Resort Linen', category: 'classic', top: 'draped_top', bottom: 'high_waist_flare', layer: 'sash', shoes: 'loafers', defaultCol1: '#f5efe2', defaultCol2: '#6ea8c9' },
+
+  // Fantasy, Historical, Stage & Career (56..63)
+  { id: 56, label: 'Victorian Tailcoat', category: 'male', top: 'tailcoat_top', bottom: 'trousers', layer: 'bowtie', shoes: 'loafers', defaultCol1: '#241c38', defaultCol2: '#c9a24b' },
+  { id: 57, label: 'Airship Captain Coat', category: 'male', top: 'trench_top', bottom: 'trench_coat_hem', layer: 'royal_cape', shoes: 'boots', defaultCol1: '#5c3424', defaultCol2: '#e6c36e' },
+  { id: 58, label: 'Botanical Alchemist', category: 'classic', top: 'apron', bottom: 'pleated_maxi', layer: 'backpack', shoes: 'boots', defaultCol1: '#4d7a58', defaultCol2: '#e6d3b3' },
+  { id: 59, label: 'Punk Rebel Leather', category: 'classic', top: 'leather_jacket', bottom: 'cargo_pants', layer: 'bell_collar', shoes: 'platform_boots', defaultCol1: '#242129', defaultCol2: '#d9385f' },
+  { id: 60, label: 'Nordic Winter Fur Coat', category: 'classic', top: 'parka', bottom: 'trench_coat_hem', layer: 'scarf', shoes: 'boots', defaultCol1: '#8b3a4c', defaultCol2: '#f7f2eb' },
+  { id: 61, label: 'Patisserie Chef Deluxe', category: 'classic', top: 'chef_coat', bottom: 'column_maxi', layer: 'sash', shoes: 'loafers', defaultCol1: '#fffdf9', defaultCol2: '#d97a8c' },
+  { id: 62, label: 'Forest Druid Mantle', category: 'classic', top: 'mage_robe_top', bottom: 'column_maxi', layer: 'royal_train', shoes: 'boots', defaultCol1: '#2f5d42', defaultCol2: '#c9a65d' },
+  { id: 63, label: 'Solar Paladin Regalia', category: 'male', top: 'tailcoat_top', bottom: 'hanfu_robe', layer: 'royal_train', shoes: 'boots', defaultCol1: '#f4f0e6', defaultCol2: '#e6b83e' },
 ];
 
 export const OUTFIT_OPTIONS: readonly (readonly [number, string])[] = OUTFIT_PRESETS.map(
@@ -279,83 +345,365 @@ export const OUTFIT_OPTIONS: readonly (readonly [number, string])[] = OUTFIT_PRE
 
 export const OUTFIT_TOP_OPTIONS: readonly OutfitPieceOption[] = [
   { id: 'none', label: '— Bare Fur', style: 'unisex' },
-  { id: 'tshirt', label: '👕 Cozy Tee', style: 'unisex' },
-  { id: 'hoodie', label: '🧥 Sweater / Hoodie', style: 'unisex' },
-  { id: 'cardigan', label: '🧶 Knit Cardigan', style: 'unisex' },
-  { id: 'blazer', label: '🤵 Tailored Blazer', style: 'male' },
-  { id: 'vest', label: '🧭 Ranger Vest', style: 'male' },
-  { id: 'varsity', label: '🏅 Varsity Jacket', style: 'male' },
-  { id: 'peacoat', label: '🧥 Peacoat', style: 'male' },
-  { id: 'tunic', label: '👑 Noble Tunic', style: 'male' },
-  { id: 'blouse', label: '🎀 Ruffled Blouse', style: 'female' },
-  { id: 'corset_top', label: '🌿 Laced Bodice', style: 'female' },
-  { id: 'sailor_top', label: '⚓ Sailor Top', style: 'female' },
-  { id: 'kimono_top', label: '👘 Yukata Robe', style: 'unisex' },
-  { id: 'overalls_bib', label: '👖 Overalls Bib', style: 'unisex' },
-  { id: 'apron', label: '🍳 Apron Top', style: 'female' },
-  { id: 'parka', label: '❄️ Fur Parka', style: 'unisex' },
-  { id: 'sequin_bodice', label: '✨ Sequin Glam Bodice', style: 'female' },
-  { id: 'velvet_jacket', label: '🌟 Velvet Stage Jacket', style: 'male' },
-  { id: 'popstar_crop', label: '🎤 Popstar Crop Hoodie', style: 'female' },
-  { id: 'ballerina_leotard', label: '🩰 Ballet Ribbon Bodice', style: 'female' },
+  { id: 'tshirt', label: 'Cozy Tee', style: 'unisex' },
+  { id: 'hoodie', label: 'Sweater / Hoodie', style: 'unisex' },
+  { id: 'cardigan', label: 'Knit Cardigan', style: 'unisex' },
+  { id: 'polo_top', label: 'Crisp Polo Shirt', style: 'unisex' },
+  { id: 'blazer', label: 'Tailored Blazer', style: 'male' },
+  { id: 'tailcoat_top', label: 'Victorian Tailcoat', style: 'male' },
+  { id: 'vest', label: 'Ranger Vest', style: 'male' },
+  { id: 'varsity', label: 'Varsity Jacket', style: 'male' },
+  { id: 'leather_jacket', label: 'Leather Moto Jacket', style: 'unisex' },
+  { id: 'bomber_crop', label: 'Tech Bomber Jacket', style: 'unisex' },
+  { id: 'peacoat', label: 'Peacoat', style: 'male' },
+  { id: 'trench_top', label: 'Belted Trench Top', style: 'unisex' },
+  { id: 'chef_coat', label: 'Double-Breast Chef', style: 'unisex' },
+  { id: 'tunic', label: 'Noble Tunic', style: 'male' },
+  { id: 'mage_robe_top', label: 'Archmage Robe Top', style: 'unisex' },
+  { id: 'hanfu_top', label: 'Imperial Hanfu Top', style: 'unisex' },
+  { id: 'blouse', label: 'Ruffled Blouse', style: 'female' },
+  { id: 'draped_top', label: 'Goddess Draped Top', style: 'female' },
+  { id: 'lace_bodice', label: 'Bridal Lace Bodice', style: 'female' },
+  { id: 'velvet_bodice', label: 'Velvet Gown Bodice', style: 'female' },
+  { id: 'corset_top', label: 'Laced Bodice', style: 'female' },
+  { id: 'sailor_top', label: 'Sailor Top', style: 'female' },
+  { id: 'kimono_top', label: 'Yukata Robe', style: 'unisex' },
+  { id: 'overalls_bib', label: 'Overalls Bib', style: 'unisex' },
+  { id: 'apron', label: 'Apron Top', style: 'female' },
+  { id: 'parka', label: 'Fur Parka', style: 'unisex' },
+  { id: 'sequin_bodice', label: 'Sequin Glam Bodice', style: 'female' },
+  { id: 'velvet_jacket', label: 'Velvet Stage Jacket', style: 'male' },
+  { id: 'popstar_crop', label: 'Popstar Crop Hoodie', style: 'female' },
+  { id: 'ballerina_leotard', label: 'Ballet Ribbon Bodice', style: 'female' },
 ];
 
 export const OUTFIT_BOTTOM_OPTIONS: readonly OutfitPieceOption[] = [
   { id: 'none', label: '— None', style: 'unisex' },
-  { id: 'trousers', label: '👖 Tailored Trousers', style: 'male' },
-  { id: 'jeans', label: '👖 Denim Pants', style: 'male' },
-  { id: 'shorts', label: '🩳 Meadow Shorts', style: 'male' },
-  { id: 'cargo_pants', label: '🥾 Cargo Pants', style: 'male' },
-  { id: 'pleated_skirt', label: '👗 Pleated Skirt', style: 'female' },
-  { id: 'flared_skirt', label: '💃 Flared Gown', style: 'female' },
-  { id: 'petal_skirt', label: '🌸 Petal Tutu', style: 'female' },
-  { id: 'hakama', label: '👘 Wrap Hem', style: 'unisex' },
-  { id: 'sequin_mini', label: '✨ Sequin Stage Skirt', style: 'female' },
-  { id: 'tulle_gown', label: '🎀 Layered Tulle Tutu', style: 'female' },
-  { id: 'high_waist_flare', label: '🪩 Runway Flares', style: 'unisex' },
+  { id: 'trousers', label: 'Tailored Trousers', style: 'male' },
+  { id: 'jeans', label: 'Denim Pants', style: 'male' },
+  { id: 'shorts', label: 'Meadow Shorts', style: 'male' },
+  { id: 'cargo_pants', label: 'Cargo Pants', style: 'male' },
+  { id: 'wide_cargo', label: 'Wide Baggy Cargo', style: 'unisex' },
+  { id: 'high_waist_flare', label: 'Runway Flares', style: 'unisex' },
+  { id: 'pleated_skirt', label: 'Pleated Skirt', style: 'female' },
+  { id: 'flared_skirt', label: 'Flared Gown', style: 'female' },
+  { id: 'petal_skirt', label: 'Petal Tutu', style: 'female' },
+  { id: 'hakama', label: 'Wrap Hem', style: 'unisex' },
+  { id: 'sequin_mini', label: 'Sequin Stage Skirt', style: 'female' },
+  { id: 'tulle_gown', label: 'Layered Tulle Tutu', style: 'female' },
+  // Floor-Length & Maxi Silhouettes
+  { id: 'floor_ballgown', label: 'Floor Ballgown', style: 'female' },
+  { id: 'mermaid_gown', label: 'Floor Mermaid Gown', style: 'female' },
+  { id: 'column_maxi', label: 'Floor Column Maxi', style: 'unisex' },
+  { id: 'pleated_maxi', label: 'Floor Pleated Maxi', style: 'female' },
+  { id: 'hanfu_robe', label: 'Floor Imperial Robe', style: 'unisex' },
+  { id: 'trench_coat_hem', label: 'Floor Overcoat Hem', style: 'unisex' },
 ];
 
 export const OUTFIT_LAYER_OPTIONS: readonly OutfitPieceOption[] = [
   { id: 'none', label: '— None', style: 'unisex' },
-  { id: 'scarf', label: '🧣 Cozy Scarf', style: 'unisex' },
-  { id: 'bell_collar', label: '🔔 Golden Bell Collar', style: 'unisex' },
-  { id: 'bowtie', label: '🎀 Crisp Bowtie', style: 'male' },
-  { id: 'necktie', label: '👔 Scholar Tie', style: 'male' },
-  { id: 'cape', label: '🦸 Hero Cape', style: 'unisex' },
-  { id: 'royal_cape', label: '👑 Royal Cloak', style: 'male' },
-  { id: 'star_cloak', label: '🌌 Starlight Cloak', style: 'unisex' },
-  { id: 'backpack', label: '🎒 Explorer Pack', style: 'unisex' },
-  { id: 'back_bow', label: '🎀 Ribbon Back Bow', style: 'female' },
-  { id: 'fairy_wings', label: '🧚 Fairy Wings', style: 'female' },
-  { id: 'angel_wings', label: '👼 Angel Wings', style: 'unisex' },
-  { id: 'sash', label: '🎗️ Waist Sash', style: 'female' },
+  { id: 'scarf', label: 'Cozy Scarf', style: 'unisex' },
+  { id: 'bell_collar', label: 'Golden Bell Collar', style: 'unisex' },
+  { id: 'bowtie', label: 'Crisp Bowtie', style: 'male' },
+  { id: 'necktie', label: 'Scholar Tie', style: 'male' },
+  { id: 'cape', label: 'Hero Cape', style: 'unisex' },
+  { id: 'royal_cape', label: 'Royal Cloak', style: 'male' },
+  { id: 'royal_train', label: 'Floor Royal Train', style: 'unisex' },
+  { id: 'star_cloak', label: 'Starlight Cloak', style: 'unisex' },
+  { id: 'backpack', label: 'Explorer Pack', style: 'unisex' },
+  { id: 'back_bow', label: 'Ribbon Back Bow', style: 'female' },
+  { id: 'fairy_wings', label: 'Fairy Wings', style: 'female' },
+  { id: 'angel_wings', label: 'Angel Wings', style: 'unisex' },
+  { id: 'sash', label: 'Waist Sash', style: 'female' },
 ];
 
 export const OUTFIT_SHOE_OPTIONS: readonly OutfitPieceOption[] = [
-  { id: 'none', label: '🐾 Bare Paws', style: 'unisex' },
-  { id: 'sneakers', label: '👟 Sneakers', style: 'unisex' },
-  { id: 'boots', label: '🥾 Ranger Boots', style: 'male' },
-  { id: 'loafers', label: '👞 Dress Loafers', style: 'male' },
-  { id: 'mary_janes', label: '🥿 Mary Janes', style: 'female' },
-  { id: 'slippers', label: '🧸 Plush Slippers', style: 'female' },
-  { id: 'star_heels', label: '👠 Glam Star Heels', style: 'female' },
-  { id: 'platform_boots', label: '🥾 Idol Platforms', style: 'unisex' },
+  { id: 'none', label: 'Bare Paws', style: 'unisex' },
+  { id: 'sneakers', label: 'Sneakers', style: 'unisex' },
+  { id: 'boots', label: 'Ranger Boots', style: 'male' },
+  { id: 'loafers', label: 'Dress Loafers', style: 'male' },
+  { id: 'mary_janes', label: 'Mary Janes', style: 'female' },
+  { id: 'slippers', label: 'Plush Slippers', style: 'female' },
+  { id: 'star_heels', label: 'Glam Star Heels', style: 'female' },
+  { id: 'platform_boots', label: 'Idol Platforms', style: 'unisex' },
 ];
 
 export const OUT_PATTERN_OPTIONS = [
-  ['solid', '🎨 Solid Couture'],
-  ['polka', '⚪ Polka Dots'],
-  ['plaid', '🧣 Tartan Plaid'],
-  ['stars', '✨ Starlight Print'],
-  ['hearts', '💗 Sweet Hearts'],
-  ['stripes', '💈 Boutique Stripes'],
+  ['solid', 'Solid Couture'],
+  ['polka', 'Polka Dots'],
+  ['plaid', 'Tartan Plaid'],
+  ['stars', 'Starlight Print'],
+  ['hearts', 'Sweet Hearts'],
+  ['stripes', 'Boutique Stripes'],
+  ['floral', 'Botanical Floral'],
+  ['damask', 'Royal Damask'],
+  ['galaxy', 'Nebula Galaxy'],
+  ['chevron', 'Art Chevron'],
+  ['lace', 'Ivory Lace'],
+  ['checkered', 'Atelier Check'],
 ] as const;
+
+export const FABRIC_FINISH_OPTIONS = [
+  { id: 'auto', label: 'Auto' },
+  { id: 'cotton', label: 'Cotton' },
+  { id: 'silk', label: 'Silk Satin' },
+  { id: 'velvet', label: 'Plush Velvet' },
+  { id: 'denim', label: 'Denim' },
+  { id: 'knit', label: 'Cozy Knit' },
+  { id: 'leather', label: 'Leather' },
+  { id: 'metallic', label: 'Metallic Foil' },
+] as const;
+
+export const NECKLINE_OPTIONS = [
+  { id: 'auto', label: 'Default' },
+  { id: 'crew', label: 'Crew Collar' },
+  { id: 'ruffle', label: 'Ruffled Lace' },
+  { id: 'fur', label: 'Fur Trim' },
+  { id: 'gold', label: 'Gold Collar' },
+  { id: 'sailor', label: 'Sailor Collar' },
+] as const;
+
+export const SLEEVE_CUT_OPTIONS = [
+  { id: 'auto', label: 'Default' },
+  { id: 'sleeveless', label: 'Sleeveless' },
+  { id: 'short', label: 'Short Sleeve' },
+  { id: 'puff', label: 'Puff Sleeve' },
+  { id: 'long', label: 'Tailored Long' },
+  { id: 'bell', label: 'Draped Bell' },
+] as const;
+
+export interface WingStyleOption {
+  id: string;
+  label: string;
+  icon: string;
+  transformTitle: string;
+  motif: string;
+  defaultCol1: string;
+  defaultCol2: string;
+  defaultGlow: string;
+  defaultOpacity: number;
+  defaultIridescent: boolean;
+  desc: string;
+}
+
+export const WING_STYLE_OPTIONS: WingStyleOption[] = [
+  {
+    id: 'fairy',
+    label: 'Fairy Gossamer',
+    icon: '🧚',
+    transformTitle: 'Enchantix Fairy!',
+    motif: '✨',
+    defaultCol1: '#ff9be0',
+    defaultCol2: '#fff2a6',
+    defaultGlow: '#ff69b4',
+    defaultOpacity: 0.72,
+    defaultIridescent: true,
+    desc: 'Luminous multi-lobed gossamer wings with glowing filigree veins.',
+  },
+  {
+    id: 'angel',
+    label: 'Angel Feathers',
+    icon: '🕊️',
+    transformTitle: 'Seraphim Ascent!',
+    motif: '🪶',
+    defaultCol1: '#f8fbff',
+    defaultCol2: '#f4d57b',
+    defaultGlow: '#bfe8ff',
+    defaultOpacity: 0.94,
+    defaultIridescent: false,
+    desc: 'Tiered celestial feathered pinions tipped with sunlit gold.',
+  },
+  {
+    id: 'dragon',
+    label: 'Dragon Membrane',
+    icon: '🐉',
+    transformTitle: 'Dragonix Ignite!',
+    motif: '🔥',
+    defaultCol1: '#b8253a',
+    defaultCol2: '#331c24',
+    defaultGlow: '#ff7b39',
+    defaultOpacity: 0.9,
+    defaultIridescent: false,
+    desc: 'Scalloped wyvern membranes framed by curved bone spars & talons.',
+  },
+  {
+    id: 'butterfly',
+    label: 'Swallowtail',
+    icon: '🦋',
+    transformTitle: 'Butterflix Bloom!',
+    motif: '🦋',
+    defaultCol1: '#64d8ff',
+    defaultCol2: '#3c3499',
+    defaultGlow: '#b8f4ff',
+    defaultOpacity: 0.78,
+    defaultIridescent: true,
+    desc: 'Arched swallowtail forewings & delicate trailing hindwings.',
+  },
+  {
+    id: 'crystal',
+    label: 'Crystal Prism',
+    icon: '💎',
+    transformTitle: 'Crystallix Shine!',
+    motif: '💎',
+    defaultCol1: '#a6e8ff',
+    defaultCol2: '#d8b4fe',
+    defaultGlow: '#ffffff',
+    defaultOpacity: 0.72,
+    defaultIridescent: true,
+    desc: 'Floating faceted prism blades refracting rainbow light.',
+  },
+  {
+    id: 'phoenix',
+    label: 'Phoenix Flame',
+    icon: '🔥',
+    transformTitle: 'Pyronix Rebirth!',
+    motif: '🔥',
+    defaultCol1: '#ff6e2b',
+    defaultCol2: '#ffd23f',
+    defaultGlow: '#ff3b5c',
+    defaultOpacity: 0.88,
+    defaultIridescent: false,
+    desc: 'Sweeping layered solar flame plumes blazing with golden embers.',
+  },
+  {
+    id: 'moth',
+    label: 'Luna Moth',
+    icon: '🌙',
+    transformTitle: 'Lunarix Drift!',
+    motif: '🌙',
+    defaultCol1: '#c8f7dc',
+    defaultCol2: '#f4e8b8',
+    defaultGlow: '#8ef5c8',
+    defaultOpacity: 0.86,
+    defaultIridescent: true,
+    desc: 'Plush velvety moonlit wings with graceful ribbon-tail streamers.',
+  },
+  {
+    id: 'petal',
+    label: 'Flora Petal',
+    icon: '🌸',
+    transformTitle: 'Florix Blossom!',
+    motif: '🌸',
+    defaultCol1: '#ffb3d6',
+    defaultCol2: '#7bd88f',
+    defaultGlow: '#ffe0ef',
+    defaultOpacity: 0.82,
+    defaultIridescent: true,
+    desc: 'Sculpted blossom petals fanning outward like a spring garden.',
+  },
+  {
+    id: 'starlight',
+    label: 'Stellar Orbit',
+    icon: '⭐',
+    transformTitle: 'Cosmix Starlight!',
+    motif: '⭐',
+    defaultCol1: '#7c65f5',
+    defaultCol2: '#ffd966',
+    defaultGlow: '#c9b8ff',
+    defaultOpacity: 0.84,
+    defaultIridescent: true,
+    desc: 'Crescent astral wings crowned with glowing golden orbit rings.',
+  },
+  {
+    id: 'tech',
+    label: 'Prism Tech',
+    icon: '🔷',
+    transformTitle: 'Technix Matrix!',
+    motif: '⚡',
+    defaultCol1: '#22d3ee',
+    defaultCol2: '#7c3aed',
+    defaultGlow: '#a5f3fc',
+    defaultOpacity: 0.68,
+    defaultIridescent: true,
+    desc: 'Angular holographic cyber wings encased in luminous neon ribs.',
+  },
+  {
+    id: 'bat',
+    label: 'Nightfall Bat',
+    icon: '🦇',
+    transformTitle: 'Nocturnix Rise!',
+    motif: '🦇',
+    defaultCol1: '#2b2040',
+    defaultCol2: '#7b4397',
+    defaultGlow: '#c084fc',
+    defaultOpacity: 0.94,
+    defaultIridescent: false,
+    desc: 'Sleek sculpted gothic nocturne membranes with velvet glow trim.',
+  },
+  {
+    id: 'cloud',
+    label: 'Cloud Plume',
+    icon: '☁️',
+    transformTitle: 'Cirrus Wings!',
+    motif: '☁️',
+    defaultCol1: '#f4fbff',
+    defaultCol2: '#9eeeff',
+    defaultGlow: '#8fd5ff',
+    defaultOpacity: 0.92,
+    defaultIridescent: false,
+    desc: 'Classic soft airy sky-cloud pinions glowing with gentle mist.',
+  },
+];
+
+export const WING_SHAPE_OPTIONS = [
+  { id: 'classic', label: 'Classic', desc: 'Balanced arched silhouette' },
+  { id: 'swept', label: 'Swept Back', desc: 'Sleek aerodynamic angle' },
+  { id: 'wide', label: 'Regal Wide', desc: 'Broad majestic wingspan' },
+  { id: 'pointed', label: 'Sharp Tip', desc: 'Elongated fantasy points' },
+  { id: 'double', label: 'Double Tier', desc: 'Layered upper & lower pair' },
+  { id: 'delicate', label: 'Delicate', desc: 'Dainty petite fairy span' },
+] as const;
+
+export const WING_COLOR_SWATCHES = [
+  '#f8fbff',
+  '#ff9be0',
+  '#ff5e9e',
+  '#b8253a',
+  '#ff7b39',
+  '#ffd23f',
+  '#c8f7dc',
+  '#4ade80',
+  '#64d8ff',
+  '#2563eb',
+  '#7c65f5',
+  '#c084fc',
+  '#2b2040',
+  '#1b263b',
+  '#f4d57b',
+  '#14b8a6',
+] as const;
+
+export function getWingStyleDef(wingStyle?: string): WingStyleOption {
+  return WING_STYLE_OPTIONS.find((w) => w.id === wingStyle) || WING_STYLE_OPTIONS[11]; // default 'cloud'
+}
+
+
+export interface CustomGarmentDesign {
+  id: string;
+  name: string;
+  createdAt: number;
+  top: string;
+  bottom: string;
+  layer: string;
+  shoes: string;
+  col1: string;
+  col2: string;
+  col3: string;
+  pattern: string;
+  fabricFinish: string;
+  neckline: string;
+  sleeveCut: string;
+  hemScale: number;
+  flareScale: number;
+  patternScale: number;
+}
 
 export const OUTFIT_COLOR_PALETTE = [
   '#2d3250', '#1f2937', '#3c5aa6', '#4c8c62',
   '#8b5e3c', '#b83b5e', '#d94862', '#ff7aa8',
   '#ffa6c9', '#b89eff', '#7bd8ff', '#7bd8a4',
   '#ffd23f', '#f4e3c1', '#ffffff', '#e67e22',
+  '#7c1d35', '#1f7a8c', '#31215e', '#2f5d42',
 ] as const;
 
 export interface ResolvedOutfitParts {
@@ -463,6 +811,23 @@ export function resolveHairColor(hairCol?: string, bodyCol?: string): string {
   const g = Math.max(18, Math.min(240, Math.round(parseInt(base.slice(2, 4), 16) * 0.56)));
   const b = Math.max(28, Math.min(245, Math.round(parseInt(base.slice(4, 6), 16) * 0.64)));
   return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+}
+
+const HAIR_STYLE_ALIASES: Record<string, string> = {
+  short_crop: 'curtains',
+  long_waves: 'long_wavy',
+  wavy_long: 'long_wavy',
+  twin_braids: 'braids',
+  wolf_cut: 'undercut',
+  side_swept: 'prince_part',
+  high_pony: 'ponytail',
+  long_straight: 'sleek_curtain',
+  curly_bob: 'bob',
+};
+
+export function resolveHairStyleId(hair?: string): string {
+  if (!hair || hair === 'none') return 'none';
+  return HAIR_STYLE_ALIASES[hair] || hair;
 }
 
 export const MAKEUP_PALETTE = [

@@ -62,6 +62,7 @@ export interface MagicSurgeParams {
   companionY?: number;
   subtype?: 'cast' | 'landing' | 'arrival';
   lowQuality?: boolean;
+  comboLevel?: number;
   triggerFlash?: (color: string, alpha: number) => void;
   triggerShake?: (intensity: number, duration?: number, freq?: number) => void;
 }
@@ -593,6 +594,7 @@ export function triggerMagicSurge({
   companionY,
   subtype = 'cast',
   lowQuality = false,
+  comboLevel = 1,
   triggerFlash,
   triggerShake,
 }: MagicSurgeParams): void {
@@ -653,6 +655,39 @@ export function triggerMagicSurge({
     r: canonicalId === 'dawn_break' ? 255 : canonicalId === 'echo_call' ? 225 : 130,
     c: accentCol,
   });
+
+  // Harmony Combo Streak resonance wave (unlocked at 2x+ consecutive casts)
+  if (comboLevel >= 2 && subtype === 'cast') {
+    const comboCols = ['#ffd23f', '#ff7aa8', '#7de0ff', '#b48cff'];
+    const cCol = comboCols[(comboLevel - 2) % comboCols.length];
+    spawnR({
+      x,
+      y,
+      t: -0.14,
+      m: 1.05,
+      r: 165 + Math.min(110, comboLevel * 18),
+      c: cCol,
+    });
+    const bonusSparks = Math.min(8, comboLevel + 2);
+    for (let ci = 0; ci < bonusSparks; ci++) {
+      const ca = (ci / bonusSparks) * Math.PI * 2 + comboLevel * 0.4;
+      spawnP({
+        x: x + Math.cos(ca) * 8,
+        y: y + Math.sin(ca) * 8,
+        vx: Math.cos(ca) * 95,
+        vy: Math.sin(ca) * 95,
+        z: 14,
+        vz: 46,
+        drag: 1.2,
+        swirl: 2.2,
+        spin: 5.5,
+        size: 1.15,
+        shape: 'note',
+        l: 0.9,
+        c: cCol,
+      });
+    }
+  }
 
   // 1. CLOUD WINGS — Wind Shockwave Launch or Petal-Gust Tree-Shaking Landing
   if (canonicalId === 'cloud_wings') {

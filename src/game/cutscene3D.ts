@@ -416,21 +416,31 @@ export class Cutscene3DStageRenderer {
     this.pineGroveGroup = new THREE.Group();
     const pineBoughGeo = trackGeo(createFlutedPineBoughGeometry());
     const trunkGeo = trackGeo(createOrganicTreeTrunkGeometry());
-    const pineTex = getWorldTextureSet('pine', 2, 2);
+    const pineTex = getWorldTextureSet('pineFrond');
     const barkTex = getWorldTextureSet('bark', 1, 2);
-    const leafTex = getWorldTextureSet('foliage', 2, 2);
+    const leafTex = getWorldTextureSet('foliageFrond');
     const flowerTex = getWorldTextureSet('flower');
     const toadTex = getWorldTextureSet('toadstool');
     const pineMat = trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x2f7a5f,
-        roughness: 0.74,
+        color: 0x348c6b,
+        roughness: 0.72,
         map: pineTex.map,
         bumpMap: pineTex.bumpMap,
-        bumpScale: 0.028,
+        bumpScale: 0.024,
+        alphaTest: 0.38,
+        side: THREE.DoubleSide,
       })
     );
     applyFoliageShader(pineMat, this.uniforms);
+    const pineDepthMat = trackMat(
+      new THREE.MeshDepthMaterial({
+        depthPacking: THREE.RGBADepthPacking,
+        map: pineTex.map,
+        alphaTest: 0.38,
+        side: THREE.DoubleSide,
+      })
+    );
     const barkMat = trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x6e4b3c,
@@ -456,9 +466,10 @@ export class Cutscene3DStageRenderer {
       pTree.add(tr);
       for (let tier = 0; tier < 3; tier++) {
         const bough = new THREE.Mesh(pineBoughGeo, pineMat);
-        bough.position.y = 0.8 + tier * 0.65;
-        bough.scale.setScalar(1.25 - tier * 0.24);
+        bough.position.y = 1.05 + tier * 0.56;
+        bough.scale.setScalar(1.38 - tier * 0.25);
         bough.castShadow = true;
+        bough.customDepthMaterial = pineDepthMat;
         pTree.add(bough);
       }
       this.pineGroveGroup.add(pTree);
@@ -474,7 +485,9 @@ export class Cutscene3DStageRenderer {
         roughness: 0.65,
         map: leafTex.map,
         bumpMap: leafTex.bumpMap,
-        bumpScale: 0.022,
+        bumpScale: 0.02,
+        alphaTest: 0.42,
+        side: THREE.DoubleSide,
       })
     );
     const leafMat2 = trackMat(
@@ -483,11 +496,21 @@ export class Cutscene3DStageRenderer {
         roughness: 0.62,
         map: leafTex.map,
         bumpMap: leafTex.bumpMap,
-        bumpScale: 0.022,
+        bumpScale: 0.02,
+        alphaTest: 0.42,
+        side: THREE.DoubleSide,
       })
     );
     applyFoliageShader(leafMat1, this.uniforms);
     applyFoliageShader(leafMat2, this.uniforms);
+    const leafDepthMat = trackMat(
+      new THREE.MeshDepthMaterial({
+        depthPacking: THREE.RGBADepthPacking,
+        map: leafTex.map,
+        alphaTest: 0.42,
+        side: THREE.DoubleSide,
+      })
+    );
     for (const [tx, tz, ts] of [
       [-5.4, -2.5, 1.25],
       [5.2, -2.4, 1.2],
@@ -500,13 +523,15 @@ export class Cutscene3DStageRenderer {
       const tr = new THREE.Mesh(trunkGeo, barkMat);
       tr.castShadow = true;
       const c1 = new THREE.Mesh(leafGeo, leafMat1);
-      c1.position.set(0, 1.42, 0);
-      c1.scale.setScalar(1.3);
+      c1.position.set(0, 1.92, 0);
+      c1.scale.setScalar(1.38);
       c1.castShadow = true;
+      c1.customDepthMaterial = leafDepthMat;
       const c2 = new THREE.Mesh(leafGeo, leafMat2);
-      c2.position.set(0.32, 1.65, 0.18);
-      c2.scale.setScalar(0.92);
+      c2.position.set(0.32, 2.15, 0.18);
+      c2.scale.setScalar(1.0);
       c2.castShadow = true;
+      c2.customDepthMaterial = leafDepthMat;
       tree.add(tr, c1, c2);
       this.meadowTreesGroup.add(tree);
     }

@@ -1039,21 +1039,66 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
     const groundPalette = Array.from({ length: 8 }, (_, b) => hexToRgb(getSeasonalBiomeColor(b, season)));
 
-    // 0. GROUND ARCHIPELAGO BITMAP
+    // 0. GROUND ARCHIPELAGO BITMAP (Directional NW Relief Hill-Shading + Coastal Bathymetry)
     layerBitmapsRef.current[0] = makeCanvas((data) => {
+      const elev = new Float32Array(N * N);
       for (let y = 0; y < N; y++) {
         for (let x = 0; x < N; x++) {
           const i = y * N + x;
           const b = terrain[i] || 0;
-          let rgb = groundPalette[b] || [95, 176, 230];
+          if (b === 0) {
+            elev[i] = -0.35 + fbm(x * 0.045, y * 0.045, 19) * 0.28;
+          } else {
+            const ridge = fbm(x * 0.075, y * 0.075, 29);
+            const biomeBoost = b === 4 ? 0.55 : b === 6 ? 0.36 : b === 5 ? 0.22 : b === 1 ? 0.06 : 0.24;
+            elev[i] = 0.22 + biomeBoost + ridge * 0.42;
+          }
+        }
+      }
+      for (let y = 0; y < N; y++) {
+        for (let x = 0; x < N; x++) {
+          const i = y * N + x;
+          const b = terrain[i] || 0;
+          const xL = Math.max(0, x - 1), xR = Math.min(N - 1, x + 1);
+          const yU = Math.max(0, y - 1), yD = Math.min(N - 1, y + 1);
+          const dX = elev[y * N + xR] - elev[y * N + xL];
+          const dY = elev[yD * N + x] - elev[yU * N + x];
+          // NW light source (-0.707, -0.707)
+          const hill = (-dX - dY) * 1.45;
+          let rgb: [number, number, number];
 
-          if (b >= 2 && x > 0 && y > 0 && x < N - 1 && y < N - 1) {
-            if (terrain[i - 1] < 2 || terrain[i + 1] < 2 || terrain[i - N] < 2 || terrain[i + N] < 2) {
-              rgb = season === 'winter' ? [232, 244, 255] : [252, 245, 224];
+          if (b === 0) {
+            const nearShore =
+              (x > 0 && terrain[i - 1] > 0) ||
+              (x < N - 1 && terrain[i + 1] > 0) ||
+              (y > 0 && terrain[i - N] > 0) ||
+              (y < N - 1 && terrain[i + N] > 0) ||
+              (x > 1 && terrain[i - 2] > 0) ||
+              (x < N - 2 && terrain[i + 2] > 0) ||
+              (y > 1 && terrain[i - 2 * N] > 0) ||
+              (y < N - 2 && terrain[i + 2 * N] > 0);
+            const baseO = groundPalette[0] || [38, 92, 146];
+            const depth = 0.78 + (elev[i] + 0.35) * 0.55;
+            rgb = nearShore
+              ? [Math.min(255, baseO[0] + 46), Math.min(255, baseO[1] + 54), Math.min(255, baseO[2] + 44)]
+              : [Math.round(baseO[0] * depth), Math.round(baseO[1] * depth), Math.round(baseO[2] * (depth * 0.96 + 0.08))];
+          } else {
+            const base = groundPalette[b] || [95, 176, 130];
+            const shade = 1 + Math.max(-0.34, Math.min(0.36, hill));
+            rgb = [
+              Math.max(0, Math.min(255, Math.round(base[0] * shade))),
+              Math.max(0, Math.min(255, Math.round(base[1] * shade))),
+              Math.max(0, Math.min(255, Math.round(base[2] * shade))),
+            ];
+            if (b >= 2 && x > 0 && y > 0 && x < N - 1 && y < N - 1) {
+              if (terrain[i - 1] < 2 || terrain[i + 1] < 2 || terrain[i - N] < 2 || terrain[i + N] < 2) {
+                rgb = season === 'winter' ? [228, 240, 252] : [244, 232, 206];
+              }
             }
           }
+
           if (townMap && townMap[i] === 2) {
-            rgb = season === 'winter' ? [208, 214, 226] : [225, 210, 188];
+            rgb = season === 'winter' ? [202, 208, 222] : [218, 200, 174];
           }
           const idx = i * 4;
           data[idx] = rgb[0];
@@ -1064,55 +1109,70 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       }
     });
 
-    // 1. UNDERSEA REEF BITMAP
+    // 1. UNDERSEA REEF BITMAP (Bathymetric Trenches + Directional Seafloor Relief)
     layerBitmapsRef.current[1] = makeCanvas((data) => {
+      const seaElev = new Float32Array(N * N);
+      for (let y = 0; y < N; y++) {
+        for (let x = 0; x < N; x++) {
+          const i = y * N + x;
+          const b = terrain[i] || 0;
+          const ridge = fbm(x * 0.055, y * 0.055, 51);
+          seaElev[i] = (b >= 2 ? 0.52 : b === 1 ? 0.68 : 0.16) + ridge * 0.45;
+        }
+      }
       for (let y = 0; y < N; y++) {
         for (let x = 0; x < N; x++) {
           const i = y * N + x;
           const b = terrain[i] || 0;
           const ud = underwaterDecor ? underwaterDecor[i] : 0;
           const ridge = fbm(x * 0.05, y * 0.05, 51);
+          const xL = Math.max(0, x - 1), xR = Math.min(N - 1, x + 1);
+          const yU = Math.max(0, y - 1), yD = Math.min(N - 1, y + 1);
+          const hill = (seaElev[y * N + xL] - seaElev[y * N + xR] + seaElev[yU * N + x] - seaElev[yD * N + x]) * 1.15;
+          const shade = 1 + Math.max(-0.28, Math.min(0.32, hill));
 
-          let r = 14,
-            g = 48,
-            bl = 92;
+          let r = 12,
+            g = 42,
+            bl = 84;
 
           if (b >= 2) {
-            r = 22 + Math.round(ridge * 22);
-            g = 94 + Math.round(ridge * 40);
-            bl = 152 + Math.round(ridge * 28);
+            r = 22 + Math.round(ridge * 20);
+            g = 86 + Math.round(ridge * 38);
+            bl = 144 + Math.round(ridge * 28);
           } else if (b === 1) {
-            r = 38 + Math.round(ridge * 24);
-            g = 158 + Math.round(ridge * 38);
-            bl = 186 + Math.round(ridge * 25);
+            r = 36 + Math.round(ridge * 24);
+            g = 152 + Math.round(ridge * 36);
+            bl = 180 + Math.round(ridge * 25);
+          } else if (ridge < 0.42) {
+            r = 7;
+            g = 22;
+            bl = 56;
           } else {
-            if (ridge < 0.42) {
-              r = 9;
-              g = 28;
-              bl = 64;
-            } else {
-              r = 17 + Math.round(ridge * 18);
-              g = 62 + Math.round(ridge * 30);
-              bl = 124 + Math.round(ridge * 24);
-            }
+            r = 16 + Math.round(ridge * 16);
+            g = 56 + Math.round(ridge * 28);
+            bl = 114 + Math.round(ridge * 24);
           }
 
+          r = Math.max(0, Math.min(255, Math.round(r * shade)));
+          g = Math.max(0, Math.min(255, Math.round(g * shade)));
+          bl = Math.max(0, Math.min(255, Math.round(bl * shade)));
+
           if (ud === 1) {
-            r = 42;
-            g = 175;
-            bl = 128;
+            r = 38;
+            g = 166;
+            bl = 122;
           } else if (ud === 2) {
-            r = 255;
-            g = 122;
-            bl = 168;
+            r = 242;
+            g = 116;
+            bl = 162;
           } else if (ud === 3 || ud === 4) {
-            r = 156;
-            g = 228;
-            bl = 248;
-          } else if (ud === 5 || ud === 6 || ud === 7) {
-            r = 255;
+            r = 148;
             g = 218;
-            bl = 125;
+            bl = 242;
+          } else if (ud === 5 || ud === 6 || ud === 7) {
+            r = 246;
+            g = 210;
+            bl = 118;
           }
 
           const idx = i * 4;
@@ -1124,7 +1184,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       }
     });
 
-    // 2. CIRRUS SKY KINGDOM BITMAP
+    // 2. CIRRUS SKY KINGDOM BITMAP (Volumetric Sunlit Cloud Shelf Relief)
     layerBitmapsRef.current[2] = makeCanvas((data) => {
       for (let y = 0; y < N; y++) {
         for (let x = 0; x < N; x++) {
@@ -1132,58 +1192,65 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
           const sb = skyTerrain ? skyTerrain[i] : 0;
           const sd = skyDecor ? skyDecor[i] : 0;
           const wisp = vn(x * 0.045, y * 0.045, 39);
+          const puff = fbm(x * 0.08, y * 0.08, 61);
 
-          let r = 104 + Math.round(wisp * 38);
-          let g = 188 + Math.round(wisp * 34);
-          let b = 245;
+          let r = 84 + Math.round(wisp * 32) - Math.round((y / N) * 18);
+          let g = 160 + Math.round(wisp * 30) - Math.round((y / N) * 14);
+          let b = 228;
 
-          const shadowSrcX = Math.max(0, x - 2);
-          const shadowSrcY = Math.max(0, y - 3);
+          const shadowSrcX = Math.max(0, x - 3);
+          const shadowSrcY = Math.max(0, y - 4);
           const hasShadow = skyTerrain && sb === 0 && skyTerrain[shadowSrcY * N + shadowSrcX] > 0;
           if (hasShadow) {
-            r = 56;
-            g = 122;
-            b = 184;
+            r = 46;
+            g = 104;
+            b = 166;
           }
 
           if (sb === 1) {
-            r = 174;
-            g = 238;
-            b = 170;
+            const s = 0.88 + puff * 0.22;
+            r = Math.round(156 * s);
+            g = Math.round(220 * s);
+            b = Math.round(154 * s);
           } else if (sb === 2) {
-            r = 255;
-            g = 253;
-            b = 250;
+            const s = 0.92 + puff * 0.1;
+            r = Math.min(255, Math.round(244 * s));
+            g = Math.min(255, Math.round(244 * s));
+            b = Math.min(255, Math.round(248 * s));
           } else if (sb === 3) {
-            r = 216;
-            g = 243;
-            b = 255;
+            r = 200;
+            g = 228;
+            b = 248;
           } else if (sb === 4) {
-            r = 255;
-            g = 214;
-            b = 148;
+            r = 242;
+            g = 198;
+            b = 128;
           }
 
           if (sb > 0 && x > 0 && y > 0 && x < N - 1 && y < N - 1 && skyTerrain) {
-            if (skyTerrain[i - 1] === 0 || skyTerrain[i + 1] === 0 || skyTerrain[i - N] === 0 || skyTerrain[i + N] === 0) {
+            if (skyTerrain[i - 1] === 0 || skyTerrain[i - N] === 0) {
               r = 255;
               g = 255;
               b = 255;
+            } else if (skyTerrain[i + 1] === 0 || skyTerrain[i + N] === 0) {
+              r = Math.round(r * 0.82);
+              g = Math.round(g * 0.85);
+              b = Math.round(b * 0.94);
             }
           }
 
           if (sd === 9) {
-            r = 255;
-            g = 210;
-            b = 63;
+            r = 242;
+            g = 198;
+            b = 64;
           } else if (sd === 1 || sd === 2) {
-            r = 120;
-            g = 214;
-            b = 148;
+            r = 108;
+            g = 196;
+            b = 136;
           } else if (sd === 3) {
-            r = 255;
-            g = 152;
-            b = 198;
+            r = 240;
+            g = 142;
+            b = 186;
           }
 
           const idx = i * 4;
@@ -1195,55 +1262,66 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       }
     });
 
-    // 3. GLOWDEEP CAVERNS BITMAP
+    // 3. GLOWDEEP CAVERNS BITMAP (Carved Rim Bevels + Bioluminescent Veins)
     layerBitmapsRef.current[3] = makeCanvas((data) => {
       for (let y = 0; y < N; y++) {
         for (let x = 0; x < N; x++) {
           const i = y * N + x;
           const cell = getGlowdeepCell(x, y);
           const nVal = vn(x * 0.14, y * 0.14, 93);
+          const ridge = fbm(x * 0.08, y * 0.08, 77);
 
-          let r = 18,
-            g = 11,
-            b = 34;
+          let r = 14,
+            g = 9,
+            b = 28;
 
           switch (cell) {
             case 'wall':
-              r = 16 + Math.round(nVal * 10);
-              g = 10 + Math.round(nVal * 8);
-              b = 32 + Math.round(nVal * 14);
+              r = 14 + Math.round((nVal * 0.6 + ridge * 0.4) * 12);
+              g = 9 + Math.round((nVal * 0.6 + ridge * 0.4) * 9);
+              b = 28 + Math.round((nVal * 0.6 + ridge * 0.4) * 18);
               break;
-            case 'chamber':
-              r = 38 + Math.round(nVal * 16);
-              g = 24 + Math.round(nVal * 12);
-              b = 68 + Math.round(nVal * 22);
+            case 'chamber': {
+              const shade = 0.88 + ridge * 0.34;
+              r = Math.round((36 + nVal * 14) * shade);
+              g = Math.round((24 + nVal * 10) * shade);
+              b = Math.round((66 + nVal * 20) * shade);
               break;
+            }
             case 'canal':
-              r = 24 + Math.round(nVal * 32);
-              g = 182 + Math.round(nVal * 48);
-              b = 224 + Math.round(nVal * 26);
+              r = 24 + Math.round(nVal * 28);
+              g = 178 + Math.round(nVal * 46);
+              b = 216 + Math.round(nVal * 28);
               break;
             case 'glowcap':
               if (hash(x, y, 94) > 0.45) {
-                r = 98;
-                g = 245;
-                b = 192;
+                r = 92;
+                g = 235;
+                b = 186;
               } else {
-                r = 198;
-                g = 132;
-                b = 255;
+                r = 188;
+                g = 128;
+                b = 248;
               }
               break;
             case 'cinder':
-              r = 232;
-              g = 96;
-              b = 78;
+              r = 228;
+              g = 94;
+              b = 72;
               break;
             case 'roots':
-              r = 255;
-              g = 212;
-              b = 92;
+              r = 242;
+              g = 200;
+              b = 84;
               break;
+          }
+
+          if (cell !== 'wall' && x > 0 && y > 0 && x < N - 1 && y < N - 1) {
+            if (getGlowdeepCell(x - 1, y) === 'wall' || getGlowdeepCell(x, y - 1) === 'wall') {
+              r = Math.min(255, r + 24);
+              g = Math.min(255, g + 22);
+              b = Math.min(255, b + 36);
+            }
           }
 
           const idx = i * 4;
@@ -1255,7 +1333,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       }
     });
 
-    // 4. MOON ROAD BITMAP
+    // 4. MOON ROAD BITMAP (Cosmic Twilight Gradient + Luminous Bridge Borders)
     layerBitmapsRef.current[4] = makeCanvas((data) => {
       for (let y = 0; y < N; y++) {
         for (let x = 0; x < N; x++) {
@@ -1264,51 +1342,59 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
           const neb1 = fbm(x * 0.03, y * 0.03, 102);
           const twinkle = hash(x, y, 105);
 
-          let r = 9,
+          let r = 8,
             g = 5,
-            b = 24;
+            b = 22;
 
           switch (cell) {
             case 'void':
               r = 8 + Math.round(neb1 * 12);
               g = 5 + Math.round(neb1 * 8);
-              b = 24 + Math.round(neb1 * 22);
-              if (twinkle < 0.012) {
-                r = 245;
-                g = 235;
-                b = 255;
+              b = 22 + Math.round(neb1 * 22);
+              if (twinkle < 0.011) {
+                r = 240;
+                g = 232;
+                b = 250;
               }
               break;
             case 'nebula':
-              r = 38 + Math.round(neb1 * 48);
-              g = 18 + Math.round(neb1 * 32);
-              b = 88 + Math.round(neb1 * 56);
-              if (twinkle < 0.025) {
-                r = 255;
-                g = 220;
-                b = 140;
+              r = 34 + Math.round(neb1 * 44);
+              g = 16 + Math.round(neb1 * 30);
+              b = 82 + Math.round(neb1 * 54);
+              if (twinkle < 0.022) {
+                r = 246;
+                g = 212;
+                b = 132;
               }
               break;
             case 'road':
-              r = 166 + Math.round(neb1 * 64);
-              g = 146 + Math.round(neb1 * 76);
-              b = 255;
+              r = 162 + Math.round(neb1 * 56);
+              g = 144 + Math.round(neb1 * 68);
+              b = 248;
               break;
             case 'platform':
-              r = 255;
-              g = 226;
-              b = 132;
+              r = 244;
+              g = 210;
+              b = 112;
               break;
             case 'silence':
-              r = 46;
-              g = 52;
-              b = 76;
-              if (twinkle < 0.03) {
-                r = 190;
-                g = 205;
-                b = 230;
+              r = 44;
+              g = 50;
+              b = 74;
+              if (twinkle < 0.028) {
+                r = 186;
+                g = 200;
+                b = 228;
               }
               break;
+          }
+
+          if (cell === 'road' && x > 0 && y > 0 && x < N - 1 && y < N - 1) {
+            if (getMoonRoadCell(x - 1, y) === 'void' || getMoonRoadCell(x + 1, y) === 'void' || getMoonRoadCell(x, y - 1) === 'void' || getMoonRoadCell(x, y + 1) === 'void') {
+              r = 245;
+              g = 232;
+              b = 255;
+            }
           }
 
           const idx = i * 4;
@@ -1962,11 +2048,67 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         ctx.restore();
       }
 
+      // 3b. Cartographic Latitude / Longitude Graticule & Compass Rose
+      {
+        ctx.save();
+        ctx.strokeStyle =
+          selectedLayer === 0 || selectedLayer === 2
+            ? 'rgba(22, 18, 36, 0.13)'
+            : 'rgba(230, 195, 110, 0.14)';
+        ctx.lineWidth = 1.1 * markerScale;
+        const stepGrid = BASE_MAP_SIZE / 5;
+        ctx.beginPath();
+        for (let i = 1; i < 5; i++) {
+          const p = i * stepGrid;
+          ctx.moveTo(p, 0);
+          ctx.lineTo(p, BASE_MAP_SIZE);
+          ctx.moveTo(0, p);
+          ctx.lineTo(BASE_MAP_SIZE, p);
+        }
+        ctx.stroke();
+
+        // Engraved Wind Rose in NW Sanctuary Waters
+        const roseX = 115;
+        const roseY = 120;
+        const roseR = 46;
+        ctx.strokeStyle =
+          selectedLayer === 0 || selectedLayer === 2
+            ? 'rgba(24, 18, 34, 0.22)'
+            : 'rgba(230, 195, 110, 0.25)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(roseX, roseY, roseR, 0, Math.PI * 2);
+        ctx.arc(roseX, roseY, roseR * 0.72, 0, Math.PI * 2);
+        ctx.stroke();
+        for (let a = 0; a < 4; a++) {
+          const ang = (a * Math.PI) / 2;
+          const tipX = roseX + Math.cos(ang) * roseR;
+          const tipY = roseY + Math.sin(ang) * roseR;
+          const s1X = roseX + Math.cos(ang + 0.24) * roseR * 0.26;
+          const s1Y = roseY + Math.sin(ang + 0.24) * roseR * 0.26;
+          const s2X = roseX + Math.cos(ang - 0.24) * roseR * 0.26;
+          const s2Y = roseY + Math.sin(ang - 0.24) * roseR * 0.26;
+          ctx.fillStyle = a === 3 ? 'rgba(230, 195, 110, 0.55)' : 'rgba(230, 195, 110, 0.24)';
+          ctx.beginPath();
+          ctx.moveTo(roseX, roseY);
+          ctx.lineTo(s1X, s1Y);
+          ctx.lineTo(tipX, tipY);
+          ctx.lineTo(s2X, s2Y);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.font = `700 13px Cinzel, Georgia, serif`;
+        ctx.textAlign = 'center';
+        ctx.fillStyle = selectedLayer === 0 || selectedLayer === 2 ? 'rgba(24,18,34,0.38)' : 'rgba(230,195,110,0.5)';
+        ctx.fillText('N', roseX, roseY - roseR - 6);
+        ctx.restore();
+      }
+
       // 4. Phase-Specific Cartographic Vectors (Routes, Contours, Constellations, Updrafts)
       if (selectedLayer === 0) {
         ctx.save();
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.38)';
-        ctx.lineWidth = 2 * markerScale;
+        ctx.strokeStyle = 'rgba(245, 232, 200, 0.36)';
+        ctx.lineWidth = 1.6 * markerScale;
         ctx.setLineDash([6 * markerScale, 6 * markerScale]);
         const hubX = toPx(WORLD_ANCHORS.towns.driftwoodDock.tx);
         const hubY = toPx(WORLD_ANCHORS.towns.driftwoodDock.ty);
@@ -1989,17 +2131,17 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         });
         ctx.restore();
 
-        // 11 Archipelago Island Banner Labels
+        // 11 Archipelago Island Banner Labels (Cinzel Engraved Cartography)
         ctx.save();
-        const fontSize = Math.max(4.5, 12.5 * markerScale);
-        ctx.font = `900 ${fontSize}px Nunito, sans-serif`;
+        const fontSize = Math.max(4.5, 11.5 * markerScale);
+        ctx.font = `700 ${fontSize}px Cinzel, Georgia, serif`;
         ctx.textAlign = 'center';
         ARCHIPELAGO_ISLANDS.forEach((isl) => {
           const lx = toPx(isl.tx);
           const ly = toPx(isl.ty);
-          ctx.lineWidth = Math.max(1.2, 3.6 * markerScale);
-          ctx.strokeStyle = 'rgba(28, 22, 48, 0.8)';
-          ctx.fillStyle = '#fff5d6';
+          ctx.lineWidth = Math.max(1.2, 3.2 * markerScale);
+          ctx.strokeStyle = 'rgba(14, 12, 24, 0.85)';
+          ctx.fillStyle = '#f5e7c4';
           ctx.strokeText(isl.name.toUpperCase(), lx, ly - 17 * markerScale);
           ctx.fillText(isl.name.toUpperCase(), lx, ly - 17 * markerScale);
         });
@@ -2340,7 +2482,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         });
       }
 
-      // 6. Towns on Active Layer
+      // 6. Towns on Active Layer (Geometric Octagonal Waystone Badges)
       if (filterType === 'all' || filterType === 'towns') {
         allTowns.forEach((town) => {
           if (town.w === selectedLayer) {
@@ -2351,29 +2493,40 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
             ctx.save();
             if (isVisited) {
-              // Illuminated travel halo for unlocked/visited towns
-              ctx.fillStyle = isActiveTooltip ? 'rgba(255, 210, 63, 0.5)' : 'rgba(255, 210, 63, 0.28)';
+              ctx.fillStyle = isActiveTooltip ? 'rgba(230, 195, 110, 0.45)' : 'rgba(230, 195, 110, 0.24)';
               ctx.beginPath();
               ctx.arc(tx, ty, (isActiveTooltip ? 11.5 : 9.4) * markerScale, 0, Math.PI * 2);
               ctx.fill();
             }
 
-            ctx.shadowColor = 'rgba(0,0,0,0.45)';
+            const r = (isVisited ? 6.4 : 5.2) * markerScale;
+            ctx.shadowColor = 'rgba(0,0,0,0.5)';
             ctx.shadowBlur = 5 * markerScale;
-            ctx.fillStyle = isVisited ? PHASE_META[selectedLayer].accent : '#6e6485';
+            ctx.fillStyle = isVisited ? '#e6c36e' : '#585b70';
             ctx.beginPath();
-            ctx.arc(tx, ty, (isVisited ? 6.6 : 5.6) * markerScale, 0, Math.PI * 2);
+            ctx.moveTo(tx, ty - r);
+            ctx.lineTo(tx + r, ty);
+            ctx.lineTo(tx, ty + r);
+            ctx.lineTo(tx - r, ty);
+            ctx.closePath();
             ctx.fill();
-            ctx.lineWidth = (isVisited ? 2.2 : 1.5) * markerScale;
-            ctx.strokeStyle = isVisited ? '#ffd23f' : 'rgba(255,255,255,0.7)';
+            ctx.lineWidth = (isVisited ? 1.8 : 1.3) * markerScale;
+            ctx.strokeStyle = isVisited ? '#121320' : 'rgba(255,255,255,0.65)';
             ctx.stroke();
 
-            ctx.font = `bold ${Math.max(4.5, 11 * markerScale)}px Nunito, sans-serif`;
+            if (isVisited) {
+              ctx.fillStyle = PHASE_META[selectedLayer].accent;
+              ctx.beginPath();
+              ctx.arc(tx, ty, 2.2 * markerScale, 0, Math.PI * 2);
+              ctx.fill();
+            }
+
+            ctx.font = `700 ${Math.max(4.5, 10.5 * markerScale)}px "Plus Jakarta Sans", sans-serif`;
             ctx.textAlign = 'center';
-            ctx.fillStyle = isVisited ? '#fff8d6' : '#dcd6e8';
-            ctx.lineWidth = 3 * markerScale;
-            ctx.strokeStyle = '#1d1429';
-            const townLabel = isVisited ? `🌀 ${town.n}` : `🔒 ${town.n}`;
+            ctx.fillStyle = isVisited ? '#fdf5dc' : '#cbd0df';
+            ctx.lineWidth = 2.8 * markerScale;
+            ctx.strokeStyle = '#0e101c';
+            const townLabel = isVisited ? town.n : `${town.n} (Unvisited)`;
             ctx.strokeText(townLabel, tx, ty - 11.5 * markerScale);
             ctx.fillText(townLabel, tx, ty - 11.5 * markerScale);
             ctx.restore();
@@ -2381,66 +2534,75 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         });
       }
 
-      // 7. Phase Landmarks
+      // 7. Phase Landmarks (Four-Point Astral Shrine Compass Glyph)
       if (filterType === 'all' || filterType === 'towns') {
         PHASE_LANDMARKS.filter((lm) => lm.layer === selectedLayer).forEach((lm) => {
           const lx = toPx(lm.tx);
           const ly = toPx(lm.ty);
+          const sR = 7.4 * markerScale;
           ctx.save();
           ctx.shadowColor = lm.color;
           ctx.shadowBlur = 8 * markerScale;
           ctx.fillStyle = lm.color;
           ctx.beginPath();
-          ctx.arc(lx, ly, 7.2 * markerScale, 0, Math.PI * 2);
+          ctx.moveTo(lx, ly - sR);
+          ctx.lineTo(lx + sR * 0.34, ly - sR * 0.34);
+          ctx.lineTo(lx + sR, ly);
+          ctx.lineTo(lx + sR * 0.34, ly + sR * 0.34);
+          ctx.lineTo(lx, ly + sR);
+          ctx.lineTo(lx - sR * 0.34, ly + sR * 0.34);
+          ctx.lineTo(lx - sR, ly);
+          ctx.lineTo(lx - sR * 0.34, ly - sR * 0.34);
+          ctx.closePath();
           ctx.fill();
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = 2 * markerScale;
+          ctx.strokeStyle = '#121320';
+          ctx.lineWidth = 1.4 * markerScale;
           ctx.stroke();
 
-          ctx.font = `900 ${Math.max(4.5, 11 * markerScale)}px Nunito, sans-serif`;
+          ctx.font = `700 ${Math.max(4.5, 10.5 * markerScale)}px Cinzel, Georgia, serif`;
           ctx.textAlign = 'center';
-          ctx.lineWidth = 3 * markerScale;
-          ctx.strokeStyle = '#150d24';
+          ctx.lineWidth = 2.8 * markerScale;
+          ctx.strokeStyle = '#0d0f1a';
           ctx.fillStyle = '#ffffff';
-          ctx.strokeText(`${lm.icon} ${lm.name}`, lx, ly + 17 * markerScale);
-          ctx.fillText(`${lm.icon} ${lm.name}`, lx, ly + 17 * markerScale);
+          ctx.strokeText(lm.name, lx, ly + 17 * markerScale);
+          ctx.fillText(lm.name, lx, ly + 17 * markerScale);
 
           if (z >= 2.6) {
-            ctx.font = `bold ${Math.max(3.6, 8.5 * markerScale)}px Nunito, sans-serif`;
+            ctx.font = `600 ${Math.max(3.6, 8.2 * markerScale)}px "Plus Jakarta Sans", sans-serif`;
             ctx.fillStyle = lm.color;
-            ctx.strokeText(lm.subtitle, lx, ly + 27 * markerScale);
-            ctx.fillText(lm.subtitle, lx, ly + 27 * markerScale);
+            ctx.strokeText(lm.subtitle, lx, ly + 26.5 * markerScale);
+            ctx.fillText(lm.subtitle, lx, ly + 26.5 * markerScale);
           }
           ctx.restore();
         });
       }
 
-      // 8. Roaming Hollow Creatures (filtered strictly by selectedLayer)
+      // 8. Roaming Hollow Creatures
       if (filterType === 'all' || filterType === 'npcs') {
         hollows.forEach((h) => {
           if ((h.w ?? 0) !== selectedLayer) return;
           const hx = (h.x / (N * T)) * BASE_MAP_SIZE;
           const hy = (h.y / (N * T)) * BASE_MAP_SIZE;
           ctx.save();
-          ctx.fillStyle = h.soothed ? '#ff9ebb' : '#94a3b8';
+          ctx.fillStyle = h.soothed ? '#f082a6' : '#94a3b8';
           ctx.beginPath();
-          ctx.arc(hx, hy, 4.5 * markerScale, 0, Math.PI * 2);
+          ctx.arc(hx, hy, 4.2 * markerScale, 0, Math.PI * 2);
           ctx.fill();
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = 1.4 * markerScale;
+          ctx.strokeStyle = '#0e101c';
+          ctx.lineWidth = 1.3 * markerScale;
           ctx.stroke();
           if (z >= 1.05 || selectedAreaRef.current?.title.includes(h.name)) {
-            ctx.font = `bold ${Math.max(3.8, 9.5 * markerScale)}px Nunito, sans-serif`;
+            ctx.font = `600 ${Math.max(3.8, 9.2 * markerScale)}px "Plus Jakarta Sans", sans-serif`;
             ctx.textAlign = 'center';
             ctx.lineWidth = 2.4 * markerScale;
-            ctx.strokeStyle = '#150d24';
-            ctx.fillStyle = h.soothed ? '#ffd23f' : '#e2e8f0';
-            const tag = h.soothed ? `💖 ${h.name}` : `🩶 ${h.name}`;
+            ctx.strokeStyle = '#0d0f1a';
+            ctx.fillStyle = h.soothed ? '#e6c36e' : '#cbd5e1';
+            const tag = h.soothed ? `${h.name} (Soothed)` : h.name;
             ctx.strokeText(tag, hx, hy - 8 * markerScale);
             ctx.fillText(tag, hx, hy - 8 * markerScale);
 
             if (z >= 2.8 && h.quote) {
-              ctx.font = `italic ${Math.max(3.2, 8 * markerScale)}px Nunito, sans-serif`;
+              ctx.font = `italic ${Math.max(3.2, 8 * markerScale)}px Fraunces, Georgia, serif`;
               ctx.fillStyle = '#cbd5e1';
               const shortQ = h.quote.length > 36 ? `${h.quote.slice(0, 34)}…` : h.quote;
               ctx.strokeText(`“${shortQ}”`, hx, hy + 11 * markerScale);
@@ -2464,39 +2626,35 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
           if (filterType === 'quests' && !hasQuest) return;
 
           ctx.save();
-          if (npc.fr) {
-            ctx.fillStyle = 'rgba(255, 122, 168, 0.45)';
+          if (npc.fr || hasQuest) {
+            ctx.strokeStyle = npc.fr ? 'rgba(240, 130, 166, 0.7)' : 'rgba(230, 195, 110, 0.75)';
+            ctx.lineWidth = 1.3 * markerScale;
             ctx.beginPath();
-            ctx.arc(nx, ny, 8.2 * markerScale, 0, Math.PI * 2);
-            ctx.fill();
-          } else if (hasQuest) {
-            ctx.fillStyle = 'rgba(255, 210, 63, 0.45)';
-            ctx.beginPath();
-            ctx.arc(nx, ny, 8.2 * markerScale, 0, Math.PI * 2);
-            ctx.fill();
+            ctx.arc(nx, ny, 7.2 * markerScale, 0, Math.PI * 2);
+            ctx.stroke();
           }
 
-          ctx.fillStyle = npc.fr ? '#ff7aa8' : hasQuest ? '#ffd23f' : '#7bd88f';
+          ctx.fillStyle = npc.fr ? '#f082a6' : hasQuest ? '#e6c36e' : '#65c489';
           ctx.beginPath();
-          ctx.arc(nx, ny, 4.5 * markerScale, 0, Math.PI * 2);
+          ctx.arc(nx, ny, 4.1 * markerScale, 0, Math.PI * 2);
           ctx.fill();
-          ctx.lineWidth = 1.5 * markerScale;
-          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.3 * markerScale;
+          ctx.strokeStyle = '#0e101c';
           ctx.stroke();
 
           if (z >= 1.05 || selectedLayer >= 1 || selectedAreaRef.current?.title === npc.n) {
-            ctx.font = `bold ${Math.max(3.8, 9.5 * markerScale)}px Nunito, sans-serif`;
+            ctx.font = `600 ${Math.max(3.8, 9.2 * markerScale)}px "Plus Jakarta Sans", sans-serif`;
             ctx.textAlign = 'center';
-            ctx.fillStyle = '#ffffff';
-            ctx.lineWidth = 2.5 * markerScale;
-            ctx.strokeStyle = '#150d24';
-            const statusIcon = npc.fr ? '❤️ ' : hasQuest ? '📜 ' : '';
-            ctx.strokeText(`${statusIcon}${npc.n}`, nx, ny + 12 * markerScale);
-            ctx.fillText(`${statusIcon}${npc.n}`, nx, ny + 12 * markerScale);
+            ctx.fillStyle = '#f8f5ef';
+            ctx.lineWidth = 2.4 * markerScale;
+            ctx.strokeStyle = '#0d0f1a';
+            const prefix = hasQuest ? '! ' : npc.fr ? '♥ ' : '';
+            ctx.strokeText(`${prefix}${npc.n}`, nx, ny + 12 * markerScale);
+            ctx.fillText(`${prefix}${npc.n}`, nx, ny + 12 * markerScale);
 
             if (z >= 2.8) {
-              ctx.font = `bold ${Math.max(3.2, 7.8 * markerScale)}px Nunito, sans-serif`;
-              ctx.fillStyle = '#ffd3e2';
+              ctx.font = `500 ${Math.max(3.2, 7.8 * markerScale)}px "Plus Jakarta Sans", sans-serif`;
+              ctx.fillStyle = '#e6c36e';
               const shortRole = npc.r.length > 34 ? `${npc.r.slice(0, 32)}…` : npc.r;
               ctx.strokeText(shortRole, nx, ny + 21 * markerScale);
               ctx.fillText(shortRole, nx, ny + 21 * markerScale);
@@ -2511,8 +2669,8 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         const { tx, ty } = hoverTileRef.current;
         if (tx >= 0 && tx < N && ty >= 0 && ty < N) {
           ctx.save();
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+          ctx.strokeStyle = 'rgba(230, 195, 110, 0.9)';
+          ctx.fillStyle = 'rgba(230, 195, 110, 0.14)';
           ctx.lineWidth = 1.6 / z;
           ctx.fillRect(tx * tileSizePx, ty * tileSizePx, tileSizePx, tileSizePx);
           ctx.strokeRect(tx * tileSizePx, ty * tileSizePx, tileSizePx, tileSizePx);
@@ -2528,22 +2686,22 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         const ringPulse = 11 + Math.sin(Date.now() / 190) * 2.5;
         ctx.save();
         ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 2.2 * markerScale;
+        ctx.lineWidth = 2.0 * markerScale;
         ctx.setLineDash([4 * markerScale, 3 * markerScale]);
         ctx.beginPath();
         ctx.arc(sx, sy, ringPulse * markerScale, 0, Math.PI * 2);
         ctx.stroke();
 
         ctx.setLineDash([]);
-        ctx.strokeStyle = PHASE_META[selectedLayer].accent;
-        ctx.lineWidth = 1.6 * markerScale;
+        ctx.strokeStyle = '#e6c36e';
+        ctx.lineWidth = 1.5 * markerScale;
         ctx.beginPath();
         ctx.arc(sx, sy, (ringPulse + 3.5) * markerScale, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
 
-      // 12. Player Beacon
+      // 12. Player Compass Beacon
       const playerLayer: MapLayerId = playerPos.sky ? 2 : playerPos.dive ? 1 : playerPos.glowdeep ? 3 : playerPos.moonroad ? 4 : 0;
       const px = (playerPos.x / (N * T)) * BASE_MAP_SIZE;
       const py = (playerPos.y / (N * T)) * BASE_MAP_SIZE;
@@ -2552,28 +2710,28 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       ctx.save();
       if (!isPlayerOnLayer) ctx.globalAlpha = 0.45;
       const pulse = 6 + Math.sin(Date.now() / 200) * 2;
-      ctx.strokeStyle = isPlayerOnLayer ? 'rgba(255, 122, 168, 0.9)' : 'rgba(255, 255, 255, 0.5)';
-      ctx.lineWidth = 2 * markerScale;
+      ctx.strokeStyle = isPlayerOnLayer ? 'rgba(230, 195, 110, 0.92)' : 'rgba(255, 255, 255, 0.5)';
+      ctx.lineWidth = 1.8 * markerScale;
       ctx.beginPath();
       ctx.arc(px, py, pulse * 1.9 * markerScale, 0, Math.PI * 2);
       ctx.stroke();
 
-      ctx.fillStyle = '#ff7aa8';
+      ctx.fillStyle = '#e6c36e';
       ctx.beginPath();
-      ctx.arc(px, py, 5.8 * markerScale, 0, Math.PI * 2);
+      ctx.arc(px, py, 5.4 * markerScale, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 2 * markerScale;
+      ctx.strokeStyle = '#0e101c';
+      ctx.lineWidth = 1.8 * markerScale;
       ctx.stroke();
 
-      ctx.font = `bold ${Math.max(4.5, 11 * markerScale)}px Nunito, sans-serif`;
+      ctx.font = `700 ${Math.max(4.5, 10.5 * markerScale)}px "Plus Jakarta Sans", sans-serif`;
       ctx.textAlign = 'center';
-      ctx.fillStyle = '#ffd23f';
-      ctx.lineWidth = 3 * markerScale;
-      ctx.strokeStyle = '#271d31';
+      ctx.fillStyle = '#f5dfa4';
+      ctx.lineWidth = 2.8 * markerScale;
+      ctx.strokeStyle = '#0d0f1a';
       const youText = isPlayerOnLayer
-        ? `🐱 ${playerName} (You)`
-        : `📍 ${playerName} (${PHASE_META[playerLayer].label})`;
+        ? `${playerName} (You)`
+        : `${playerName} · ${PHASE_META[playerLayer].label}`;
       ctx.strokeText(youText, px, py - 11.5 * markerScale);
       ctx.fillText(youText, px, py - 11.5 * markerScale);
       ctx.restore();
@@ -3188,25 +3346,25 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       className={`${
         isDrawer
           ? 'px-2.5 py-1.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-1.5'
-          : 'px-2 sm:px-3 py-1.5 border-b border-[#ffd3e2]/40 dark:border-[#5a3a6b]/40 flex items-center justify-between gap-2 bg-[#fffaf2]/80 dark:bg-[#20152b]/80 shrink-0'
+          : 'px-2.5 sm:px-3.5 py-1.5 border-b border-[var(--bd)]/60 flex items-center justify-between gap-2 storybook-well border-x-0 border-t-0 shrink-0'
       } overflow-visible`}
     >
-      <div className="flex items-center gap-1 overflow-x-auto touch-pan-x text-xs font-black py-0.5 scrollbar-none flex-nowrap shrink min-w-0">
-        <span className="text-[10px] sm:text-[11px] opacity-60 mr-0.5 hidden md:inline">Show:</span>
+      <div className="flex items-center gap-1 overflow-x-auto touch-pan-x text-xs font-bold py-0.5 scrollbar-none flex-nowrap shrink min-w-0">
+        <span className="text-[10px] font-mono-num uppercase tracking-wider opacity-60 mr-1 hidden md:inline">Filter:</span>
         {[
           ['all', 'All'],
-          ['towns', '🏘️ Landmarks'],
-          ['npcs', '👥 Islanders'],
-          ['treasures', '✨ Loot & Echoes'],
-          ['quests', '📜 Quests'],
+          ['towns', 'Landmarks'],
+          ['npcs', 'Islanders'],
+          ['treasures', 'Treasures'],
+          ['quests', 'Quests'],
         ].map(([fKey, label]) => (
           <button
             key={fKey}
             onClick={() => setFilterType(fKey as 'all' | 'towns' | 'npcs' | 'treasures' | 'quests')}
-            className={`min-h-[30px] px-2 sm:px-2.5 py-1 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+            className={`min-h-[28px] px-2.5 py-1 rounded-lg text-[10.5px] sm:text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 border ${
               filterType === fKey
-                ? 'bg-[#ffd23f] text-[#4a3550] shadow-xs font-black'
-                : 'bg-white/60 dark:bg-white/10 hover:bg-white text-[#5a425f] dark:text-[#d4c3db]'
+                ? 'bg-[#d9b35f] border-[#f5dfa4] text-[#14110a]'
+                : 'storybook-card hover:border-[#e6c36e]/65 text-[var(--fg)]/80'
             }`}
           >
             {label}
@@ -3214,16 +3372,16 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         ))}
       </div>
 
-      <div className="relative w-36 xs:w-44 sm:w-52 shrink-0">
+      <div className="relative w-36 xs:w-44 sm:w-56 shrink-0">
         <input
           type="text"
-          placeholder="🔍 Search & Fly..."
+          placeholder="Search realm & waypoints..."
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          className="w-full text-xs bg-white dark:bg-[#1c1326] border border-[#ffd3e2] dark:border-[#5a3a6b] rounded-xl px-2.5 py-1 text-[#4a3550] dark:text-[#fdeeff] placeholder:text-[#5a425f]/50 outline-none focus:border-[#ff7aa8]"
+          className="w-full text-xs storybook-card rounded-lg px-2.5 py-1 text-[var(--fg)] placeholder:opacity-50 outline-none focus:border-[#e6c36e]"
         />
         {searchResults.length > 0 && (
-          <div className="absolute right-0 top-8 w-64 bg-white dark:bg-[#271d31] border-2 border-[#ffd3e2] dark:border-[#5a3a6b] rounded-2xl shadow-xl z-50 p-1 flex flex-col gap-1 max-h-[45dvh] overflow-y-auto">
+          <div className="absolute right-0 top-8 w-64 storybook-modal rounded-xl shadow-2xl z-50 p-1 flex flex-col gap-1 max-h-[45dvh] overflow-y-auto">
             {searchResults.map((res, idx) => (
               <button
                 key={`${res.title}-${idx}`}
@@ -3232,13 +3390,13 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   setSearchQuery('');
                   if (isCompactMap) setMobileToolsOpen(false);
                 }}
-                className="w-full text-left p-2 rounded-xl hover:bg-[#ffd3e2]/40 dark:hover:bg-[#5a3a6b]/40 text-xs flex items-center justify-between cursor-pointer"
+                className="w-full text-left p-2 rounded-lg hover:bg-white/10 text-xs flex items-center justify-between cursor-pointer"
               >
                 <div className="min-w-0 pr-2">
-                  <p className="font-black text-[#4a3550] dark:text-[#fdeeff] truncate">{res.title}</p>
-                  <p className="text-[10px] text-[#ff7aa8] truncate">{res.subtitle}</p>
+                  <p className="font-bold text-[var(--fg)] truncate">{res.title}</p>
+                  <p className="text-[10px] text-[#c89b3c] dark:text-[#e6c36e] truncate">{res.subtitle}</p>
                 </div>
-                <span className="text-xs shrink-0 font-bold">🔎 Zoom</span>
+                <span className="text-[10px] font-mono-num font-bold shrink-0 opacity-75">FOCUS →</span>
               </button>
             ))}
           </div>
@@ -3252,20 +3410,20 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       className={`${
         isDrawer
           ? 'px-2.5 pb-2 pt-0.5 flex items-center gap-1.5 overflow-x-auto touch-pan-x scrollbar-none'
-          : 'px-2 sm:px-3 py-1 border-b border-[#ffd3e2]/40 dark:border-[#5a3a6b]/40 flex items-center gap-1.5 overflow-x-auto touch-pan-x scrollbar-none bg-[#fdf3f9]/85 dark:bg-[#1a1124]/90 shrink-0'
+          : 'px-2.5 sm:px-3.5 py-1 border-b border-[var(--bd)]/50 flex items-center gap-1.5 overflow-x-auto touch-pan-x scrollbar-none bg-black/5 dark:bg-black/25 shrink-0'
       }`}
     >
-      <span className="text-[10px] font-black text-[#5a425f] dark:text-[#c4b3cc] uppercase tracking-wide whitespace-nowrap shrink-0">
-        Zoom Into:
+      <span className="text-[9.5px] font-mono-num font-bold opacity-60 uppercase tracking-wider whitespace-nowrap shrink-0">
+        Regions:
       </span>
       <button
         onClick={() => {
           handleFitAll();
           if (isCompactMap) setMobileToolsOpen(false);
         }}
-        className="min-h-[28px] px-2 py-0.5 rounded-lg bg-white/80 dark:bg-white/10 hover:bg-[#ffd23f] hover:text-[#4a3550] text-[10px] sm:text-[11px] font-black text-[#4a3550] dark:text-[#fdeeff] border border-[#ffd3e2]/80 dark:border-[#5a3a6b] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+        className="min-h-[26px] px-2 py-0.5 rounded-md storybook-card hover:border-[#e6c36e] text-[10px] font-bold text-[var(--fg)] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
       >
-        🗺️ Full {activePhase.shortLabel}
+        Overview ({activePhase.shortLabel})
       </button>
       {activeFocusHubs.map((hub) => {
         const isActive = selectedArea?.id === hub.detail.id;
@@ -3282,10 +3440,10 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               });
               if (isCompactMap) setMobileToolsOpen(false);
             }}
-            className={`min-h-[28px] px-2 py-0.5 rounded-lg text-[10px] sm:text-[11px] font-black whitespace-nowrap shrink-0 cursor-pointer transition-all flex items-center gap-1 border ${
+            className={`min-h-[26px] px-2 py-0.5 rounded-md text-[10px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-all flex items-center gap-1 border ${
               isActive
-                ? 'bg-[#ff7aa8] text-white border-[#ff7aa8] shadow-xs'
-                : 'bg-white/70 dark:bg-white/5 hover:bg-white dark:hover:bg-white/15 text-[#4a3550] dark:text-[#e7d8f0] border-[#ffd3e2]/70 dark:border-[#5a3a6b]/70'
+                ? 'bg-[#e6c36e]/20 text-[var(--fg)] border-[#e6c36e]'
+                : 'storybook-card hover:border-[#e6c36e]/55 text-[var(--fg)]/80'
             }`}
           >
             <span>{hub.icon}</span>
@@ -3298,37 +3456,37 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
   return (
     <div
-      className={`fixed inset-0 z-50 bg-[#160f22]/94 flex flex-col items-center justify-center select-none animate-in fade-in duration-200 ${
+      className={`fixed inset-0 z-50 bg-[#080a12]/94 flex flex-col items-center justify-center select-none animate-in fade-in duration-200 ${
         isCompactMap ? 'p-0.5 sm:p-1.5 pt-safe pb-safe pl-safe pr-safe' : 'p-modal-safe'
       }`}
     >
       <div
         className={`relative w-full storybook-modal flex flex-col overflow-hidden ${
           isCompactMap
-            ? 'h-full rounded-xl sm:rounded-2xl max-w-none'
-            : 'max-w-6xl h-[94dvh] rounded-3xl'
+            ? 'h-full rounded-xl max-w-none'
+            : 'max-w-6xl h-[94dvh] rounded-2xl'
         }`}
       >
-        {/* Top Header Bar: Always Strictly Single-Line on Compact Devices */}
+        {/* Top Header Bar */}
         <div
           className={`${
-            isCompactMap ? 'px-2 py-1 gap-1.5' : 'px-3.5 py-2.5 gap-2'
-          } border-b border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 flex flex-nowrap items-center justify-between bg-white/55 dark:bg-black/20 shrink-0`}
+            isCompactMap ? 'px-2.5 py-1.5 gap-1.5' : 'px-4 py-2.5 gap-3'
+          } border-b border-[var(--bd)]/70 flex flex-nowrap items-center justify-between shrink-0`}
         >
-          <div className="flex items-center gap-1.5 min-w-0 shrink-0">
-            <span className={`${isCompactMap ? 'text-base' : 'text-xl sm:text-2xl'} shrink-0`}>🗺️</span>
+          <div className="flex items-center gap-2 min-w-0 shrink-0">
+            <span className="w-2 h-2 rounded-xs rotate-45 bg-[#e6c36e] shrink-0" aria-hidden="true" />
             <div className="min-w-0">
               <h2
-                className={`font-black text-[#4a3550] dark:text-[#fdeeff] leading-tight truncate ${
+                className={`font-display font-bold text-[var(--fg)] leading-tight truncate ${
                   isLandscapePhone ? 'text-xs hidden xs:block' : isPhone ? 'text-xs' : 'text-sm sm:text-lg'
                 }`}
               >
-                {isCompactMap ? 'World Atlas' : 'Mochi Meadows 2: Five-Phase Atlas'}
+                {isCompactMap ? 'World Atlas' : 'World Cartography · Five Realms'}
               </h2>
               {!isCompactMap && (
-                <p className="text-[11px] text-[#5a425f] dark:text-[#c4b3cc] font-bold truncate">
-                  Now in: <span className="text-[#d85784] dark:text-[#ff9ec0]">{currentBiomeName}</span> · Viewing{' '}
-                  <span className="font-black" style={{ color: activePhase.accent }}>
+                <p className="text-[11px] text-[var(--fg)]/75 font-semibold truncate">
+                  Current: <span className="text-[var(--fg)]">{currentBiomeName}</span> · Charting{' '}
+                  <span className="font-bold" style={{ color: activePhase.accent }}>
                     {activePhase.title}
                   </span>
                 </p>
@@ -3336,81 +3494,47 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 flex-1 justify-end">
-            {/* Layer / Phase Selector Segmented Controls */}
-            <div className="flex storybook-well p-0.5 rounded-xl gap-0.5 overflow-x-auto touch-pan-x scrollbar-none min-w-0">
-              <button
-                onClick={() => handleSelectLayer(0)}
-                className={`min-h-[30px] px-2 sm:px-2.5 py-1 rounded-lg text-[10.5px] sm:text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                  selectedLayer === 0
-                    ? 'bg-[#ff7aa8] text-white shadow-xs'
-                    : 'text-[#4a3550] dark:text-[#d4c3db] hover:text-[#ff7aa8]'
-                }`}
-              >
-                🌿 Ground
-              </button>
-              <button
-                onClick={() => handleSelectLayer(1)}
-                className={`min-h-[30px] px-2 sm:px-2.5 py-1 rounded-lg text-[10.5px] sm:text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                  selectedLayer === 1
-                    ? 'bg-[#52d6c6] text-white shadow-xs'
-                    : 'text-[#4a3550] dark:text-[#d4c3db] hover:text-[#52d6c6]'
-                }`}
-              >
-                🌊 Reef
-              </button>
-              <button
-                onClick={() => handleSelectLayer(2)}
-                className={`min-h-[30px] px-2 sm:px-2.5 py-1 rounded-lg text-[10.5px] sm:text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                  selectedLayer === 2
-                    ? 'bg-[#8fd5ff] text-[#2b2340] shadow-xs'
-                    : 'text-[#4a3550] dark:text-[#d4c3db] hover:text-[#8fd5ff]'
-                }`}
-              >
-                ☁️ Sky
-              </button>
-              <button
-                onClick={() => handleSelectLayer(3)}
-                className={`min-h-[30px] px-2 sm:px-2.5 py-1 rounded-lg text-[10.5px] sm:text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                  selectedLayer === 3
-                    ? 'bg-[#b48cff] text-white shadow-xs'
-                    : 'text-[#4a3550] dark:text-[#d4c3db] hover:text-[#b48cff]'
-                }`}
-              >
-                🍄 Glowdeep
-              </button>
-              <button
-                onClick={() => handleSelectLayer(4)}
-                className={`min-h-[30px] px-2 sm:px-2.5 py-1 rounded-lg text-[10.5px] sm:text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                  selectedLayer === 4
-                    ? 'bg-[#ffd23f] text-[#2b2340] shadow-xs'
-                    : 'text-[#4a3550] dark:text-[#d4c3db] hover:text-[#ffd23f]'
-                }`}
-              >
-                🌙 Moon Road
-              </button>
+          <div className="flex items-center gap-1.5 min-w-0 flex-1 justify-end">
+            <div className="flex storybook-well p-0.5 rounded-lg gap-0.5 overflow-x-auto touch-pan-x scrollbar-none min-w-0">
+              {[
+                { id: 0 as MapLayerId, label: 'Ground', activeCls: 'bg-[#d9b35f] text-[#14110a]' },
+                { id: 1 as MapLayerId, label: 'Reef', activeCls: 'bg-[#45b8ab] text-[#0b1f1c]' },
+                { id: 2 as MapLayerId, label: 'Sky', activeCls: 'bg-[#7dc2ee] text-[#102436]' },
+                { id: 3 as MapLayerId, label: 'Glowdeep', activeCls: 'bg-[#9b74e8] text-white' },
+                { id: 4 as MapLayerId, label: 'Moon Road', activeCls: 'bg-[#f0d07a] text-[#14110a]' },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  onClick={() => handleSelectLayer(tab.id)}
+                  className={`min-h-[28px] px-2.5 py-1 rounded-md text-[10.5px] sm:text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                    selectedLayer === tab.id
+                      ? `${tab.activeCls} shadow-xs`
+                      : 'text-[var(--fg)]/75 hover:text-[var(--fg)]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
             </div>
 
             {isCompactMap && (
               <button
                 onClick={() => setMobileToolsOpen((v) => !v)}
-                className={`h-8 sm:h-9 px-2 sm:px-2.5 rounded-xl text-[11px] font-black flex items-center gap-1 transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
+                className={`h-8 sm:h-9 px-2.5 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer shrink-0 whitespace-nowrap border ${
                   mobileToolsOpen || filterType !== 'all'
-                    ? 'bg-[#ffd23f] text-[#4a3550]'
-                    : 'bg-[#f3e4ee] dark:bg-[#1b1424] text-[#4a3550] dark:text-[#fdeeff]'
+                    ? 'bg-[#d9b35f] border-[#f5dfa4] text-[#14110a]'
+                    : 'storybook-well text-[var(--fg)]'
                 }`}
-                title="Toggle filters, search & quick zoom hubs"
+                title="Toggle filters & search"
               >
-                <span>🔎</span>
-                <span className="hidden sm:inline">Search / Filter</span>
+                <span>Filters</span>
               </button>
             )}
 
-            {/* Close Button */}
             <button
               onClick={onClose}
-              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[#f3e4ee] dark:bg-[#1b1424] hover:bg-[#ff7aa8] hover:text-white text-[#4a3550] dark:text-[#fdeeff] font-black flex items-center justify-center transition-all cursor-pointer shadow-xs active:scale-95 text-sm shrink-0"
-              title={showKeyboardHints ? 'Close Map (Esc)' : 'Close Map'}
+              className="w-8 h-8 rounded-lg storybook-well hover:border-[#e6c36e] text-[var(--fg)] font-bold flex items-center justify-center transition-all cursor-pointer active:scale-95 text-sm shrink-0"
+              title={showKeyboardHints ? 'Close Atlas (Esc)' : 'Close Atlas'}
             >
               ✕
             </button>
@@ -3434,51 +3558,50 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
           onTouchStart={handleTouchStart}
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
-          className="relative flex-1 w-full h-full cursor-grab active:cursor-grabbing overflow-hidden bg-[#140d21] touch-none"
+          className="relative flex-1 w-full h-full cursor-grab active:cursor-grabbing overflow-hidden bg-[#0c0e18] touch-none"
         >
           <canvas ref={canvasRef} onClick={handleCanvasClick} className="block w-full h-full" />
 
-          {/* Floating Overlay Drawer for Filters/Search/Quick-Hubs on Phones & Tablets */}
           {showFloatingToolsDrawer && (
             <div
               onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => e.stopPropagation()}
               onTouchStart={(e) => e.stopPropagation()}
-              className="absolute inset-x-1.5 top-1.5 z-30 rounded-2xl bg-[#fffaf2]/96 dark:bg-[#221730]/96 border-2 border-[#ffd3e2] dark:border-[#6b4a7a] shadow-2xl overflow-visible"
+              className="absolute inset-x-1.5 top-1.5 z-30 rounded-xl storybook-modal shadow-2xl overflow-visible"
             >
               {renderFiltersAndSearchRow(true)}
               {renderQuickHubsRow(true)}
             </div>
           )}
 
-          {/* Active Phase Legend & Access Pill (Compact Toggle Chip on Phones & Tablets) */}
-          <div className="absolute left-2 top-2 sm:left-3 sm:top-3 z-10 max-w-[78vw] sm:max-w-md flex flex-col gap-1 pointer-events-none">
+          {/* Active Phase Legend & Access Key */}
+          <div className="absolute left-2 top-2 sm:left-3 sm:top-3 z-10 max-w-[78vw] sm:max-w-md flex flex-col gap-1.5 pointer-events-none">
             {isCompactMap ? (
               <div className="pointer-events-auto flex flex-col items-start gap-1">
                 <button
                   type="button"
                   onClick={() => setLegendExpanded((v) => !v)}
-                  className="bg-[#1b1228]/90 text-white border border-white/20 px-2.5 py-1 rounded-xl shadow-md flex items-center gap-1.5 text-[10.5px] font-black cursor-pointer hover:border-[#ffd23f]"
+                  className="bg-[#0e101c]/90 text-[#f4efe4] border border-[#e6c36e]/40 px-2.5 py-1 rounded-lg shadow-md flex items-center gap-1.5 text-[10.5px] font-bold cursor-pointer hover:border-[#e6c36e]"
                 >
                   <span>{activePhase.label}</span>
-                  <span className="opacity-70">· {legendExpanded ? 'Hide Legend ▴' : 'Legend ▾'}</span>
+                  <span className="opacity-70 font-mono-num">· {legendExpanded ? 'Hide ▴' : 'Key ▾'}</span>
                 </button>
                 {legendExpanded && (
-                  <div className="bg-[#1b1228]/94 text-white border border-white/15 px-2.5 py-1.5 rounded-xl shadow-xl flex flex-col gap-1 max-w-[72vw]">
-                    <div className="text-[10px] font-bold opacity-85">
+                  <div className="bg-[#0e101c]/94 text-[#f4efe4] border border-white/15 px-2.5 py-1.5 rounded-lg shadow-xl flex flex-col gap-1 max-w-[72vw]">
+                    <div className="text-[10px] font-semibold opacity-85">
                       {selectedLayer === 1 && useTouchUI && !showKeyboardHints
-                        ? 'Swim in water and tap 🤿 Dive'
+                        ? 'Swim in water and tap Dive'
                         : selectedLayer === 2 && useTouchUI && !showKeyboardHints
-                        ? 'Cast Cloud Wings (☁️ in Spells) to soar'
+                        ? 'Cast Cloud Wings in Spells to soar'
                         : selectedLayer === 4 && useTouchUI && !showKeyboardHints
-                        ? 'Cast Dreamwalk (🌙 in Spells) on starry nights'
+                        ? 'Cast Dreamwalk on starry nights'
                         : activePhase.howToReach}
                     </div>
-                    <div className="flex items-center flex-wrap gap-x-2.5 gap-y-0.5 text-[9.5px] font-bold">
+                    <div className="flex items-center flex-wrap gap-x-2.5 gap-y-0.5 text-[9.5px] font-semibold">
                       {activePhase.legend.map((item) => (
-                        <span key={item.label} className="flex items-center gap-1">
+                        <span key={item.label} className="flex items-center gap-1.5">
                           <span
-                            className="w-2 h-2 rounded-full inline-block border border-white/60"
+                            className="w-2 h-2 rounded-xs rotate-45 inline-block border border-white/40"
                             style={{ backgroundColor: item.dot }}
                           />
                           <span>{item.label}</span>
@@ -3489,53 +3612,51 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                 )}
               </div>
             ) : (
-              <div className="bg-[#1b1228]/92 text-white border border-white/15 px-2.5 py-1.5 rounded-xl shadow-lg flex flex-col gap-1">
-                <div className="flex items-center gap-1.5 text-xs font-black">
-                  <span className="truncate">{activePhase.label}</span>
+              <div className="bg-[#0e101c]/90 text-[#f4efe4] border border-white/15 px-3 py-1.5 rounded-xl shadow-lg flex flex-col gap-1">
+                <div className="flex items-center gap-1.5 text-xs font-bold">
+                  <span className="font-display text-[#e6c36e] truncate">{activePhase.label}</span>
                   <span className="opacity-40">·</span>
-                  <span className="opacity-85 font-bold truncate">
+                  <span className="opacity-85 font-medium truncate">
                     {selectedLayer === 1 && useTouchUI && !showKeyboardHints
-                      ? 'Swim in water and tap 🤿 Dive'
+                      ? 'Swim in water and tap Dive'
                       : selectedLayer === 2 && useTouchUI && !showKeyboardHints
-                      ? 'Cast Cloud Wings (☁️ in Spells) to soar'
+                      ? 'Cast Cloud Wings in Spells to soar'
                       : selectedLayer === 4 && useTouchUI && !showKeyboardHints
-                      ? 'Cast Dreamwalk (🌙 in Spells) on starry nights'
+                      ? 'Cast Dreamwalk on starry nights'
                       : activePhase.howToReach}
                   </span>
                 </div>
-                <div className="flex items-center flex-wrap gap-x-2.5 gap-y-0.5 text-[10px] font-bold opacity-90">
+                <div className="flex items-center flex-wrap gap-x-3 gap-y-0.5 text-[10px] font-semibold opacity-90">
                   {activePhase.legend.map((item) => (
-                    <span key={item.label} className="flex items-center gap-1">
+                    <span key={item.label} className="flex items-center gap-1.5">
                       <span
-                        className="w-2 h-2 rounded-full inline-block border border-white/60"
+                        className="w-2 h-2 rounded-xs rotate-45 inline-block border border-white/40"
                         style={{ backgroundColor: item.dot }}
                       />
                       <span>{item.label}</span>
                     </span>
                   ))}
                   {visitedTownsOnLayer.length >= 2 && (
-                    <span className="flex items-center gap-1 text-[#ffd23f] font-black">
-                      <span className="w-3 h-0.5 border-t-2 border-dashed border-[#ffd23f] inline-block" />
-                      <span>Visited Routes ({visitedTownsOnLayer.length})</span>
+                    <span className="flex items-center gap-1.5 text-[#e6c36e] font-bold">
+                      <span className="w-3 h-0.5 border-t border-dashed border-[#e6c36e] inline-block" />
+                      <span>Waystone Network ({visitedTownsOnLayer.length})</span>
                     </span>
                   )}
                 </div>
               </div>
             )}
 
-            {/* Live Hover Coordinate & Micro-Terrain Badge */}
             {hoverInfo && (
-              <div className="self-start bg-[#1b1228]/92 text-white border border-white/15 px-2 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1.5 shadow-md">
-                <span>{hoverInfo.icon}</span>
-                <span className="text-[#ffd23f] font-black">{hoverInfo.label}</span>
-                <span className="opacity-65">
+              <div className="self-start bg-[#0e101c]/92 text-[#f4efe4] border border-[#e6c36e]/40 px-2.5 py-1 rounded-lg text-[10px] font-semibold flex items-center gap-1.5 shadow-md">
+                <span className="text-[#e6c36e] font-bold">{hoverInfo.label}</span>
+                <span className="opacity-65 font-mono-num">
                   ({hoverInfo.tx}, {hoverInfo.ty})
                 </span>
               </div>
             )}
           </div>
 
-          {/* Interactive Anchored Map Tooltip on Hovered or Selected Town */}
+          {/* Interactive Anchored Map Tooltip */}
           {activeTooltipTown && (
             <div
               ref={townTooltipRef}
@@ -3556,7 +3677,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => e.stopPropagation()}
               style={{ left: 0, top: 0, opacity: 0, willChange: 'transform' }}
-              className="absolute z-30 w-56 sm:w-64 rounded-2xl bg-[#1b1228]/95 text-white border-2 border-[#ffd23f]/80 shadow-2xl p-2.5 transition-opacity duration-100 pointer-events-auto"
+              className="absolute z-30 w-56 sm:w-64 rounded-xl bg-[#0e101c]/96 text-[#f4efe4] border border-[#e6c36e]/65 shadow-2xl p-2.5 transition-opacity duration-100 pointer-events-auto"
             >
               {(() => {
                 const { town, title, subtitle, icon } = activeTooltipTown;
@@ -3566,21 +3687,19 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   <div className="flex flex-col gap-1.5">
                     <div className="flex items-start justify-between gap-1.5">
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="text-lg shrink-0">{icon}</span>
+                        <span className="text-base shrink-0">{icon}</span>
                         <div className="min-w-0">
-                          <h4 className="text-xs font-black text-[#fff8d6] leading-tight truncate">{title}</h4>
-                          <p className="text-[10px] font-bold text-[#ff9ec0] truncate">{subtitle}</p>
+                          <h4 className="font-display text-xs font-bold text-[#f5dfa4] leading-tight truncate">{title}</h4>
+                          <p className="text-[10px] font-medium text-slate-300 truncate">{subtitle}</p>
                         </div>
                       </div>
-                      <div className="flex items-center gap-1 shrink-0">
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <span
-                          className={`px-1.5 py-0.5 rounded-md text-[9px] font-black ${
-                            isUnlocked
-                              ? 'bg-[#ffd23f]/25 text-[#ffd23f] border border-[#ffd23f]/50'
-                              : 'bg-white/10 text-slate-300 border border-white/15'
+                          className={`text-[9.5px] font-mono-num font-bold ${
+                            isUnlocked ? 'text-[#74d491]' : 'text-slate-400'
                           }`}
                         >
-                          {isUnlocked ? '🌀 Unlocked' : '🔒 Locked'}
+                          {isUnlocked ? 'ATTUNED' : 'LOCKED'}
                         </span>
                         {!hoveredTown && selectedArea?.townObj && (
                           <button
@@ -3588,7 +3707,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                               e.stopPropagation();
                               setSelectedArea(null);
                             }}
-                            className="w-5 h-5 rounded-full hover:bg-white/15 text-[10px] font-black flex items-center justify-center cursor-pointer text-slate-300"
+                            className="w-5 h-5 rounded-md hover:bg-white/15 text-[10px] font-bold flex items-center justify-center cursor-pointer text-slate-300"
                             title="Close tooltip"
                           >
                             ✕
@@ -3597,10 +3716,10 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between text-[10px] font-bold text-slate-200/90 border-t border-white/10 pt-1">
+                    <div className="flex items-center justify-between text-[10px] font-mono-num text-slate-300 border-t border-white/10 pt-1">
                       <span>{paces} paces · {dir}</span>
                       {isUnlocked && visitedTownsOnLayer.length >= 2 && (
-                        <span className="text-[#ffd23f]">🛤️ Connected</span>
+                        <span className="text-[#e6c36e]">Connected</span>
                       )}
                     </div>
 
@@ -3611,18 +3730,15 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                           onTeleportToTown(town);
                         }}
                         disabled={mana < 25}
-                        className={`w-full py-1.5 px-2.5 rounded-xl font-black text-xs shadow-md transition-all flex items-center justify-center gap-1.5 ${
+                        className={`w-full py-1.5 px-2.5 rounded-lg font-bold text-xs shadow-md transition-all flex items-center justify-between ${
                           mana >= 25
-                            ? 'bg-linear-to-r from-[#9b6bff] to-[#6f42ff] hover:from-[#8952ff] hover:to-[#5b2dff] text-white active:scale-95 cursor-pointer'
+                            ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] hover:brightness-105 text-[#14110a] active:scale-95 cursor-pointer'
                             : 'bg-white/10 text-slate-400 cursor-not-allowed'
                         }`}
                         title={mana >= 25 ? 'Sing Song of Teleportation (25 MP)' : 'Need 25 MP to teleport'}
                       >
-                        <span>🌀</span>
-                        <span>Teleport</span>
-                        <span className="px-1.5 py-0.5 rounded-md bg-black/25 text-[9.5px] font-extrabold">
-                          25 MP
-                        </span>
+                        <span>Fast Travel</span>
+                        <span className="font-mono-num text-[10px] opacity-85">25 MP</span>
                       </button>
                     ) : (
                       <div className="text-[10px] font-bold text-slate-300/80 bg-white/5 rounded-lg px-2 py-1 text-center">
@@ -3635,11 +3751,11 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
             </div>
           )}
 
-          {/* Interactive Overview Minimap Inset (shows automatically when zoomed >= 155%, hides while compact side inspector is open) */}
+          {/* Interactive Overview Minimap Inset */}
           {zoomUi >= 1.55 && !(isCompactMap && selectedArea) && (
             <div
-              className="absolute right-2 top-2 sm:right-3 sm:top-3 z-10 rounded-xl overflow-hidden border-2 border-[#ffd23f]/80 bg-[#140d21]/90 shadow-xl cursor-crosshair touch-none"
-              title="Overview Minimap — Click or drag box to jump across this layer"
+              className="absolute right-2 top-2 sm:right-3 sm:top-3 z-10 rounded-xl overflow-hidden border border-[#e6c36e]/65 bg-[#0c0e18]/92 shadow-xl cursor-crosshair touch-none"
+              title="Overview Inset — Click or drag to jump"
               onMouseDown={(e) => {
                 e.stopPropagation();
                 isInsetDraggingRef.current = true;
@@ -3672,24 +3788,24 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                 height={96}
                 className={`block ${isLandscapePhone ? 'w-[58px] h-[58px]' : 'w-[72px] h-[72px] sm:w-[96px] sm:h-[96px]'}`}
               />
-              <div className="bg-black/70 text-[8.5px] font-black text-center text-[#ffd23f] py-0.5 tracking-wide">
-                OVERVIEW · {zoomPercent}%
+              <div className="bg-black/75 text-[8.5px] font-mono-num font-bold text-center text-[#e6c36e] py-0.5 tracking-wider">
+                INSET · {zoomPercent}%
               </div>
             </div>
           )}
 
           {/* Floating Map Zoom Slider & Navigation Controls */}
           <div
-            className={`absolute left-2 bottom-2 sm:left-3 sm:bottom-3 max-w-[calc(100%-1rem)] overflow-x-auto touch-pan-x scrollbar-none flex items-center gap-1 bg-[#fffaf2fa] dark:bg-[#271d31fa] border-2 border-[#ffd3e2] dark:border-[#5a3a6b] rounded-xl sm:rounded-2xl shadow-xl select-none z-10 ${
+            className={`absolute left-2 bottom-2 sm:left-3 sm:bottom-3 max-w-[calc(100%-1rem)] overflow-x-auto touch-pan-x scrollbar-none flex items-center gap-1 storybook-panel rounded-xl shadow-xl select-none z-10 ${
               isCompactMap ? 'p-1' : 'sm:gap-1.5 p-1 sm:p-1.5'
             }`}
           >
             <button
               onClick={() => handleStepZoom(0.75)}
-              className="w-8 h-8 rounded-lg sm:rounded-xl bg-white/75 dark:bg-black/25 hover:bg-[#ffd3e2] text-xs sm:text-sm font-black flex items-center justify-center cursor-pointer shadow-xs active:scale-95 shrink-0"
+              className="w-7.5 h-7.5 rounded-lg storybook-well hover:border-[#e6c36e] text-xs font-bold flex items-center justify-center cursor-pointer active:scale-95 shrink-0"
               title={showKeyboardHints ? 'Zoom Out (-)' : 'Zoom Out'}
             >
-              ➖
+              −
             </button>
 
             <div className={`${isCompactMap ? 'hidden' : 'hidden sm:flex'} items-center gap-1.5 px-1`}>
@@ -3706,43 +3822,41 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   zoomAtPoint(parseFloat(e.target.value), cw / 2, ch / 2);
                 }}
                 aria-label="Map Zoom Level"
-                className="w-24 accent-[#ff7aa8] cursor-pointer"
+                className="w-24 accent-[#c89b3c] cursor-pointer"
               />
             </div>
 
-            <span className="px-1.5 py-0.5 rounded-md bg-white/70 dark:bg-black/30 text-[10px] sm:text-xs font-black text-[#4a3550] dark:text-[#fdeeff] min-w-[40px] text-center tabular-nums shrink-0">
+            <span className="px-1.5 py-0.5 rounded-md storybook-well text-[10px] sm:text-xs font-mono-num font-bold text-[var(--fg)] min-w-[42px] text-center shrink-0">
               {zoomPercent}%
             </span>
 
             <button
               onClick={() => handleStepZoom(1.35)}
-              className="w-8 h-8 rounded-lg sm:rounded-xl bg-white/75 dark:bg-black/25 hover:bg-[#ffd3e2] text-xs sm:text-sm font-black flex items-center justify-center cursor-pointer shadow-xs active:scale-95 shrink-0"
+              className="w-7.5 h-7.5 rounded-lg storybook-well hover:border-[#e6c36e] text-xs font-bold flex items-center justify-center cursor-pointer active:scale-95 shrink-0"
               title={showKeyboardHints ? 'Zoom In (+)' : 'Zoom In'}
             >
-              ➕
+              +
             </button>
 
-            <div className="w-[1px] h-5 sm:h-6 bg-[#ffd3e2] dark:bg-[#5a3a6b] shrink-0" />
+            <div className="w-[1px] h-5 bg-[var(--bd)]/55 shrink-0" />
 
             <button
               onClick={handleCenterOnPlayer}
-              className="min-h-[32px] px-2 sm:px-2.5 py-1 rounded-lg sm:rounded-xl bg-[#ff7aa8] hover:bg-[#ff6b6b] text-white text-[10px] sm:text-xs font-black flex items-center gap-1 cursor-pointer shadow-xs active:scale-95 whitespace-nowrap shrink-0"
+              className="min-h-[30px] px-2.5 py-1 rounded-lg bg-[#d9b35f] hover:brightness-105 text-[#14110a] text-[10.5px] sm:text-xs font-bold flex items-center gap-1 cursor-pointer active:scale-95 whitespace-nowrap shrink-0"
               title={showKeyboardHints ? 'Recenter on Mochi (C)' : 'Recenter on Mochi'}
             >
-              <span>📍</span>
-              <span className="hidden xs:inline">{isCompactMap ? 'Me' : 'Center Me'}</span>
+              <span>{isCompactMap ? 'Me' : 'Center'}</span>
             </button>
             <button
               onClick={handleFitAll}
-              className="min-h-[32px] px-2 sm:px-2.5 py-1 rounded-lg sm:rounded-xl bg-white/75 dark:bg-black/25 hover:bg-[#ffd3e2] text-[#4a3550] dark:text-[#fdeeff] text-[10px] sm:text-xs font-black flex items-center gap-1 cursor-pointer shadow-xs active:scale-95 whitespace-nowrap shrink-0"
-              title={showKeyboardHints ? 'Fit Entire Phase Map (F)' : 'Fit Entire Phase Map'}
+              className="min-h-[30px] px-2.5 py-1 rounded-lg storybook-well hover:border-[#e6c36e] text-[var(--fg)] text-[10.5px] sm:text-xs font-bold flex items-center gap-1 cursor-pointer active:scale-95 whitespace-nowrap shrink-0"
+              title={showKeyboardHints ? 'Fit Entire Realm (F)' : 'Fit Entire Realm'}
             >
-              <span>🔄</span>
-              <span className="hidden xs:inline">{isCompactMap ? 'Fit' : 'Fit Layer'}</span>
+              <span>{isCompactMap ? 'Fit' : 'Fit Layer'}</span>
             </button>
           </div>
 
-          {/* Floating Area Details Inspection Card (Side-Docked in Landscape so Map Canvas Remains Clear!) */}
+          {/* Floating Area Details Inspection Card */}
           {selectedArea && (
             <div
               onMouseDown={(e) => e.stopPropagation()}
@@ -3754,29 +3868,31 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     ? 'right-2 top-2 bottom-2 w-[min(39vw,276px)] max-h-none'
                     : 'left-2 right-2 bottom-12 max-h-[34dvh]'
                   : 'left-2 right-2 bottom-14 sm:left-auto sm:right-3 sm:bottom-3 sm:max-w-sm max-h-[58dvh]'
-              } overflow-y-auto overscroll-contain storybook-modal p-2.5 sm:p-3.5 rounded-2xl z-20 animate-in fade-in slide-in-from-bottom-2 duration-150`}
+              } overflow-y-auto overscroll-contain storybook-modal p-3 sm:p-4 rounded-xl z-20 animate-in fade-in slide-in-from-bottom-2 duration-150`}
             >
               <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="text-xl sm:text-2xl p-1 bg-white dark:bg-[#3d274c] rounded-xl border border-[#ffd3e2] dark:border-[#5a3a6b]">
+                <div className="flex items-center gap-2.5">
+                  <span className="text-xl p-1.5 storybook-well rounded-lg shrink-0">
                     {selectedArea.icon}
                   </span>
                   <div>
-                    <h4 className="text-xs sm:text-sm font-black text-[#4a3550] dark:text-[#fdeeff] leading-tight">
+                    <h4 className="font-display text-xs sm:text-sm font-bold text-[var(--fg)] leading-tight">
                       {selectedArea.title}
                     </h4>
-                    <p className="text-[10px] sm:text-[11px] font-bold text-[#ff7aa8]">{selectedArea.subtitle}</p>
+                    <p className="text-[10px] sm:text-[11px] font-semibold text-[#c89b3c] dark:text-[#e6c36e]">
+                      {selectedArea.subtitle}
+                    </p>
                   </div>
                 </div>
                 <button
                   onClick={() => setSelectedArea(null)}
-                  className="w-6 h-6 rounded-full hover:bg-black/10 text-xs font-bold flex items-center justify-center cursor-pointer"
+                  className="w-6 h-6 rounded-md storybook-well hover:border-[#e6c36e] text-xs font-bold flex items-center justify-center cursor-pointer"
                 >
                   ✕
                 </button>
               </div>
 
-              <p className="text-[11px] sm:text-xs text-[#5a425f] dark:text-[#c4b3cc] mt-1.5 sm:mt-2 font-medium leading-relaxed">
+              <p className="text-[11px] sm:text-xs text-[var(--fg)]/80 mt-2 font-medium leading-relaxed">
                 {selectedArea.description}
               </p>
 
@@ -3784,17 +3900,17 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                 const culture = getTownCulture(selectedArea.townObj?.n || selectedArea.title);
                 if (!culture) return null;
                 return (
-                  <div className="mt-2 pt-1.5 border-t border-[#ffd3e2]/60 dark:border-[#5a3a6b]/60 space-y-1 text-[10.5px] sm:text-[11px] leading-snug">
-                    <div className="italic font-black text-[#9b6200] dark:text-[#ffd23f]">
+                  <div className="mt-2 pt-2 border-t border-[var(--bd)]/45 space-y-1 text-[10.5px] sm:text-[11px] leading-snug">
+                    <div className="font-serif-poetic italic font-semibold text-[#b88628] dark:text-[#e6c36e]">
                       {culture.motto}
                     </div>
-                    <div className="text-[#4a3550] dark:text-[#fdeeff] font-bold">
+                    <div className="text-[var(--fg)] font-semibold">
                       Cuisine: {culture.signatureFoods.map((f) => `${f.icon} ${f.name}`).join(' · ')}
                     </div>
-                    <div className="text-[#5a425f] dark:text-[#c4b3cc] font-medium">
+                    <div className="text-[var(--fg)]/75 font-medium">
                       <span className="font-bold">Architecture:</span> {culture.infrastructure}
                     </div>
-                    <div className="text-[#d85784] dark:text-[#ff9ec0] font-bold">
+                    <div className="text-[#c8527a] dark:text-[#f092b4] font-semibold">
                       Tradition: {culture.annualTradition}
                     </div>
                   </div>
@@ -3802,52 +3918,48 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               })()}
 
               {selectedArea.distancePaces !== undefined && (
-                <div className="mt-2 pt-1.5 border-t border-[#ffd3e2]/60 dark:border-[#5a3a6b]/60 flex items-center justify-between text-[11px] sm:text-xs font-black">
-                  <span className="text-[#5a425f] dark:text-[#c4b3cc]">Distance from Mochi:</span>
-                  <span className="text-[#ff7aa8]">
-                    {selectedArea.distancePaces} paces ({selectedArea.direction})
+                <div className="mt-2 pt-2 border-t border-[var(--bd)]/45 flex items-center justify-between text-[11px] sm:text-xs font-bold">
+                  <span className="text-[var(--fg)]/70">Distance:</span>
+                  <span className="font-mono-num text-[#c89b3c] dark:text-[#e6c36e]">
+                    {selectedArea.distancePaces} paces · {selectedArea.direction}
                   </span>
                 </div>
               )}
 
               {selectedArea.residents && selectedArea.residents.length > 0 && (
-                <div className="mt-1.5 text-[11px] sm:text-xs font-black">
-                  <span className="text-[#5a425f] dark:text-[#c4b3cc]">Notable Keepers: </span>
-                  <span className="text-[#4a3550] dark:text-[#fdeeff]">
-                    {selectedArea.residents.join(', ')}
-                  </span>
+                <div className="mt-1.5 text-[11px] sm:text-xs font-semibold">
+                  <span className="text-[var(--fg)]/70">Keepers: </span>
+                  <span className="text-[var(--fg)]">{selectedArea.residents.join(', ')}</span>
                 </div>
               )}
 
               {selectedArea.collectiblesInfo && (
-                <div className="mt-1 px-2 py-0.5 rounded-lg bg-[#ffd23f]/25 text-[#4a3550] dark:text-[#ffd23f] text-[10px] sm:text-[11px] font-black">
+                <div className="mt-1.5 px-2.5 py-1 rounded-lg bg-[#e6c36e]/15 border border-[#e6c36e]/35 text-[var(--fg)] text-[10.5px] font-semibold">
                   {selectedArea.collectiblesInfo}
                 </div>
               )}
 
-              <div className="flex gap-1.5 mt-2">
+              <div className="flex gap-2 mt-2.5">
                 <button
                   onClick={() => {
                     flyToWorld(selectedArea.x, selectedArea.y, Math.max(2.6, Math.min(4.5, zoomUi * 1.45)));
                   }}
-                  className="flex-1 py-1.5 px-3 rounded-xl bg-linear-to-r from-[#ff7aa8] to-[#ff6b6b] hover:from-[#ff6b6b] hover:to-[#ff5555] text-white font-black text-xs shadow-md transition-all active:scale-95 cursor-pointer flex items-center justify-center gap-1.5"
+                  className="flex-1 py-1.5 px-3 rounded-lg bg-linear-to-b from-[#d9b35f] to-[#b58932] hover:brightness-105 text-[#14110a] font-bold text-xs shadow-md transition-all active:scale-95 cursor-pointer flex items-center justify-center gap-1.5"
                 >
-                  <span>🔎</span>
-                  <span>Inspect Close-Up</span>
+                  <span>Focus Camera</span>
                 </button>
                 {selectedArea.townObj?.vis === 1 && onTeleportToTown && (
                   <button
                     onClick={() => onTeleportToTown(selectedArea.townObj!)}
                     disabled={mana < 25}
-                    className={`py-1.5 px-3 rounded-xl font-black text-xs shadow-md transition-all flex items-center justify-center gap-1 whitespace-nowrap ${
+                    className={`py-1.5 px-3 rounded-lg font-bold text-xs shadow-md transition-all flex items-center justify-center gap-1 whitespace-nowrap ${
                       mana >= 25
-                        ? 'bg-linear-to-r from-[#9b6bff] to-[#6f42ff] hover:from-[#8952ff] hover:to-[#5b2dff] text-white active:scale-95 cursor-pointer'
-                        : 'bg-gray-300/70 dark:bg-white/10 text-gray-500 cursor-not-allowed'
+                        ? 'bg-linear-to-b from-[#7a54cf] to-[#513199] hover:brightness-110 text-white active:scale-95 cursor-pointer'
+                        : 'storybook-well opacity-50 cursor-not-allowed'
                     }`}
                     title={mana >= 25 ? 'Sing Song of Teleportation (25 MP)' : 'Need 25 MP to fast-travel'}
                   >
-                    <span>🌀</span>
-                    <span>Teleport (25 MP)</span>
+                    <span className="font-mono-num">Warp · 25 MP</span>
                   </button>
                 )}
               </div>
@@ -3856,12 +3968,10 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
           {/* Quick Helper Tip */}
           {zoomUi < 1.55 && (
-            <div className="absolute right-2.5 top-2.5 sm:right-3 sm:top-3 hidden md:block bg-[#1b1228]/88 text-white/90 text-[10px] px-2.5 py-1 rounded-lg pointer-events-none">
+            <div className="absolute right-2.5 top-2.5 sm:right-3 sm:top-3 hidden md:block bg-[#0e101c]/88 border border-white/15 text-[#f4efe4]/85 text-[10px] font-mono-num px-2.5 py-1 rounded-lg pointer-events-none">
               {useTouchUI && !showKeyboardHints
-                ? '🤏 Pinch to zoom · Drag to pan · Tap tiles or pins to inspect'
-                : useTouchUI
-                ? '🤏 Pinch or Scroll to zoom · Drag/WASD to pan · Tap tiles to inspect'
-                : '🖱️ Scroll or Double-Click to zoom cursor · Drag/WASD to pan · Click tiles to inspect'}
+                ? 'Pinch zoom · Drag pan · Tap pins to inspect'
+                : 'Scroll zoom · Drag/WASD pan · Click pins to inspect'}
             </div>
           )}
         </div>

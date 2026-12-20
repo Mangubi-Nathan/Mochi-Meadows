@@ -10,7 +10,9 @@ import * as THREE from 'three';
 export type WorldTexKind =
   | 'bark'
   | 'foliage'
+  | 'foliageFrond'
   | 'pine'
+  | 'pineFrond'
   | 'rock'
   | 'toadstool'
   | 'flower'
@@ -489,6 +491,99 @@ function buildWorldTextureSet(kind: WorldTexKind): WorldPBRTextureSet {
           }
         }
       });
+    }
+  } else if (kind === 'foliageFrond') {
+    if (ctxMap) {
+      ctxMap.clearRect(0, 0, size, size);
+    }
+    fillBump(120);
+    // Painterly BotW/Switch-grade layered broadleaf cluster on transparent ground
+    const clusters = [
+      [0.5, 0.5, 0.34, 0, 232],
+      [0.34, 0.46, 0.25, -0.35, 224],
+      [0.66, 0.48, 0.25, 0.35, 228],
+      [0.48, 0.32, 0.26, 0.12, 244],
+      [0.5, 0.68, 0.24, -0.1, 206],
+      [0.24, 0.56, 0.2, -0.6, 212],
+      [0.76, 0.56, 0.2, 0.6, 214],
+    ];
+    for (const [cxF, cyF, rF, baseAng, toneBase] of clusters) {
+      const cx = cxF * size;
+      const cy = cyF * size;
+      const leafCount = 12;
+      for (let i = 0; i < leafCount; i++) {
+        const a = baseAng + (i / leafCount) * Math.PI * 2 + (rand() - 0.5) * 0.28;
+        const dist = size * rF * (0.38 + rand() * 0.55);
+        const lx = cx + Math.cos(a) * dist;
+        const ly = cy + Math.sin(a) * dist;
+        const lw = size * (0.095 + rand() * 0.055);
+        const lh = lw * (0.62 + rand() * 0.22);
+        const shade = Math.min(255, Math.max(175, Math.round(toneBase + (rand() - 0.4) * 32)));
+        if (ctxMap) {
+          ctxMap.save();
+          ctxMap.translate(lx, ly);
+          ctxMap.rotate(a);
+          ctxMap.fillStyle = `rgb(${shade - 6},${Math.min(255, shade + 4)},${shade - 8})`;
+          ctxMap.beginPath();
+          ctxMap.moveTo(-lw * 0.85, 0);
+          ctxMap.quadraticCurveTo(0, -lh, lw * 0.95, 0);
+          ctxMap.quadraticCurveTo(0, lh, -lw * 0.85, 0);
+          ctxMap.closePath();
+          ctxMap.fill();
+          ctxMap.strokeStyle = 'rgba(255,255,255,0.34)';
+          ctxMap.lineWidth = 1.2;
+          ctxMap.beginPath();
+          ctxMap.moveTo(-lw * 0.55, 0);
+          ctxMap.lineTo(lw * 0.62, 0);
+          ctxMap.stroke();
+          ctxMap.restore();
+        }
+        if (ctxBump) {
+          const bVal = Math.round(145 + rand() * 90);
+          ctxBump.save();
+          ctxBump.translate(lx, ly);
+          ctxBump.rotate(a);
+          ctxBump.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
+          ctxBump.beginPath();
+          ctxBump.ellipse(0, 0, lw * 0.8, lh * 0.8, 0, 0, Math.PI * 2);
+          ctxBump.fill();
+          ctxBump.restore();
+        }
+      }
+    }
+  } else if (kind === 'pineFrond') {
+    if (ctxMap) {
+      ctxMap.clearRect(0, 0, size, size);
+    }
+    fillBump(118);
+    // Radiating evergreen spruce bough fan (v=0 base at bottom-center fanning upward/outward)
+    if (ctxMap) {
+      const twigs = 7;
+      for (let t = 0; t < twigs; t++) {
+        const frac = (t / (twigs - 1)) * 2 - 1; // -1..1
+        const twigAng = -Math.PI * 0.5 + frac * 0.82;
+        const startX = size * 0.5;
+        const startY = size * 0.9;
+        const len = size * (0.76 - Math.abs(frac) * 0.18);
+        const needles = 22;
+        for (let n = 2; n <= needles; n++) {
+          const nt = n / needles;
+          const bx = startX + Math.cos(twigAng) * len * nt;
+          const by = startY + Math.sin(twigAng) * len * nt;
+          const nLen = size * (0.145 * (1 - nt * 0.46) + rand() * 0.025);
+          const shade = Math.min(255, Math.round(196 + nt * 48 + (rand() - 0.5) * 20));
+          for (const side of [-1, 1]) {
+            const na = twigAng + side * (0.52 + rand() * 0.16);
+            ctxMap.strokeStyle = `rgb(${shade - 10},${shade},${shade - 6})`;
+            ctxMap.lineWidth = Math.max(1.8, size * 0.016);
+            ctxMap.lineCap = 'round';
+            ctxMap.beginPath();
+            ctxMap.moveTo(bx, by);
+            ctxMap.lineTo(bx + Math.cos(na) * nLen, by + Math.sin(na) * nLen);
+            ctxMap.stroke();
+          }
+        }
+      }
     }
   } else if (kind === 'rock') {
     if (ctxMap) {
@@ -1649,10 +1744,11 @@ function buildWorldTextureSet(kind: WorldTexKind): WorldPBRTextureSet {
     }
   }
 
+  const isCutoutFrond = kind === 'foliageFrond' || kind === 'pineFrond';
   const set: WorldPBRTextureSet = {
-    map: kind !== 'copperBrushed' ? finalizeCanvasTex(cMap, THREE.SRGBColorSpace, true) : undefined,
-    bumpMap: ctxBump ? finalizeCanvasTex(cBump, THREE.NoColorSpace, true) : undefined,
-    roughnessMap: cRough ? finalizeCanvasTex(cRough, THREE.NoColorSpace, true) : undefined,
+    map: kind !== 'copperBrushed' ? finalizeCanvasTex(cMap, THREE.SRGBColorSpace, !isCutoutFrond) : undefined,
+    bumpMap: ctxBump ? finalizeCanvasTex(cBump, THREE.NoColorSpace, !isCutoutFrond) : undefined,
+    roughnessMap: cRough ? finalizeCanvasTex(cRough, THREE.NoColorSpace, !isCutoutFrond) : undefined,
   };
   return set;
 }

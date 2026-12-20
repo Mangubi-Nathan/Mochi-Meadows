@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import {
   N,
   T,
@@ -49,7 +49,14 @@ import {
 } from './game/worldData';
 import { drawMochi, drawCompanion } from './game/characterRenderer';
 import { audio } from './game/audio';
-import { Hud, QuestTrackerData, QuestTrackerSideQuest } from './components/Hud';
+import {
+  Hud,
+  QuestTrackerData,
+  QuestTrackerSideQuest,
+  HumanStorylineEntry,
+  CooperativeTaskEntry,
+  WayfinderPinTarget,
+} from './components/Hud';
 import { DialogModal } from './components/DialogModal';
 import { JournalModal } from './components/JournalModal';
 import { WardrobeModal } from './components/WardrobeModal';
@@ -61,6 +68,7 @@ import { TitleScreen, SaveSlotSummary } from './components/TitleScreen';
 import { FishingMinigame, FishingLiveState } from './components/FishingMinigame';
 import { SongWeaverModal } from './components/SongWeaverModal';
 import { CottageModal } from './components/CottageModal';
+import { WinxTransformOverlay, WinxPhase } from './components/WinxTransformOverlay';
 import { CutsceneSlide } from './game/cutscenes';
 import { WeatherSystem, getWeatherForecast } from './game/weather';
 import {
@@ -74,6 +82,7 @@ import {
   TOWN_MARKET_PROFILES,
   TOWN_COMMUNITY_REQUESTS,
   TownCommunityRequest,
+  isHumanSpecies,
 } from './game/constants';
 import { MarketModal } from './components/MarketModal';
 import { SEASON_THEMES, SEASON_DURATION_SEC, getSeasonalBiomeColor, getScheduledSeasonState } from './game/seasons';
@@ -308,9 +317,9 @@ const CAMERA_PRESETS_3D: CameraPreset3D[] = [
   'third_backward',
 ];
 const CAMERA_PRESET_LABELS = [
-  'Cozy 3/4',
-  'Close Up',
-  'Scenic Vista',
+  'Adventure 3rd',
+  'Action Shoulder',
+  'Grand Panorama',
   '1st Person',
   '3rd Person (Forward)',
   '3rd Person (Backward)',
@@ -323,14 +332,18 @@ function computeViewportDpr(
   isPhone: boolean,
   isTablet: boolean,
   lowQ: boolean,
-  isSoftwareGl: boolean
+  isSoftwareGl: boolean,
+  gfxQuality = 0,
+  isDiscreteGpu = false
 ): number {
   if (isSoftwareGl) return 1;
-  const maxDeviceDpr = lowQ ? 0.9 : isPhone ? 1.05 : isTablet ? 1.28 : 1.65;
+  const isUltra = !lowQ && !isPhone && !isTablet && (gfxQuality === 3 || (gfxQuality === 0 && isDiscreteGpu));
+  const isSmooth = lowQ || gfxQuality === 1;
+  const maxDeviceDpr = isSmooth ? 0.9 : isPhone ? 1.05 : isTablet ? 1.28 : isUltra ? 2.0 : 1.65;
   const rawDpr = Math.min(Math.max(1, pixelRatio || 1), maxDeviceDpr);
-  const maxPixelBudget = lowQ ? 560_000 : isPhone ? 640_000 : isTablet ? 900_000 : 1_200_000;
+  const maxPixelBudget = isSmooth ? 560_000 : isPhone ? 640_000 : isTablet ? 900_000 : isUltra ? 4_100_000 : 1_450_000;
   const pixelCapDpr = Math.sqrt(maxPixelBudget / Math.max(1, w * h));
-  const minDpr = lowQ ? 0.75 : isPhone ? 0.85 : isTablet ? 0.95 : 1;
+  const minDpr = isSmooth ? 0.75 : isPhone ? 0.85 : isTablet ? 0.95 : 1;
   return Math.max(minDpr, Math.min(rawDpr, pixelCapDpr));
 }
 
@@ -353,6 +366,7 @@ export default function App() {
     touchDownTime: 0,
     pinchStartDist: 0,
     pinchStartZoom: 1,
+    lastManualYawMs: 0,
   });
   const lastJoystickEndMsRef = useRef(0);
   const suppressClickUntilRef = useRef(0);
@@ -456,6 +470,9 @@ export default function App() {
 
   // Last cast spell for combination harmonies & always-fresh cast ref for keyboard listeners
   const lastCastSpellRef = useRef<{ id: string; time: number } | null>(null);
+  const spellComboRef = useRef<{ streak: number; lastTime: number }>({ streak: 0, lastTime: -99 });
+  const [spellComboStreak, setSpellComboStreak] = useState(0);
+  const lastSpellCastRef = useRef<{ time: number; color: string }>({ time: -99, color: '#ffd23f' });
   const castSpellFnRef = useRef<(idx: number) => void>(() => {});
   const portalInteractFnRef = useRef<() => void>(() => {});
   const finishCutsceneFnRef = useRef<() => void>(() => {});
@@ -488,12 +505,24 @@ export default function App() {
   const gameStateRef = useRef(gameState);
   gameStateRef.current = gameState;
 
-  const [playerPos, setPlayerPos] = useState({
+  const [playerPos, setPlayerPos] = useState<{
+    x: number;
+    y: number;
+    sky: boolean;
+    dive: boolean;
+    swim: boolean;
+    flying?: boolean;
+    glowdeep: boolean;
+    moonroad: boolean;
+    house: boolean;
+    houseFloorY: number;
+  }>({
     x: 0,
     y: 0,
     sky: false,
     dive: false,
     swim: false,
+    flying: false,
     glowdeep: false,
     moonroad: false,
     house: false,
@@ -525,6 +554,12 @@ export default function App() {
   const [skyArrived, setSkyArrived] = useState(false);
   const [visitedGlowdeep, setVisitedGlowdeep] = useState(false);
   const [visitedMoonRoad, setVisitedMoonRoad] = useState(false);
+  const [activeWinxTransform, setActiveWinxTransform] = useState<{
+    action: 'ground_fly' | 'to_sky' | 'spell_sky';
+    label: string;
+  } | null>(null);
+  const winxTransformStateRef = useRef<{ phase: WinxPhase; progress: number } | null>(null);
+  const winxSpellFinishRef = useRef<(() => void) | null>(null);
   const coinsRef = useRef(coins);
   coinsRef.current = coins;
   const totalCoinsRef = useRef(totalCoins);
@@ -583,7 +618,10 @@ export default function App() {
   const dashFnRef = useRef<() => void>(() => {});
   const jumpFnRef = useRef<() => void>(() => {});
   const diveFnRef = useRef<() => void>(() => {});
+  const flightActionFnRef = useRef<(action: 'ground_fly' | 'land' | 'to_sky' | 'to_ground') => void>(() => {});
+  const [flightMenuToggle, setFlightMenuToggle] = useState(0);
   const touchJumpHeldRef = useRef(false);
+  const touchDescendHeldRef = useRef(false);
   const turnPuffCooldownRef = useRef(0);
   const canFishFnRef = useRef<() => boolean>(() => false);
   const startFishingFnRef = useRef<() => void>(() => {});
@@ -606,12 +644,23 @@ export default function App() {
     pxQuant: -999,
     pyQuant: -999,
     layerKey: '',
+    wayfinderSig: '',
+    lastWayfinderMs: 0,
     lastBarSyncMs: 0,
     lastPosSyncMs: 0,
     lastMinimapMs: 0,
     lastModalDrawMs: 0,
     lastTitle3DMs: 0,
   });
+  const [wayfinderHud, setWayfinderHud] = useState<{
+    label: string;
+    icon: string;
+    distanceM: number;
+    relBearingRad: number;
+  } | null>(null);
+  const [pinnedQuestTarget, setPinnedQuestTarget] = useState<WayfinderPinTarget | null>(null);
+  const pinnedQuestTargetRef = useRef<WayfinderPinTarget | null>(null);
+  pinnedQuestTargetRef.current = pinnedQuestTarget;
   const syncState3DRef = useRef<World3DSyncState | null>(null);
   const aquariumFishCacheRef = useRef<{
     fishLog: Record<string, number>;
@@ -642,6 +691,9 @@ export default function App() {
     hints: number;
     camPreset: number;
     inputMode: number;
+    gfxQuality?: number;
+    bloom?: number;
+    touchSmoothing?: number;
   }>({
     vol: 0.8,
     low: 0,
@@ -650,6 +702,9 @@ export default function App() {
     hints: 1,
     camPreset: 0,
     inputMode: 0,
+    gfxQuality: 0,
+    bloom: 1,
+    touchSmoothing: 1,
   });
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
@@ -776,6 +831,8 @@ export default function App() {
       isGliding: boolean;
       isWingFlapping: boolean;
       isDivingPose: boolean;
+      isFlying: boolean;
+      groundFlightEnabled: boolean;
       realmTransition: {
         kind: 'sky_ascend' | 'sky_descend' | 'dive_down' | 'dive_up';
         progress: number;
@@ -818,7 +875,7 @@ export default function App() {
     houseLiveEffects: HouseLiveEffects;
     companionPos: { x: number; y: number };
     keys: Set<string>;
-    touchJoystick: { active: boolean; startX: number; startY: number; curX: number; curY: number };
+    touchJoystick: { active: boolean; startX: number; startY: number; curX: number; curY: number; smoothX: number; smoothY: number };
     season?: SeasonId;
   }>({
     B: new Uint8Array(N * N),
@@ -901,6 +958,8 @@ export default function App() {
       isGliding: false,
       isWingFlapping: false,
       isDivingPose: false,
+      isFlying: false,
+      groundFlightEnabled: false,
       realmTransition: null,
       z: 0,
       vz: 0,
@@ -945,7 +1004,7 @@ export default function App() {
     },
     companionPos: { x: 0, y: 0 },
     keys: new Set(),
-    touchJoystick: { active: false, startX: 0, startY: 0, curX: 0, curY: 0 },
+    touchJoystick: { active: false, startX: 0, startY: 0, curX: 0, curY: 0, smoothX: 0, smoothY: 0 },
   });
 
   const showToast = useCallback((msg: string) => {
@@ -1012,10 +1071,12 @@ export default function App() {
       }
       camera3DStateRef.current.pitch = 0;
       camera3DStateRef.current.zoom = 1;
+      camera3DStateRef.current.lastManualYawMs = 0;
     } else {
       camera3DStateRef.current.yaw = 0;
       camera3DStateRef.current.pitch = 0;
       camera3DStateRef.current.zoom = 1;
+      camera3DStateRef.current.lastManualYawMs = 0;
     }
   }, []);
 
@@ -1499,9 +1560,25 @@ export default function App() {
       a[y * N + x] = c;
     };
 
+    // Full 4x3 solid footprint for surface town cottages (matches scaled 3D cottage plinth cleanly with zero overhang)
+    const surfaceCottage = (a: Uint8Array, x: number, y: number) => {
+      for (let dx = 0; dx < 4; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          const tx = x + dx;
+          const ty = y + dy;
+          if (tx > 1 && ty > 1 && tx < N - 2 && ty < N - 2) {
+            a[ty * N + tx] = 16;
+          }
+        }
+      }
+      if (x > 1 && y > 1 && x < N - 2 && y < N - 2) {
+        a[y * N + x] = 10;
+      }
+    };
+
     const regOK = (cx: number, cy: number, f: (v: number) => boolean) => {
-      for (let y = cy - 5; y <= cy + 5; y++) {
-        for (let x = cx - 7; x <= cx + 7; x++) {
+      for (let y = cy - 7; y <= cy + 7; y++) {
+        for (let x = cx - 9; x <= cx + 9; x++) {
           if (x < 2 || y < 2 || x >= N - 2 || y >= N - 2 || !f(W.B[y * N + x])) return false;
         }
       }
@@ -1546,16 +1623,17 @@ export default function App() {
       let bestY = ay;
       let bestScore = 1e9;
 
-      for (let y = Math.max(8, ay - 22); y <= Math.min(N - 8, ay + 22); y++) {
-        for (let x = Math.max(10, ax - 22); x <= Math.min(N - 10, ax + 22); x++) {
-          if (W.towns.some((t) => Math.hypot(t.x - x, t.y - y) < 12.5)) continue;
+      for (let y = Math.max(11, ay - 22); y <= Math.min(N - 11, ay + 22); y++) {
+        for (let x = Math.max(14, ax - 22); x <= Math.min(N - 14, ax + 22); x++) {
+          if (W.towns.some((t) => Math.hypot(t.x - x, t.y - y) < 20)) continue;
+          if (Math.hypot(x - AT.lanternTree.tx, y - AT.lanternTree.ty) < 16) continue;
           const bHere = W.B[y * N + x];
           if (bHere < 2) continue;
           if (!regOK(x, y, (v) => v >= 2)) continue;
           if (wt) {
             let hasWater = false;
-            for (let dy = -12; dy <= 12 && !hasWater; dy += 2) {
-              for (let dx = -12; dx <= 12; dx += 2) {
+            for (let dy = -14; dy <= 14 && !hasWater; dy += 2) {
+              for (let dx = -14; dx <= 14; dx += 2) {
                 const wx = x + dx;
                 const wy = y + dy;
                 if (wx >= 0 && wy >= 0 && wx < N && wy < N && W.B[wy * N + wx] < 2) {
@@ -1576,14 +1654,39 @@ export default function App() {
         }
       }
 
-      // Guarantee the plaza ground is dry & biome-harmonized with cobblestone avenues
-      for (let j = bestY - 5; j <= bestY + 5; j++) {
-        for (let i = bestX - 7; i <= bestX + 7; i++) {
+      // Expansive 25x19 walkable settlement terrace with rounded park edges, grand 3-tile avenues,
+      // open central piazza, and neighborhood garden lanes
+      const dryBiome = bi >= 2 ? bi : 3;
+      for (let j = bestY - 10; j <= bestY + 10; j++) {
+        for (let i = bestX - 13; i <= bestX + 13; i++) {
           if (i < 1 || j < 1 || i >= N - 1 || j >= N - 1) continue;
+          const dx = i - bestX;
+          const dy = j - bestY;
+          const ovalDist = (dx * dx) / (13.2 * 13.2) + (dy * dy) / (10.2 * 10.2);
+          if (ovalDist > 1.04) continue;
           const idx = j * N + i;
-          if (W.B[idx] < 2) W.B[idx] = bi >= 2 ? bi : 3;
+          // Preserve distant waterfront coves beyond dy >= 7 on coastal towns, keep inland/plaza & all cottage lots dry
+          const keepCoastalWater = wt === 1 && dy >= 7 && Math.abs(dx) > 3 && W.B[idx] < 2;
+          if (!keepCoastalWater && W.B[idx] < 2) {
+            W.B[idx] = dryBiome;
+          }
+          if (W.B[idx] < 2) continue;
           W.DK[idx] = 0;
-          W.TW[idx] = j === bestY || i === bestX || Math.hypot(i - bestX, j - bestY) < 2.9 ? 2 : 1;
+
+          const inCentralPiazza = Math.hypot(dx, dy) <= 5.2;
+          const onGrandNS = Math.abs(dx) <= 1 && Math.abs(dy) <= 10;
+          const onGrandEW = Math.abs(dy) <= 1 && Math.abs(dx) <= 12;
+          const onNorthLane = dy === -6 && Math.abs(dx) <= 10;
+          const onWestEastLoop = Math.abs(dx) === 6 && dy >= -6 && dy <= 6;
+          const onCottageStoops =
+            ((dx >= -10 && dx <= -7) || (dx >= 7 && dx <= 10)) && (Math.abs(dy) === 2 || Math.abs(dy) === 6);
+          const onNorthCottageWalks =
+            ((dx >= -7 && dx <= -4) || (dx >= 4 && dx <= 7)) && dy === -6;
+
+          W.TW[idx] =
+            inCentralPiazza || onGrandNS || onGrandEW || onNorthLane || onWestEastLoop || onCottageStoops || onNorthCottageWalks
+              ? 2
+              : 1;
         }
       }
 
@@ -1598,48 +1701,76 @@ export default function App() {
         arch,
         prosperity: 1,
       });
-      [
-        [-6, -2],
-        [3, -2],
-        [-6, 3],
-        [3, 3],
-      ].forEach(([a, b]) => house(W.DK, bestX + a, bestY + b, 10, 16));
 
+      // 6 Spacious Residential Cottages framed with garden walks (4x3 colliders cleanly centered on 3D plinths)
+      const cottageLots: [number, number][] = [
+        [-10, -4], // West-Mid Manor (faces South onto West Avenue)
+        [7, -4],   // East-Mid Manor (faces South onto East Avenue)
+        [-10, 4],  // South-West Cottage (faces North onto West Avenue)
+        [7, 4],    // South-East Cottage (faces North onto East Avenue)
+        [-7, -8],  // North-West Manor (faces South onto North Street Loop)
+        [4, -8],   // North-East Manor (faces South onto North Street Loop)
+      ];
+      cottageLots.forEach(([a, b]) => surfaceCottage(W.DK, bestX + a, bestY + b));
+
+      // Logically zoned Piazza, Market Quarter, Bistro Café Terrace & Promenade Lighting (zero walkway pinch!)
+      const treeDk = arch === 'blossom' || arch === 'apiary' ? 4 : 2;
       const streetProps: [number, number, number][] = [
-        [0, 0, 14],     // Central Town Fountain / Waystone
-        [0, -4, 19],    // North Walkable Festival Arch
-        [0, 4, 19],     // South Walkable Festival Arch
-        [-2, -2, 17],   // Main Market Stall Left
-        [2, -2, 17],    // Main Market Stall Right
-        [-2, 0, 23],    // Interactive Town Noticeboard
-        [-3, 0, 13],    // West Plaza Lantern
-        [3, 0, 13],     // East Plaza Lantern
-        [-1, 3, 13],    // South-West Lantern
-        [1, 3, 13],     // South-East Lantern
-        [1, 4, 12],     // Town Signpost
+        [0, 0, 14],      // Grand Central Fountain / Waystone (radius 1..3 completely clear!)
+        [0, -8, 19],     // North Avenue Festival Gate Arch (walkable)
+        [0, 8, 19],      // South Avenue Festival Gate Arch (walkable)
+        [-11, 0, 19],    // West Avenue Festival Gate Arch (walkable)
+        [11, 0, 19],     // East Avenue Festival Gate Arch (walkable)
+        [-5, -4, 17],    // North-West Market Stall
+        [5, -4, 17],     // North-East Market Stall
+        [-3, 7, 23],     // Interactive Town Noticeboard beside South Gate
+        [3, 7, 12],      // Town Waypost Sign beside South Gate
+        [-3, -2, 11],    // Piazza Bench NW
+        [3, -2, 11],     // Piazza Bench NE
+        [-3, 2, 11],     // Piazza Bench SW
+        [3, 2, 11],      // Piazza Bench SE
+        [-2, -6, 13],    // North Promenade Lantern W
+        [2, -6, 13],     // North Promenade Lantern E
+        [-2, 6, 13],     // South Promenade Lantern W
+        [2, 6, 13],      // South Promenade Lantern E
+        [-6, -2, 13],    // West Promenade Lantern N
+        [6, -2, 13],     // East Promenade Lantern N
+        [-11, -8, treeDk], // NW Pocket Park Tree
+        [11, -8, treeDk],  // NE Pocket Park Tree
+        [-11, 8, treeDk],  // SW Pocket Park Tree
+        [11, 8, treeDk],   // SE Pocket Park Tree
+        [-3, -9, treeDk],  // North Gate Framing Tree W
+        [3, -9, treeDk],   // North Gate Framing Tree E
+        [-11, -2, 9],    // Cottage Garden Wildflowers (non-solid)
+        [11, -2, 9],
+        [-11, 2, 9],
+        [11, 2, 9],
+        [-8, -6, 9],
+        [8, -6, 9],
       ];
       if (wt) {
-        streetProps.push([2, 0, 20], [2, 2, 21], [-2, 2, 20], [-4, 4, 22], [5, 4, 22]);
+        // Coastal Promenade: Waterfront Pier Clusters, Flower Cart & Waterside Café
+        streetProps.push([-5, 4, 20], [5, 4, 21], [-5, 7, 22], [5, 7, 22], [5, -6, 20]);
       } else if (arch === 'volcanic') {
-        streetProps.push([2, 0, 18], [-2, 2, 11], [2, 2, 11], [-2, -3, 11], [2, -3, 11], [-3, -4, 13], [3, -4, 13]);
+        streetProps.push([5, 3, 18], [-5, 3, 21], [-5, 6, 11], [5, 6, 11], [-2, -9, 13], [2, -9, 13]);
       } else if (arch === 'observatory') {
-        streetProps.push([2, 0, 18], [-1, -3, 21], [2, 2, 21], [-2, 2, 11], [-3, -4, 13], [3, -4, 13]);
+        streetProps.push([5, 3, 18], [-5, 3, 21], [3, 5, 21], [-5, 6, 11], [-2, -9, 13], [2, -9, 13]);
       } else if (arch === 'apiary') {
-        streetProps.push([2, 0, 20], [-2, 2, 20], [2, 2, 21], [-1, -3, 21], [1, -3, 21]);
+        streetProps.push([-5, 3, 20], [5, 3, 21], [-4, 6, 20], [4, 6, 21], [-5, -6, 20]);
       } else if (arch === 'blossom') {
-        streetProps.push([2, 0, 20], [-2, 2, 20], [2, 2, 21], [-1, -3, 21], [-2, -3, 11]);
+        streetProps.push([-5, 3, 20], [5, 3, 21], [-4, 6, 11], [4, 6, 20], [5, -6, 11]);
       } else {
-        streetProps.push([2, 0, 18], [-2, 2, 20], [2, 2, 21], [-1, -3, 21]);
+        streetProps.push([5, 3, 18], [-5, 3, 21], [-4, 6, 20], [4, 6, 21]);
         if (monument) {
-          streetProps.push([-3, -4, 13], [3, -4, 13]);
+          streetProps.push([-2, -9, 13], [2, -9, 13]);
         } else {
-          streetProps.push([-2, -3, 11], [2, -3, 11]);
+          streetProps.push([-5, 7, 11], [5, 7, 11]);
         }
       }
       streetProps.forEach(([a, b, t]) => {
         const sx = bestX + a;
         const sy = bestY + b;
-        if (sx > 1 && sy > 1 && sx < N - 1 && sy < N - 1) {
+        if (sx > 1 && sy > 1 && sx < N - 1 && sy < N - 1 && W.B[sy * N + sx] >= 2 && W.DK[sy * N + sx] === 0) {
           W.DK[sy * N + sx] = t;
         }
       });
@@ -1954,38 +2085,38 @@ export default function App() {
         }
       }
 
-      // Clear generous homestead meadow glade around plot so forest frames the yard instead of swallowing the house
-      for (let dy = -3; dy <= 6; dy++) {
-        for (let dx = -5; dx <= 5; dx++) {
+      // Clear spacious Mochi Hamlet meadow estate around plot so orchard trees & lanterns frame a welcoming yard
+      for (let dy = -5; dy <= 8; dy++) {
+        for (let dx = -8; dx <= 8; dx++) {
           const hx = homeTx + dx;
           const hy = homeTy + dy;
           if (hx < 2 || hy < 2 || hx >= N - 2 || hy >= N - 2) continue;
           const idx = hy * N + hx;
           if (W.B[idx] < 2) W.B[idx] = 3;
           W.DK[idx] = 0;
-          if (dx >= -4 && dx <= 4 && dy >= -2 && dy <= 4 && W.TW[idx] === 0) {
+          if (dx >= -7 && dx <= 7 && dy >= -4 && dy <= 7 && W.TW[idx] === 0) {
             W.TW[idx] = 1;
           }
         }
       }
-      // Solid wall footprint behind the front porch (rows -1..0, cols -1..1)
+      // Solid wall footprint matching hero home 3D footprint (rows -1..0, cols -2..2)
       for (let dy = -1; dy <= 0; dy++) {
-        for (let dx = -1; dx <= 1; dx++) {
+        for (let dx = -2; dx <= 2; dx++) {
           W.DK[(homeTy + dy) * N + (homeTx + dx)] = 16;
         }
       }
-      // Grand cobblestone forecourt & front gate driveway leading south into the road network
-      for (let dy = 1; dy <= 4; dy++) {
+      // Grand cobblestone forecourt, wrapping garden promenade & driveway leading south into the road network
+      for (let dy = 1; dy <= 5; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          W.TW[(homeTy + dy) * N + (homeTx + dx)] = 2;
+        }
+      }
+      for (let dy = 5; dy <= 8; dy++) {
         for (let dx = -1; dx <= 1; dx++) {
           W.TW[(homeTy + dy) * N + (homeTx + dx)] = 2;
         }
       }
-      for (let dy = 4; dy <= 7; dy++) {
-        for (let dx = 0; dx <= 1; dx++) {
-          W.TW[(homeTy + dy) * N + (homeTx + dx)] = 2;
-        }
-      }
-      // Flanking wrought-iron gate lanterns, usable front-yard oak bench, signpost & wildflowers
+      // Flanking gate lanterns, front garden benches, fruit/blossom orchard perimeter & wildflowers
       const placeHomesteadProp = (dx: number, dy: number, dkKind: number) => {
         const px = homeTx + dx;
         const py = homeTy + dy;
@@ -1993,17 +2124,32 @@ export default function App() {
           W.DK[py * N + px] = dkKind;
         }
       };
-      placeHomesteadProp(-2, 4, 13); // West gate lantern
-      placeHomesteadProp(2, 4, 13);  // East gate lantern
-      placeHomesteadProp(2, 3, 11);  // Usable front garden bench
-      placeHomesteadProp(-2, 6, 12); // Carved hamlet road signpost
-      placeHomesteadProp(-4, 1, 9);
-      placeHomesteadProp(4, 1, 9);
-      placeHomesteadProp(-3, 3, 9);
+      placeHomesteadProp(-3, 5, 13); // West gate lantern
+      placeHomesteadProp(3, 5, 13);  // East gate lantern
+      placeHomesteadProp(-3, 2, 13); // Porch lantern west
+      placeHomesteadProp(3, 2, 13);  // Porch lantern east
+      placeHomesteadProp(3, 3, 11);  // Usable east garden bench
+      placeHomesteadProp(-3, 3, 11); // Usable west garden bench
+      placeHomesteadProp(-2, 7, 12); // Carved hamlet road signpost
+      // Orchard blossom & oak trees framing the homestead boundary
+      placeHomesteadProp(-6, -3, 4);
+      placeHomesteadProp(6, -3, 2);
+      placeHomesteadProp(-6, 3, 2);
+      placeHomesteadProp(6, 3, 4);
+      placeHomesteadProp(-6, 6, 4);
+      placeHomesteadProp(6, 6, 2);
+      placeHomesteadProp(-4, -3, 1);
+      placeHomesteadProp(4, -3, 1);
+      placeHomesteadProp(-5, 0, 9);
+      placeHomesteadProp(5, 0, 9);
+      placeHomesteadProp(-4, 2, 9);
+      placeHomesteadProp(4, 2, 9);
+      placeHomesteadProp(-4, 5, 9);
+      placeHomesteadProp(4, 5, 9);
 
       // Carve crisp cobblestone roads connecting the house gate directly to Lantern Tree, Willowbrook, Bramblebridge & Oasis Rest
       const gateForkX = homeTx;
-      const gateForkY = homeTy + 6;
+      const gateForkY = homeTy + 8;
       const lanternCrossX = AT.lanternTree.tx;
       const lanternCrossY = AT.lanternTree.ty + 4;
       carveCobbleRoad(gateForkX, gateForkY, lanternCrossX, lanternCrossY, -2.0, 2, 0, 8);
@@ -2344,8 +2490,8 @@ export default function App() {
           let bestTx = spawnTx;
           let bestTy = spawnTy;
           let bestScore = 1e9;
-          for (let py = Math.max(2, town.y - 7); py <= Math.min(N - 3, town.y + 7); py++) {
-            for (let px = Math.max(2, town.x - 7); px <= Math.min(N - 3, town.x + 7); px++) {
+          for (let py = Math.max(2, town.y - 12); py <= Math.min(N - 3, town.y + 12); py++) {
+            for (let px = Math.max(2, town.x - 12); px <= Math.min(N - 3, town.x + 12); px++) {
               if (!isSafeTile(px, py)) continue;
               const fromMonument = Math.hypot(px - town.x, py - town.y);
               const fromWant = Math.hypot(px - spawnTx, py - spawnTy);
@@ -2724,7 +2870,9 @@ export default function App() {
               dev.isPhone,
               dev.isTablet,
               Boolean(settingsRef.current.low),
-              current.isSoftwareGl
+              current.isSoftwareGl,
+              settingsRef.current.gfxQuality ?? 0,
+              current.isDiscreteGpu
             );
             current.resize(cw, ch, dpr);
             current.snapCameraNextFrame();
@@ -2748,7 +2896,9 @@ export default function App() {
         dev.isPhone,
         dev.isTablet,
         Boolean(settingsRef.current.low),
-        r3d.isSoftwareGl
+        r3d.isSoftwareGl,
+        settingsRef.current.gfxQuality ?? 0,
+        r3d.isDiscreteGpu
       );
       r3d.resize(cw, ch, dpr);
       r3d.snapCameraNextFrame();
@@ -2823,6 +2973,7 @@ export default function App() {
           e.preventDefault();
           audio.init();
           activeNpcRef.current.met = true;
+          setQuestRevision((r) => r + 1);
           setActiveModal('dialog');
         } else if (W.player.house) {
           if (W.player.housePose) {
@@ -2857,6 +3008,11 @@ export default function App() {
         setActiveModal((prev) => (prev === 'cottage' ? 'none' : 'cottage'));
       } else if (k === 'v' && !cutscene && (modal === 'none' || modal === 'fishing')) {
         cycleCameraFnRef.current();
+      } else if (k === 'g' && !cutscene && modal === 'none') {
+        const p = W.player;
+        if (!p.house && !p.glowdeep && !p.moonroad && !p.dive) {
+          setFlightMenuToggle((n) => n + 1);
+        }
       } else if (k === 'n') {
         cycleMusicFnRef.current();
       } else if (k === 'escape') {
@@ -2896,6 +3052,7 @@ export default function App() {
       W.keys.clear();
       W.touchJoystick.active = false;
       touchJumpHeldRef.current = false;
+      touchDescendHeldRef.current = false;
       W.player.moveTarget = null;
     };
 
@@ -2929,7 +3086,7 @@ export default function App() {
       if (inSkyOrAir && !W.player.swim && !W.player.dive) {
         W.player.vz = Math.max(W.player.vz, 54);
       }
-      audio.pop();
+      audio.playDash();
       W.dashGhosts.push({ x: W.player.x, y: W.player.y, face: W.player.face, alpha: 0.58 });
       if (W.player.swim || W.player.dive) {
         spawnMagicRing(W.magicRings, {
@@ -2991,7 +3148,7 @@ export default function App() {
         W.player.z = Math.max(W.player.z, 2);
       }
       W.player.dash = Math.max(W.player.dash, 0.14);
-      audio.pop();
+      audio.playJump(false, false);
       spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y + 4, m: 0.5, r: 42, c: '#7de8ff' });
       for (let i = 0; i < 8; i++) {
         spawnPooledParticle(W.particles, {
@@ -3019,7 +3176,7 @@ export default function App() {
         W.player.jumpCount += 1;
         W.player.coyoteTimer = 0;
         W.player.dash = Math.max(W.player.dash, firstLeap ? 0.16 : 0.1);
-        audio.pop();
+        audio.playJump(!firstLeap, false);
         spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y + 4, m: 0.58, r: 54, c: '#9ee8ff' });
         for (let i = 0; i < 8; i++) {
           const a = (i / 8) * Math.PI * 2;
@@ -3052,17 +3209,38 @@ export default function App() {
       return;
     }
 
-    // Land / Sky / Glowdeep / Moonroad Jump + True Continuous Sky Wing Flight
+    // Land / Sky / Glowdeep / Moonroad Jump + Double-Jump Gliding + True Sustained Wing Flight
     const frogHopMult = (playerLookRef.current.companion ?? 'gloom') === 'frog' ? 1.1 : 1.0;
-    const maxAirFlaps = W.player.sky ? 99 : 2;
-    const canPrimaryJump = W.player.z <= 2 || W.player.coyoteTimer > 0 || (W.player.jumpCount === 0 && W.player.vz <= 0);
+    const hasFlightWings =
+      W.player.sky ||
+      W.thermalGlideTimer > 0 ||
+      Boolean(upgradesRef.current.cloud) ||
+      Boolean(W.player.groundFlightEnabled);
+    const maxAirFlaps = hasFlightWings ? 999 : 2;
+    const canPrimaryJump =
+      !W.player.isFlying &&
+      (W.player.z <= 2 || W.player.coyoteTimer > 0 || (W.player.jumpCount === 0 && W.player.vz <= 0));
     if (canPrimaryJump) {
-      W.player.vz = Math.round((W.player.sky ? 280 : 275) * frogHopMult);
-      W.player.z = Math.max(W.player.z, 2);
+      W.player.vz = Math.round((W.player.sky ? 255 : 278) * frogHopMult);
+      W.player.z = Math.max(W.player.z, 4);
       W.player.jumpCount = 1;
       W.player.coyoteTimer = 0;
-      audio.pop();
-      spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y + 6, m: 0.38, r: 28, c: 'rgba(255, 255, 255, 0.72)' });
+      if (W.player.sky) {
+        W.player.isFlying = true;
+      }
+      audio.playJump(false, W.player.sky);
+      const jumpRingCol = W.player.sky
+        ? '#d8f4ff'
+        : W.player.swim
+        ? '#a8f0ff'
+        : 'rgba(255, 255, 255, 0.72)';
+      spawnMagicRing(W.magicRings, {
+        x: W.player.x,
+        y: W.player.y + 6,
+        m: 0.42,
+        r: W.player.sky ? 40 : 28,
+        c: jumpRingCol,
+      });
       for (let i = 0; i < 6; i++) {
         const a = (i / 6) * Math.PI * 2;
         spawnPooledParticle(W.particles, {
@@ -3077,37 +3255,48 @@ export default function App() {
           shape: 'orb',
           l: 0.38,
           maxL: 0.38,
-          c: i % 2 === 0 ? '#ffffff' : '#ffd23f',
+          c: W.player.swim
+            ? i % 2 === 0
+              ? '#ffffff'
+              : '#8fd5ff'
+            : i % 2 === 0
+            ? '#ffffff'
+            : '#ffd23f',
         });
       }
-    } else if (W.player.jumpCount < maxAirFlaps && (!W.player.sky || W.player.z < 235)) {
-      const flapStep = W.player.jumpCount;
-      const flapVz = W.player.sky ? 228 : 232;
-      W.player.vz = Math.round(flapVz * frogHopMult);
+    } else if (W.player.jumpCount < maxAirFlaps && (!hasFlightWings || W.player.z < 245)) {
+      if (hasFlightWings) {
+        W.player.isFlying = true;
+      }
+      W.player.isGliding = true;
+      const flapVz = hasFlightWings ? 212 : 228;
+      W.player.vz = hasFlightWings
+        ? Math.min(252, Math.max(W.player.vz + 84, Math.round(flapVz * frogHopMult)))
+        : Math.round(flapVz * frogHopMult);
       W.player.jumpCount += 1;
-      audio.noteSpeech(80 + Math.min(8, flapStep) * 3);
+      audio.playJump(true, true);
       spawnMagicRing(W.magicRings, {
         x: W.player.x,
         y: W.player.y + 4,
-        m: 0.42,
-        r: W.player.sky ? 42 : 36,
-        c: W.player.sky ? '#d6f4ff' : '#ffd3e2',
+        m: 0.46,
+        r: hasFlightWings ? 44 : 38,
+        c: hasFlightWings ? '#d6f4ff' : '#ffe4f2',
       });
       for (let i = 0; i < 7; i++) {
         const a = (i / 7) * Math.PI * 2;
         spawnPooledParticle(W.particles, {
           x: W.player.x,
           y: W.player.y,
-          vx: Math.cos(a) * 52,
-          vy: Math.sin(a) * 38,
+          vx: Math.cos(a) * 54,
+          vy: Math.sin(a) * 40,
           z: Math.max(6, W.player.z),
-          vz: 18,
+          vz: 20,
           drag: 2.0,
           size: 0.95,
           shape: 'petal',
           l: 0.44,
           maxL: 0.44,
-          c: W.player.sky ? (i % 2 === 0 ? '#ffffff' : '#9eeeff') : i % 2 === 0 ? '#ffffff' : '#ff9ebb',
+          c: hasFlightWings ? (i % 2 === 0 ? '#ffffff' : '#9eeeff') : i % 2 === 0 ? '#ffffff' : '#ffd2eb',
         });
       }
     }
@@ -3170,6 +3359,7 @@ export default function App() {
     W.player.isWingFlapping = true;
     W.player.isGliding = false;
     W.player.isDivingPose = false;
+    W.player.isFlying = true;
     W.player.jumpCount = 1;
     W.player.realmTransition = {
       kind: 'sky_ascend',
@@ -3189,6 +3379,126 @@ export default function App() {
     audio.pop();
     spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y, m: 0.72, r: 95, c: '#e6f7ff' });
   };
+
+  const executeGroundFlyNow = () => {
+    const W = worldRef.current;
+    if (W.player.sky) return;
+    if (W.player.outdoorPose) {
+      standUpFromOutdoorPose();
+    }
+    W.player.swim = false;
+    W.player.wasSwimming = false;
+    W.player.groundFlightEnabled = true;
+    W.player.isFlying = true;
+    W.player.isGliding = false;
+    W.player.isWingFlapping = true;
+    W.player.jumpCount = 1;
+    W.player.coyoteTimer = 0;
+    W.player.z = Math.max(W.player.z || 0, 22);
+    W.player.vz = Math.max(W.player.vz || 0, 195);
+    audio.playJump(true, true);
+    spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y + 4, m: 0.56, r: 52, c: playerLookRef.current.wingGlowCol || '#d8f4ff' });
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      spawnPooledParticle(W.particles, {
+        x: W.player.x,
+        y: W.player.y + 4,
+        vx: Math.cos(a) * 60,
+        vy: Math.sin(a) * 44,
+        z: Math.max(8, W.player.z),
+        vz: 32,
+        drag: 1.9,
+        size: 0.95,
+        shape: 'petal',
+        l: 0.46,
+        maxL: 0.46,
+        c: i % 2 === 0 ? '#ffffff' : playerLookRef.current.wingCol1 || '#9eeeff',
+      });
+    }
+    setPlayerPos((prev) => ({ ...prev, flying: true, swim: false }));
+    showToast('🪽 Flying over the Meadow! Climb with Space, descend with X/Ctrl, or head to Sky Kingdoms anytime.');
+  };
+
+  const executeToSkyNow = () => {
+    const W = worldRef.current;
+    if (W.player.sky) return;
+    if (W.player.outdoorPose) {
+      standUpFromOutdoorPose();
+    }
+    W.player.groundFlightEnabled = false;
+    showToast('☁️ Spreading wings — soaring up to the Sky Kingdoms!');
+    startSkyAscendTransition(() => {
+      showToast('☁️ Arrived in Cirrus Sky Kingdom!');
+      if (!skyArrivedRef.current) {
+        setSkyArrived(true);
+        triggerCutscene('skyarr');
+      }
+    });
+  };
+
+  const completeActiveWinxTransform = () => {
+    const pending = activeWinxTransform;
+    winxTransformStateRef.current = null;
+    setActiveWinxTransform(null);
+    if (!pending) return;
+    if (pending.action === 'ground_fly') {
+      executeGroundFlyNow();
+    } else if (pending.action === 'to_sky') {
+      executeToSkyNow();
+    } else if (pending.action === 'spell_sky') {
+      const cb = winxSpellFinishRef.current;
+      winxSpellFinishRef.current = null;
+      cb?.();
+    }
+  };
+
+  const handleFlightAction = (action: 'ground_fly' | 'land' | 'to_sky' | 'to_ground') => {
+    const W = worldRef.current;
+    if (W.player.realmTransition || W.player.house || W.player.glowdeep || W.player.moonroad || W.player.dive) {
+      return;
+    }
+    if (winxTransformStateRef.current && (action === 'ground_fly' || action === 'to_sky')) {
+      return;
+    }
+    audio.init();
+    if (action === 'ground_fly') {
+      if (W.player.sky) return;
+      if (playerLookRef.current.wingTransformOn !== false) {
+        winxTransformStateRef.current = { phase: 'spark', progress: 0 };
+        setActiveWinxTransform({ action: 'ground_fly', label: 'Meadow Flight' });
+      } else {
+        executeGroundFlyNow();
+      }
+    } else if (action === 'land') {
+      if (W.player.sky) return;
+      winxTransformStateRef.current = null;
+      setActiveWinxTransform(null);
+      W.player.groundFlightEnabled = false;
+      W.player.isFlying = false;
+      W.player.isWingFlapping = false;
+      W.player.isGliding = false;
+      setPlayerPos((prev) => ({ ...prev, flying: false }));
+      showToast('🌿 Descending to walk on the ground.');
+    } else if (action === 'to_sky') {
+      if (W.player.sky) return;
+      if (playerLookRef.current.wingTransformOn !== false) {
+        winxTransformStateRef.current = { phase: 'spark', progress: 0 };
+        setActiveWinxTransform({ action: 'to_sky', label: 'Sky Kingdoms' });
+      } else {
+        executeToSkyNow();
+      }
+    } else if (action === 'to_ground') {
+      if (!W.player.sky) return;
+      W.player.groundFlightEnabled = false;
+      showToast('🌿 Gliding gently back down to the Meadow...');
+      startSkyDescendTransition(() => {
+        W.thermalGlideTimer = 0;
+        audio.playLand(180, false);
+        showToast('🌿 Returned to the Meadow.');
+      });
+    }
+  };
+  flightActionFnRef.current = handleFlightAction;
 
   const startSkyDescendTransition = (onLandTrigger?: () => void) => {
     const W = worldRef.current;
@@ -3527,6 +3837,8 @@ export default function App() {
     W.player.outdoorPose = null;
     W.player.isWingFlapping = false;
     W.player.isDivingPose = false;
+    W.player.isFlying = false;
+    W.player.groundFlightEnabled = false;
     W.player.realmTransition = null;
     W.player.z = 0;
     W.player.vz = 0;
@@ -3576,6 +3888,8 @@ export default function App() {
     houseWaypointsRef.current = [];
     W.player.isWingFlapping = false;
     W.player.isDivingPose = false;
+    W.player.isFlying = false;
+    W.player.groundFlightEnabled = false;
     W.player.realmTransition = null;
     W.player.z = 0;
     W.player.vz = 0;
@@ -4444,6 +4758,8 @@ export default function App() {
     W.player.outdoorPose = null;
     W.player.isWingFlapping = false;
     W.player.isDivingPose = false;
+    W.player.isFlying = false;
+    W.player.groundFlightEnabled = false;
     W.player.realmTransition = null;
     W.player.z = 0;
     W.player.vz = 0;
@@ -5441,6 +5757,19 @@ export default function App() {
     }
     lastCastSpellRef.current = { id: spell.name, time: now };
 
+    const comboActive = spellComboRef.current.lastTime > 0 && now - spellComboRef.current.lastTime < 5.5;
+    const nextCombo = comboActive ? Math.min(8, spellComboRef.current.streak + 1) : 1;
+    spellComboRef.current = { streak: nextCombo, lastTime: now };
+    setSpellComboStreak(nextCombo);
+    if (nextCombo >= 2) {
+      audio.playComboChime(nextCombo);
+      if (nextCombo >= 3) {
+        const refund = Math.min(3, nextCombo - 1);
+        W.player.mp = Math.min(100, W.player.mp + refund);
+        setMana(Math.round(W.player.mp));
+      }
+    }
+
     const activeSeason = currentSeasonRef.current;
     const seasonVar = getSeasonalSpellVariant(spell.id, activeSeason);
 
@@ -5460,6 +5789,7 @@ export default function App() {
       dawn_break: '#ffd23f',
     };
     const spellRingColor = seasonVar?.ringColor || ringColors[spell.id] || '#ffd23f';
+    lastSpellCastRef.current = { time: W.time, color: seasonVar?.flashColor || spellRingColor };
     const burstPalette = (colors: readonly string[]) =>
       seasonVar
         ? [...seasonVar.burstColors.filter((c): c is string => Boolean(c))]
@@ -5505,6 +5835,7 @@ export default function App() {
         x: W.player.x,
         y: W.player.y,
         lowQuality: castLowQuality,
+        comboLevel: nextCombo,
         triggerFlash: triggerRealmFlash,
         triggerShake: triggerCameraShake,
       });
@@ -5638,6 +5969,7 @@ export default function App() {
         dirX: stepX,
         dirY: stepY,
         lowQuality: castLowQuality,
+        comboLevel: nextCombo,
         triggerFlash: triggerRealmFlash,
         triggerShake: triggerCameraShake,
       });
@@ -5714,6 +6046,7 @@ export default function App() {
         x: W.player.x,
         y: W.player.y,
         lowQuality: castLowQuality,
+        comboLevel: nextCombo,
         triggerFlash: triggerRealmFlash,
         triggerShake: triggerCameraShake,
       });
@@ -5798,6 +6131,7 @@ export default function App() {
         x: W.player.x,
         y: W.player.y,
         lowQuality: castLowQuality,
+        comboLevel: nextCombo,
         triggerFlash: triggerRealmFlash,
         triggerShake: triggerCameraShake,
       });
@@ -5841,6 +6175,7 @@ export default function App() {
         x: W.player.x,
         y: W.player.y,
         lowQuality: castLowQuality,
+        comboLevel: nextCombo,
         triggerFlash: triggerRealmFlash,
         triggerShake: triggerCameraShake,
       });
@@ -5880,10 +6215,11 @@ export default function App() {
             y: W.player.y,
             subtype: 'landing',
             lowQuality: castLowQuality,
+            comboLevel: nextCombo,
             triggerFlash: triggerRealmFlash,
             triggerShake: triggerCameraShake,
           });
-          audio.pop();
+          audio.playLand(180, false);
           if (!harmonyTriggered) {
             showToast(
               `${seasonVar?.seasonBadge || '🌿'} ${seasonVar?.variantName || 'Petal Landing'}: ${seasonVar?.bonusSummary || 'touched down softly!'}`
@@ -5902,29 +6238,39 @@ export default function App() {
         if (activeSeason === 'winter') {
           W.frostShieldTimer = Math.max(W.frostShieldTimer, 6);
         }
-        spawnWorldPopup(W.player.x, W.player.y - 24, `${seasonVar?.seasonBadge || '☁️'} Soaring Up!`, seasonVar?.orbiterColor || '#e6f6ff');
-        showToast(`${seasonVar?.seasonBadge || '☁️'} Spreading Cloud Wings — flying up to Cirrus Kingdom!`);
-        startSkyAscendTransition(() => {
-          triggerMagicSurge({
-            particles: W.particles,
-            magicRings: W.magicRings,
-            spellId: 'cloud_wings',
-            season: activeSeason,
-            x: W.player.x,
-            y: W.player.y,
-            subtype: 'cast',
-            lowQuality: castLowQuality,
-            triggerFlash: triggerRealmFlash,
-            triggerShake: triggerCameraShake,
+        const launchSpellSky = () => {
+          spawnWorldPopup(W.player.x, W.player.y - 24, `${seasonVar?.seasonBadge || '☁️'} Soaring Up!`, seasonVar?.orbiterColor || '#e6f6ff');
+          showToast(`${seasonVar?.seasonBadge || '☁️'} Spreading wings — flying up to Cirrus Kingdom!`);
+          startSkyAscendTransition(() => {
+            triggerMagicSurge({
+              particles: W.particles,
+              magicRings: W.magicRings,
+              spellId: 'cloud_wings',
+              season: activeSeason,
+              x: W.player.x,
+              y: W.player.y,
+              subtype: 'cast',
+              lowQuality: castLowQuality,
+              comboLevel: nextCombo,
+              triggerFlash: triggerRealmFlash,
+              triggerShake: triggerCameraShake,
+            });
+            if (!harmonyTriggered) {
+              showToast(`${seasonVar?.seasonBadge || '☁️'} ${seasonVar?.variantName || 'Cloud Wings'}: arrived in Cirrus Kingdom!`);
+            }
+            if (!skyArrivedRef.current) {
+              setSkyArrived(true);
+              triggerCutscene('skyarr');
+            }
           });
-          if (!harmonyTriggered) {
-            showToast(`${seasonVar?.seasonBadge || '☁️'} ${seasonVar?.variantName || 'Cloud Wings'}: arrived in Cirrus Kingdom!`);
-          }
-          if (!skyArrivedRef.current) {
-            setSkyArrived(true);
-            triggerCutscene('skyarr');
-          }
-        });
+        };
+        if (playerLookRef.current.wingTransformOn !== false) {
+          winxSpellFinishRef.current = launchSpellSky;
+          winxTransformStateRef.current = { phase: 'spark', progress: 0 };
+          setActiveWinxTransform({ action: 'spell_sky', label: 'Cirrus Kingdom' });
+        } else {
+          launchSpellSky();
+        }
       }
     } else if (spell.id === 'hush_hug' || spell.id === 'hug') {
       W.hugTimer = Math.max(W.hugTimer, activeSeason === 'summer' ? 16 : 12);
@@ -5975,6 +6321,7 @@ export default function App() {
         x: W.player.x,
         y: W.player.y,
         lowQuality: castLowQuality,
+        comboLevel: nextCombo,
         triggerFlash: triggerRealmFlash,
         triggerShake: triggerCameraShake,
       });
@@ -6055,6 +6402,7 @@ export default function App() {
         dirX: fx,
         dirY: fy,
         lowQuality: castLowQuality,
+        comboLevel: nextCombo,
         triggerFlash: triggerRealmFlash,
         triggerShake: triggerCameraShake,
       });
@@ -6081,6 +6429,7 @@ export default function App() {
         x: W.player.x,
         y: W.player.y,
         lowQuality: castLowQuality,
+        comboLevel: nextCombo,
         triggerFlash: triggerRealmFlash,
         triggerShake: triggerCameraShake,
       });
@@ -6113,6 +6462,7 @@ export default function App() {
         x: W.player.x,
         y: W.player.y,
         lowQuality: castLowQuality,
+        comboLevel: nextCombo,
         triggerFlash: triggerRealmFlash,
         triggerShake: triggerCameraShake,
       });
@@ -6142,6 +6492,7 @@ export default function App() {
         x: W.player.x,
         y: W.player.y,
         lowQuality: castLowQuality,
+        comboLevel: nextCombo,
         triggerFlash: triggerRealmFlash,
         triggerShake: triggerCameraShake,
       });
@@ -6206,6 +6557,7 @@ export default function App() {
         x: W.player.x,
         y: W.player.y,
         lowQuality: castLowQuality,
+        comboLevel: nextCombo,
         triggerFlash: triggerRealmFlash,
         triggerShake: triggerCameraShake,
       });
@@ -6235,6 +6587,7 @@ export default function App() {
         companionX: W.companionPos.x,
         companionY: W.companionPos.y,
         lowQuality: castLowQuality,
+        comboLevel: nextCombo,
         triggerFlash: triggerRealmFlash,
         triggerShake: triggerCameraShake,
       });
@@ -6283,6 +6636,8 @@ export default function App() {
       W.player.wasSwimming = false;
       W.player.isWingFlapping = false;
       W.player.isDivingPose = false;
+      W.player.isFlying = false;
+      W.player.groundFlightEnabled = false;
       W.player.realmTransition = null;
       W.player.z = 0;
       W.player.vz = 0;
@@ -6657,6 +7012,8 @@ export default function App() {
       W.player.isGliding = false;
       W.player.isWingFlapping = false;
       W.player.isDivingPose = false;
+      W.player.isFlying = false;
+      W.player.groundFlightEnabled = false;
       W.player.realmTransition = null;
       W.player.z = 0;
       W.player.vz = 0;
@@ -7032,6 +7389,8 @@ export default function App() {
         W.player.outdoorPose = null;
         W.player.isWingFlapping = false;
         W.player.isDivingPose = false;
+        W.player.isFlying = false;
+        W.player.groundFlightEnabled = false;
         W.player.realmTransition = null;
         W.player.z = 0;
         W.player.vz = 0;
@@ -7196,12 +7555,32 @@ export default function App() {
     tj.curY = dy;
   }, []);
 
+  const handleToggleTouchSmoothing = useCallback(() => {
+    setSettings((prev) => {
+      const nextVal = (prev.touchSmoothing ?? 1) ? 0 : 1;
+      const updated = { ...prev, touchSmoothing: nextVal };
+      try {
+        localStorage.setItem(LOCAL_STORAGE_SETTINGS_KEY, JSON.stringify(updated));
+      } catch {
+        // ignore storage quota errors
+      }
+      return updated;
+    });
+  }, []);
+
   const handleStableDash = useCallback(() => dashFnRef.current(), []);
   const handleStableJump = useCallback(() => jumpFnRef.current(), []);
   const handleStableJumpHoldChange = useCallback((held: boolean) => {
     touchJumpHeldRef.current = held;
   }, []);
+  const handleStableDescendHoldChange = useCallback((held: boolean) => {
+    touchDescendHeldRef.current = held;
+  }, []);
   const handleStableDive = useCallback(() => diveFnRef.current(), []);
+  const handleStableFlightAction = useCallback(
+    (action: 'ground_fly' | 'land' | 'to_sky' | 'to_ground') => flightActionFnRef.current(action),
+    []
+  );
   const handleStableFish = useCallback(() => startFishingFnRef.current(), []);
   const handleStablePortal = useCallback(() => portalInteractFnRef.current(), []);
   const handleStableCastSpell = useCallback((idx: number) => castSpellFnRef.current(idx), []);
@@ -7217,6 +7596,7 @@ export default function App() {
     if (npc) {
       audio.init();
       npc.met = true;
+      setQuestRevision((r) => r + 1);
       setActiveModal('dialog');
     }
   }, []);
@@ -7443,7 +7823,9 @@ export default function App() {
           dev.isPhone,
           dev.isTablet,
           lowQ,
-          Boolean(r3d?.isSoftwareGl)
+          Boolean(r3d?.isSoftwareGl),
+          settingsRef.current.gfxQuality ?? 0,
+          Boolean(r3d?.isDiscreteGpu)
         );
         const bw = Math.max(1, Math.round(cw * dpr));
         const bh = Math.max(1, Math.round(ch * dpr));
@@ -7461,7 +7843,9 @@ export default function App() {
           dev.isPhone,
           dev.isTablet,
           lowQ,
-          r3d.isSoftwareGl
+          r3d.isSoftwareGl,
+          settingsRef.current.gfxQuality ?? 0,
+          r3d.isDiscreteGpu
         );
         r3d.resize(mw, mh, dpr);
       }
@@ -7492,7 +7876,7 @@ export default function App() {
       window.removeEventListener('orientationchange', onOrientation);
       window.screen?.orientation?.removeEventListener?.('change', onOrientation);
     };
-  }, [device.width, device.height, device.isPortraitViewport, device.pixelRatio, settings.low, webglReady]);
+  }, [device.width, device.height, device.isPortraitViewport, device.pixelRatio, settings.low, settings.gfxQuality, webglReady]);
 
   // Main Canvas Game Loop (mounted once with live refs — zero loop teardowns on state changes)
   useEffect(() => {
@@ -7606,6 +7990,12 @@ export default function App() {
                 echoMagnetTimer: 0,
               },
               lowQuality: Boolean(liveSettings.low) || isPhone || isTablet,
+              gfxQuality: liveSettings.gfxQuality ?? 0,
+              bloomEnabled: (liveSettings.bloom ?? 1) !== 0,
+              wayfinderTarget: null,
+              spellCastTime: -99,
+              spellCastColor: '#ffd23f',
+              comboStreak: 0,
               isTitleMode: true,
               cameraYaw: 0,
               cameraPitch: 0,
@@ -7669,6 +8059,12 @@ export default function App() {
             sync.activeSpellTimers.thermalGlideTimer = 0;
             sync.activeSpellTimers.echoMagnetTimer = 0;
             sync.lowQuality = Boolean(liveSettings.low) || isPhone || isTablet;
+            sync.gfxQuality = liveSettings.gfxQuality ?? 0;
+            sync.bloomEnabled = (liveSettings.bloom ?? 1) !== 0;
+            sync.wayfinderTarget = null;
+            sync.spellCastTime = -99;
+            sync.spellCastColor = '#ffd23f';
+            sync.comboStreak = 0;
             sync.isTitleMode = true;
             sync.cameraYaw = 0;
             sync.cameraPitch = 0;
@@ -7829,14 +8225,30 @@ export default function App() {
 
       let ix = 0;
       let iy = 0;
+      let rawCamIx = 0;
+      let rawCamIy = 0;
       let touchSprint = false;
+      let usedTouchJoystick = false;
+      const hasKeyboardDir =
+        W.keys.has('d') ||
+        W.keys.has('arrowright') ||
+        W.keys.has('a') ||
+        W.keys.has('arrowleft') ||
+        W.keys.has('s') ||
+        W.keys.has('arrowdown') ||
+        W.keys.has('w') ||
+        W.keys.has('arrowup');
+      const touchSmoothEnabled = (liveSettings.touchSmoothing ?? 1) !== 0;
       const activeRealmTr = W.player.realmTransition;
 
       if (isControlLocked || activeRealmTr) {
         if (W.keys.size > 0 && isControlLocked) W.keys.clear();
         if (isControlLocked) {
           W.touchJoystick.active = false;
+          W.touchJoystick.smoothX = 0;
+          W.touchJoystick.smoothY = 0;
           touchJumpHeldRef.current = false;
+          touchDescendHeldRef.current = false;
         }
         W.player.moveTarget = null;
       } else {
@@ -7848,20 +8260,73 @@ export default function App() {
         if (W.touchJoystick.active) {
           const jx = W.touchJoystick.curX - W.touchJoystick.startX;
           const jy = W.touchJoystick.curY - W.touchJoystick.startY;
-          const dist = Math.hypot(jx, jy);
-          if (dist > 0.1) {
-            const normX = jx / dist;
-            const normY = jy / dist;
-            const strength = Math.min(1, (dist - 0.1) / 0.85);
-            ix += normX * strength;
-            iy += normY * strength;
-            if (dist > 0.86) {
-              touchSprint = true;
+          const rawDist = Math.hypot(jx, jy);
+          if (touchSmoothEnabled) {
+            const deadzone = 0.11;
+            let targetJx = 0;
+            let targetJy = 0;
+            if (rawDist > deadzone) {
+              const normX = jx / rawDist;
+              const normY = jy / rawDist;
+              const normMag = Math.min(1, (rawDist - deadzone) / (1 - deadzone));
+              const curvedMag = Math.pow(normMag, 1.24);
+              targetJx = normX * curvedMag;
+              targetJy = normY * curvedMag;
             }
+            const prevSmoothDist = Math.hypot(W.touchJoystick.smoothX, W.touchJoystick.smoothY);
+            const tgtDist = Math.hypot(targetJx, targetJy);
+            let stickLambda = 13.5;
+            if (prevSmoothDist < 0.03 && tgtDist > 0.05) {
+              stickLambda = 19.0;
+            } else if (prevSmoothDist > 0.05 && tgtDist > 0.05) {
+              const dirDot =
+                (W.touchJoystick.smoothX * targetJx + W.touchJoystick.smoothY * targetJy) /
+                (prevSmoothDist * tgtDist);
+              stickLambda = dirDot > 0.85 ? 10.0 : 14.5;
+            } else if (tgtDist <= 0.01) {
+              stickLambda = 18.0;
+            }
+            const stickAlpha = 1 - Math.exp(-stickLambda * dt);
+            W.touchJoystick.smoothX += (targetJx - W.touchJoystick.smoothX) * stickAlpha;
+            W.touchJoystick.smoothY += (targetJy - W.touchJoystick.smoothY) * stickAlpha;
+
+            const smoothDist = Math.hypot(W.touchJoystick.smoothX, W.touchJoystick.smoothY);
+            if (smoothDist > 0.025) {
+              ix += W.touchJoystick.smoothX;
+              iy += W.touchJoystick.smoothY;
+              usedTouchJoystick = true;
+              if (rawDist > 0.87 || smoothDist > 0.84) {
+                touchSprint = true;
+              }
+            }
+          } else {
+            W.touchJoystick.smoothX = jx;
+            W.touchJoystick.smoothY = jy;
+            if (rawDist > 0.1) {
+              const normX = jx / rawDist;
+              const normY = jy / rawDist;
+              const strength = Math.min(1, (rawDist - 0.1) / 0.85);
+              ix += normX * strength;
+              iy += normY * strength;
+              usedTouchJoystick = true;
+              if (rawDist > 0.86) {
+                touchSprint = true;
+              }
+            }
+          }
+        } else if (W.touchJoystick.smoothX !== 0 || W.touchJoystick.smoothY !== 0) {
+          const decay = Math.exp(-20 * dt);
+          W.touchJoystick.smoothX *= decay;
+          W.touchJoystick.smoothY *= decay;
+          if (Math.hypot(W.touchJoystick.smoothX, W.touchJoystick.smoothY) < 0.01) {
+            W.touchJoystick.smoothX = 0;
+            W.touchJoystick.smoothY = 0;
           }
         }
 
         // Rotate manual directional input by active 3D camera yaw so WASD/joystick always align with screen
+        rawCamIx = ix;
+        rawCamIy = iy;
         const activeCamPreset = r3d ? CAMERA_PRESETS_3D[liveSettings.camPreset ?? 0] ?? 'cozy' : 'cozy';
         const effectiveYaw =
           camera3DStateRef.current.yaw + (activeCamPreset === 'third_backward' ? Math.PI : 0);
@@ -7934,12 +8399,25 @@ export default function App() {
       }
 
       const len = Math.hypot(ix, iy);
+      const moveMag = Math.min(1, len);
       if (len > 0) {
         ix /= len;
         iy /= len;
-        W.player.dx = ix;
-        W.player.dy = iy;
-        if (Math.abs(ix) > 0.15) W.player.face = ix > 0 ? 1 : -1;
+        const curDirLen = Math.hypot(W.player.dx, W.player.dy);
+        if (touchSmoothEnabled && usedTouchJoystick && !hasKeyboardDir && curDirLen > 0.01) {
+          const curAng = Math.atan2(W.player.dy, W.player.dx);
+          const tgtAng = Math.atan2(iy, ix);
+          const diff = ((tgtAng - curAng + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+          const turnRate = W.player.isFlying ? 9.5 : W.player.swim || W.player.dive ? 11.0 : 14.0;
+          const newAng = curAng + diff * (1 - Math.exp(-turnRate * dt));
+          W.player.dx = Math.cos(newAng);
+          W.player.dy = Math.sin(newAng);
+        } else {
+          W.player.dx = ix;
+          W.player.dy = iy;
+        }
+        const faceThreshold = touchSmoothEnabled && usedTouchJoystick ? 0.24 : 0.15;
+        if (Math.abs(W.player.dx) > faceThreshold) W.player.face = W.player.dx > 0 ? 1 : -1;
       } else if (r3d && !isControlLocked && !activeRealmTr && (CAMERA_PRESETS_3D[liveSettings.camPreset ?? 0] ?? 'cozy') === 'first_person') {
         const lookDx = -Math.sin(camera3DStateRef.current.yaw);
         const lookDy = -Math.cos(camera3DStateRef.current.yaw);
@@ -7948,14 +8426,56 @@ export default function App() {
         if (Math.abs(lookDx) > 0.15) W.player.face = lookDx > 0 ? 1 : -1;
       }
 
+      // Smooth automatic follow camera exclusively for 3rd Person (Forward) view
+      if (
+        r3d &&
+        !isControlLocked &&
+        !activeRealmTr &&
+        activeModalRef.current !== 'fishing' &&
+        !W.player.housePose &&
+        !W.player.outdoorPose &&
+        len > 0 &&
+        (CAMERA_PRESETS_3D[liveSettings.camPreset ?? 0] ?? 'cozy') === 'third_forward'
+      ) {
+        const cam = camera3DStateRef.current;
+        const manualOverrideActive =
+          cam.dragging || (cam.lastManualYawMs > 0 && now - cam.lastManualYawMs < 1100);
+        if (!manualOverrideActive) {
+          const rawMag = Math.hypot(rawCamIx, rawCamIy);
+          const isClickMove = rawMag <= 0.05 && Boolean(W.player.moveTarget);
+          const sX = rawMag > 0.05 ? rawCamIx / rawMag : 0;
+          const sY = rawMag > 0.05 ? rawCamIy / rawMag : 0;
+          // Avoid whipping 180° when stepping backward directly toward the camera
+          const backingStraight = !isClickMove && sY > 0.55 && Math.abs(sX) < 0.55;
+          if (!backingStraight) {
+            const targetCamYaw = Math.atan2(W.player.dx, W.player.dy) + Math.PI;
+            const yawDelta = ((targetCamYaw - cam.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+            const speedBoost = W.player.isFlying || W.player.isSprinting ? 1.28 : 1.0;
+            let followLambda = 0;
+            if (isClickMove) {
+              followLambda = (W.player.house ? 2.4 : 3.4) * speedBoost;
+            } else if (Math.abs(sX) > 0.08) {
+              const turnWeight = 0.45 + 0.55 * Math.min(1, Math.abs(sX) / 0.7);
+              followLambda = (W.player.house ? 1.8 : 2.3) * turnWeight * speedBoost;
+            } else if (sY < 0) {
+              followLambda = (W.player.house ? 1.8 : 2.4) * speedBoost;
+            }
+            if (followLambda > 0 && Math.abs(yawDelta) > 0.0005) {
+              cam.yaw += yawDelta * (1 - Math.exp(-followLambda * dt));
+            }
+          }
+        }
+      }
+
       const curTileIdx = tileY * N + tileX;
       const isSurface = !W.player.house && !W.player.sky && !W.player.dive && !W.player.glowdeep && !W.player.moonroad;
       const onFrozenIce = isSurface && W.iceMap.has(curTileIdx) && W.iceMap.get(curTileIdx)! > W.time;
       const onLilyPad = isSurface && W.lilyMap.has(curTileIdx) && W.lilyMap.get(curTileIdx)! > W.time;
       const inGlowCanal = W.player.glowdeep && tileX >= 0 && tileY >= 0 && tileX < N && tileY < N && getGlowdeepCell(tileX, tileY) === 'canal';
-      const isSwimming = Boolean(
+      const inWaterTile = Boolean(
         !activeRealmTr && ((isSurface && curB < 2 && !onFrozenIce && !onLilyPad) || inGlowCanal)
       );
+      const isSwimming = inWaterTile && !W.player.isFlying && W.player.z <= 4;
 
       // Physical Sky Flight & Deep Ocean Dive Transition Simulation (curved arcs, zero ground clipping, chunk-safe)
       if (!isControlLocked && activeRealmTr) {
@@ -8181,8 +8701,8 @@ export default function App() {
             const u2 = (p - switchAt) / (1 - switchAt);
             const s2 = u2 * u2 * (3 - 2 * u2);
             W.player.isDivingPose = true;
-            W.player.z = Math.max(0, 150 * Math.pow(1 - s2, 1.15));
-            W.player.vz = -155 * Math.sin(Math.max(0.06, u2) * Math.PI) * (1 - u2 * 0.45);
+            W.player.z = Math.max(44, 150 * Math.pow(1 - s2, 1.15) + 44 * s2);
+            W.player.vz = -145 * Math.sin(Math.max(0.06, u2) * Math.PI) * (1 - u2 * 0.45);
           }
           if (emitTrail) {
             spawnPooledParticle(W.particles, {
@@ -8266,7 +8786,7 @@ export default function App() {
           W.player.y = activeRealmTr.targetY;
           W.player.vx = 0;
           W.player.vy = 0;
-          W.player.z = 0;
+          W.player.z = kind === 'dive_down' ? 44 : 0;
           W.player.vz = 0;
           W.player.jumpCount = 0;
           W.player.isMoving = false;
@@ -8274,6 +8794,16 @@ export default function App() {
           W.player.isGliding = false;
           W.player.isDivingPose = false;
           W.player.realmTransition = null;
+          if (kind === 'sky_ascend') {
+            const landTx = Math.max(0, Math.min(N - 1, (W.player.x / T) | 0));
+            const landTy = Math.max(0, Math.min(N - 1, (W.player.y / T) | 0));
+            const overSkyVoid = W.SB[landTy * N + landTx] === 0;
+            W.player.isFlying = overSkyVoid;
+            if (overSkyVoid) W.player.z = 26;
+          } else {
+            W.player.isFlying = false;
+            W.player.groundFlightEnabled = false;
+          }
           if (kind === 'dive_up' || kind === 'sky_descend') {
             const landTx = (W.player.x / T) | 0;
             const landTy = (W.player.y / T) | 0;
@@ -8301,6 +8831,7 @@ export default function App() {
             sky: W.player.sky,
             dive: W.player.dive,
             swim: W.player.swim,
+            flying: W.player.isFlying,
             glowdeep: W.player.glowdeep,
             moonroad: W.player.moonroad,
             house: W.player.house,
@@ -8329,7 +8860,7 @@ export default function App() {
 
       // Water Entry Splash & Exit Hop (pooled)
       if (!activeRealmTr) {
-        if (isSwimming && !W.player.wasSwimming && W.player.z <= 14) {
+        if (isSwimming && !W.player.wasSwimming && W.player.z <= 4) {
           spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y + 4, m: 0.62, r: 52, c: '#a8f0ff' });
           for (let sp = 0; sp < 8; sp++) {
             const sa = (sp / 8) * Math.PI * 2;
@@ -8350,8 +8881,16 @@ export default function App() {
             });
           }
           audio.pop();
-        } else if (!isSwimming && W.player.wasSwimming && !W.player.sky && !W.player.dive) {
-          W.player.vz = Math.max(W.player.vz, len > 0 ? 118 : 82);
+        } else if (
+          !inWaterTile &&
+          W.player.wasSwimming &&
+          !W.player.sky &&
+          !W.player.dive &&
+          !W.player.isFlying &&
+          len > 0.25 &&
+          W.player.z <= 4
+        ) {
+          W.player.vz = Math.max(W.player.vz, 96);
           spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y + 6, m: 0.45, r: 30, c: '#b8f2ff' });
         }
         W.player.wasSwimming = isSwimming;
@@ -8365,32 +8904,54 @@ export default function App() {
       if (!activeRealmTr) W.player.isSprinting = isRunning;
 
       const isJumpHeld = !isControlLocked && !activeRealmTr && (W.keys.has(' ') || touchJumpHeldRef.current);
+      const isDescendHeld =
+        !isControlLocked &&
+        !activeRealmTr &&
+        (W.keys.has('x') || W.keys.has('control') || touchDescendHeldRef.current);
+      const hasSustainedFlight =
+        W.player.sky ||
+        W.thermalGlideTimer > 0 ||
+        Boolean(liveUpgrades.cloud) ||
+        Boolean(W.player.groundFlightEnabled);
+      if (!hasSustainedFlight && W.player.isFlying && !activeRealmTr) {
+        W.player.isFlying = false;
+      }
+      if (inWaterTile && isDescendHeld && W.player.z <= 3 && W.player.isFlying && !activeRealmTr) {
+        W.player.isFlying = false;
+        W.player.groundFlightEnabled = false;
+      }
       const isGliding =
         !activeRealmTr &&
         !W.player.house &&
         !W.player.dive &&
         !isSwimming &&
-        W.player.z > 7 &&
-        W.player.vz < 12 &&
-        (isJumpHeld || W.thermalGlideTimer > 0);
+        (W.player.isFlying ||
+          (W.player.z > 6 && (W.player.jumpCount >= 2 || (W.player.vz < 18 && (isJumpHeld || W.thermalGlideTimer > 0)))));
       if (!activeRealmTr) {
-        W.player.isGliding = isGliding;
-        W.player.isWingFlapping = Boolean(W.player.sky && W.player.z > 2 && W.player.vz > 24 && !isGliding);
+        W.player.isWingFlapping = Boolean(
+          (W.player.sky || W.player.isFlying) &&
+            (isJumpHeld || (W.player.z > 2 && W.player.vz > 24))
+        );
+        W.player.isGliding = isGliding && !W.player.isWingFlapping;
         W.player.isDivingPose = false;
       }
 
       let baseSpeed = 160 * (liveUpgrades.boots ? 1.14 : 1);
       if (isSwimming) {
-        const strokeCadence = isRunning ? 1 + Math.max(0, Math.sin(W.time * 12)) * 0.14 : 1;
-        baseSpeed = (curB === 0 ? 114 : 134) * strokeCadence * (liveUpgrades.boots ? 1.12 : 1);
+        const swimPace = isRunning ? 156 : 138;
+        baseSpeed = (curB === 0 ? swimPace - 8 : swimPace) * (liveUpgrades.boots ? 1.12 : 1);
       } else if (onLilyPad) {
         baseSpeed *= 1.12;
       }
       if (W.player.dive) {
-        const diveStroke = isRunning ? 1 + Math.max(0, Math.sin(W.time * 9.5)) * 0.1 : 1;
-        baseSpeed = 148 * diveStroke * (liveUpgrades.boots ? 1.12 : 1);
+        const divePace = isRunning ? 186 : 168;
+        baseSpeed = divePace * (liveUpgrades.boots ? 1.12 : 1);
       }
-      if (W.player.sky) baseSpeed = 208;
+      if (W.player.sky || W.player.isFlying) {
+        baseSpeed = 236 * (isDescendHeld && len > 0 ? 1.24 : 1);
+      } else if (isGliding) {
+        baseSpeed = Math.max(baseSpeed, 204) * (isDescendHeld && len > 0 ? 1.28 : 1);
+      }
 
       // Surface Dunes / Frostbite Tundra terrain feel (Cozy Scarf grants smooth traction boost)
       if (isSurface && (curB === 6 || curB === 7)) {
@@ -8605,23 +9166,28 @@ export default function App() {
 
       // Smooth velocity acceleration / deceleration curve (skip manual velocity overwrite during realmTransition)
       if (!activeRealmTr) {
-        const desiredVx = len > 0 || W.player.dash > 0 ? ix * baseSpeed : 0;
-        const desiredVy = len > 0 || W.player.dash > 0 ? iy * baseSpeed : 0;
-        const accelRate =
+        const inputSpeedMul = W.player.dash > 0 ? 1 : moveMag;
+        const desiredVx = len > 0 || W.player.dash > 0 ? ix * baseSpeed * inputSpeedMul : 0;
+        const desiredVy = len > 0 || W.player.dash > 0 ? iy * baseSpeed * inputSpeedMul : 0;
+        let accelRate =
           W.player.dash > 0
             ? 34
+            : W.player.isFlying
+            ? len > 0
+              ? 13.8
+              : 6.8
             : isGliding
             ? len > 0
-              ? 11.5
-              : 5.5
+              ? 13.2
+              : 6.2
             : isSwimming
             ? len > 0
-              ? 9.5
-              : 5.8
+              ? 11.2
+              : 6.4
             : W.player.dive
             ? len > 0
-              ? 10.5
-              : 6.2
+              ? 12.2
+              : 6.8
             : onFrozenIce
             ? len > 0
               ? 7.2
@@ -8631,6 +9197,16 @@ export default function App() {
               ? 20
               : 18
             : 15;
+        const isTouchMomentumActive =
+          touchSmoothEnabled &&
+          !hasKeyboardDir &&
+          !W.player.moveTarget &&
+          W.player.dash <= 0 &&
+          (usedTouchJoystick || performance.now() - lastJoystickEndMsRef.current < 650);
+        if (isTouchMomentumActive) {
+          const isAirOrWater = W.player.isFlying || isGliding || isSwimming || W.player.dive || onFrozenIce;
+          accelRate *= len > 0 ? (isAirOrWater ? 0.84 : 0.78) : isAirOrWater ? 0.74 : 0.58;
+        }
         const blend = 1 - Math.exp(-accelRate * dt);
         W.player.vx += (desiredVx - W.player.vx) * blend;
         W.player.vy += (desiredVy - W.player.vy) * blend;
@@ -8676,6 +9252,7 @@ export default function App() {
         }
         const idx = ty * N + tx;
         if (W.player.sky) {
+          if (W.player.z >= 64) return false;
           const sd = W.SD[idx];
           return sd === 1 || sd === 9;
         }
@@ -8683,6 +9260,7 @@ export default function App() {
           return W.UD[idx] === 5 || W.UD[idx] === 6;
         }
         const dk = W.DK[idx];
+        if (W.player.z >= 56) return false;
         if (dk === 6 && W.player.z >= 13) return false;
         return isSurfaceSolidDk(dk);
       };
@@ -8845,28 +9423,66 @@ export default function App() {
         moveTargetStallRef.current.timer = 0;
       }
 
-      // Vertical Jump & Boulder-Perch / Deep-Swim Physics
-      const postTileX = (W.player.x / T) | 0;
-      const postTileY = (W.player.y / T) | 0;
-      const postDk = isSurface && postTileX >= 0 && postTileY >= 0 && postTileX < N && postTileY < N
-        ? W.DK[postTileY * N + postTileX]
-        : 0;
+      // Vertical Jump, True Sustained Flight, Boulder-Perch & Buoyant Reef Dive Physics
+      const postTileX = Math.max(0, Math.min(N - 1, (W.player.x / T) | 0));
+      const postTileY = Math.max(0, Math.min(N - 1, (W.player.y / T) | 0));
+      const postIdx = postTileY * N + postTileX;
+      const postDk = isSurface ? W.DK[postIdx] : 0;
+      const postSB = W.player.sky ? W.SB[postIdx] : 1;
+      const overSkyVoid = Boolean(W.player.sky && postSB === 0);
+      if (overSkyVoid && !activeRealmTr) {
+        W.player.isFlying = true;
+      }
       const groundFloorZ = postDk === 6 && !isSwimming ? 15 : 0;
+      const skyVoidFloorZ = overSkyVoid ? (isDescendHeld ? 14 : 18) : groundFloorZ;
       W.player.coyoteTimer = Math.max(0, W.player.coyoteTimer - dt);
 
-      if (!activeRealmTr && (W.player.z > groundFloorZ || W.player.vz > 0 || (W.player.dive && isJumpHeld))) {
+      if (
+        !activeRealmTr &&
+        (W.player.isFlying ||
+          W.player.z > skyVoidFloorZ ||
+          W.player.vz > 0 ||
+          (W.player.dive && (isJumpHeld || isDescendHeld)))
+      ) {
         const prevZ = W.player.z;
         if (W.player.dive) {
-          if (isJumpHeld && W.player.z < 115) {
-            W.player.vz += (145 - W.player.vz) * (1 - Math.exp(-6.5 * dt));
+          if (isJumpHeld && W.player.z < 118) {
+            W.player.vz += (168 - W.player.vz) * (1 - Math.exp(-8.0 * dt));
+          } else if (isDescendHeld) {
+            W.player.vz += (-168 - W.player.vz) * (1 - Math.exp(-8.0 * dt));
           } else {
-            W.player.vz -= 210 * dt;
+            // True neutral underwater buoyancy with soft breathing drift
+            const targetDiveHoverVz = len > 0 ? 0 : Math.sin(W.time * 2.2) * 3.5;
+            W.player.vz += (targetDiveHoverVz - W.player.vz) * (1 - Math.exp(-5.5 * dt));
+          }
+        } else if (W.player.isFlying && !isSwimming) {
+          if (isJumpHeld && W.player.z < 245) {
+            W.player.vz += (192 - W.player.vz) * (1 - Math.exp(-9.5 * dt));
+          } else if (isDescendHeld) {
+            W.player.vz += (-210 - W.player.vz) * (1 - Math.exp(-9.5 * dt));
+          } else if (overSkyVoid && W.player.z < 24) {
+            // Smooth buoyant lift over Sky void instead of a sudden teleport snap
+            W.player.vz += (155 - W.player.vz) * (1 - Math.exp(-10.5 * dt));
+          } else {
+            // Crisp aerodynamic hover & level flight (zero unintended sink)
+            const targetFlyVz = len > 0 ? 0 : Math.sin(W.time * 2.4) * 3.2;
+            W.player.vz += (targetFlyVz - W.player.vz) * (1 - Math.exp(-9.0 * dt));
           }
         } else if (isGliding) {
-          const targetGlideVz = W.thermalGlideTimer > 0 ? -56 : W.player.sky ? -74 : -98;
-          W.player.vz += (targetGlideVz - W.player.vz) * (1 - Math.exp(-9 * dt));
+          const targetGlideVz = isDescendHeld
+            ? -205
+            : W.thermalGlideTimer > 0
+            ? -28
+            : W.player.sky
+            ? -44
+            : -36;
+          if (W.player.vz > 14 && !isDescendHeld) {
+            W.player.vz -= 640 * dt;
+          } else {
+            W.player.vz += (targetGlideVz - W.player.vz) * (1 - Math.exp(-10.5 * dt));
+          }
         } else {
-          const gravity = W.player.sky ? 500 : isSwimming && W.player.vz < 0 ? 640 : 740;
+          const gravity = W.player.sky ? 460 : isSwimming && W.player.vz < 0 ? 640 : 740;
           W.player.vz -= gravity * dt;
         }
         W.player.z += W.player.vz * dt;
@@ -8874,12 +9490,22 @@ export default function App() {
           W.player.z = 115;
           W.player.vz = Math.min(W.player.vz, 0);
         }
-        if (W.player.z <= groundFloorZ) {
-          W.player.z = groundFloorZ;
+        if (W.player.isFlying && W.player.z > 250) {
+          W.player.z = 250;
+          W.player.vz = Math.min(W.player.vz, 0);
+        }
+        if (W.player.z <= skyVoidFloorZ) {
+          const impactVel = Math.abs(W.player.vz);
+          W.player.z = skyVoidFloorZ;
           W.player.vz = 0;
           W.player.jumpCount = 0;
           W.player.isGliding = false;
-          if (prevZ > groundFloorZ + 8) {
+          if (!overSkyVoid && (!W.player.isFlying || isDescendHeld || (!isJumpHeld && !isGliding))) {
+            W.player.isFlying = false;
+            W.player.groundFlightEnabled = false;
+            W.player.isWingFlapping = false;
+          }
+          if (!overSkyVoid && prevZ > skyVoidFloorZ + 8) {
             if (isSwimming || W.player.dive) {
               spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y + 4, m: 0.62, r: 56, c: '#a8f0ff' });
               for (let sp = 0; sp < 8; sp++) {
@@ -8900,8 +9526,9 @@ export default function App() {
                   c: sp % 2 === 0 ? '#ffffff' : '#8fd5ff',
                 });
               }
-              audio.pop();
+              audio.playLand(impactVel, true);
             } else {
+              audio.playLand(impactVel, false);
               spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y + 6, m: 0.38, r: 24, c: 'rgba(255, 255, 255, 0.68)' });
               if (W.particles.length < 176) {
                 const landColor = W.player.glowdeep
@@ -8939,7 +9566,7 @@ export default function App() {
           }
         }
       } else {
-        W.player.z = groundFloorZ;
+        W.player.z = skyVoidFloorZ;
         W.player.vz = 0;
         W.player.jumpCount = 0;
         W.player.coyoteTimer = 0.12;
@@ -8948,11 +9575,47 @@ export default function App() {
       const actualSpeed = Math.hypot(W.player.vx, W.player.vy);
       W.player.isMoving = actualSpeed > 18;
 
-      // Biome-reactive footsteps, swim wakes, underwater bubbles & ripples (paused while high airborne)
-      if (W.player.isMoving && !W.player.sky && (W.player.z <= 3 || W.player.dive) && !isControlLocked) {
+      // Biome-reactive footsteps, swim wakes, underwater bubbles & aerodynamic flight slipstreams
+      if (W.player.isMoving && (W.player.isFlying || isGliding) && W.player.z > 6 && !isControlLocked) {
+        W.footstepTimer -= dt * (isRunning ? 1.5 : 1);
+        if (W.footstepTimer <= 0 && W.particles.length < 180) {
+          W.footstepTimer = isRunning || isDescendHeld ? 0.08 : 0.13;
+          const sideSign = Math.random() > 0.5 ? 1 : -1;
+          spawnPooledParticle(W.particles, {
+            x: W.player.x - ix * 10 + sideSign * iy * 12,
+            y: W.player.y + 4 - iy * 10 - sideSign * ix * 10,
+            vx: -ix * 36 + (Math.random() - 0.5) * 14,
+            vy: -iy * 36 + (Math.random() - 0.5) * 14,
+            z: Math.max(8, W.player.z + 6),
+            vz: (W.player.vz || 0) * -0.15 + 6,
+            drag: 1.6,
+            size: isRunning || isDescendHeld ? 0.92 : 0.72,
+            shape: Math.random() > 0.45 ? 'petal' : 'spark',
+            l: 0.42,
+            maxL: 0.42,
+            c: W.thermalGlideTimer > 0 ? '#ffd080' : '#d8f4ff',
+          });
+        }
+      } else if (W.player.isMoving && !W.player.isFlying && (!W.player.sky || W.player.z <= 3) && (W.player.z <= 3 || W.player.dive) && !isControlLocked) {
         W.footstepTimer -= dt * (isRunning ? 1.6 : 1);
         if (W.footstepTimer <= 0) {
-          W.footstepTimer = isSwimming ? (isRunning ? 0.14 : 0.24) : W.player.dive ? (isRunning ? 0.17 : 0.26) : 0.22;
+          W.footstepTimer = isSwimming ? (isRunning ? 0.12 : 0.2) : W.player.dive ? (isRunning ? 0.15 : 0.23) : 0.22;
+          const stepSurface: 'grass' | 'stone' | 'sand' | 'snow' | 'water' | 'wood' | 'crystal' =
+            W.player.house
+              ? 'wood'
+              : isSwimming || W.player.dive
+              ? 'water'
+              : W.player.glowdeep || W.player.moonroad || onFrozenIce
+              ? 'crystal'
+              : curB === 7
+              ? 'snow'
+              : curB === 6 || curB === 2
+              ? 'sand'
+              : curB === 8 ||
+                (isSurface && postTileX >= 0 && postTileY >= 0 && postTileX < N && postTileY < N && W.TW[postTileY * N + postTileX] > 0)
+              ? 'stone'
+              : 'grass';
+          audio.playFootstep(stepSurface, isRunning);
           if (isSwimming) {
             spawnMagicRing(W.magicRings, {
               x: W.player.x,
@@ -8962,20 +9625,24 @@ export default function App() {
               c: isRunning ? 'rgba(235, 252, 255, 0.88)' : 'rgba(205, 245, 255, 0.72)',
             });
             if (W.particles.length < 180) {
-              spawnPooledParticle(W.particles, {
-                x: W.player.x - ix * 8 + (Math.random() - 0.5) * 8,
-                y: W.player.y + 4 - iy * 8,
-                vx: -ix * 24 + (Math.random() - 0.5) * 18,
-                vy: -iy * 24 + (Math.random() - 0.5) * 18,
-                z: 2,
-                vz: isRunning ? 34 : 18,
-                az: -110,
-                l: 0.36,
-                maxL: 0.36,
-                size: isRunning ? 0.95 : 0.75,
-                shape: 'orb',
-                c: Math.random() > 0.4 ? '#ffffff' : '#9eeeff',
-              });
+              const splashCount = isRunning ? 2 : 1;
+              for (let sIdx = 0; sIdx < splashCount; sIdx++) {
+                const lat = sIdx === 0 ? 1 : -1;
+                spawnPooledParticle(W.particles, {
+                  x: W.player.x + ix * 6 + lat * iy * 8 + (Math.random() - 0.5) * 6,
+                  y: W.player.y + 4 + iy * 6 - lat * ix * 6,
+                  vx: -ix * 28 + (Math.random() - 0.5) * 20,
+                  vy: -iy * 28 + (Math.random() - 0.5) * 20,
+                  z: 2,
+                  vz: isRunning ? 38 : 22,
+                  az: -115,
+                  l: 0.38,
+                  maxL: 0.38,
+                  size: isRunning ? 0.98 : 0.78,
+                  shape: 'orb',
+                  c: Math.random() > 0.35 ? '#ffffff' : '#9eeeff',
+                });
+              }
             }
           } else if (W.player.dive && W.particles.length < 180) {
             const bubbleCount = isRunning ? 2 : 1;
@@ -9166,6 +9833,11 @@ export default function App() {
         W.player.o2 = Math.min(100, W.player.o2 + 40 * dt);
       }
 
+      if (spellComboRef.current.streak > 0 && now / 1000 - spellComboRef.current.lastTime >= 5.5) {
+        spellComboRef.current.streak = 0;
+        setSpellComboStreak(0);
+      }
+
       // Throttled & diff-guarded React HUD sync (caps React commits to ~10Hz bars / ~4.5Hz pos so mobile CPUs stay jitter-free)
       const stInt = Math.round(W.player.st);
       const o2Int = Math.round(W.player.o2);
@@ -9207,7 +9879,7 @@ export default function App() {
           : W.player.moonroad
           ? 'moon'
           : 'surf'
-      }:${W.player.swim ? 'S' : 'L'}${houseRoomTag}`;
+      }:${W.player.isFlying || W.player.isGliding ? 'F' : W.player.swim ? 'S' : 'L'}${houseRoomTag}`;
       const pxQuant = Math.round(W.player.x / 48);
       const pyQuant = Math.round(W.player.y / 48);
       const mapOrTeleportOpen = activeModalRef.current === 'map' || activeModalRef.current === 'teleport';
@@ -9230,6 +9902,7 @@ export default function App() {
           sky: W.player.sky,
           dive: W.player.dive,
           swim: W.player.swim,
+          flying: Boolean(W.player.isFlying || W.player.isGliding),
           glowdeep: W.player.glowdeep,
           moonroad: W.player.moonroad,
           house: W.player.house,
@@ -9642,7 +10315,7 @@ export default function App() {
 
         const tx = town.x * T + T / 2;
         const ty = town.y * T + T / 2;
-        const unlockRadius = town.w >= 3 ? 210 : town.w === 2 ? 320 : 300;
+        const unlockRadius = town.w >= 3 ? 210 : town.w === 2 ? 320 : 440;
         const dx = px0 - tx;
         const dy = py0 - ty;
         if (dx * dx + dy * dy < unlockRadius * unlockRadius) {
@@ -9702,7 +10375,9 @@ export default function App() {
           isPhone,
           isTablet,
           lowQ,
-          Boolean(r3d?.isSoftwareGl)
+          Boolean(r3d?.isSoftwareGl),
+          liveSettings.gfxQuality ?? 0,
+          Boolean(r3d?.isDiscreteGpu)
         );
         const safeScale = Number.isFinite(viewScale) && viewScale > 0 ? viewScale : 1;
         const bw = Math.max(1, Math.round(w * safeDpr));
@@ -9780,7 +10455,9 @@ export default function App() {
               isPhone,
               isTablet,
               lowQ,
-              r3d.isSoftwareGl
+              r3d.isSoftwareGl,
+              liveSettings.gfxQuality ?? 0,
+              r3d.isDiscreteGpu
             );
             r3d.resize(w, h, targetDpr3D);
             // Refresh W.echoTargets3D when Star Sense (within 680px) or Echo Call (map-wide) is active
@@ -9815,6 +10492,138 @@ export default function App() {
                     (a.y - W.player.y) * (a.y - W.player.y) -
                     ((b.x - W.player.x) * (b.x - W.player.x) + (b.y - W.player.y) * (b.y - W.player.y))
                 );
+              }
+            }
+
+            // Compute highest-priority outdoor 3D Wayfinder & Compass Target
+            let nextWayfinderTarget: { x: number; y: number; label: string; icon: string; color?: string } | null = null;
+            if (!W.player.house) {
+              const curWfLayer = getPlayerLayer(W.player);
+              const pinned = pinnedQuestTargetRef.current;
+              if (pinned) {
+                let pxT = pinned.x;
+                let pyT = pinned.y;
+                let pLayer = pinned.layer;
+                if (pinned.npcName) {
+                  const targetNpc = W.npcs.find((n) => n.n === pinned.npcName);
+                  if (targetNpc) {
+                    pxT = targetNpc.x;
+                    pyT = targetNpc.y;
+                    pLayer = getNpcLayer(targetNpc);
+                  }
+                }
+                if (pLayer === curWfLayer) {
+                  nextWayfinderTarget = {
+                    x: pxT,
+                    y: pyT,
+                    label: pinned.label,
+                    icon: pinned.icon,
+                    color: pinned.color || '#ffd23f',
+                  };
+                } else if (pLayer === 3 && curWfLayer === 0 && W.glowdeepPortal) {
+                  nextWayfinderTarget = {
+                    x: W.glowdeepPortal.x,
+                    y: W.glowdeepPortal.y,
+                    label: `Glowdeep Portal (${pinned.label})`,
+                    icon: '🍄',
+                    color: '#64f5c1',
+                  };
+                } else if (pLayer === 4 && curWfLayer === 0 && W.moonGatePortal) {
+                  nextWayfinderTarget = {
+                    x: W.moonGatePortal.x,
+                    y: W.moonGatePortal.y,
+                    label: `Moon Gate (${pinned.label})`,
+                    icon: '🌙',
+                    color: '#c298ff',
+                  };
+                }
+              }
+              let bestDist2 = Infinity;
+              if (!nextWayfinderTarget) {
+                for (let i = 0; i < W.questItems.length; i++) {
+                  const qi = W.questItems[i];
+                  if (qi.got || qi.w !== curWfLayer || qi.q.st === 3) continue;
+                  const d2 = (qi.x - W.player.x) * (qi.x - W.player.x) + (qi.y - W.player.y) * (qi.y - W.player.y);
+                  const weighted = qi.q.st === 1 ? d2 : d2 * 2.2;
+                  if (weighted < bestDist2) {
+                    bestDist2 = weighted;
+                    nextWayfinderTarget = {
+                      x: qi.x,
+                      y: qi.y,
+                      label: qi.q.it || qi.q.t,
+                      icon: '✨',
+                      color: '#ffd23f',
+                    };
+                  }
+                }
+              }
+              if (!nextWayfinderTarget) {
+                let bestNpcD2 = Infinity;
+                for (let i = 0; i < W.npcs.length; i++) {
+                  const n = W.npcs[i];
+                  if (n.fr || n.tree || getNpcLayer(n) !== curWfLayer) continue;
+                  const d2 = (n.x - W.player.x) * (n.x - W.player.x) + (n.y - W.player.y) * (n.y - W.player.y);
+                  const hasPriority = Boolean(n.qp?.length || n.duetPartner);
+                  const weighted = hasPriority ? d2 : d2 * 2.5;
+                  if (weighted < bestNpcD2) {
+                    bestNpcD2 = weighted;
+                    nextWayfinderTarget = {
+                      x: n.x,
+                      y: n.y,
+                      label: n.n,
+                      icon: '💬',
+                      color: '#ff9ebb',
+                    };
+                  }
+                }
+              }
+              if (!nextWayfinderTarget) {
+                let bestHlD2 = Infinity;
+                for (let i = 0; i < W.hollows.length; i++) {
+                  const h = W.hollows[i];
+                  if (h.soothed || (h.w ?? 0) !== curWfLayer) continue;
+                  const d2 = (h.x - W.player.x) * (h.x - W.player.x) + (h.y - W.player.y) * (h.y - W.player.y);
+                  if (d2 < bestHlD2) {
+                    bestHlD2 = d2;
+                    nextWayfinderTarget = {
+                      x: h.x,
+                      y: h.y,
+                      label: h.name,
+                      icon: '🕯️',
+                      color: '#b48cff',
+                    };
+                  }
+                }
+              }
+              if (!nextWayfinderTarget) {
+                let bestTwD2 = Infinity;
+                for (let i = 0; i < W.towns.length; i++) {
+                  const tw = W.towns[i];
+                  if (tw.vis || tw.w !== curWfLayer) continue;
+                  const tx = tw.x * T + T / 2;
+                  const ty = tw.y * T + T / 2;
+                  const d2 = (tx - W.player.x) * (tx - W.player.x) + (ty - W.player.y) * (ty - W.player.y);
+                  if (d2 < bestTwD2) {
+                    bestTwD2 = d2;
+                    nextWayfinderTarget = {
+                      x: tx,
+                      y: ty,
+                      label: tw.n,
+                      icon: '🏘️',
+                      color: '#7bd88f',
+                    };
+                  }
+                }
+              }
+              if (!nextWayfinderTarget && W.echoTargets3D.length > 0) {
+                const et = W.echoTargets3D[0];
+                nextWayfinderTarget = {
+                  x: et.x,
+                  y: et.y,
+                  label: et.kind === 'echo' ? 'Memory Echo' : 'Moon Diary',
+                  icon: '🔔',
+                  color: '#7de0ff',
+                };
               }
             }
 
@@ -9881,12 +10690,19 @@ export default function App() {
                   echoMagnetTimer: W.echoMagnetTimer,
                 },
                 lowQuality: effLowQ,
+                gfxQuality: liveSettings.gfxQuality ?? 0,
+                bloomEnabled: (liveSettings.bloom ?? 1) !== 0,
+                wayfinderTarget: nextWayfinderTarget,
+                spellCastTime: lastSpellCastRef.current.time,
+                spellCastColor: lastSpellCastRef.current.color,
+                comboStreak: spellComboRef.current.streak,
                 isTitleMode: false,
                 cameraYaw: camera3DStateRef.current.yaw,
                 cameraPitch: camera3DStateRef.current.pitch,
                 cameraZoom: camera3DStateRef.current.zoom,
                 cameraPreset: livePreset,
                 cameraShake: { x: W.screenShake.offsetX, y: W.screenShake.offsetY },
+                winxTransform: winxTransformStateRef.current ?? undefined,
               };
               syncState3DRef.current = sync;
             } else {
@@ -9947,6 +10763,12 @@ export default function App() {
               sync.activeSpellTimers.thermalGlideTimer = W.thermalGlideTimer;
               sync.activeSpellTimers.echoMagnetTimer = W.echoMagnetTimer;
               sync.lowQuality = effLowQ;
+              sync.gfxQuality = liveSettings.gfxQuality ?? 0;
+              sync.bloomEnabled = (liveSettings.bloom ?? 1) !== 0;
+              sync.wayfinderTarget = nextWayfinderTarget;
+              sync.spellCastTime = lastSpellCastRef.current.time;
+              sync.spellCastColor = lastSpellCastRef.current.color;
+              sync.comboStreak = spellComboRef.current.streak;
               sync.isTitleMode = false;
               sync.cameraYaw = camera3DStateRef.current.yaw;
               sync.cameraPitch = camera3DStateRef.current.pitch;
@@ -9958,6 +10780,7 @@ export default function App() {
                 sync.cameraShake.x = W.screenShake.offsetX;
                 sync.cameraShake.y = W.screenShake.offsetY;
               }
+              sync.winxTransform = winxTransformStateRef.current ?? undefined;
               const fSpot = activeModalRef.current === 'fishing' ? activeFishingSpotRef.current : null;
               if (fSpot) {
                 const fls = fishingLiveStateRef.current;
@@ -9975,6 +10798,34 @@ export default function App() {
                 };
               } else {
                 sync.fishing = undefined;
+              }
+            }
+            if (now - hudSyncRef.current.lastWayfinderMs >= 115) {
+              hudSyncRef.current.lastWayfinderMs = now;
+              if (!nextWayfinderTarget) {
+                if (hudSyncRef.current.wayfinderSig !== '') {
+                  hudSyncRef.current.wayfinderSig = '';
+                  setWayfinderHud(null);
+                }
+              } else {
+                const wfDx = nextWayfinderTarget.x - W.player.x;
+                const wfDy = nextWayfinderTarget.y - W.player.y;
+                const distM = Math.max(1, Math.round(Math.hypot(wfDx, wfDy) / 14));
+                const viewYaw = livePreset === 'third_backward' ? camera3DStateRef.current.yaw + Math.PI : camera3DStateRef.current.yaw;
+                const fwdDot = wfDx * -Math.sin(viewYaw) + wfDy * -Math.cos(viewYaw);
+                const rightDot = wfDx * Math.cos(viewYaw) + wfDy * -Math.sin(viewYaw);
+                const relBearingRad = Math.atan2(rightDot, fwdDot);
+                const qBearing = Math.round(relBearingRad * 20);
+                const wfSig = `${nextWayfinderTarget.label}:${distM}:${qBearing}`;
+                if (wfSig !== hudSyncRef.current.wayfinderSig) {
+                  hudSyncRef.current.wayfinderSig = wfSig;
+                  setWayfinderHud({
+                    label: nextWayfinderTarget.label,
+                    icon: nextWayfinderTarget.icon,
+                    distanceM: distM,
+                    relBearingRad,
+                  });
+                }
               }
             }
             r3d.render(sync, dt);
@@ -11556,95 +12407,133 @@ export default function App() {
                 const cCtx = offCanvas.getContext('2d');
                 if (cCtx) {
                   if (W.player.house) {
-                    cCtx.fillStyle = '#2d2038';
+                    cCtx.fillStyle = '#121320';
                     cCtx.fillRect(0, 0, 128, 128);
-                    // Draw 10-room two-story architectural floorplan blueprint inside minimap
                     const rooms: [number, number, number, number, string][] = [
-                      [10, 20, 27, 44, '#e8d7f5'], // bedroom / atelier (2F)
-                      [37, 20, 32, 44, '#f2e0c8'], // study / observatory (2F)
-                      [69, 20, 27, 44, '#bde9f2'], // bath / tea_loft (2F)
-                      [10, 64, 27, 44, '#f5d8b8'], // kitchen
-                      [37, 64, 32, 44, '#ffe2eb'], // living
-                      [69, 64, 27, 44, '#f9d8c2'], // dining
-                      [96, 20, 22, 88, '#bfe8cf'], // conservatory sunroom wing
+                      [10, 20, 27, 44, '#362e4b'],
+                      [37, 20, 32, 44, '#443832'],
+                      [69, 20, 27, 44, '#29434d'],
+                      [10, 64, 27, 44, '#47362b'],
+                      [37, 64, 32, 44, '#4a323e'],
+                      [69, 64, 27, 44, '#49352f'],
+                      [96, 20, 22, 88, '#284539'],
                     ];
                     for (const [rx, ry, rw, rh, rc] of rooms) {
                       cCtx.fillStyle = rc;
                       cCtx.fillRect(rx, ry, rw, rh);
-                      cCtx.strokeStyle = '#6f4b3e';
-                      cCtx.lineWidth = 1.4;
+                      cCtx.strokeStyle = 'rgba(230, 195, 110, 0.55)';
+                      cCtx.lineWidth = 1;
                       cCtx.strokeRect(rx, ry, rw, rh);
                     }
                   } else {
-                  cCtx.fillStyle = W.player.sky
-                    ? '#63b8ec'
-                    : W.player.dive
-                    ? '#091f3a'
-                    : W.player.glowdeep
-                    ? '#110820'
-                    : W.player.moonroad
-                    ? '#070417'
-                    : SEASON_THEMES[liveSeason].world.surfaceBackdrop[0];
-                  cCtx.fillRect(0, 0, 128, 128);
+                    const img = cCtx.createImageData(128, 128);
+                    const d = img.data;
+                    const sTheme = SEASON_THEMES[liveSeason];
+                    const parseRgb = (hex: string): [number, number, number] => {
+                      const clean = hex.replace('#', '');
+                      const num = parseInt(clean.length === 3 ? clean.replace(/(.)/g, '$1$1') : clean, 16);
+                      return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+                    };
+                    const baseOcean = W.player.sky
+                      ? [74, 146, 204]
+                      : W.player.dive
+                      ? [7, 25, 48]
+                      : W.player.glowdeep
+                      ? [13, 8, 28]
+                      : W.player.moonroad
+                      ? [6, 5, 22]
+                      : parseRgb(sTheme.world.surfaceBackdrop[0]);
+                    const paletteCache: Record<number, [number, number, number]> = {};
+                    const getSurfaceCol = (b: number): [number, number, number] => {
+                      if (!paletteCache[b]) paletteCache[b] = parseRgb(getSeasonalBiomeColor(b, liveSeason));
+                      return paletteCache[b];
+                    };
+                    const elevSample = (tx: number, ty: number): number => {
+                      const cx = Math.max(0, Math.min(N - 1, tx));
+                      const cy = Math.max(0, Math.min(N - 1, ty));
+                      const i = cy * N + cx;
+                      if (W.player.sky) return W.SB[i] > 0 ? (W.SB[i] === 4 ? 1.0 : 0.7) : 0.0;
+                      if (W.player.dive) return W.B[i] > 0 ? 0.5 + (W.UD[i] > 0 ? 0.35 : 0) : 0.0;
+                      if (W.player.glowdeep) {
+                        const c = getGlowdeepCell(cx, cy);
+                        return c === 'wall' ? 0.0 : c === 'canal' ? 0.25 : 0.72;
+                      }
+                      if (W.player.moonroad) {
+                        const c = getMoonRoadCell(cx, cy);
+                        return c === 'void' ? 0.0 : c === 'platform' ? 0.95 : 0.65;
+                      }
+                      const b = W.B[i];
+                      if (b === 0) return 0.0;
+                      return 0.45 + (b === 4 ? 0.42 : b === 6 ? 0.28 : 0.14);
+                    };
 
-                  const step = 4;
-                  const cellPx = (step / N) * 128 + 0.6;
-                  for (let ty = 0; ty < N; ty += step) {
-                    for (let tx = 0; tx < N; tx += step) {
-                      const idx = ty * N + tx;
-                      const mx = (tx / N) * 128;
-                      const my = (ty / N) * 128;
-                      if (W.player.sky) {
-                        const sb = W.SB[idx];
-                        if (sb > 0) {
-                          cCtx.fillStyle = sb === 2 ? '#ffffff' : sb === 4 ? '#ffd694' : '#a7efb0';
-                          cCtx.fillRect(mx, my, cellPx, cellPx);
+                    for (let py = 0; py < 128; py++) {
+                      const ty = Math.min(N - 1, Math.floor((py / 128) * N));
+                      for (let px = 0; px < 128; px++) {
+                        const tx = Math.min(N - 1, Math.floor((px / 128) * N));
+                        const idx = ty * N + tx;
+                        const o = (py * 128 + px) * 4;
+                        let r = baseOcean[0];
+                        let g = baseOcean[1];
+                        let bCh = baseOcean[2];
+
+                        const eL = elevSample(tx - 2, ty);
+                        const eR = elevSample(tx + 2, ty);
+                        const eU = elevSample(tx, ty - 2);
+                        const eD = elevSample(tx, ty + 2);
+                        const slope = ((eL - eR) + (eU - eD)) * 0.5;
+                        const shade = 1 + Math.max(-0.28, Math.min(0.32, slope * 0.65));
+
+                        if (W.player.sky) {
+                          const sb = W.SB[idx];
+                          if (sb > 0) {
+                            const col = sb === 2 ? [245, 248, 255] : sb === 4 ? [242, 198, 120] : [142, 214, 152];
+                            r = col[0]; g = col[1]; bCh = col[2];
+                          }
+                        } else if (W.player.dive) {
+                          const bi = W.B[idx];
+                          const ud = W.UD[idx];
+                          if (ud === 5 || ud === 6 || ud === 7) { r = 104; g = 224; bCh = 212; }
+                          else if (ud === 2) { r = 226; g = 104; bCh = 152; }
+                          else if (ud === 1) { r = 42; g = 148; bCh = 110; }
+                          else if (bi === 1) { r = 34; g = 132; bCh = 156; }
+                          else if (bi >= 2) { r = 22; g = 92; bCh = 138; }
+                        } else if (W.player.glowdeep) {
+                          const cell = getGlowdeepCell(tx, ty);
+                          if (cell === 'canal') { r = 64; g = 214; bCh = 186; }
+                          else if (cell === 'roots') { r = 144; g = 112; bCh = 232; }
+                          else if (cell === 'cinder') { r = 226; g = 142; bCh = 94; }
+                          else if (cell === 'glowcap') { r = 96; g = 198; bCh = 144; }
+                          else if (cell !== 'wall') { r = 74; g = 52; bCh = 118; }
+                        } else if (W.player.moonroad) {
+                          const cell = getMoonRoadCell(tx, ty);
+                          if (cell === 'platform') { r = 235; g = 195; bCh = 78; }
+                          else if (cell === 'silence') { r = 68; g = 74; bCh = 108; }
+                          else if (cell === 'nebula') { r = 60; g = 34; bCh = 108; }
+                          else if (cell !== 'void') { r = 204; g = 194; bCh = 240; }
+                        } else {
+                          const bi = W.B[idx];
+                          if (bi > 0) {
+                            const col = getSurfaceCol(bi);
+                            r = col[0]; g = col[1]; bCh = col[2];
+                            // Crisp coastal foam highlight where land meets open ocean
+                            if (eL === 0 || eR === 0 || eU === 0 || eD === 0) {
+                              r = Math.min(255, r + 28);
+                              g = Math.min(255, g + 28);
+                              bCh = Math.min(255, bCh + 24);
+                            }
+                          }
                         }
-                      } else if (W.player.dive) {
-                        const b = W.B[idx];
-                        const ud = W.UD[idx];
-                        if (ud === 5 || ud === 6 || ud === 7) cCtx.fillStyle = '#7bf5ea';
-                        else if (ud === 2) cCtx.fillStyle = '#ff7aa8';
-                        else if (ud === 1) cCtx.fillStyle = '#2e9e75';
-                        else if (b === 1) cCtx.fillStyle = '#2a9fb5';
-                        else if (b >= 2) cCtx.fillStyle = '#1b6d9e';
-                        else continue;
-                        cCtx.fillRect(mx, my, cellPx, cellPx);
-                      } else if (W.player.glowdeep) {
-                        const cell = getGlowdeepCell(tx, ty);
-                        if (cell === 'wall') continue;
-                        cCtx.fillStyle =
-                          cell === 'canal'
-                            ? '#4be8c8'
-                            : cell === 'roots'
-                            ? '#9e80ff'
-                            : cell === 'cinder'
-                            ? '#ff9e70'
-                            : cell === 'glowcap'
-                            ? '#6fd9a0'
-                            : '#553a87';
-                        cCtx.fillRect(mx, my, cellPx, cellPx);
-                      } else if (W.player.moonroad) {
-                        const cell = getMoonRoadCell(tx, ty);
-                        if (cell === 'void') continue;
-                        cCtx.fillStyle =
-                          cell === 'platform'
-                            ? '#ffd23f'
-                            : cell === 'silence'
-                            ? '#4a5275'
-                            : cell === 'nebula'
-                            ? '#432578'
-                            : '#dfd4ff';
-                        cCtx.fillRect(mx, my, cellPx, cellPx);
-                      } else {
-                        const b = W.B[idx];
-                        if (b > 0) {
-                          cCtx.fillStyle = getSeasonalBiomeColor(b, liveSeason);
-                          cCtx.fillRect(mx, my, cellPx, cellPx);
-                        }
+
+                        // Subtle radar crosshairs every 32px
+                        const gridTint = (px === 64 || py === 64) ? 10 : 0;
+                        d[o] = Math.max(0, Math.min(255, Math.round(r * shade) + gridTint));
+                        d[o + 1] = Math.max(0, Math.min(255, Math.round(g * shade) + gridTint));
+                        d[o + 2] = Math.max(0, Math.min(255, Math.round(bCh * shade) + gridTint));
+                        d[o + 3] = 255;
                       }
                     }
-                  }
+                    cCtx.putImageData(img, 0, 0);
                   }
                 }
                 minimapCacheRef.current = { layer: layerKey, season: liveSeason, canvas: offCanvas };
@@ -11661,8 +12550,10 @@ export default function App() {
                 if (!isNpcOnPlayerLayer(n, W.player)) return;
                 const nx = (n.x / (N * T)) * 128;
                 const ny = (n.y / (N * T)) * 128;
-                mCtx.fillStyle = n.tree ? '#ffd23f' : '#ffffff';
-                mCtx.fillRect(nx - 1.5, ny - 1.5, 3, 3);
+                mCtx.fillStyle = n.tree ? '#e6c36e' : 'rgba(255, 255, 255, 0.88)';
+                mCtx.beginPath();
+                mCtx.arc(nx, ny, n.tree ? 2.2 : 1.5, 0, Math.PI * 2);
+                mCtx.fill();
               });
               }
 
@@ -11671,8 +12562,8 @@ export default function App() {
                 if (W.playerHomePortal) {
                   const hx = (W.playerHomePortal.x / (N * T)) * 128;
                   const hy = (W.playerHomePortal.y / (N * T)) * 128;
-                  mCtx.fillStyle = '#ff9ebb';
-                  mCtx.strokeStyle = '#ffffff';
+                  mCtx.fillStyle = '#e6c36e';
+                  mCtx.strokeStyle = '#121320';
                   mCtx.lineWidth = 1;
                   mCtx.fillRect(hx - 2.5, hy - 2.5, 5, 5);
                   mCtx.strokeRect(hx - 2.5, hy - 2.5, 5, 5);
@@ -11739,42 +12630,43 @@ export default function App() {
                   const wx = Math.max(5, Math.min(123, (wayX / (N * T)) * 128));
                   const wy = Math.max(5, Math.min(123, (wayY / (N * T)) * 128));
                   mCtx.save();
-                  mCtx.fillStyle = '#ffd23f';
-                  mCtx.strokeStyle = '#271d31';
+                  mCtx.fillStyle = '#e6c36e';
+                  mCtx.strokeStyle = '#121320';
                   mCtx.lineWidth = 1.4;
                   mCtx.translate(wx, wy);
                   mCtx.rotate(Math.PI / 4);
-                  mCtx.fillRect(-3, -3, 6, 6);
-                  mCtx.strokeRect(-3, -3, 6, 6);
+                  mCtx.fillRect(-3.2, -3.2, 6.4, 6.4);
+                  mCtx.strokeRect(-3.2, -3.2, 6.4, 6.4);
                   mCtx.restore();
                 }
               }
 
-              // Player blip + facing chevron
+              // Sharp AAA Player Chevron
               const px = W.player.house
                 ? Math.max(10, Math.min(118, 10 + ((W.player.x / T - HOUSE_ORIGIN_TX - HOUSE_MIN_X) / (HOUSE_MAX_X - HOUSE_MIN_X)) * 108))
-                : Math.max(4, Math.min(124, (W.player.x / (N * T)) * 128));
+                : Math.max(5, Math.min(123, (W.player.x / (N * T)) * 128));
               const py = W.player.house
                 ? Math.max(20, Math.min(108, 20 + ((W.player.y / T - HOUSE_ORIGIN_TZ + HOUSE_HALF_D) / (HOUSE_HALF_D * 2)) * 88))
-                : Math.max(4, Math.min(124, (W.player.y / (N * T)) * 128));
+                : Math.max(5, Math.min(123, (W.player.y / (N * T)) * 128));
               const dirLen = Math.hypot(W.player.dx, W.player.dy);
               const fdx = dirLen > 0.01 ? W.player.dx / dirLen : W.player.face;
               const fdy = dirLen > 0.01 ? W.player.dy / dirLen : 0;
-              mCtx.fillStyle = '#fff5a8';
+              mCtx.fillStyle = '#ffffff';
+              mCtx.strokeStyle = '#121320';
+              mCtx.lineWidth = 1.6;
               mCtx.beginPath();
               mCtx.moveTo(px + fdx * 7.2, py + fdy * 7.2);
-              mCtx.lineTo(px + fdy * 3.2 - fdx * 1.5, py - fdx * 3.2 - fdy * 1.5);
-              mCtx.lineTo(px - fdy * 3.2 - fdx * 1.5, py + fdx * 3.2 - fdy * 1.5);
+              mCtx.lineTo(px + fdy * 4.2 - fdx * 3.4, py - fdx * 4.2 - fdy * 3.4);
+              mCtx.lineTo(px - fdx * 1.4, py - fdy * 1.4);
+              mCtx.lineTo(px - fdy * 4.2 - fdx * 3.4, py + fdx * 4.2 - fdy * 3.4);
               mCtx.closePath();
               mCtx.fill();
-
-              mCtx.fillStyle = '#ff7aa8';
-              mCtx.strokeStyle = '#ffffff';
-              mCtx.lineWidth = 1.5;
-              mCtx.beginPath();
-              mCtx.arc(px, py, 3.8, 0, Math.PI * 2);
-              mCtx.fill();
               mCtx.stroke();
+
+              mCtx.fillStyle = '#e6c36e';
+              mCtx.beginPath();
+              mCtx.arc(px, py, 2.1, 0, Math.PI * 2);
+              mCtx.fill();
               } finally {
                 mCtx.restore();
               }
@@ -12070,10 +12962,234 @@ export default function App() {
     };
   };
 
+  const handleTrackQuestTarget = useCallback(
+    (target: WayfinderPinTarget | null) => {
+      setPinnedQuestTarget(target);
+      pinnedQuestTargetRef.current = target;
+      hudSyncRef.current.wayfinderSig = '';
+      if (!target) {
+        showToast('Compass returned to automatic Wayfinder tracking.');
+        return;
+      }
+      const curLyr = getPlayerLayer(worldRef.current.player);
+      if (target.layer !== curLyr) {
+        showToast(`Pinned ${target.label} · Travel to ${target.realmName} for direct beacon!`);
+      } else {
+        showToast(`Compass tracking: ${target.label}`);
+      }
+    },
+    [showToast]
+  );
+
+  const characterQuestLogData = useMemo<{
+    humanStorylines: HumanStorylineEntry[];
+    cooperativeTasks: CooperativeTaskEntry[];
+  }>(() => {
+    void questRevision;
+    void currentChapter;
+    void gameState;
+    const W = worldRef.current;
+    const curLayer = getPlayerLayer(W.player);
+    const px = W.player.x;
+    const py = W.player.y;
+    const layerLabel = (lyr: number) =>
+      lyr === 2
+        ? 'Cloudspire'
+        : lyr === 3
+        ? 'Glowdeep'
+        : lyr === 4
+        ? 'Moon Road'
+        : lyr === 1
+        ? 'Tidepool Reef'
+        : 'Surface Isles';
+
+    const humanNpcs = W.npcs.filter((n) => isHumanSpecies(n.sp) && !n.tree);
+    const humanByTown = new Map<string, string>();
+    for (const hn of humanNpcs) {
+      if (hn.at && !humanByTown.has(hn.at)) {
+        humanByTown.set(hn.at, hn.n);
+      }
+    }
+
+    const humanStorylines: HumanStorylineEntry[] = humanNpcs
+      .map((n) => {
+        const lyr = getNpcLayer(n);
+        const sameLayer = lyr === curLayer;
+        const distM = Math.max(1, Math.round(Math.hypot(n.x - px, n.y - py) / 14));
+        const topicsTotal = Math.max(1, n.t.length);
+        const topicsHeard = n.h.reduce((sum, v) => sum + (v ? 1 : 0), 0);
+        const met = Boolean(n.met);
+        const isFriend = Boolean(n.fr);
+        const realm = n.island || layerLabel(lyr);
+        const town = n.at || realm;
+        const nextTopicTitle = n.t.find((_, idx) => !n.h[idx])?.[0];
+        const storyBeat = isFriend
+          ? n.qp?.[0] || n.e || n.r
+          : met && nextTopicTitle
+          ? `Ask: "${nextTopicTitle}" (${n.r})`
+          : met
+          ? n.qp?.[0] || n.r
+          : `${n.r.charAt(0).toUpperCase() + n.r.slice(1)} — meet in ${town}`;
+
+        return {
+          id: `npc-${n.n}`,
+          name: n.n,
+          genderLabel: (n.sp === 'human_f' ? 'Female' : 'Male') as 'Male' | 'Female',
+          role: n.r,
+          town,
+          realm,
+          layer: lyr,
+          met,
+          isFriend,
+          topicsHeard: Math.min(topicsTotal, topicsHeard),
+          topicsTotal,
+          storyBeat,
+          distanceM: distM,
+          sameLayer,
+          x: n.x,
+          y: n.y,
+          color: n.sp === 'human_f' ? '#ff9ebb' : '#7dc5ff',
+        };
+      })
+      .sort((a, b) => {
+        if (a.isFriend !== b.isFriend) return a.isFriend ? 1 : -1;
+        if (a.sameLayer !== b.sameLayer) return a.sameLayer ? -1 : 1;
+        const aStarted = a.met && a.topicsHeard > 0 ? 0 : 1;
+        const bStarted = b.met && b.topicsHeard > 0 ? 0 : 1;
+        if (aStarted !== bStarted) return aStarted - bStarted;
+        return a.distanceM - b.distanceM;
+      });
+
+    const starsGot = W.stars.filter((s) => s.got).length;
+    const pearlsGot = W.pearls.filter((p) => p.got).length;
+    const feathersGot = W.feathers.filter((f) => f.got).length;
+    const friendsCount = W.npcs.filter((n) => n.fr).length;
+    const fishCaughtCount = Object.values(fishLog).reduce((sum, count) => sum + count, 0);
+
+    const questTasks: CooperativeTaskEntry[] = W.quests.map((q) => {
+      const giverNpc = W.npcs.find((n) => n.n === q.g);
+      const targetNpc = q.to ? W.npcs.find((n) => n.n === q.to) : undefined;
+      const focusNpc = q.st === 1 && q.k === 'd' && targetNpc ? targetNpc : giverNpc;
+      const lyr = focusNpc ? getNpcLayer(focusNpc) : q.w;
+      const completed = q.st === 3;
+      const targetCount = q.k === 'd' ? 1 : Math.max(1, q.n ?? 1);
+      const currentCount =
+        completed || q.st === 2
+          ? targetCount
+          : q.k === 'd'
+          ? q.st === 1
+            ? 1
+            : 0
+          : Math.min(targetCount, q.c);
+      const ready = !completed && (q.st === 2 || (q.st === 1 && (q.k === 'd' || q.c >= targetCount)));
+      const description = completed
+        ? q.l
+        : q.st === 0
+        ? `Talk to ${q.g} in ${giverNpc?.at || layerLabel(q.w)} to begin.`
+        : q.k === 'd'
+        ? q.st === 2
+          ? `Return to ${q.g} to finish delivery.`
+          : `Deliver ${q.it} to ${q.to || q.g}.`
+        : ready
+        ? `Ready! Return to ${q.g} with ${q.it}.`
+        : `Gather ${q.it} (${currentCount}/${targetCount}) with ${q.g}.`;
+
+      return {
+        id: `quest-${q.t}`,
+        kind: 'quest',
+        title: q.t,
+        partnerName: q.to ? `${q.g} → ${q.to}` : q.g,
+        townOrRealm: focusNpc?.at || giverNpc?.island || layerLabel(lyr),
+        description,
+        current: currentCount,
+        target: targetCount,
+        unitLabel: q.k === 'd' ? 'Step' : q.it,
+        ready,
+        completed,
+        rewardText: '+25 Coins',
+        layer: lyr,
+        sameLayer: lyr === curLayer,
+        x: focusNpc?.x,
+        y: focusNpc?.y,
+      };
+    });
+
+    const reqTasks: CooperativeTaskEntry[] = TOWN_COMMUNITY_REQUESTS.map((req) => {
+      const completed = completedTownRequests.includes(req.id);
+      const townObj = W.towns.find((t) => t.n === req.townName);
+      const lyr = townObj?.w ?? 0;
+      const current =
+        req.requirementKind === 'coins_donate'
+          ? coins
+          : req.requirementKind === 'stars'
+          ? starsGot
+          : req.requirementKind === 'pearls'
+          ? pearlsGot
+          : req.requirementKind === 'feathers'
+          ? feathersGot
+          : req.requirementKind === 'friends'
+          ? friendsCount
+          : fishCaughtCount;
+      const unitLabel =
+        req.requirementKind === 'coins_donate'
+          ? 'Coins'
+          : req.requirementKind === 'stars'
+          ? 'Stars'
+          : req.requirementKind === 'pearls'
+          ? 'Pearls'
+          : req.requirementKind === 'feathers'
+          ? 'Feathers'
+          : req.requirementKind === 'friends'
+          ? 'Friends'
+          : 'Fish';
+      const ready = !completed && current >= req.targetCount;
+      const humanPartner = humanByTown.get(req.townName);
+      const partnerName =
+        humanPartner && !req.requester.includes(humanPartner)
+          ? `${humanPartner} & ${req.requester}`
+          : req.requester;
+
+      return {
+        id: `coop-${req.id}`,
+        kind: 'town_request',
+        title: req.title,
+        partnerName,
+        townOrRealm: req.townName,
+        description: ready
+          ? `Ready to fulfill at ${req.townName} Noticeboard!`
+          : req.desc,
+        current: completed ? req.targetCount : current,
+        target: req.targetCount,
+        unitLabel,
+        ready,
+        completed,
+        rewardText: `+${req.rewardCoins} Coins`,
+        layer: lyr,
+        sameLayer: lyr === curLayer,
+        x: townObj ? townObj.x * T + T / 2 : undefined,
+        y: townObj ? townObj.y * T + T / 2 : undefined,
+      };
+    });
+
+    const cooperativeTasks = [...questTasks, ...reqTasks].sort((a, b) => {
+      if (a.completed !== b.completed) return a.completed ? 1 : -1;
+      if (a.ready !== b.ready) return a.ready ? -1 : 1;
+      const aActiveQuest = a.kind === 'quest' && a.current > 0 ? 0 : 1;
+      const bActiveQuest = b.kind === 'quest' && b.current > 0 ? 0 : 1;
+      if (aActiveQuest !== bActiveQuest) return aActiveQuest - bActiveQuest;
+      if (a.sameLayer !== b.sameLayer) return a.sameLayer ? -1 : 1;
+      const aPct = a.current / Math.max(1, a.target);
+      const bPct = b.current / Math.max(1, b.target);
+      return bPct - aPct;
+    });
+
+    return { humanStorylines, cooperativeTasks };
+  }, [questRevision, currentChapter, coins, completedTownRequests, fishLog, playerPos, gameState]);
+
   const nearbyPortal = gameState === 'playing' ? getNearbyPortal() : null;
   const is3DActive = webglReady;
   is3DActiveRef.current = is3DActive;
-  const activeCamPresetLabel = CAMERA_PRESET_LABELS[settings.camPreset ?? 0] ?? 'Cozy 3/4';
+  const activeCamPresetLabel = CAMERA_PRESET_LABELS[settings.camPreset ?? 0] ?? 'Adventure 3rd';
   const is3DOccluded =
     activeCutscene !== null ||
     (gameState !== 'playing' && activeModal !== 'none') ||
@@ -12204,7 +13320,8 @@ export default function App() {
           if (!cam.dragging) return;
           cam.didDrag = true;
           cam.yaw -= dx * 0.008;
-          cam.pitch = Math.max(-0.55, Math.min(0.65, cam.pitch - dy * 0.0055));
+          cam.pitch = Math.max(-0.38, Math.min(0.72, cam.pitch - dy * 0.0055));
+          cam.lastManualYawMs = performance.now();
         }}
         onMouseUp={() => {
           camera3DStateRef.current.pointerDown = false;
@@ -12271,7 +13388,8 @@ export default function App() {
           if (!cam.dragging) return;
           cam.didDrag = true;
           cam.yaw -= dx * 0.009;
-          cam.pitch = Math.max(-0.55, Math.min(0.65, cam.pitch - dy * 0.006));
+          cam.pitch = Math.max(-0.38, Math.min(0.72, cam.pitch - dy * 0.006));
+          cam.lastManualYawMs = performance.now();
         }}
         onTouchEnd={(e) => {
           const cam = camera3DStateRef.current;
@@ -12579,6 +13697,7 @@ export default function App() {
           mana={mana}
           isDiving={playerPos.dive}
           isSwimming={playerPos.swim}
+          isFlying={Boolean(playerPos.flying)}
           isSky={playerPos.sky}
           isGlowdeep={playerPos.glowdeep}
           isMoonRoad={playerPos.moonroad}
@@ -12606,6 +13725,9 @@ export default function App() {
           }}
           onCastSpell={handleStableCastSpell}
           onDive={handleStableDive}
+          canFlightTravel={!playerPos.house && !playerPos.glowdeep && !playerPos.moonroad && !playerPos.dive}
+          flightMenuToggle={flightMenuToggle}
+          onFlightAction={handleStableFlightAction}
           onUsePortal={handleStablePortal}
           onTalk={handleStableTalk}
           onFish={handleStableFish}
@@ -12633,6 +13755,12 @@ export default function App() {
           cameraPresetIdx={settings.camPreset ?? 0}
           onCycleCamera={handleStableCycleCamera}
           onSelectCameraPreset={selectCameraPreset}
+          wayfinder={wayfinderHud}
+          spellComboStreak={spellComboStreak}
+          humanStorylines={characterQuestLogData.humanStorylines}
+          cooperativeTasks={characterQuestLogData.cooperativeTasks}
+          trackedTargetId={pinnedQuestTarget?.id ?? null}
+          onTrackQuestTarget={handleTrackQuestTarget}
         />
       )}
 
@@ -12652,6 +13780,7 @@ export default function App() {
           canDive={(playerPos.dive || playerPos.swim) && !playerPos.sky && !playerPos.glowdeep && !playerPos.moonroad && !playerPos.house}
           isDiving={playerPos.dive}
           isSwimming={playerPos.swim}
+          isFlying={Boolean(playerPos.flying)}
           isSky={playerPos.sky}
           canFish={canFish()}
           mana={mana}
@@ -12662,11 +13791,16 @@ export default function App() {
           onDash={handleStableDash}
           onJump={handleStableJump}
           onJumpHoldChange={handleStableJumpHoldChange}
+          onDescendHoldChange={handleStableDescendHoldChange}
           onTalk={handleStableTalk}
           onDive={handleStableDive}
+          canFlightTravel={!playerPos.house && !playerPos.glowdeep && !playerPos.moonroad && !playerPos.dive}
+          onFlightAction={handleStableFlightAction}
           onFish={handleStableFish}
           onCastSpell={handleStableTouchCastSpell}
           onCycleSpell={handleStableCycleSpell}
+          touchSmoothing={(settings.touchSmoothing ?? 1) !== 0}
+          onToggleTouchSmoothing={handleToggleTouchSmoothing}
         />
       )}
 
@@ -13471,6 +14605,7 @@ export default function App() {
                 ]);
               }
             }
+            setQuestRevision((r) => r + 1);
             evaluateStoryProgress();
             checkAchFnRef.current();
           }}
@@ -13584,6 +14719,19 @@ export default function App() {
           showKeyboardHints={resolvedShowKeyboardHints}
           onClose={() => setActiveModal('none')}
           onPlayCutscene={(key) => triggerCutscene(key)}
+        />
+      )}
+
+      {/* Winx-Style Wing Transformation Sequence */}
+      {activeWinxTransform && (
+        <WinxTransformOverlay
+          look={playerLook}
+          destinationLabel={activeWinxTransform.label}
+          onPhaseChange={(phase, progress) => {
+            winxTransformStateRef.current = { phase, progress };
+          }}
+          onComplete={completeActiveWinxTransform}
+          onSkip={completeActiveWinxTransform}
         />
       )}
 

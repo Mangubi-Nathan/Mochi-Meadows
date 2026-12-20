@@ -16,6 +16,7 @@ interface TouchControlsProps {
   canDive: boolean;
   isDiving: boolean;
   isSwimming?: boolean;
+  isFlying?: boolean;
   isSky: boolean;
   canFish: boolean;
   mana: number;
@@ -24,8 +25,11 @@ interface TouchControlsProps {
   onDash: () => void;
   onJump?: () => void;
   onJumpHoldChange?: (held: boolean) => void;
+  onDescendHoldChange?: (held: boolean) => void;
   onTalk: () => void;
   onDive: () => void;
+  canFlightTravel?: boolean;
+  onFlightAction?: (action: 'ground_fly' | 'land' | 'to_sky' | 'to_ground') => void;
   onFish: () => void;
   onCastSpell: (idx: number) => void;
   onCycleSpell?: () => void;
@@ -39,6 +43,8 @@ interface TouchControlsProps {
     shortLabel?: string;
   } | null;
   onTownInteract?: () => void;
+  touchSmoothing?: boolean;
+  onToggleTouchSmoothing?: () => void;
 }
 
 export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
@@ -53,6 +59,7 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
   canDive,
   isDiving,
   isSwimming = false,
+  isFlying = false,
   isSky,
   canFish,
   mana,
@@ -61,8 +68,11 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
   onDash,
   onJump,
   onJumpHoldChange,
+  onDescendHoldChange,
   onTalk,
   onDive,
+  canFlightTravel = false,
+  onFlightAction,
   onFish,
   onCastSpell,
   onCycleSpell,
@@ -70,23 +80,28 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
   onUsePortal,
   nearbyTownAction = null,
   onTownInteract,
+  touchSmoothing = true,
+  onToggleTouchSmoothing,
 }) => {
+  const [flightMenuOpen, setFlightMenuOpen] = React.useState(false);
   const joystickBaseRef = useRef<HTMLDivElement | null>(null);
   const knobRef = useRef<HTMLDivElement | null>(null);
   const pointerIdRef = useRef<number | null>(null);
   const jumpPointerIdRef = useRef<number | null>(null);
+  const descendPointerIdRef = useRef<number | null>(null);
   const stickCenterRef = useRef<{ cx: number; cy: number }>({ cx: 0, cy: 0 });
   const onJoystickMoveRef = useRef(onJoystickMove);
   onJoystickMoveRef.current = onJoystickMove;
   const onJumpHoldChangeRef = useRef(onJumpHoldChange);
   onJumpHoldChangeRef.current = onJumpHoldChange;
+  const onDescendHoldChangeRef = useRef(onDescendHoldChange);
+  onDescendHoldChangeRef.current = onDescendHoldChange;
 
   const [spellDrawerOpen, setSpellDrawerOpen] = useState(false);
   const [spellDrawerPinned, setSpellDrawerPinned] = useState(false);
 
-  // Scaled ergonomic joystick dimensions so bottom-left & bottom-right never collide
   const baseSize = isCompactPhone || isLandscapePhone ? 88 : isPhone ? 96 : isTablet ? 116 : 128;
-  const knobSize = isCompactPhone || isLandscapePhone ? 38 : isPhone ? 42 : 50;
+  const knobSize = isCompactPhone || isLandscapePhone ? 38 : isPhone ? 42 : 48;
   const maxRadius = (baseSize - knobSize) / 2 + 6;
 
   const triggerHaptic = useCallback(() => {
@@ -101,14 +116,16 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
     const base = joystickBaseRef.current;
     const knob = knobRef.current;
     if (base) {
-      base.style.borderColor = active ? '#ff7aa8' : '';
-      base.style.borderWidth = active ? '3px' : '';
+      base.style.borderColor = active ? 'rgba(230, 195, 110, 0.85)' : '';
     }
     if (knob) {
-      knob.style.background = active ? 'linear-gradient(to top right, #ff7aa8, #ff9ebb)' : '';
-      knob.style.borderColor = active ? '#ffffff' : '';
+      knob.style.background = active ? 'linear-gradient(135deg, #e6c36e, #c4973e)' : '';
+      knob.style.borderColor = active ? '#fff8e2' : '';
     }
   }, []);
+
+  const touchSmoothingRef = useRef(touchSmoothing);
+  touchSmoothingRef.current = touchSmoothing;
 
   const updateStickVector = useCallback(
     (clientX: number, clientY: number) => {
@@ -128,11 +145,14 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
         px = ux * clampedDist;
         py = uy * clampedDist;
         const mag = clampedDist / maxRadius;
-        normX = ux * mag;
-        normY = uy * mag;
+        if (!touchSmoothingRef.current || dist > 2.5) {
+          normX = ux * mag;
+          normY = uy * mag;
+        }
       }
 
       if (knobRef.current) {
+        knobRef.current.style.transition = 'none';
         knobRef.current.style.transform = `translate3d(${px}px, ${py}px, 0)`;
       }
       onJoystickMoveRef.current(normX, normY, true);
@@ -145,6 +165,9 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
     pointerIdRef.current = null;
     setKnobVisualActive(false);
     if (knobRef.current) {
+      knobRef.current.style.transition = touchSmoothingRef.current
+        ? 'transform 110ms cubic-bezier(0.22, 1, 0.36, 1)'
+        : 'none';
       knobRef.current.style.transform = 'translate3d(0px, 0px, 0)';
     }
     onJoystickMoveRef.current(0, 0, false);
@@ -164,12 +187,15 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
     updateStickVector(e.clientX, e.clientY);
   };
 
-  // Track joystick & jump-hold pointers globally so 2nd/3rd fingers freely tap spells, dash, or glide simultaneously.
   useEffect(() => {
     const releaseJumpHold = () => {
       if (jumpPointerIdRef.current !== null) {
         jumpPointerIdRef.current = null;
         onJumpHoldChangeRef.current?.(false);
+      }
+      if (descendPointerIdRef.current !== null) {
+        descendPointerIdRef.current = null;
+        onDescendHoldChangeRef.current?.(false);
       }
     };
     const handleWindowPointerMove = (e: PointerEvent) => {
@@ -178,7 +204,12 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
     };
     const handleWindowPointerEnd = (e: PointerEvent) => {
       if (jumpPointerIdRef.current !== null && e.pointerId === jumpPointerIdRef.current) {
-        releaseJumpHold();
+        jumpPointerIdRef.current = null;
+        onJumpHoldChangeRef.current?.(false);
+      }
+      if (descendPointerIdRef.current !== null && e.pointerId === descendPointerIdRef.current) {
+        descendPointerIdRef.current = null;
+        onDescendHoldChangeRef.current?.(false);
       }
       if (pointerIdRef.current === null || e.pointerId !== pointerIdRef.current) return;
       releaseStick();
@@ -217,7 +248,6 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
   const spellUnlocked = currentChapter >= spell.unlockChapter;
   const hasEnoughMana = spellUnlocked && mana >= spell.cost;
 
-  // Responsive ≥44px touch action buttons
   const btnSizeClass =
     isCompactPhone || isLandscapePhone
       ? 'w-11 h-11 text-lg'
@@ -234,7 +264,7 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
 
   return (
     <div className="fixed inset-0 pointer-events-none select-none z-20 overflow-hidden">
-      {/* Virtual Analog Joystick with expanded thumb-catch zone (Bottom-Left Safe Area) */}
+      {/* Low-Profile Architectural Analog Stick */}
       <div
         onPointerDown={handleJoystickPointerDown}
         className={`absolute pointer-events-auto touch-none p-4 -ml-3 -mb-3 sm:p-5 sm:-ml-4 sm:-mb-4 pl-safe pb-safe ${
@@ -248,14 +278,15 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
         <div
           ref={joystickBaseRef}
           style={{ width: baseSize, height: baseSize }}
-          className="relative rounded-full flex items-center justify-center cursor-pointer touch-none shadow-xl bg-[#ffffff]/30 dark:bg-[#271d31]/68 border-2 border-[#ffffff]/70 dark:border-[#ffd3e2]/50"
+          className="relative rounded-full flex items-center justify-center cursor-pointer touch-none shadow-[0_10px_28px_rgba(6,8,16,0.55)] bg-[#101320]/62 border border-[#e6c36e]/35 ring-1 ring-white/10 transition-colors"
         >
-          <span className="pointer-events-none absolute top-1.5 text-[9px] text-white/60 font-black">▲</span>
-          <span className="pointer-events-none absolute bottom-1.5 text-[9px] text-white/60 font-black">▼</span>
-          <span className="pointer-events-none absolute left-1.5 text-[9px] text-white/60 font-black">◀</span>
-          <span className="pointer-events-none absolute right-1.5 text-[9px] text-white/60 font-black">▶</span>
+          {/* Precision reticle crosshairs */}
+          <span className="pointer-events-none absolute top-1.5 text-[7px] text-[#e6c36e]/65 font-bold">▲</span>
+          <span className="pointer-events-none absolute bottom-1.5 text-[7px] text-[#e6c36e]/65 font-bold">▼</span>
+          <span className="pointer-events-none absolute left-1.5 text-[7px] text-[#e6c36e]/65 font-bold">◀</span>
+          <span className="pointer-events-none absolute right-1.5 text-[7px] text-[#e6c36e]/65 font-bold">▶</span>
 
-          {/* Inner Joystick Knob (DOM-driven transform for zero re-renders during drag) */}
+          {/* Tactile Thumb Knob */}
           <div
             ref={knobRef}
             style={{
@@ -264,16 +295,40 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
               transform: 'translate3d(0px, 0px, 0)',
               willChange: 'transform',
             }}
-            className="pointer-events-none rounded-full shadow-lg flex items-center justify-center bg-white/92 dark:bg-[#3d274c]/92 border-2 border-[#ffb3c7]"
+            className="pointer-events-none rounded-full shadow-[inset_0_1px_1px_rgba(255,255,255,0.4),0_4px_12px_rgba(0,0,0,0.45)] flex items-center justify-center bg-linear-to-b from-[#2c3148] to-[#191c2b] border border-[#e6c36e]/60"
           >
-            <div className="w-3.5 h-3.5 rounded-full bg-[#ff7aa8]/40 flex items-center justify-center">
-              <div className="w-1.5 h-1.5 rounded-full bg-[#ff7aa8]" />
-            </div>
+            <div className="w-2.5 h-2.5 rounded-full bg-[#e6c36e]/75" />
           </div>
         </div>
+        {onToggleTouchSmoothing && (
+          <button
+            type="button"
+            {...multiTouchTap(() => {
+              triggerHaptic();
+              onToggleTouchSmoothing();
+            })}
+            aria-label="Toggle joystick motion smoothing and momentum damping"
+            aria-pressed={touchSmoothing}
+            title={
+              touchSmoothing
+                ? 'Motion Smoothing & Damping: ON (tap for raw instant stick)'
+                : 'Motion Smoothing & Damping: OFF (tap for smooth jitter-free steering)'
+            }
+            className={`absolute top-1 right-0 z-10 pointer-events-auto touch-none px-1.5 py-0.5 rounded-lg border text-[9px] font-bold tracking-tight flex items-center gap-1 shadow-md transition-colors cursor-pointer ${
+              touchSmoothing
+                ? 'bg-[#171b2e]/85 border-[#e6c36e]/75 text-[#f7dca0]'
+                : 'bg-[#101320]/75 border-white/20 text-[#9aa3b8]'
+            }`}
+          >
+            <span className="pointer-events-none leading-none">{touchSmoothing ? '〰️' : '⚡'}</span>
+            {!isCompactPhone && (
+              <span className="pointer-events-none leading-none">{touchSmoothing ? 'Smooth' : 'Raw'}</span>
+            )}
+          </button>
+        )}
       </div>
 
-      {/* Ergonomic Action Buttons Cluster (Bottom-Right with Safe Area & Max Width Guard) */}
+      {/* Tactical Action Cluster */}
       <div
         className={`absolute pointer-events-auto flex flex-col items-end pr-safe pb-safe max-w-[56vw] ${
           isLandscapePhone
@@ -283,12 +338,11 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
             : 'right-6 bottom-5 gap-2.5'
         }`}
       >
-        {/* Expandable Quick Spell Tray Popover for Phones (multi-touch ready & optional Pin) */}
         {spellDrawerOpen && (
-          <div className="storybook-panel border border-[#ffd3e2] dark:border-[#6b4a7a] rounded-2xl p-2 flex flex-col gap-1.5 shadow-2xl touch-none">
-            <div className="flex items-center justify-between gap-2 px-0.5 text-[10px] font-black text-[#4a3550] dark:text-[#fdeeff]">
-              <span className="truncate">
-                ✨ {activeVariant ? activeVariant.variantName : spell.name} · {spell.cost} MP
+          <div className="storybook-panel rounded-xl p-2 flex flex-col gap-1.5 shadow-2xl touch-none">
+            <div className="flex items-center justify-between gap-2 px-0.5 text-[10px] font-bold text-[var(--fg)]">
+              <span className="truncate font-mono-num">
+                {activeVariant ? activeVariant.variantName : spell.name} · {spell.cost} MP
               </span>
               <div className="flex items-center gap-1 shrink-0">
                 <button
@@ -298,13 +352,13 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
                     setSpellDrawerPinned((p) => !p);
                   })}
                   title={spellDrawerPinned ? 'Auto-close after casting' : 'Keep spell tray pinned open'}
-                  className={`px-1.5 py-0.5 rounded-lg text-[9px] font-black touch-none cursor-pointer transition-colors ${
+                  className={`px-1.5 py-0.5 rounded-md text-[9px] font-bold touch-none cursor-pointer transition-colors ${
                     spellDrawerPinned
-                      ? 'bg-[#ff7aa8] text-white'
-                      : 'bg-[#4a3550]/10 dark:bg-white/15 text-[#4a3550] dark:text-[#fdeeff]'
+                      ? 'bg-[#d9b35f] text-[#14110a]'
+                      : 'storybook-well text-[var(--fg)]'
                   }`}
                 >
-                  📌 {spellDrawerPinned ? 'Pinned' : 'Pin'}
+                  {spellDrawerPinned ? 'Pinned' : 'Pin'}
                 </button>
                 <button
                   type="button"
@@ -313,7 +367,7 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
                     setSpellDrawerOpen(false);
                   })}
                   aria-label="Close spell tray"
-                  className="w-5 h-5 rounded-full bg-[#4a3550]/10 dark:bg-white/15 text-[10px] font-black flex items-center justify-center touch-none cursor-pointer"
+                  className="w-5 h-5 rounded-md storybook-well text-[10px] font-bold flex items-center justify-center touch-none cursor-pointer"
                 >
                   ✕
                 </button>
@@ -342,28 +396,28 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
                     )}
                     title={
                       sVariant
-                        ? `${sVariant.seasonBadge} ${sVariant.variantName} (${s.cost} MP) — ${sVariant.bonusSummary}`
+                        ? `${sVariant.variantName} (${s.cost} MP) — ${sVariant.bonusSummary}`
                         : `${s.name} (${s.cost} MP)`
                     }
-                    className={`relative w-11 h-11 rounded-xl flex flex-col items-center justify-center text-base touch-none transition-transform active:scale-90 cursor-pointer ${
+                    className={`relative w-11 h-11 rounded-lg flex flex-col items-center justify-center text-base touch-none transition-transform active:scale-90 cursor-pointer border ${
                       locked
-                        ? 'opacity-30 grayscale cursor-not-allowed'
+                        ? 'opacity-30 grayscale cursor-not-allowed border-transparent'
                         : selected
-                        ? 'bg-[#ff7aa8] text-white ring-2 ring-[#ffd23f]'
+                        ? 'bg-[#d9b35f]/25 border-[#e6c36e] text-[var(--fg)]'
                         : affordable
-                        ? 'bg-white/85 dark:bg-black/25 hover:bg-[#ffd3e2]/60 text-[#4a3550] dark:text-[#fdeeff]'
-                        : 'opacity-55 bg-white/40 dark:bg-black/15'
+                        ? 'storybook-card hover:border-[#e6c36e]/60 text-[var(--fg)]'
+                        : 'opacity-50 storybook-well border-transparent'
                     }`}
                   >
                     {!locked && sVariant && (
                       <span
                         aria-hidden="true"
-                        className="pointer-events-none absolute top-1 left-1 w-1.5 h-1.5 rounded-full"
+                        className="pointer-events-none absolute top-1 left-1 w-1.5 h-1.5 rounded-xs"
                         style={{ backgroundColor: sVariant.ringColor }}
                       />
                     )}
                     <span className="pointer-events-none leading-none">{s.icon}</span>
-                    <span className="pointer-events-none text-[8px] font-black leading-none mt-0.5 tabular-nums">
+                    <span className="pointer-events-none text-[8px] font-mono-num font-bold leading-none mt-0.5">
                       {s.cost}
                     </span>
                   </button>
@@ -373,7 +427,7 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
           </div>
         )}
 
-        {/* Context-Sensitive Row 1: Talk / Town / Fish / Portal / Dive */}
+        {/* Contextual Row */}
         <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
           {nearNpc && (
             <button
@@ -382,12 +436,12 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
                 triggerHaptic();
                 onTalk();
               })}
-              className={`${btnSizeClass} touch-none rounded-full bg-[#ffd23f] hover:bg-[#ffc107] border-2 sm:border-3 border-white text-[#4a3550] font-black flex flex-col items-center justify-center shadow-2xl active:scale-90 transition-transform cursor-pointer shrink-0`}
+              className={`${btnSizeClass} touch-none rounded-full bg-linear-to-b from-[#efd17e] to-[#c4973e] border border-[#fff3ce]/75 text-[#14110a] font-bold flex flex-col items-center justify-center shadow-[0_8px_20px_rgba(0,0,0,0.45)] active:scale-90 transition-transform cursor-pointer shrink-0`}
               title="Talk"
             >
               <span className="pointer-events-none leading-none">💬</span>
               {activeNpcName && !isCompactPhone && (
-                <span className="pointer-events-none text-[8px] font-black tracking-tight leading-none text-[#4a3550] max-w-[42px] truncate mt-0.5">
+                <span className="pointer-events-none text-[8px] font-extrabold tracking-tight leading-none max-w-[42px] truncate mt-0.5">
                   {activeNpcName}
                 </span>
               )}
@@ -401,12 +455,12 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
                 triggerHaptic();
                 onTownInteract();
               })}
-              className={`${btnSizeClass} touch-none rounded-full bg-[#ff7aa8] hover:bg-[#f05c93] border-2 sm:border-3 border-white text-white font-black flex flex-col items-center justify-center shadow-2xl active:scale-90 transition-transform cursor-pointer shrink-0`}
+              className={`${btnSizeClass} touch-none rounded-full bg-linear-to-b from-[#d96993] to-[#b03c68] border border-white/40 text-white font-bold flex flex-col items-center justify-center shadow-[0_8px_20px_rgba(0,0,0,0.45)] active:scale-90 transition-transform cursor-pointer shrink-0`}
               title={nearbyTownAction.label}
             >
               <span className="pointer-events-none leading-none">{nearbyTownAction.icon}</span>
               {!isCompactPhone && (
-                <span className="pointer-events-none text-[8px] font-black tracking-tight leading-none text-white max-w-[42px] truncate mt-0.5">
+                <span className="pointer-events-none text-[8px] font-bold tracking-tight leading-none max-w-[42px] truncate mt-0.5">
                   {nearbyTownAction.shortLabel || (nearbyTownAction.kind === 'board' ? 'Board' : nearbyTownAction.kind === 'market' ? 'Market' : 'Use')}
                 </span>
               )}
@@ -420,7 +474,7 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
                 triggerHaptic();
                 onFish();
               })}
-              className={`${btnSizeClass} touch-none rounded-full bg-[#6cd4ff] hover:bg-[#4ac5f8] border-2 sm:border-3 border-white text-[#4a3550] font-black flex items-center justify-center shadow-2xl active:scale-90 transition-transform cursor-pointer shrink-0`}
+              className={`${btnSizeClass} touch-none rounded-full bg-linear-to-b from-[#5eb9e6] to-[#2e7fa8] border border-white/40 text-white font-bold flex items-center justify-center shadow-[0_8px_20px_rgba(0,0,0,0.45)] active:scale-90 transition-transform cursor-pointer shrink-0`}
               title="Fish"
             >
               <span className="pointer-events-none">🎣</span>
@@ -436,15 +490,48 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
               })}
               className={`${btnSizeClass} touch-none rounded-full ${
                 nearbyPortal.locked
-                  ? 'bg-[#5c4f73] border-[#d5c7e8]'
-                  : 'bg-[#8f5cff] hover:bg-[#7b43f5] border-white'
-              } border-2 sm:border-3 text-white font-black flex flex-col items-center justify-center shadow-2xl active:scale-90 transition-transform cursor-pointer shrink-0`}
+                  ? 'bg-[#363348] border-white/25'
+                  : 'bg-linear-to-b from-[#8b63e6] to-[#5e38b8] border-white/45'
+              } border text-white font-bold flex flex-col items-center justify-center shadow-[0_8px_20px_rgba(0,0,0,0.45)] active:scale-90 transition-transform cursor-pointer shrink-0`}
               title={nearbyPortal.label}
             >
               <span className="pointer-events-none leading-none">{nearbyPortal.icon}</span>
-              <span className="pointer-events-none text-[8px] font-black leading-none max-w-[42px] truncate mt-0.5">
+              <span className="pointer-events-none text-[8px] font-bold leading-none max-w-[42px] truncate mt-0.5">
                 Enter
               </span>
+            </button>
+          )}
+
+          {(isFlying || isDiving) && onDescendHoldChange && (
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                descendPointerIdRef.current = e.pointerId;
+                triggerHaptic();
+                onDescendHoldChangeRef.current?.(true);
+              }}
+              onPointerUp={(e) => {
+                if (descendPointerIdRef.current === e.pointerId) {
+                  descendPointerIdRef.current = null;
+                  onDescendHoldChangeRef.current?.(false);
+                }
+              }}
+              onPointerCancel={(e) => {
+                if (descendPointerIdRef.current === e.pointerId) {
+                  descendPointerIdRef.current = null;
+                  onDescendHoldChangeRef.current?.(false);
+                }
+              }}
+              className={`${btnSizeClass} touch-none rounded-full bg-linear-to-b from-[#5d77c9] to-[#394f99] border border-white/40 text-white font-bold flex flex-col items-center justify-center shadow-[0_8px_20px_rgba(0,0,0,0.45)] active:scale-90 transition-transform cursor-pointer shrink-0`}
+              title={isDiving ? 'Hold to Dive Deeper' : 'Hold to Descend'}
+            >
+              <span className="pointer-events-none leading-none">▾</span>
+              {!isCompactPhone && (
+                <span className="pointer-events-none text-[8px] font-bold leading-none mt-0.5">
+                  Down
+                </span>
+              )}
             </button>
           )}
 
@@ -455,17 +542,76 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
                 triggerHaptic();
                 onDive();
               })}
-              className={`${btnSizeClass} touch-none rounded-full bg-[#52d6c6] hover:bg-[#3cc0b0] border-2 sm:border-3 border-white text-white font-black flex items-center justify-center shadow-2xl active:scale-90 transition-transform cursor-pointer shrink-0`}
+              className={`${btnSizeClass} touch-none rounded-full bg-linear-to-b from-[#4ac2b4] to-[#288c81] border border-white/40 text-white font-bold flex items-center justify-center shadow-[0_8px_20px_rgba(0,0,0,0.45)] active:scale-90 transition-transform cursor-pointer shrink-0`}
               title={isDiving ? 'Surface' : isSky ? 'Land' : 'Dive'}
             >
               <span className="pointer-events-none">{isDiving ? '🌊' : isSky ? '☁️' : '🤿'}</span>
             </button>
           )}
+
+          {canFlightTravel && onFlightAction && (
+            <div className="relative shrink-0">
+              {flightMenuOpen && !isSky && (
+                <div className="absolute right-0 bottom-full mb-2 w-44 storybook-panel rounded-xl p-1.5 shadow-2xl z-50 flex flex-col gap-1 pointer-events-auto">
+                  <button
+                    type="button"
+                    {...multiTouchTap(() => {
+                      triggerHaptic();
+                      setFlightMenuOpen(false);
+                      onFlightAction(isFlying ? 'land' : 'ground_fly');
+                    })}
+                    className="w-full px-2.5 py-2 rounded-lg text-left text-[11px] font-bold flex items-center gap-2 bg-[var(--season-card-bg)] border border-[var(--season-card-bd)] text-[var(--fg)] active:scale-95 transition-transform cursor-pointer"
+                  >
+                    <span className="pointer-events-none">{isFlying ? '🌿' : '🪽'}</span>
+                    <span className="pointer-events-none">{isFlying ? 'Land' : 'Fly Here'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    {...multiTouchTap(() => {
+                      triggerHaptic();
+                      setFlightMenuOpen(false);
+                      onFlightAction('to_sky');
+                    })}
+                    className="w-full px-2.5 py-2 rounded-lg text-left text-[11px] font-bold flex items-center gap-2 bg-linear-to-b from-[#3f8ed6] to-[#2664a8] border border-[#b5e4ff]/50 text-white active:scale-95 transition-transform cursor-pointer"
+                  >
+                    <span className="pointer-events-none">☁️</span>
+                    <span className="pointer-events-none">Sky Kingdoms</span>
+                  </button>
+                </div>
+              )}
+              <button
+                type="button"
+                {...multiTouchTap(() => {
+                  triggerHaptic();
+                  if (isSky) {
+                    setFlightMenuOpen(false);
+                    onFlightAction('to_ground');
+                  } else {
+                    setFlightMenuOpen((v) => !v);
+                  }
+                })}
+                className={`${btnSizeClass} touch-none rounded-full border text-white font-bold flex flex-col items-center justify-center shadow-[0_8px_20px_rgba(0,0,0,0.45)] active:scale-90 transition-transform cursor-pointer shrink-0 ${
+                  isSky
+                    ? 'bg-linear-to-b from-[#4da86f] to-[#2e784b] border-[#c2f2d2]/55'
+                    : isFlying || flightMenuOpen
+                    ? 'bg-linear-to-b from-[#4796e0] to-[#2763a6] border-[#bce8ff]/65'
+                    : 'bg-linear-to-b from-[#5c8bd1] to-[#365c9c] border-white/40'
+                }`}
+                title={isSky ? 'Return to Ground' : 'Flight Travel: Ground or Sky Kingdoms'}
+              >
+                <span className="pointer-events-none leading-none">{isSky ? '🌿' : '🪽'}</span>
+                {!isCompactPhone && (
+                  <span className="pointer-events-none text-[8px] font-bold leading-none mt-0.5">
+                    {isSky ? 'Ground' : isFlying ? 'Flying' : 'Fly'}
+                  </span>
+                )}
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* Primary Action Row: Spell Drawer / Spell Cast + Cycle / Dash / Jump */}
+        {/* Primary Action Row */}
         <div className="flex items-center gap-1.5 sm:gap-2">
-          {/* Quick Spell Picker Drawer Toggle (gives phone users direct multi-touch access to all 12 spells) */}
           {isPhone && (
             <button
               type="button"
@@ -474,17 +620,16 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
                 setSpellDrawerOpen((v) => !v);
               })}
               title={spellDrawerOpen ? 'Close spell tray' : 'Choose Spell'}
-              className={`w-11 h-11 touch-none rounded-full border-2 border-white shadow-lg flex items-center justify-center text-sm font-black transition-transform active:scale-90 cursor-pointer shrink-0 ${
+              className={`w-11 h-11 touch-none rounded-full border shadow-lg flex items-center justify-center text-sm font-bold transition-transform active:scale-90 cursor-pointer shrink-0 ${
                 spellDrawerOpen
-                  ? 'bg-[#ff7aa8] text-white'
-                  : 'bg-[#fffaf2]/92 dark:bg-[#2a1d35]/92 text-[#4a3550] dark:text-[#fdeeff]'
+                  ? 'bg-[#d9b35f] border-[#fff3ce] text-[#14110a]'
+                  : 'bg-[#121421]/82 border-white/25 text-white'
               }`}
             >
               <span className="pointer-events-none">{spellDrawerOpen ? '✕' : '✨'}</span>
             </button>
           )}
 
-          {/* Active Spell Cast + Quick Cycle Badge (now available on both Phone & Tablet) */}
           <div className="relative shrink-0">
             <button
               type="button"
@@ -499,35 +644,27 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
               style={
                 hasEnoughMana && activeVariant
                   ? {
-                      boxShadow: `0 4px 16px ${activeVariant.ringColor}88`,
+                      boxShadow: `0 4px 16px ${activeVariant.ringColor}77`,
                       borderColor: activeVariant.ringColor,
                     }
                   : undefined
               }
-              className={`${btnSizeClass} touch-none rounded-full border-2 sm:border-3 border-white shadow-xl flex flex-col items-center justify-center transition-transform cursor-pointer ${
+              className={`${btnSizeClass} touch-none rounded-full border border-white/35 shadow-[0_8px_20px_rgba(0,0,0,0.45)] flex flex-col items-center justify-center transition-transform cursor-pointer ${
                 hasEnoughMana
-                  ? 'bg-linear-to-tr from-[#9b6bff] to-[#bd8fff] text-white active:scale-90'
-                  : 'bg-gray-400/75 opacity-60 text-white cursor-not-allowed'
+                  ? 'bg-linear-to-b from-[#6e52c4] to-[#4c3399] text-white active:scale-90'
+                  : 'bg-[#1c1e2e]/75 opacity-55 text-white/60 cursor-not-allowed'
               }`}
               title={
                 activeVariant
-                  ? `${activeVariant.seasonBadge} ${activeVariant.variantName} (${spell.cost} MP) — ${activeVariant.bonusSummary}`
+                  ? `${activeVariant.variantName} (${spell.cost} MP) — ${activeVariant.bonusSummary}`
                   : `${spell.name} (${spell.cost} MP)`
               }
             >
               <span className="pointer-events-none leading-none">{spell.icon}</span>
-              <span className="pointer-events-none text-[8px] font-black leading-none mt-0.5 tabular-nums opacity-90">
+              <span className="pointer-events-none text-[8px] font-mono-num font-bold leading-none mt-0.5 opacity-90">
                 {spell.cost}
               </span>
             </button>
-            {activeVariant && (
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute -top-1 -left-1 w-5 h-5 rounded-full bg-[#fffaf2]/95 dark:bg-[#271d31]/95 border border-white/80 text-[10px] flex items-center justify-center shadow-xs"
-              >
-                {activeVariant.seasonBadge}
-              </span>
-            )}
             {onCycleSpell && (
               <button
                 type="button"
@@ -535,28 +672,26 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
                   triggerHaptic();
                   onCycleSpell();
                 })}
-                className="absolute -top-1.5 -right-1.5 w-6 h-6 touch-none rounded-full bg-[#ffd23f] border-2 border-white text-[10px] font-black flex items-center justify-center shadow-md active:scale-90 cursor-pointer"
+                className="absolute -top-1 -right-1 w-6 h-6 touch-none rounded-full bg-[#151828]/95 border border-[#e6c36e]/70 text-[#e6c36e] text-[9px] font-bold flex items-center justify-center shadow-md active:scale-90 cursor-pointer"
                 title={`Next Spell (${MAGIC_SPELLS.length} total)`}
               >
-                <span className="pointer-events-none">🔄</span>
+                <span className="pointer-events-none">↻</span>
               </button>
             )}
           </div>
 
-          {/* Quick Dash Button */}
           <button
             type="button"
             {...multiTouchTap(() => {
               triggerHaptic();
               onDash();
             })}
-            className={`${btnSizeClass} touch-none rounded-full bg-linear-to-tr from-[#ff7aa8] to-[#ff5277] hover:from-[#ff6b6b] hover:to-[#ff3b68] border-2 sm:border-3 border-white text-white font-black flex items-center justify-center shadow-2xl active:scale-90 transition-transform cursor-pointer shrink-0`}
+            className={`${btnSizeClass} touch-none rounded-full bg-linear-to-b from-[#d95b7a] to-[#a63452] border border-white/35 text-white font-bold flex items-center justify-center shadow-[0_8px_20px_rgba(0,0,0,0.45)] active:scale-90 transition-transform cursor-pointer shrink-0`}
             title="Dash"
           >
             <span className="pointer-events-none">⚡</span>
           </button>
 
-          {/* Primary Jump / Dolphin Leap / Hold-to-Glide Button */}
           {onJump && (() => {
             const jumpTap = multiTouchTap(() => {
               triggerHaptic();
@@ -583,10 +718,18 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
                   }
                 }}
                 onClick={jumpTap.onClick}
-                className={`${dashSizeClass} touch-none rounded-full bg-linear-to-tr from-[#5fd678] to-[#98eb93] hover:brightness-105 border-3 sm:border-4 border-white text-[#14421f] font-black flex items-center justify-center shadow-2xl active:scale-90 transition-transform cursor-pointer shrink-0`}
-                title={isSwimming ? 'Dolphin Leap' : isSky ? 'Wing Flap / Hold to Glide' : 'Jump / Hold to Glide'}
+                className={`${dashSizeClass} touch-none rounded-full bg-linear-to-b from-[#4da86f] to-[#2e784b] border border-[#c2f2d2]/55 text-white font-bold flex items-center justify-center shadow-[0_10px_24px_rgba(0,0,0,0.5)] active:scale-90 transition-transform cursor-pointer shrink-0`}
+                title={
+                  isDiving
+                    ? 'Hold to Swim Up'
+                    : isSwimming
+                    ? 'Dolphin Leap'
+                    : isFlying || isSky
+                    ? 'Hold to Fly / Climb'
+                    : 'Jump / Hold to Glide'
+                }
               >
-                <span className="pointer-events-none">{isSwimming ? '🐬' : isSky ? '🪽' : '⬆️'}</span>
+                <span className="pointer-events-none">{isDiving || isSwimming ? '🐬' : isFlying || isSky ? '🪽' : '▲'}</span>
               </button>
             );
           })()}
@@ -595,4 +738,3 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
     </div>
   );
 });
-

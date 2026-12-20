@@ -4,23 +4,31 @@
   --breakpoint-xs: 24rem;
 }
 
+/* ============================================================================
+   MOCHI MEADOWS 2 — AAA STYLIZED FANTASY RPG DESIGN SYSTEM
+   Light (Warm Alabaster & Antique Brass) / Dark (Obsidian & Starlight Gold)
+   Zero backdrop-filter over WebGL · Live Season & Weather Reactivity
+   ============================================================================ */
+
 :root {
-  --card: #fffaf2f5;
-  --fg: #4a3550;
-  --ac: #ff7aa8;
-  --chip: #fffaf2e6;
-  --bd: #efc8da;
-  --season-panel-bg: rgba(255, 250, 242, 0.93);
-  --season-modal-bg: linear-gradient(180deg, rgba(255, 251, 245, 0.98) 0%, rgba(253, 244, 248, 0.98) 100%);
-  --season-well-bg: rgba(242, 226, 236, 0.62);
-  --season-well-bd: rgba(226, 184, 206, 0.55);
-  --season-card-bg: rgba(255, 255, 255, 0.84);
-  --season-card-bd: rgba(235, 194, 214, 0.8);
-  --season-modal-bd: rgba(236, 192, 212, 0.95);
-  --season-glow: rgba(255, 122, 168, 0.25);
-  --season-scroll: rgba(235, 118, 162, 0.42);
-  --season-scroll-hover: rgba(235, 118, 162, 0.72);
-  --season-canvas-bg: #4e9ed9;
+  --card: #f8f5efeb;
+  --fg: #1d1b28;
+  --fg-muted: #5c566e;
+  --ac: #c8527a;
+  --ac-gold: #c89b3c;
+  --chip: #f2ede4e6;
+  --bd: #d6c8bc;
+  --season-panel-bg: rgba(249, 246, 240, 0.90);
+  --season-modal-bg: linear-gradient(180deg, rgba(251, 248, 243, 0.98) 0%, rgba(243, 238, 231, 0.985) 100%);
+  --season-well-bg: rgba(232, 224, 214, 0.62);
+  --season-well-bd: rgba(186, 168, 154, 0.55);
+  --season-card-bg: rgba(255, 253, 249, 0.84);
+  --season-card-bd: rgba(196, 178, 162, 0.62);
+  --season-modal-bd: rgba(188, 168, 148, 0.78);
+  --season-glow: rgba(200, 145, 78, 0.18);
+  --season-scroll: rgba(164, 134, 118, 0.42);
+  --season-scroll-hover: rgba(164, 134, 118, 0.75);
+  --season-canvas-bg: #26486b;
   --weather-mix: transparent;
   --weather-border-mix: transparent;
   --weather-glow: transparent;
@@ -28,164 +36,169 @@
 }
 
 :root[data-season="summer"] {
-  --ac: #f59e0b;
-  --bd: #f3d184;
-  --card: #fffdf4f5;
-  --fg: #4a3820;
-  --season-panel-bg: rgba(255, 252, 238, 0.93);
-  --season-modal-bg: linear-gradient(180deg, rgba(255, 253, 244, 0.98) 0%, rgba(254, 246, 222, 0.98) 100%);
-  --season-well-bg: rgba(246, 233, 196, 0.62);
-  --season-well-bd: rgba(230, 194, 118, 0.55);
-  --season-card-bg: rgba(255, 255, 250, 0.86);
-  --season-card-bd: rgba(238, 202, 128, 0.82);
-  --season-modal-bd: rgba(242, 204, 120, 0.95);
-  --season-glow: rgba(245, 158, 11, 0.25);
-  --season-scroll: rgba(232, 154, 28, 0.44);
-  --season-scroll-hover: rgba(232, 154, 28, 0.74);
-  --season-canvas-bg: #2eb3e0;
+  --ac: #c97a16;
+  --bd: #d9c49a;
+  --card: #faf7eeeb;
+  --fg: #241d14;
+  --fg-muted: #665845;
+  --season-panel-bg: rgba(250, 247, 239, 0.90);
+  --season-modal-bg: linear-gradient(180deg, rgba(252, 249, 241, 0.98) 0%, rgba(244, 238, 224, 0.985) 100%);
+  --season-well-bg: rgba(234, 224, 200, 0.62);
+  --season-well-bd: rgba(196, 174, 128, 0.55);
+  --season-card-bg: rgba(255, 254, 249, 0.86);
+  --season-card-bd: rgba(204, 182, 134, 0.64);
+  --season-modal-bd: rgba(198, 174, 122, 0.80);
+  --season-glow: rgba(201, 138, 42, 0.20);
+  --season-scroll: rgba(186, 144, 72, 0.44);
+  --season-scroll-hover: rgba(186, 144, 72, 0.75);
+  --season-canvas-bg: #1e5778;
 }
 
 :root[data-season="autumn"] {
-  --ac: #d96b34;
-  --bd: #e5bca0;
-  --card: #fdf6eef5;
-  --fg: #4a2e22;
-  --season-panel-bg: rgba(254, 246, 235, 0.94);
-  --season-modal-bg: linear-gradient(180deg, rgba(254, 247, 238, 0.98) 0%, rgba(251, 234, 218, 0.98) 100%);
-  --season-well-bg: rgba(238, 210, 186, 0.62);
-  --season-well-bd: rgba(214, 162, 124, 0.55);
-  --season-card-bg: rgba(255, 250, 244, 0.86);
-  --season-card-bd: rgba(224, 174, 140, 0.84);
-  --season-modal-bd: rgba(226, 172, 136, 0.95);
-  --season-glow: rgba(217, 107, 52, 0.26);
-  --season-scroll: rgba(212, 106, 52, 0.44);
-  --season-scroll-hover: rgba(212, 106, 52, 0.74);
-  --season-canvas-bg: #397ca6;
+  --ac: #b85328;
+  --bd: #d2b6a0;
+  --card: #f8f2ebeb;
+  --fg: #261914;
+  --fg-muted: #684f44;
+  --season-panel-bg: rgba(249, 243, 236, 0.91);
+  --season-modal-bg: linear-gradient(180deg, rgba(251, 246, 240, 0.98) 0%, rgba(243, 231, 220, 0.985) 100%);
+  --season-well-bg: rgba(228, 208, 192, 0.62);
+  --season-well-bd: rgba(188, 150, 126, 0.55);
+  --season-card-bg: rgba(254, 250, 246, 0.86);
+  --season-card-bd: rgba(196, 158, 132, 0.65);
+  --season-modal-bd: rgba(188, 146, 118, 0.82);
+  --season-glow: rgba(184, 83, 40, 0.20);
+  --season-scroll: rgba(184, 108, 72, 0.44);
+  --season-scroll-hover: rgba(184, 108, 72, 0.75);
+  --season-canvas-bg: #234766;
 }
 
 :root[data-season="winter"] {
-  --ac: #4da3e8;
-  --bd: #bad8f2;
-  --card: #f4f9fff5;
-  --fg: #263b54;
-  --season-panel-bg: rgba(242, 249, 255, 0.93);
-  --season-modal-bg: linear-gradient(180deg, rgba(246, 251, 255, 0.98) 0%, rgba(232, 243, 255, 0.98) 100%);
-  --season-well-bg: rgba(212, 229, 248, 0.62);
-  --season-well-bd: rgba(164, 198, 235, 0.58);
-  --season-card-bg: rgba(255, 255, 255, 0.88);
-  --season-card-bd: rgba(176, 210, 242, 0.85);
-  --season-modal-bd: rgba(168, 206, 242, 0.95);
-  --season-glow: rgba(77, 163, 232, 0.25);
-  --season-scroll: rgba(84, 162, 230, 0.44);
-  --season-scroll-hover: rgba(84, 162, 230, 0.74);
-  --season-canvas-bg: #3574a3;
+  --ac: #2d7bc2;
+  --bd: #b8cadc;
+  --card: #f3f7fceb;
+  --fg: #182334;
+  --fg-muted: #4b5d76;
+  --season-panel-bg: rgba(242, 247, 253, 0.91);
+  --season-modal-bg: linear-gradient(180deg, rgba(247, 250, 255, 0.98) 0%, rgba(233, 241, 250, 0.985) 100%);
+  --season-well-bg: rgba(212, 224, 239, 0.62);
+  --season-well-bd: rgba(154, 178, 206, 0.58);
+  --season-card-bg: rgba(252, 254, 255, 0.88);
+  --season-card-bd: rgba(164, 188, 214, 0.66);
+  --season-modal-bd: rgba(152, 178, 208, 0.82);
+  --season-glow: rgba(68, 132, 198, 0.20);
+  --season-scroll: rgba(102, 146, 194, 0.44);
+  --season-scroll-hover: rgba(102, 146, 194, 0.75);
+  --season-canvas-bg: #1c3d59;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --card: #261b34f5;
-    --fg: #fdeeff;
-    --chip: #2f2240e6;
-    --bd: #6b4a7a;
-    --season-panel-bg: rgba(34, 24, 48, 0.91);
-    --season-modal-bg: linear-gradient(180deg, rgba(41, 29, 55, 0.98) 0%, rgba(31, 22, 43, 0.98) 100%);
-    --season-well-bg: rgba(23, 15, 33, 0.72);
-    --season-well-bd: rgba(107, 74, 122, 0.45);
-    --season-card-bg: rgba(255, 255, 255, 0.055);
-    --season-card-bd: rgba(114, 80, 138, 0.55);
-    --season-modal-bd: rgba(114, 80, 138, 0.9);
+    --card: #131522f2;
+    --fg: #f3f0f8;
+    --fg-muted: #a8a2bc;
+    --chip: #1b1e2ee6;
+    --bd: #403b54;
+    --season-panel-bg: rgba(15, 17, 27, 0.88);
+    --season-modal-bg: linear-gradient(180deg, rgba(21, 22, 34, 0.98) 0%, rgba(13, 14, 23, 0.99) 100%);
+    --season-well-bg: rgba(9, 10, 18, 0.72);
+    --season-well-bd: rgba(186, 158, 114, 0.22);
+    --season-card-bg: rgba(255, 255, 255, 0.045);
+    --season-card-bd: rgba(214, 186, 136, 0.24);
+    --season-modal-bd: rgba(214, 186, 136, 0.38);
+    --season-glow: rgba(216, 176, 102, 0.14);
   }
   :root:not([data-theme="light"])[data-season="summer"] {
-    --bd: #7c6234;
-    --season-panel-bg: rgba(36, 30, 22, 0.91);
-    --season-modal-bg: linear-gradient(180deg, rgba(44, 36, 24, 0.98) 0%, rgba(32, 26, 18, 0.98) 100%);
-    --season-well-bg: rgba(26, 20, 12, 0.72);
-    --season-well-bd: rgba(138, 108, 52, 0.48);
-    --season-card-bd: rgba(146, 114, 54, 0.55);
-    --season-modal-bd: rgba(154, 118, 54, 0.9);
+    --bd: #4e422b;
+    --season-panel-bg: rgba(19, 17, 15, 0.88);
+    --season-modal-bg: linear-gradient(180deg, rgba(26, 22, 18, 0.98) 0%, rgba(16, 14, 11, 0.99) 100%);
+    --season-well-bg: rgba(12, 10, 8, 0.72);
+    --season-well-bd: rgba(206, 168, 92, 0.22);
+    --season-card-bd: rgba(218, 176, 98, 0.26);
+    --season-modal-bd: rgba(224, 180, 96, 0.42);
   }
   :root:not([data-theme="light"])[data-season="autumn"] {
-    --bd: #7d4c36;
-    --season-panel-bg: rgba(42, 25, 22, 0.92);
-    --season-modal-bg: linear-gradient(180deg, rgba(50, 29, 25, 0.98) 0%, rgba(36, 20, 18, 0.98) 100%);
-    --season-well-bg: rgba(28, 16, 13, 0.72);
-    --season-well-bd: rgba(140, 82, 56, 0.48);
-    --season-card-bd: rgba(148, 86, 58, 0.58);
-    --season-modal-bd: rgba(158, 92, 62, 0.9);
+    --bd: #52362a;
+    --season-panel-bg: rgba(22, 15, 14, 0.89);
+    --season-modal-bg: linear-gradient(180deg, rgba(29, 19, 17, 0.98) 0%, rgba(18, 12, 11, 0.99) 100%);
+    --season-well-bg: rgba(14, 9, 8, 0.72);
+    --season-well-bd: rgba(196, 126, 88, 0.24);
+    --season-card-bd: rgba(208, 132, 92, 0.26);
+    --season-modal-bd: rgba(216, 136, 94, 0.42);
   }
   :root:not([data-theme="light"])[data-season="winter"] {
-    --bd: #45688c;
-    --season-panel-bg: rgba(20, 32, 48, 0.92);
-    --season-modal-bg: linear-gradient(180deg, rgba(24, 38, 58, 0.98) 0%, rgba(16, 26, 42, 0.98) 100%);
-    --season-well-bg: rgba(13, 22, 36, 0.72);
-    --season-well-bd: rgba(74, 114, 156, 0.48);
-    --season-card-bd: rgba(82, 126, 172, 0.58);
-    --season-modal-bd: rgba(88, 134, 184, 0.9);
+    --bd: #314862;
+    --season-panel-bg: rgba(12, 18, 28, 0.89);
+    --season-modal-bg: linear-gradient(180deg, rgba(16, 24, 38, 0.98) 0%, rgba(10, 15, 25, 0.99) 100%);
+    --season-well-bg: rgba(7, 11, 19, 0.74);
+    --season-well-bd: rgba(118, 168, 218, 0.24);
+    --season-card-bd: rgba(132, 182, 232, 0.26);
+    --season-modal-bd: rgba(138, 190, 240, 0.42);
   }
 }
 
-/* Weather-Reactive UI Layer (layers harmoniously on top of active Season theme) */
+/* Weather-Reactive UI Layer (harmonizes with seasonal materials) */
 :root[data-weather="sunny"] {
-  --weather-mix: rgba(255, 224, 115, 0.34);
-  --weather-border-mix: #f5b942;
-  --weather-glow: rgba(255, 208, 72, 0.28);
+  --weather-mix: rgba(235, 198, 102, 0.22);
+  --weather-border-mix: #d9a13b;
+  --weather-glow: rgba(232, 184, 68, 0.16);
 }
 :root[data-weather="drizzle"] {
-  --weather-mix: rgba(132, 182, 240, 0.38);
-  --weather-border-mix: #6ba5e6;
-  --weather-glow: rgba(96, 160, 232, 0.28);
+  --weather-mix: rgba(112, 162, 224, 0.24);
+  --weather-border-mix: #5a92d4;
+  --weather-glow: rgba(84, 146, 218, 0.18);
 }
 :root[data-weather="stardust"] {
-  --weather-mix: rgba(188, 146, 255, 0.36);
-  --weather-border-mix: #a87ef5;
-  --weather-glow: rgba(164, 118, 248, 0.3);
+  --weather-mix: rgba(154, 122, 224, 0.24);
+  --weather-border-mix: #9570df;
+  --weather-glow: rgba(146, 108, 228, 0.18);
 }
 :root[data-weather="snowy"] {
-  --weather-mix: rgba(212, 236, 255, 0.44);
-  --weather-border-mix: #8bc4f0;
-  --weather-glow: rgba(152, 212, 255, 0.32);
+  --weather-mix: rgba(190, 220, 248, 0.28);
+  --weather-border-mix: #7ab2de;
+  --weather-glow: rgba(136, 198, 246, 0.18);
 }
 :root[data-weather="aurora"] {
-  --weather-mix: rgba(122, 242, 206, 0.34);
-  --weather-border-mix: #48cca4;
-  --weather-glow: rgba(92, 232, 192, 0.3);
+  --weather-mix: rgba(92, 214, 182, 0.22);
+  --weather-border-mix: #3cb896;
+  --weather-glow: rgba(72, 206, 172, 0.18);
 }
 :root[data-weather="muffin_rain"] {
-  --weather-mix: rgba(255, 208, 162, 0.38);
-  --weather-border-mix: #eb9458;
-  --weather-glow: rgba(245, 162, 108, 0.28);
+  --weather-mix: rgba(226, 176, 134, 0.24);
+  --weather-border-mix: #d4824a;
+  --weather-glow: rgba(224, 148, 94, 0.16);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"])[data-weather="sunny"] {
-    --weather-mix: rgba(154, 112, 24, 0.36);
-    --weather-border-mix: #d4982a;
-    --weather-glow: rgba(245, 190, 64, 0.22);
+    --weather-mix: rgba(142, 104, 24, 0.22);
+    --weather-border-mix: #c9922c;
+    --weather-glow: rgba(232, 180, 64, 0.14);
   }
   :root:not([data-theme="light"])[data-weather="drizzle"] {
-    --weather-mix: rgba(42, 76, 122, 0.44);
-    --weather-border-mix: #5a94d6;
-    --weather-glow: rgba(88, 152, 224, 0.24);
+    --weather-mix: rgba(34, 66, 108, 0.28);
+    --weather-border-mix: #548bc8;
+    --weather-glow: rgba(80, 142, 212, 0.16);
   }
   :root:not([data-theme="light"])[data-weather="stardust"] {
-    --weather-mix: rgba(88, 48, 138, 0.44);
-    --weather-border-mix: #9b72eb;
-    --weather-glow: rgba(164, 116, 252, 0.26);
+    --weather-mix: rgba(76, 44, 126, 0.28);
+    --weather-border-mix: #916cd6;
+    --weather-glow: rgba(148, 108, 232, 0.16);
   }
   :root:not([data-theme="light"])[data-weather="snowy"] {
-    --weather-mix: rgba(54, 92, 132, 0.42);
-    --weather-border-mix: #82bce8;
-    --weather-glow: rgba(146, 208, 255, 0.25);
+    --weather-mix: rgba(46, 82, 118, 0.28);
+    --weather-border-mix: #72a9d4;
+    --weather-glow: rgba(132, 192, 240, 0.16);
   }
   :root:not([data-theme="light"])[data-weather="aurora"] {
-    --weather-mix: rgba(28, 92, 82, 0.42);
-    --weather-border-mix: #48cca4;
-    --weather-glow: rgba(82, 226, 186, 0.25);
+    --weather-mix: rgba(22, 82, 74, 0.28);
+    --weather-border-mix: #42b894;
+    --weather-glow: rgba(72, 208, 170, 0.16);
   }
   :root:not([data-theme="light"])[data-weather="muffin_rain"] {
-    --weather-mix: rgba(108, 62, 40, 0.4);
-    --weather-border-mix: #d68552;
-    --weather-glow: rgba(236, 152, 98, 0.22);
+    --weather-mix: rgba(98, 56, 36, 0.26);
+    --weather-border-mix: #c47a4c;
+    --weather-glow: rgba(214, 142, 92, 0.14);
   }
 }
 
@@ -198,8 +211,10 @@ html, body, #root {
   overflow: hidden;
   overscroll-behavior: none;
   background: var(--season-canvas-bg);
-  font-family: 'Nunito', ui-rounded, system-ui, sans-serif;
+  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   color: var(--fg);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   -webkit-user-select: none;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
@@ -209,17 +224,17 @@ button, [role="button"], canvas {
   touch-action: manipulation;
 }
 
-/* Custom scrollbars for cozy dialogs */
+/* Custom sleek RPG scrollbars */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
   background: var(--season-scroll);
-  border-radius: 9999px;
+  border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
   background: var(--season-scroll-hover);
@@ -233,7 +248,7 @@ button, [role="button"], canvas {
   display: none;
 }
 
-/* Safe area padding utilities for iOS / Samsung notches and gesture navigation */
+/* Safe area padding utilities for iOS / Android notches and gesture navigation */
 .pt-safe {
   padding-top: max(0px, env(safe-area-inset-top, 0px));
 }
@@ -262,16 +277,19 @@ button, [role="button"], canvas {
       max(0.85rem, env(safe-area-inset-left, 0px));
   }
 }
-@media (max-height: 540px) {
-  .storybook-modal {
-    border-width: 1.5px;
-  }
-}
 
-/* Storybook Display Serif for Titles & Mastheads */
+/* AAA Typography Scale */
 .font-display {
-  font-family: 'Fraunces', 'Nunito', Georgia, serif;
-  font-variation-settings: 'SOFT' 75, 'WONK' 1;
+  font-family: 'Cinzel', 'Fraunces', Georgia, serif;
+  letter-spacing: 0.015em;
+}
+.font-serif-poetic {
+  font-family: 'Fraunces', Georgia, serif;
+  font-variation-settings: 'SOFT' 50;
+}
+.font-mono-num {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Seasonal Accent Helpers */
@@ -285,86 +303,126 @@ button, [role="button"], canvas {
   border-color: var(--bd) !important;
 }
 
-/* Soft frosted parchment / twilight glass for HUD & Floating Controls (no backdrop-filter blur over WebGL) */
+/* ============================================================================
+   AAA GLASS & ARCHITECTURAL SURFACES
+   Crisp 1px bevel hairlines, quiet elevation, zero backdrop-filter over WebGL
+   ============================================================================ */
+
 .storybook-panel {
-  background: var(--season-panel-bg);
-  background: color-mix(in srgb, var(--season-panel-bg) 94%, var(--weather-mix) 6%);
-  border-color: var(--bd);
-  border-color: color-mix(in srgb, var(--bd) 76%, var(--weather-border-mix) 24%);
+  background: color-mix(in srgb, var(--season-panel-bg) 93%, var(--weather-mix) 7%);
+  border: 1px solid color-mix(in srgb, var(--bd) 76%, var(--weather-border-mix) 24%);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.92),
-    0 8px 22px -6px rgba(62, 41, 70, 0.28),
-    0 0 14px -4px var(--weather-glow);
-  transition: background 0.9s ease, border-color 0.9s ease, box-shadow 0.9s ease;
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 12px 28px -8px rgba(14, 12, 24, 0.34),
+    0 0 18px -6px var(--weather-glow);
+  transition: background 0.6s ease, border-color 0.6s ease, box-shadow 0.6s ease;
 }
 
-/* Primary Unified Storybook Modal Shell */
 .storybook-modal {
   background: var(--season-modal-bg);
-  border: 2px solid color-mix(in srgb, var(--season-modal-bd) 74%, var(--weather-border-mix) 26%);
+  border: 1px solid color-mix(in srgb, var(--season-modal-bd) 78%, var(--weather-border-mix) 22%);
   box-shadow:
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.96),
+    inset 0 1px 0 rgba(255, 255, 255, 0.65),
     inset 0 -1px 0 var(--season-glow),
-    0 24px 60px -14px rgba(36, 18, 52, 0.48),
-    0 0 28px -6px var(--weather-glow);
-  transition: background 0.9s ease, border-color 0.9s ease, box-shadow 0.9s ease;
+    0 28px 72px -16px rgba(10, 8, 22, 0.56),
+    0 0 32px -8px var(--weather-glow);
+  transition: background 0.6s ease, border-color 0.6s ease, box-shadow 0.6s ease;
 }
 
-/* Soft recessed container for lists & segmented tab strips */
 .storybook-well {
-  background: color-mix(in srgb, var(--season-well-bg) 86%, var(--weather-mix) 14%);
-  border: 1px solid color-mix(in srgb, var(--season-well-bd) 78%, var(--weather-border-mix) 22%);
-  transition: background 0.9s ease, border-color 0.9s ease;
+  background: color-mix(in srgb, var(--season-well-bg) 88%, var(--weather-mix) 12%);
+  border: 1px solid color-mix(in srgb, var(--season-well-bd) 80%, var(--weather-border-mix) 20%);
+  box-shadow: inset 0 1px 3px rgba(12, 10, 22, 0.08);
+  transition: background 0.6s ease, border-color 0.6s ease;
 }
 
-/* Single-border storybook item card inside modals (avoids heavy stacked borders) */
 .storybook-card {
-  background: color-mix(in srgb, var(--season-card-bg) 88%, var(--weather-mix) 12%);
-  border: 1.5px solid color-mix(in srgb, var(--season-card-bd) 74%, var(--weather-border-mix) 26%);
-  box-shadow: 0 2px 8px -3px rgba(74, 53, 80, 0.08);
-  transition: background 0.9s ease, border-color 0.9s ease, box-shadow 0.9s ease;
+  background: color-mix(in srgb, var(--season-card-bg) 90%, var(--weather-mix) 10%);
+  border: 1px solid color-mix(in srgb, var(--season-card-bd) 78%, var(--weather-border-mix) 22%);
+  box-shadow: 0 2px 10px -4px rgba(16, 14, 28, 0.14);
+  transition: background 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease, transform 0.18s ease;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .storybook-panel {
     box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.14),
-      0 12px 28px -8px rgba(10, 5, 20, 0.65);
+      inset 0 1px 0 rgba(255, 255, 255, 0.08),
+      0 14px 32px -8px rgba(4, 3, 12, 0.72),
+      0 0 20px -6px var(--weather-glow);
   }
   :root:not([data-theme="light"]) .storybook-modal {
     box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.14),
-      0 26px 64px -14px rgba(6, 2, 16, 0.78);
+      inset 0 1px 0 rgba(255, 255, 255, 0.09),
+      inset 0 -1px 0 rgba(0, 0, 0, 0.45),
+      0 32px 80px -16px rgba(2, 2, 8, 0.85),
+      0 0 34px -10px var(--weather-glow);
+  }
+  :root:not([data-theme="light"]) .storybook-well {
+    box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.38);
   }
   :root:not([data-theme="light"]) .storybook-card {
-    box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.35);
+    box-shadow: 0 4px 14px -4px rgba(0, 0, 0, 0.45);
   }
 }
 
 :root[data-theme="dark"] .storybook-panel {
-  background: rgba(34, 24, 48, 0.91);
+  background: rgba(15, 17, 27, 0.88);
+  border-color: rgba(214, 186, 136, 0.24);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    0 12px 28px -8px rgba(10, 5, 20, 0.65);
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 14px 32px -8px rgba(4, 3, 12, 0.72);
 }
 
 :root[data-theme="dark"] .storybook-modal {
-  background: linear-gradient(180deg, rgba(41, 29, 55, 0.98) 0%, rgba(31, 22, 43, 0.98) 100%);
-  border-color: rgba(114, 80, 138, 0.9);
+  background: linear-gradient(180deg, rgba(21, 22, 34, 0.98) 0%, rgba(13, 14, 23, 0.99) 100%);
+  border-color: rgba(214, 186, 136, 0.38);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    0 26px 64px -14px rgba(6, 2, 16, 0.78);
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 32px 80px -16px rgba(2, 2, 8, 0.85);
 }
 
 :root[data-theme="dark"] .storybook-well {
-  background: rgba(23, 15, 33, 0.72);
-  border-color: rgba(107, 74, 122, 0.45);
+  background: rgba(9, 10, 18, 0.72);
+  border-color: rgba(186, 158, 114, 0.22);
 }
 
 :root[data-theme="dark"] .storybook-card {
-  background: rgba(255, 255, 255, 0.055);
-  border-color: rgba(114, 80, 138, 0.55);
-  box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.35);
+  background: rgba(255, 255, 255, 0.045);
+  border-color: rgba(214, 186, 136, 0.24);
+  box-shadow: 0 4px 14px -4px rgba(0, 0, 0, 0.45);
+}
+
+@keyframes wardrobe-backdrop-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes wardrobe-modal-cozy-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.94);
+  }
+  68% {
+    opacity: 1;
+    transform: translate3d(0, -2px, 0) scale(1.008);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.wardrobe-backdrop-enter {
+  animation: wardrobe-backdrop-fade-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+#wardrobe-modal.wardrobe-modal-enter {
+  transform-origin: center center;
+  animation: wardrobe-modal-cozy-in 0.38s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -374,4 +432,3 @@ button, [role="button"], canvas {
     transition-duration: 0.01ms !important;
   }
 }
-

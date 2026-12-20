@@ -7,8 +7,17 @@
  */
 
 import * as THREE from 'three';
-import { HousePoseMode, PlayerLook } from './engine';
-import { resolveOutfitParts, resolveHairColor, resolveEyewearId } from './constants';
+import { BodyTypeId, HousePoseMode, PlayerLook } from './engine';
+import {
+  resolveOutfitParts,
+  resolveHairColor,
+  resolveHairStyleId,
+  resolveEyewearId,
+  isHumanSpecies,
+  isMaleHumanSpecies,
+  isFemaleHumanSpecies,
+  getWingStyleDef,
+} from './constants';
 import {
   CoatFinishKind,
   CompanionTexKind,
@@ -26,7 +35,11 @@ import {
   getOrCreateIrisTexture,
   getSoftShadowTexture,
 } from './mochiTextures3D';
-import { MOCHI_GEO as GEO } from './mochiGeometries3D';
+import {
+  MOCHI_GEO as GEO,
+  sampleHumanHeadSurfaceX,
+  sampleHumanHeadSurfaceZ,
+} from './mochiGeometries3D';
 
 export type MochiEmoteAnim =
   | 'idle'
@@ -77,6 +90,12 @@ export interface MochiActorOptions {
   isDiving?: boolean;
   isWingFlapping?: boolean;
   turnRate?: number; // rad/s yaw rate for smooth corner banking
+  spellCastAge?: number; // seconds since last spell cast for wand/arm sweep
+  comboAura?: number; // harmonic spell combo streak level
+  isFlying?: boolean; // explicit sky/wing flight state
+  forceShowWings?: boolean; // force wing visibility (e.g. Wardrobe Wings tab / transform)
+  wingRevealScale?: number; // 0..1.25 scale override during Winx transformation reveal
+  lowDetail?: boolean; // light CPU mode for distant/ghost actors
 }
 
 export interface HairSpringState {
@@ -103,12 +122,40 @@ export interface MochiMotionState {
   airBlend: number;
   glideBlend: number;
   diveBlend: number;
+  flyBlend: number;
+  moveBlend: number;
   turnBank: number;
   landSquash: number;
   landVel: number;
   earBounce: number;
   earBounceVel: number;
   stridePhase: number;
+  swimPhase: number;
+  flyPhase: number;
+  bodyPitch: number;
+  bodyRoll: number;
+  hipLiftY: number;
+  spinePitch: number;
+  spineYaw: number;
+  headPitch: number;
+  headRoll: number;
+  headYawPose: number;
+  legLX: number;
+  legLZ: number;
+  legRX: number;
+  legRZ: number;
+  kneeL: number;
+  kneeR: number;
+  footL: number;
+  footR: number;
+  armLX: number;
+  armLY: number;
+  armLZ: number;
+  armRX: number;
+  armRY: number;
+  armRZ: number;
+  elbowL: number;
+  elbowR: number;
   prevTime: number;
   prevAirborne: boolean;
   prevJumpVy: number;
@@ -152,60 +199,229 @@ function boostPlushColor(c: THREE.Color, satBoost = 0.16, lightShift = -0.025): 
 }
 
 /**
- * Warm Subsurface Scattering & Soft Wrap Rim Shader for plush/skin PBR materials.
- * Uses only guaranteed Three.js r187 meshphysical.glsl.js built-ins.
+ * UE5-Style Pre-Integrated Subsurface Scattering Skin & Plush Shader:
+ * Smooth wrap diffuse, warm hemoglobin/peach scatter across the light terminator,
+ * delicate grazing velvet sheen, hemisphere sky/ground bounce & translucent rim glow.
  */
-function applyPlushSSSShader(mat: THREE.Material, scatterStrength = 0.24): void {
-  const tag = `mochi_sss_v2_${scatterStrength.toFixed(2)}`;
+function applyPlushSSSShader(mat: THREE.Material, scatterStrength = 0.25): void {
+  const tag = `mochi_ue5_sss_v1_${scatterStrength.toFixed(2)}`;
   mat.customProgramCacheKey = () => tag;
   mat.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <lights_fragment_end>',
-      `#include <lights_fragment_end>
-      {
-        vec3 sN = normalize( geometryNormal );
-        vec3 sV = normalize( geometryViewDir );
-        float mochiNoV = saturate( dot( sN, sV ) );
-        float mochiRim = pow( 1.0 - mochiNoV, 2.15 );
-        float mochiBackScatter = pow( saturate( 1.0 - mochiNoV ), 1.45 ) * saturate( 0.55 - sN.y * 0.35 );
-        vec3 mochiWarmScatter = mix( diffuseColor.rgb, vec3( 1.0, 0.74, 0.8 ), 0.46 );
-        vec3 mochiPeachBounce = mix( diffuseColor.rgb, vec3( 1.0, 0.84, 0.72 ), 0.38 );
-        reflectedLight.indirectDiffuse += mochiWarmScatter * ( mochiRim * ${scatterStrength.toFixed(3)} + 0.045 );
-        reflectedLight.indirectDiffuse += mochiPeachBounce * mochiBackScatter * ${(scatterStrength * 0.34).toFixed(3)};
-        float mochiShadowLift = saturate( 1.0 - dot( reflectedLight.directDiffuse, vec3( 0.333 ) ) );
-        reflectedLight.directDiffuse += mochiWarmScatter * mochiShadowLift * ${(scatterStrength * 0.5).toFixed(3)};
-      }`
-    );
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vMochiLocalPos;\nvarying vec3 vMochiWorldN;')
+      .replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nvMochiLocalPos = transformed;\nvMochiWorldN = normalize( mat3( modelMatrix ) * objectNormal );'
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vMochiLocalPos;\nvarying vec3 vMochiWorldN;')
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+        {
+          vec3 sN = normalize( geometryNormal );
+          vec3 sV = normalize( geometryViewDir );
+          vec3 sWN = normalize( vMochiWorldN );
+          float mochiNoV = saturate( dot( sN, sV ) );
+          float directLum = dot( reflectedLight.directDiffuse, vec3( 0.299, 0.587, 0.114 ) );
+          float upGrad = clamp( sWN.y * 0.5 + 0.5, 0.0, 1.0 );
+          float heightGrad = smoothstep( -0.38, 0.42, vMochiLocalPos.y );
+          float wrapLit = smoothstep( 0.0, 0.48, directLum );
+          // Soft ruby/peach subsurface terminator scatter adapting naturally across all skin tones
+          float terminatorZone = smoothstep( 0.02, 0.22, directLum ) * ( 1.0 - smoothstep( 0.24, 0.56, directLum ) );
+          vec3 sssTint = mix( diffuseColor.rgb * vec3( 1.24, 0.62, 0.54 ), vec3( 0.96, 0.44, 0.36 ), 0.32 );
+          // Subtle cool sky / warm bounce hemisphere fill + soft cavity AO
+          float cavityAO = mix( 0.78, 1.04, clamp( heightGrad * 0.5 + upGrad * 0.5, 0.0, 1.0 ) );
+          vec3 warmBounce = mix( diffuseColor.rgb, vec3( 1.0, 0.78, 0.68 ), 0.35 ) * ( 1.0 - upGrad ) * 0.09;
+          vec3 coolFill = mix( diffuseColor.rgb, vec3( 0.66, 0.76, 0.96 ), 0.28 ) * ( 1.0 - wrapLit ) * upGrad * 0.14;
+          // Delicate grazing micro-velvet Fresnel & backlit ear/contour translucency
+          float fresnel = pow( saturate( 1.0 - mochiNoV ), 3.2 );
+          float backTrans = pow( saturate( 1.0 - mochiNoV ), 2.0 ) * ( 0.35 + 0.65 * wrapLit );
+          reflectedLight.directDiffuse *= mix( 0.92, 1.08, wrapLit );
+          reflectedLight.directDiffuse += sssTint * terminatorZone * ${(scatterStrength * 0.56).toFixed(3)};
+          reflectedLight.indirectDiffuse *= cavityAO;
+          reflectedLight.indirectDiffuse += warmBounce + coolFill;
+          reflectedLight.indirectDiffuse += mix( diffuseColor.rgb, vec3( 1.0, 0.94, 0.92 ), 0.45 ) * fresnel * ${(scatterStrength * 0.68).toFixed(3)};
+          reflectedLight.indirectDiffuse += sssTint * backTrans * ${(scatterStrength * 0.22).toFixed(3)};
+        }`
+      );
   };
 }
 
 /**
- * Dual-lobe Kajiya-Kay-inspired silky "angel-ring" hair sheen shader.
+ * UE5-Style Physically Based Fabric, Leather & Trim Shader:
+ * Continuous soft wrap lighting, grazing velvet/microfiber sheen, vertical contact AO,
+ * and refined rim light without cartoon banding.
  */
-function applyHairStrandShader(mat: THREE.Material): void {
-  mat.customProgramCacheKey = () => 'mochi_hair_aniso_v2';
+function applyOutfitToonPBRShader(mat: THREE.Material, rimStrength = 0.24): void {
+  const tag = `mochi_ue5_outfit_v1_${rimStrength.toFixed(2)}`;
+  mat.customProgramCacheKey = () => tag;
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vMochiHairLocal;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMochiHairLocal = transformed;');
+      .replace('#include <common>', '#include <common>\nvarying vec3 vMochiLocalPos;\nvarying vec3 vMochiWorldN;')
+      .replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nvMochiLocalPos = transformed;\nvMochiWorldN = normalize( mat3( modelMatrix ) * objectNormal );'
+      );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vMochiHairLocal;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vMochiLocalPos;\nvarying vec3 vMochiWorldN;')
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+        {
+          vec3 oN = normalize( geometryNormal );
+          vec3 oV = normalize( geometryViewDir );
+          vec3 oWN = normalize( vMochiWorldN );
+          float oNoV = saturate( dot( oN, oV ) );
+          float oDirectLum = dot( reflectedLight.directDiffuse, vec3( 0.299, 0.587, 0.114 ) );
+          float oLit = smoothstep( 0.0, 0.45, oDirectLum );
+          float oUp = clamp( oWN.y * 0.5 + 0.5, 0.0, 1.0 );
+          float oVertAO = mix( 0.72, 1.06, smoothstep( -0.36, 0.44, vMochiLocalPos.y ) );
+          // Grazing Charlie/velvet cloth sheen + crisp subtle rim lift
+          float oSheen = pow( saturate( 1.0 - oNoV ), 2.6 ) * ( 0.30 + 0.70 * oLit );
+          float oRim = pow( saturate( 1.0 - oNoV ), 3.8 ) * ( 0.25 + 0.75 * oUp );
+          vec3 oSheenTint = mix( diffuseColor.rgb * 1.18 + vec3( 0.08 ), vec3( 0.98, 0.96, 1.0 ), 0.42 );
+          vec3 oBounce = mix( diffuseColor.rgb, vec3( 0.68, 0.78, 0.98 ), 0.22 ) * ( 1.0 - oLit ) * oUp * 0.12;
+          reflectedLight.directDiffuse *= mix( 0.90, 1.10, oLit );
+          reflectedLight.indirectDiffuse *= oVertAO;
+          reflectedLight.indirectDiffuse += oBounce + oSheenTint * oSheen * ${(rimStrength * 0.62).toFixed(3)};
+          reflectedLight.indirectSpecular += vec3( 0.94, 0.96, 1.0 ) * oRim * ${(rimStrength * 0.32).toFixed(3)};
+        }`
+      );
+  };
+}
+
+/**
+ * UE5-Style Dual-Lobe Anisotropic Kajiya-Kay / Marschner Hair Shader:
+ * Real view-space strand-tangent highlights gliding dynamically across sculpted lock curvature,
+ * shifted primary dielectric sheen + secondary hair-tinted warm bounce lobe,
+ * deep root-to-tip ambient occlusion & sunlit translucent rim scatter.
+ */
+function applyHairStrandShader(mat: THREE.Material): void {
+  mat.customProgramCacheKey = () => 'mochi_ue5_hair_kk_v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying vec3 vMochiHairLocal;\nvarying vec3 vMochiHairTanV;\nvarying vec3 vMochiHairWorldN;\nvarying vec3 vMochiHairKeyDirV;\nvarying vec3 vMochiHairRimDirV;\nvarying vec2 vMochiHairUv;'
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vMochiHairLocal = transformed;
+        vMochiHairUv = uv;
+        vMochiHairWorldN = normalize( mat3( modelMatrix ) * objectNormal );
+        vMochiHairKeyDirV = normalize( ( viewMatrix * vec4( 0.44, 0.76, 0.48, 0.0 ) ).xyz );
+        vMochiHairRimDirV = normalize( ( viewMatrix * vec4( -0.38, 0.55, -0.74, 0.0 ) ).xyz );
+        vec3 _hairFlowObj = vec3( 0.0, -1.0, 0.0 ) - objectNormal * dot( vec3( 0.0, -1.0, 0.0 ), objectNormal );
+        if ( length( _hairFlowObj ) < 0.001 ) _hairFlowObj = vec3( 0.0, 0.0, -1.0 );
+        _hairFlowObj = normalize( _hairFlowObj );
+        vMochiHairTanV = normalize( ( modelViewMatrix * vec4( _hairFlowObj, 0.0 ) ).xyz );`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying vec3 vMochiHairLocal;\nvarying vec3 vMochiHairTanV;\nvarying vec3 vMochiHairWorldN;\nvarying vec3 vMochiHairKeyDirV;\nvarying vec3 vMochiHairRimDirV;\nvarying vec2 vMochiHairUv;'
+      )
       .replace(
         '#include <lights_fragment_end>',
         `#include <lights_fragment_end>
         {
           vec3 hN = normalize( geometryNormal );
           vec3 hV = normalize( geometryViewDir );
+          vec3 hWN = normalize( vMochiHairWorldN );
           float hNoV = saturate( dot( hN, hV ) );
-          float hPrimaryBand = smoothstep( 0.5, 0.82, 1.0 - abs( hN.y * 1.24 - 0.22 ) );
-          float hSecondaryBand = smoothstep( 0.48, 0.84, 1.0 - abs( hN.y * 1.16 + 0.08 ) );
-          float hRim = pow( 1.0 - hNoV, 2.35 );
-          float hFlow = 0.84 + 0.16 * sin( vMochiHairLocal.x * 52.0 + vMochiHairLocal.z * 36.0 );
-          vec3 hSheenPrimary = mix( diffuseColor.rgb * 1.28 + vec3( 0.25 ), vec3( 1.0, 0.98, 1.0 ), 0.62 );
-          vec3 hSheenWarm = mix( diffuseColor.rgb * 1.22, vec3( 1.0, 0.86, 0.94 ), 0.42 );
-          reflectedLight.directSpecular += hSheenPrimary * hPrimaryBand * hFlow * 0.24;
-          reflectedLight.directSpecular += hSheenWarm * hSecondaryBand * hFlow * 0.11;
-          reflectedLight.indirectSpecular += hSheenPrimary * hRim * 0.14;
+          float hLum = dot( reflectedLight.directDiffuse, vec3( 0.299, 0.587, 0.114 ) );
+          float hLitGate = smoothstep( 0.02, 0.28, hLum );
+          float hUp = clamp( hWN.y * 0.5 + 0.5, 0.0, 1.0 );
+
+          // Orthogonalized hair strand tangent in view space
+          vec3 hT = normalize( vMochiHairTanV - hN * dot( vMochiHairTanV, hN ) + vec3( 1e-4, 0.0, 0.0 ) );
+          // Organic fiber-bundle tangent shift (multi-frequency strand glint break-up, no uniform stripes)
+          float hStrandShift =
+            sin( vMochiHairUv.x * 50.265 + vMochiHairUv.y * 3.1 ) * 0.055 +
+            cos( vMochiHairUv.x * 113.09 - vMochiHairUv.y * 4.7 ) * 0.028;
+
+          // World-anchored key light half-vector in view space so angel-ring sheen glides as character turns
+          vec3 hKeyDirV = normalize( vMochiHairKeyDirV );
+          vec3 hRimDirV = normalize( vMochiHairRimDirV );
+          vec3 hHalf1 = normalize( hKeyDirV + hV );
+          vec3 hHalf2 = normalize( hRimDirV + hV );
+
+          // Dual-lobe Marschner/Kajiya-Kay specular (shifted cuticle primary + colored internal secondary)
+          vec3 hT1 = normalize( hT + hN * ( hStrandShift - 0.12 ) );
+          vec3 hT2 = normalize( hT + hN * ( hStrandShift + 0.22 ) );
+          float hDot1 = dot( hT1, hHalf1 );
+          float hDot2 = dot( hT2, hHalf1 );
+          float hSin1 = sqrt( max( 0.0, 1.0 - hDot1 * hDot1 ) );
+          float hSin2 = sqrt( max( 0.0, 1.0 - hDot2 * hDot2 ) );
+          float hPrimary = pow( hSin1, 56.0 ) * ( 0.45 + 0.55 * hLitGate );
+          float hSecondary = pow( hSin2, 18.0 ) * ( 0.35 + 0.65 * hLitGate );
+
+          // Backlit crown/tip translucency scatter
+          float hBack = pow( saturate( 1.0 - hNoV ), 2.2 ) * ( 0.25 + 0.75 * saturate( dot( hN, hHalf2 ) * 0.5 + 0.5 ) );
+          float hRootAO = mix( 0.62, 1.06, clamp( smoothstep( -0.32, 0.30, vMochiHairLocal.y ) * 0.55 + hUp * 0.45, 0.0, 1.0 ) );
+
+          vec3 hSpecPrimary = mix( diffuseColor.rgb * 1.15 + vec3( 0.48 ), vec3( 1.0, 0.98, 0.95 ), 0.65 );
+          vec3 hSpecSecondary = mix( diffuseColor.rgb * 1.65 + vec3( 0.06 ), vec3( 1.0, 0.88, 0.80 ), 0.32 );
+          vec3 hRimCol = mix( diffuseColor.rgb * 1.45, vec3( 1.0, 0.94, 0.90 ), 0.45 );
+
+          reflectedLight.directDiffuse *= mix( 0.86, 1.08, hLitGate );
+          reflectedLight.indirectDiffuse *= hRootAO;
+          reflectedLight.indirectDiffuse += hRimCol * hBack * 0.22;
+          reflectedLight.directSpecular += hSpecPrimary * hPrimary * 0.48;
+          reflectedLight.directSpecular += hSpecSecondary * hSecondary * 0.30;
+          reflectedLight.indirectSpecular += hRimCol * pow( saturate( 1.0 - hNoV ), 3.4 ) * 0.22;
+        }`
+      );
+  };
+}
+
+function createCelInkOutlineMaterial(offset = 0.0085): THREE.MeshBasicMaterial {
+  const mat = new THREE.MeshBasicMaterial({
+    color: 0x261a38,
+    side: THREE.BackSide,
+  });
+  mat.customProgramCacheKey = () => `mochi_ink_outline_v2_${offset.toFixed(4)}`;
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+      vec3 mochiOutlineN = length( normal ) > 0.0001 ? normalize( normal ) : vec3( 0.0, 1.0, 0.0 );
+      transformed += mochiOutlineN * ${offset.toFixed(4)};`
+    );
+  };
+  return mat;
+}
+
+const INK_OUTLINE_MAT = {
+  head: createCelInkOutlineMaterial(0.0062),
+  torso: createCelInkOutlineMaterial(0.0062),
+  limb: createCelInkOutlineMaterial(0.0055),
+};
+
+/**
+ * Stylized Anime Sclera Cel Shader:
+ * Soft upper-eyelid cast shadow gradient + cool nocturnal tint without losing eye clarity.
+ */
+function applyScleraCelShader(mat: THREE.Material): void {
+  mat.customProgramCacheKey = () => 'mochi_sclera_cel_v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vMochiScleraLocal;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMochiScleraLocal = transformed;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vMochiScleraLocal;')
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+        {
+          float scLum = dot( reflectedLight.directDiffuse + reflectedLight.indirectDiffuse, vec3( 0.299, 0.587, 0.114 ) );
+          float topShade = smoothstep( 0.015, 0.055, vMochiScleraLocal.y );
+          vec3 lidShadowTint = mix( vec3( 1.0 ), vec3( 0.80, 0.83, 0.96 ), topShade * 0.68 );
+          float celBright = mix( 0.86, 1.04, smoothstep( 0.12, 0.36, scLum ) );
+          reflectedLight.directDiffuse *= lidShadowTint * celBright;
+          reflectedLight.indirectDiffuse *= lidShadowTint;
         }`
       );
   };
@@ -232,7 +448,7 @@ const STATIC_MAT = {
   white: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.52 }),
   cream: new THREE.MeshStandardMaterial({ color: 0xfff8ec, roughness: 0.58 }),
   antler: new THREE.MeshStandardMaterial({ color: 0x7a5748, roughness: 0.72 }),
-  gold: new THREE.MeshStandardMaterial({ color: 0xffd23f, roughness: 0.3, metalness: 0.28 }),
+  gold: new THREE.MeshStandardMaterial({ color: 0xe6ba46, roughness: 0.24, metalness: 0.72 }),
   beakOrange: new THREE.MeshStandardMaterial({ color: 0xff9f29, roughness: 0.36 }),
   leaf: new THREE.MeshStandardMaterial({ color: 0x7bd88f, roughness: 0.48 }),
   brown: new THREE.MeshStandardMaterial({ color: 0x8b5a2b, roughness: 0.68 }),
@@ -255,8 +471,8 @@ const STATIC_MAT = {
     metalness: 0.18,
     clearcoat: 0.9,
   }),
-  frameDark: new THREE.MeshStandardMaterial({ color: 0x3b2a45, roughness: 0.32, metalness: 0.45 }),
-  frameGold: new THREE.MeshStandardMaterial({ color: 0xffd23f, roughness: 0.24, metalness: 0.65 }),
+  frameDark: new THREE.MeshStandardMaterial({ color: 0x3b2a45, roughness: 0.3, metalness: 0.52 }),
+  frameGold: new THREE.MeshStandardMaterial({ color: 0xebbf4e, roughness: 0.22, metalness: 0.74 }),
   flowerPink: new THREE.MeshStandardMaterial({ color: 0xff9ebb, roughness: 0.45 }),
   cloud: new THREE.MeshStandardMaterial({ color: 0xc8ccd9, roughness: 0.75 }),
   noseDark: new THREE.MeshStandardMaterial({ color: 0x2a1d32, roughness: 0.22, metalness: 0.08 }),
@@ -303,6 +519,31 @@ const STATIC_MAT = {
   }),
 };
 
+// Apply cohesive cel-shaded light & shadow gradient shaders to static opaque character/hat/species accents
+for (const staticKey of [
+  'pink',
+  'pinkGloss',
+  'white',
+  'cream',
+  'antler',
+  'gold',
+  'beakOrange',
+  'leaf',
+  'brown',
+  'red',
+  'navy',
+  'wiz',
+  'straw',
+  'frameDark',
+  'frameGold',
+  'flowerPink',
+  'cloud',
+  'noseDark',
+  'whisker',
+] as const) {
+  applyOutfitToonPBRShader(STATIC_MAT[staticKey], staticKey === 'gold' || staticKey === 'frameGold' ? 0.3 : 0.22);
+}
+
 function resolveCachedColor(hex: string | undefined, fallback: string, out: THREE.Color): void {
   const key = hex || fallback;
   let c = hexColorCache.get(key);
@@ -328,6 +569,7 @@ export function disposeSharedMochiTextures(): void {
 export interface MochiRig {
   root: THREE.Group;
   bodyPivot: THREE.Group;
+  spinePivot: THREE.Group;
   torsoMesh: THREE.Mesh;
   bellyMesh: THREE.Mesh;
   headGroup: THREE.Group;
@@ -335,19 +577,36 @@ export interface MochiRig {
   faceMesh: THREE.Mesh;
   leftFoot: THREE.Mesh;
   rightFoot: THREE.Mesh;
+  leftLegPivot: THREE.Group;
+  rightLegPivot: THREE.Group;
+  leftKneePivot: THREE.Group;
+  rightKneePivot: THREE.Group;
   leftLeg: THREE.Mesh;
   rightLeg: THREE.Mesh;
+  leftCalf: THREE.Mesh;
+  rightCalf: THREE.Mesh;
+  leftLegGarmentGroup: THREE.Group;
+  rightLegGarmentGroup: THREE.Group;
+  leftCalfGarmentGroup: THREE.Group;
+  rightCalfGarmentGroup: THREE.Group;
   leftArmPivot: THREE.Group;
   rightArmPivot: THREE.Group;
+  leftElbowPivot: THREE.Group;
+  rightElbowPivot: THREE.Group;
   leftArm: THREE.Mesh;
   rightArm: THREE.Mesh;
+  leftForearm: THREE.Mesh;
+  rightForearm: THREE.Mesh;
   leftSleeveGroup: THREE.Group;
   rightSleeveGroup: THREE.Group;
+  leftForearmSleeveGroup: THREE.Group;
+  rightForearmSleeveGroup: THREE.Group;
   tailGroup: THREE.Group;
   backGroup: THREE.Group;
   speciesGroup: THREE.Group;
   earGroup: THREE.Group;
   outfitGroup: THREE.Group;
+  outfitLowerGroup: THREE.Group;
   hairGroup: THREE.Group;
   hairAccGroup: THREE.Group;
   eyewearGroup: THREE.Group;
@@ -363,14 +622,14 @@ export interface MochiRig {
   headMat: THREE.MeshPhysicalMaterial;
   bellyMat: THREE.MeshStandardMaterial;
   accentMat: THREE.MeshStandardMaterial;
-  hatMat: THREE.MeshStandardMaterial;
+  hatMat: THREE.MeshPhysicalMaterial;
   hatShadeMat: THREE.MeshStandardMaterial;
   patMat: THREE.MeshStandardMaterial;
   noseMat: THREE.MeshStandardMaterial;
-  outfitSoftMat: THREE.MeshStandardMaterial;
-  outfitMat1: THREE.MeshStandardMaterial;
-  outfitMat2: THREE.MeshStandardMaterial;
-  outfitMat3: THREE.MeshStandardMaterial;
+  outfitSoftMat: THREE.MeshPhysicalMaterial;
+  outfitMat1: THREE.MeshPhysicalMaterial;
+  outfitMat2: THREE.MeshPhysicalMaterial;
+  outfitMat3: THREE.MeshPhysicalMaterial;
   hairMat: THREE.MeshPhysicalMaterial;
   hairShadeMat: THREE.MeshPhysicalMaterial;
   hairTipMat: THREE.MeshPhysicalMaterial;
@@ -449,6 +708,9 @@ export interface MochiRig {
   flightWingL?: THREE.Group;
   flightWingR?: THREE.Group;
   flightWingMat?: THREE.MeshStandardMaterial;
+  flightWingAccentMat?: THREE.MeshStandardMaterial;
+  flightWingGlowMat?: THREE.MeshStandardMaterial;
+  lastWingKey?: string;
   fishingRodGroup?: THREE.Group;
   fishingRodBasePivot?: THREE.Group;
   fishingRodMidPivot?: THREE.Group;
@@ -463,11 +725,29 @@ export interface MochiRig {
   propPokerGroup?: THREE.Group;
   propTreatGroup?: THREE.Group;
   frogLids?: THREE.Mesh[];
+  inkOutlines: THREE.Mesh[];
+  headOutlineMesh: THREE.Mesh;
   torsoBaseScale: [number, number, number];
   bellyBaseScale: [number, number, number];
   footBaseScale: [number, number, number];
   armBaseScale: [number, number, number];
   armBaseX: number;
+  hipBaseX: number;
+  torsoLenScale: number;
+  legLenScale: number;
+  armLenScale: number;
+  limbThickScale: number;
+  hipWidthScale: number;
+  spineBaseY: number;
+  shoulderBaseY: number;
+  hipBaseY: number;
+  kneeBaseY: number;
+  footBaseY: number;
+  elbowBaseY: number;
+  pivotH: number;
+  auraCenterY: number;
+  topOutBaseScale: [number, number, number];
+  lowOutBaseScale: [number, number, number];
   lastSpecKey: string;
   lastHatKey: string;
   lastHairKey: string;
@@ -482,6 +762,10 @@ export interface MochiRig {
   lastHeadTexKey: string;
   lastBellyTexKey: string;
   lastCoatFinish: string;
+  lastVisualColorKey: string;
+  lastMatAlphaKey: string;
+  subFadeMats: THREE.Material[];
+  faceFadeMats: THREE.Material[];
 }
 
 export function disposeMochiRig(rig: MochiRig): void {
@@ -519,6 +803,8 @@ export function disposeMochiRig(rig: MochiRig): void {
     rig.mouthInnerMat,
     rig.tongueMat,
     rig.flightWingMat,
+    rig.flightWingAccentMat,
+    rig.flightWingGlowMat,
     rig.highlightRing.material as THREE.Material,
     ...rig.auraOrbs.map((o) => o.material as THREE.Material),
   ];
@@ -528,7 +814,12 @@ export function disposeMochiRig(rig: MochiRig): void {
 export function createMochiRig(): MochiRig {
   const root = new THREE.Group();
   const bodyPivot = new THREE.Group();
+  bodyPivot.rotation.order = 'YXZ';
   root.add(bodyPivot);
+  const spinePivot = new THREE.Group();
+  spinePivot.rotation.order = 'YXZ';
+  spinePivot.position.set(0, 0.78, 0);
+  bodyPivot.add(spinePivot);
 
   const plushSurface = getFurSurfaceMaps('plush');
   const hairMaps = getHairSurfaceMaps();
@@ -567,10 +858,13 @@ export function createMochiRig(): MochiRig {
     roughness: 0.44,
     metalness: 0.04,
   });
-  const hatMat = new THREE.MeshStandardMaterial({
+  const hatMat = new THREE.MeshPhysicalMaterial({
     color: 0xff7aa8,
-    roughness: 0.48,
+    roughness: 0.5,
     metalness: 0.03,
+    sheen: 0.38,
+    sheenRoughness: 0.6,
+    sheenColor: new THREE.Color(0xfff4f8),
   });
   const hatShadeMat = new THREE.MeshStandardMaterial({
     color: 0xd95f89,
@@ -587,60 +881,79 @@ export function createMochiRig(): MochiRig {
     roughness: 0.26,
     metalness: 0.04,
   });
-  const outfitSoftMat = new THREE.MeshStandardMaterial({
+  const outfitSoftMat = new THREE.MeshPhysicalMaterial({
     color: 0xffb3cc,
     roughness: 0.56,
     metalness: 0.02,
+    sheen: 0.42,
+    sheenRoughness: 0.62,
+    sheenColor: new THREE.Color(0xfff4f8),
   });
-  const outfitMat1 = new THREE.MeshStandardMaterial({
+  const outfitMat1 = new THREE.MeshPhysicalMaterial({
     color: 0xff7aa8,
-    roughness: 0.62,
+    roughness: 0.6,
     metalness: 0.02,
+    sheen: 0.38,
+    sheenRoughness: 0.6,
+    sheenColor: new THREE.Color(0xfff4f8),
   });
-  const outfitMat2 = new THREE.MeshStandardMaterial({
+  const outfitMat2 = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
-    roughness: 0.62,
+    roughness: 0.6,
     metalness: 0.02,
+    sheen: 0.36,
+    sheenRoughness: 0.6,
+    sheenColor: new THREE.Color(0xfff8fa),
   });
-  const outfitMat3 = new THREE.MeshStandardMaterial({
+  const outfitMat3 = new THREE.MeshPhysicalMaterial({
     color: 0x5c4338,
-    roughness: 0.54,
-    metalness: 0.05,
+    roughness: 0.46,
+    metalness: 0.08,
+    clearcoat: 0.18,
+    clearcoatRoughness: 0.34,
+    sheen: 0.2,
+    sheenRoughness: 0.55,
   });
   const hairMat = new THREE.MeshPhysicalMaterial({
     color: 0x6e473b,
     map: hairMaps.map,
     bumpMap: hairMaps.bumpMap,
-    bumpScale: 0.004,
+    bumpScale: 0.0068,
     roughnessMap: hairMaps.roughnessMap,
-    roughness: 0.5,
-    metalness: 0.02,
-    sheen: 0.35,
-    sheenRoughness: 0.42,
+    roughness: 0.34,
+    metalness: 0.04,
+    clearcoat: 0.24,
+    clearcoatRoughness: 0.24,
+    sheen: 0.52,
+    sheenRoughness: 0.36,
     sheenColor: new THREE.Color(0xfff5fa),
   });
   const hairShadeMat = new THREE.MeshPhysicalMaterial({
-    color: 0x55352c,
+    color: 0x5f3c32,
     map: hairMaps.map,
     bumpMap: hairMaps.bumpMap,
-    bumpScale: 0.004,
+    bumpScale: 0.0072,
     roughnessMap: hairMaps.roughnessMap,
-    roughness: 0.54,
-    metalness: 0.02,
-    sheen: 0.28,
-    sheenRoughness: 0.48,
-    sheenColor: new THREE.Color(0xf6eaf2),
+    roughness: 0.36,
+    metalness: 0.03,
+    clearcoat: 0.22,
+    clearcoatRoughness: 0.26,
+    sheen: 0.48,
+    sheenRoughness: 0.38,
+    sheenColor: new THREE.Color(0xf8eef4),
   });
   const hairTipMat = new THREE.MeshPhysicalMaterial({
     color: 0xff8fb8,
     map: hairMaps.map,
     bumpMap: hairMaps.bumpMap,
-    bumpScale: 0.004,
+    bumpScale: 0.0062,
     roughnessMap: hairMaps.roughnessMap,
-    roughness: 0.46,
-    metalness: 0.03,
-    sheen: 0.4,
-    sheenRoughness: 0.4,
+    roughness: 0.30,
+    metalness: 0.05,
+    clearcoat: 0.28,
+    clearcoatRoughness: 0.22,
+    sheen: 0.58,
+    sheenRoughness: 0.32,
     sheenColor: new THREE.Color(0xfff5fa),
   });
   const hairAccMat = new THREE.MeshStandardMaterial({
@@ -662,9 +975,9 @@ export function createMochiRig(): MochiRig {
     opacity: 0.72,
   });
   const jewelryMat = new THREE.MeshStandardMaterial({
-    color: 0xffd23f,
-    roughness: 0.22,
-    metalness: 0.65,
+    color: 0xe6ba46,
+    roughness: 0.2,
+    metalness: 0.78,
   });
   const darkMat = new THREE.MeshStandardMaterial({
     color: 0xd984a0,
@@ -684,9 +997,22 @@ export function createMochiRig(): MochiRig {
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
-  applyPlushSSSShader(mainMat, 0.22);
-  applyPlushSSSShader(headMat, 0.24);
-  applyPlushSSSShader(bellyMat, 0.16);
+  applyPlushSSSShader(mainMat, 0.25);
+  applyPlushSSSShader(headMat, 0.26);
+  applyPlushSSSShader(bellyMat, 0.18);
+  applyPlushSSSShader(patMat, 0.22);
+  applyOutfitToonPBRShader(noseMat, 0.26);
+  applyOutfitToonPBRShader(outfitMat1, 0.26);
+  applyOutfitToonPBRShader(outfitMat2, 0.24);
+  applyOutfitToonPBRShader(outfitMat3, 0.2);
+  applyOutfitToonPBRShader(outfitSoftMat, 0.25);
+  applyOutfitToonPBRShader(hatMat, 0.26);
+  applyOutfitToonPBRShader(hatShadeMat, 0.2);
+  applyOutfitToonPBRShader(accentMat, 0.24);
+  applyOutfitToonPBRShader(darkMat, 0.18);
+  applyOutfitToonPBRShader(hairAccMat, 0.24);
+  applyOutfitToonPBRShader(eyewearMat, 0.28);
+  applyOutfitToonPBRShader(jewelryMat, 0.32);
   applyHairStrandShader(hairMat);
   applyHairStrandShader(hairShadeMat);
   applyHairStrandShader(hairTipMat);
@@ -705,14 +1031,16 @@ export function createMochiRig(): MochiRig {
     roughness: 0.22,
     metalness: 0.0,
   });
+  applyScleraCelShader(scleraMat);
   const corneaMat = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
-    roughness: 0.04,
+    roughness: 0.025,
     metalness: 0.0,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.04,
+    clearcoatRoughness: 0.025,
+    reflectivity: 1.0,
     transparent: true,
-    opacity: 0.16,
+    opacity: 0.22,
     depthWrite: false,
   });
   const irisMatL = new THREE.MeshStandardMaterial({
@@ -749,6 +1077,7 @@ export function createMochiRig(): MochiRig {
     roughness: 0.56,
     metalness: 0.02,
   });
+  applyOutfitToonPBRShader(browMat, 0.16);
   const lipMat = new THREE.MeshPhysicalMaterial({
     color: 0xff5e95,
     roughness: 0.2,
@@ -768,6 +1097,7 @@ export function createMochiRig(): MochiRig {
     roughness: 0.26,
     clearcoat: 0.55,
   });
+  applyPlushSSSShader(tongueMat, 0.18);
 
   const shadowMesh = new THREE.Mesh(GEO.shadow, shadowMat);
   shadowMesh.position.y = 0.02;
@@ -787,57 +1117,111 @@ export function createMochiRig(): MochiRig {
   highlightRing.visible = false;
   root.add(highlightRing);
 
+  const inkOutlines: THREE.Mesh[] = [];
+  const attachInkOutline = (host: THREE.Mesh, mat: THREE.MeshBasicMaterial): THREE.Mesh => {
+    const out = new THREE.Mesh(host.geometry, mat);
+    out.castShadow = false;
+    out.receiveShadow = false;
+    host.add(out);
+    inkOutlines.push(out);
+    return out;
+  };
+
   const torsoMesh = new THREE.Mesh(GEO.torso, mainMat);
-  torsoMesh.position.y = 0.37;
-  torsoMesh.scale.set(1.06, 0.94, 0.96);
+  torsoMesh.position.y = 0.16;
+  torsoMesh.scale.set(0.78, 1.04, 0.74);
   torsoMesh.castShadow = true;
   torsoMesh.receiveShadow = true;
-  bodyPivot.add(torsoMesh);
+  spinePivot.add(torsoMesh);
 
   const bellyMesh = new THREE.Mesh(GEO.belly, bellyMat);
-  bellyMesh.position.set(0, 0.34, 0.155);
-  bellyMesh.scale.set(0.92, 0.84, 0.68);
-  bodyPivot.add(bellyMesh);
+  bellyMesh.position.set(0, 0.12, 0.115);
+  bellyMesh.scale.set(0.64, 0.76, 0.5);
+  bellyMesh.receiveShadow = true;
+  spinePivot.add(bellyMesh);
+
+  // Articulated Hip -> Thigh -> Knee -> Calf -> Ankle/Foot kinematic chains
+  const leftLegPivot = new THREE.Group();
+  leftLegPivot.position.set(-0.108, 0.71, 0.01);
+  bodyPivot.add(leftLegPivot);
+
+  const rightLegPivot = new THREE.Group();
+  rightLegPivot.position.set(0.108, 0.71, 0.01);
+  bodyPivot.add(rightLegPivot);
 
   const leftLeg = new THREE.Mesh(GEO.leg, mainMat);
-  leftLeg.position.set(-0.145, 0.165, 0.02);
   leftLeg.castShadow = true;
-  bodyPivot.add(leftLeg);
+  leftLeg.receiveShadow = true;
+  leftLegPivot.add(leftLeg);
 
   const rightLeg = new THREE.Mesh(GEO.leg, mainMat);
-  rightLeg.position.set(0.145, 0.165, 0.02);
   rightLeg.castShadow = true;
-  bodyPivot.add(rightLeg);
+  rightLeg.receiveShadow = true;
+  rightLegPivot.add(rightLeg);
+
+  const leftLegGarmentGroup = new THREE.Group();
+  leftLegPivot.add(leftLegGarmentGroup);
+
+  const rightLegGarmentGroup = new THREE.Group();
+  rightLegPivot.add(rightLegGarmentGroup);
+
+  const leftKneePivot = new THREE.Group();
+  leftKneePivot.position.set(0, -0.3, 0);
+  leftLegPivot.add(leftKneePivot);
+
+  const rightKneePivot = new THREE.Group();
+  rightKneePivot.position.set(0, -0.3, 0);
+  rightLegPivot.add(rightKneePivot);
+
+  const leftCalf = new THREE.Mesh(GEO.calf, mainMat);
+  leftCalf.castShadow = true;
+  leftCalf.receiveShadow = true;
+  leftKneePivot.add(leftCalf);
+
+  const rightCalf = new THREE.Mesh(GEO.calf, mainMat);
+  rightCalf.castShadow = true;
+  rightCalf.receiveShadow = true;
+  rightKneePivot.add(rightCalf);
+
+  const leftCalfGarmentGroup = new THREE.Group();
+  leftKneePivot.add(leftCalfGarmentGroup);
+
+  const rightCalfGarmentGroup = new THREE.Group();
+  rightKneePivot.add(rightCalfGarmentGroup);
 
   const leftFoot = new THREE.Mesh(GEO.foot, mainMat);
-  leftFoot.position.set(-0.145, 0.086, 0.04);
-  leftFoot.scale.set(1, 0.72, 1.32);
+  leftFoot.position.set(0, -0.345, 0.028);
+  leftFoot.scale.set(0.82, 0.68, 1.08);
   leftFoot.castShadow = true;
-  bodyPivot.add(leftFoot);
+  leftFoot.receiveShadow = true;
+  leftKneePivot.add(leftFoot);
 
   const rightFoot = new THREE.Mesh(GEO.foot, mainMat);
-  rightFoot.position.set(0.145, 0.086, 0.04);
-  rightFoot.scale.set(1, 0.72, 1.32);
+  rightFoot.position.set(0, -0.345, 0.028);
+  rightFoot.scale.set(0.82, 0.68, 1.08);
   rightFoot.castShadow = true;
-  bodyPivot.add(rightFoot);
+  rightFoot.receiveShadow = true;
+  rightKneePivot.add(rightFoot);
 
-  // Anatomical Shoulder Pivots so arms swing smoothly around shoulder sockets!
+  // Articulated Shoulder -> Upper Arm -> Elbow -> Forearm/Hand kinematic chains (child of spinePivot for realistic upper-body torsion)
   const leftArmPivot = new THREE.Group();
-  leftArmPivot.position.set(-0.282, 0.485, 0.02);
-  leftArmPivot.rotation.z = -0.34;
-  bodyPivot.add(leftArmPivot);
+  leftArmPivot.position.set(-0.194, 0.33, 0.01);
+  leftArmPivot.rotation.z = -0.2;
+  spinePivot.add(leftArmPivot);
 
   const rightArmPivot = new THREE.Group();
-  rightArmPivot.position.set(0.282, 0.485, 0.02);
-  rightArmPivot.rotation.z = 0.34;
-  bodyPivot.add(rightArmPivot);
+  rightArmPivot.position.set(0.194, 0.33, 0.01);
+  rightArmPivot.rotation.z = 0.2;
+  spinePivot.add(rightArmPivot);
 
   const leftArm = new THREE.Mesh(GEO.arm, mainMat);
   leftArm.castShadow = true;
+  leftArm.receiveShadow = true;
   leftArmPivot.add(leftArm);
 
   const rightArm = new THREE.Mesh(GEO.arm, mainMat);
   rightArm.castShadow = true;
+  rightArm.receiveShadow = true;
   rightArmPivot.add(rightArm);
 
   const leftSleeveGroup = new THREE.Group();
@@ -846,25 +1230,52 @@ export function createMochiRig(): MochiRig {
   const rightSleeveGroup = new THREE.Group();
   rightArmPivot.add(rightSleeveGroup);
 
+  const leftElbowPivot = new THREE.Group();
+  leftElbowPivot.position.set(0, -0.225, 0);
+  leftArmPivot.add(leftElbowPivot);
+
+  const rightElbowPivot = new THREE.Group();
+  rightElbowPivot.position.set(0, -0.225, 0);
+  rightArmPivot.add(rightElbowPivot);
+
+  const leftForearm = new THREE.Mesh(GEO.forearm, mainMat);
+  leftForearm.castShadow = true;
+  leftForearm.receiveShadow = true;
+  leftElbowPivot.add(leftForearm);
+
+  const rightForearm = new THREE.Mesh(GEO.forearm, mainMat);
+  rightForearm.castShadow = true;
+  rightForearm.receiveShadow = true;
+  rightElbowPivot.add(rightForearm);
+
+  const leftForearmSleeveGroup = new THREE.Group();
+  leftElbowPivot.add(leftForearmSleeveGroup);
+
+  const rightForearmSleeveGroup = new THREE.Group();
+  rightElbowPivot.add(rightForearmSleeveGroup);
+
   const tailGroup = new THREE.Group();
-  tailGroup.position.set(0, 0.24, -0.27);
+  tailGroup.position.set(0, 0.74, -0.18);
   bodyPivot.add(tailGroup);
 
   const backGroup = new THREE.Group();
-  bodyPivot.add(backGroup);
+  backGroup.position.y = -0.22;
+  spinePivot.add(backGroup);
 
   const headGroup = new THREE.Group();
-  headGroup.position.y = 0.875;
-  bodyPivot.add(headGroup);
+  headGroup.position.y = 0.6;
+  headGroup.scale.setScalar(0.57);
+  spinePivot.add(headGroup);
 
   const headMesh = new THREE.Mesh(GEO.head, headMat);
-  headMesh.scale.set(1.08, 0.98, 1.0);
+  headMesh.scale.set(1.0, 1.01, 1.0);
   headMesh.castShadow = true;
   headMesh.receiveShadow = true;
+  const headOutlineMesh = attachInkOutline(headMesh, INK_OUTLINE_MAT.head);
   headGroup.add(headMesh);
 
   const faceMesh = new THREE.Mesh(GEO.facePlane, faceMat);
-  faceMesh.scale.set(1.08, 0.98, 1.0);
+  faceMesh.scale.set(1.0, 1.01, 1.0);
   headGroup.add(faceMesh);
 
   // Pooled True 3D Multi-Layered Face Assembly (eyes, irises, corneas, blinking lids, lashes, brows, 3D lips/mouth)
@@ -1002,18 +1413,24 @@ export function createMochiRig(): MochiRig {
   headGroup.add(eyewearGroup);
 
   const outfitGroup = new THREE.Group();
-  bodyPivot.add(outfitGroup);
+  outfitGroup.position.set(0, -0.22, 0);
+  spinePivot.add(outfitGroup);
+
+  const outfitLowerGroup = new THREE.Group();
+  outfitLowerGroup.position.set(0, 0.56, 0);
+  bodyPivot.add(outfitLowerGroup);
 
   const neckAccGroup = new THREE.Group();
-  bodyPivot.add(neckAccGroup);
+  neckAccGroup.position.set(0, -0.78, 0);
+  spinePivot.add(neckAccGroup);
 
   const leftShoeGroup = new THREE.Group();
   leftShoeGroup.position.copy(leftFoot.position);
-  bodyPivot.add(leftShoeGroup);
+  leftKneePivot.add(leftShoeGroup);
 
   const rightShoeGroup = new THREE.Group();
   rightShoeGroup.position.copy(rightFoot.position);
-  bodyPivot.add(rightShoeGroup);
+  rightKneePivot.add(rightShoeGroup);
 
   const hatGroup = new THREE.Group();
   hatGroup.position.set(0, 0.39, 0);
@@ -1034,50 +1451,49 @@ export function createMochiRig(): MochiRig {
   }
 
   const flightWingsGroup = new THREE.Group();
-  flightWingsGroup.position.set(0, 0.38, -0.34);
+  flightWingsGroup.position.set(0, 0.24, -0.17);
   flightWingsGroup.visible = false;
   const flightWingMat = new THREE.MeshStandardMaterial({
-    color: 0xf4fbff,
+    color: 0xf6fcff,
     emissive: 0x8fd5ff,
-    emissiveIntensity: 0.48,
-    roughness: 0.25,
+    emissiveIntensity: 0.42,
+    roughness: 0.22,
+    metalness: 0.08,
     transparent: true,
-    opacity: 0.88,
+    opacity: 0.9,
+    side: THREE.DoubleSide,
+  });
+  const flightWingAccentMat = new THREE.MeshStandardMaterial({
+    color: 0x9eeeff,
+    emissive: 0x8fd5ff,
+    emissiveIntensity: 0.28,
+    roughness: 0.26,
+    metalness: 0.16,
+    transparent: true,
+    opacity: 0.95,
+    side: THREE.DoubleSide,
+  });
+  const flightWingGlowMat = new THREE.MeshStandardMaterial({
+    color: 0x8fd5ff,
+    emissive: 0x8fd5ff,
+    emissiveIntensity: 0.95,
+    roughness: 0.18,
+    metalness: 0.1,
+    transparent: true,
+    opacity: 0.92,
+    side: THREE.DoubleSide,
   });
   const flightWingL = new THREE.Group();
   const flightWingR = new THREE.Group();
-  flightWingL.position.set(-0.14, 0, 0);
-  flightWingR.position.set(0.14, 0, 0);
-  for (const [wg, k] of [
-    [flightWingL, -1],
-    [flightWingR, 1],
-  ] as const) {
-    const primary = new THREE.Mesh(GEO.wingPetal, flightWingMat);
-    primary.position.set(k * 0.34, 0.16, -0.04);
-    primary.rotation.set(0.18, k * 0.28, -k * 0.36);
-    primary.scale.set(2.1, 1.15, 0.24);
-    wg.add(primary);
-    const mid = new THREE.Mesh(GEO.wingPetal, flightWingMat);
-    mid.position.set(k * 0.28, 0.02, -0.06);
-    mid.rotation.set(0.14, k * 0.25, -k * 0.12);
-    mid.scale.set(1.75, 0.95, 0.22);
-    wg.add(mid);
-    const low = new THREE.Mesh(GEO.wingPetal, flightWingMat);
-    low.position.set(k * 0.2, -0.1, -0.05);
-    low.rotation.set(0.1, k * 0.2, k * 0.24);
-    low.scale.set(1.3, 0.72, 0.2);
-    wg.add(low);
-    const tuft = new THREE.Mesh(GEO.pom, flightWingMat);
-    tuft.position.set(k * 0.1, 0.06, 0.01);
-    tuft.scale.set(1.15, 0.95, 0.85);
-    wg.add(tuft);
-    flightWingsGroup.add(wg);
-  }
-  bodyPivot.add(flightWingsGroup);
+  flightWingL.position.set(-0.12, 0.02, 0);
+  flightWingR.position.set(0.12, 0.02, 0);
+  flightWingsGroup.add(flightWingL);
+  flightWingsGroup.add(flightWingR);
+  spinePivot.add(flightWingsGroup);
 
   // Segmented 3D Fishing Rod (hidden unless fishing pose active)
   const fishingRodGroup = new THREE.Group();
-  fishingRodGroup.position.set(0.11, 0.34, 0.27);
+  fishingRodGroup.position.set(0.11, -0.24, 0.26);
   fishingRodGroup.visible = false;
   const fishingRodBasePivot = new THREE.Group();
   fishingRodGroup.add(fishingRodBasePivot);
@@ -1137,11 +1553,11 @@ export function createMochiRig(): MochiRig {
   fishingRodTipMarker.position.set(0, -0.015, 0.545);
   fishingRodTipPivot.add(fishingRodTipMarker);
 
-  bodyPivot.add(fishingRodGroup);
+  spinePivot.add(fishingRodGroup);
 
   // Pooled 3D Handheld House Props (toggled via .visible — zero GC allocation at runtime!)
   const propBookGroup = new THREE.Group();
-  propBookGroup.position.set(0, 0.41, 0.34);
+  propBookGroup.position.set(0, 0.18, 0.32);
   propBookGroup.rotation.x = -0.42;
   propBookGroup.visible = false;
   const bookCoverL = new THREE.Mesh(GEO.propBookCover, STATIC_MAT.wiz);
@@ -1157,20 +1573,20 @@ export function createMochiRig(): MochiRig {
   bookPageR.position.set(0.078, 0.008, 0.014);
   bookPageR.rotation.y = -0.28;
   propBookGroup.add(bookCoverL, bookCoverR, bookPageL, bookPageR);
-  bodyPivot.add(propBookGroup);
+  spinePivot.add(propBookGroup);
 
   const propBrushGroup = new THREE.Group();
-  propBrushGroup.position.set(0, -0.21, 0.06);
+  propBrushGroup.position.set(0, -0.22, 0.048);
   propBrushGroup.visible = false;
   const brushHandle = new THREE.Mesh(GEO.propBrushHandle, STATIC_MAT.rodWood);
   brushHandle.position.set(0, 0, 0.08);
   const brushTip = new THREE.Mesh(GEO.propBrushTip, STATIC_MAT.flowerPink);
   brushTip.position.set(0, 0, 0.24);
   propBrushGroup.add(brushHandle, brushTip);
-  rightArmPivot.add(propBrushGroup);
+  rightElbowPivot.add(propBrushGroup);
 
   const propPaletteGroup = new THREE.Group();
-  propPaletteGroup.position.set(0, -0.2, 0.08);
+  propPaletteGroup.position.set(0, -0.21, 0.068);
   propPaletteGroup.rotation.set(0.28, 0, 0);
   propPaletteGroup.visible = false;
   const paletteBoard = new THREE.Mesh(GEO.propPaletteDisc, STATIC_MAT.rodCork);
@@ -1181,10 +1597,10 @@ export function createMochiRig(): MochiRig {
   const dab3 = new THREE.Mesh(GEO.propPaletteDab, STATIC_MAT.glass);
   dab3.position.set(0.02, 0.018, 0.06);
   propPaletteGroup.add(paletteBoard, dab1, dab2, dab3);
-  leftArmPivot.add(propPaletteGroup);
+  leftElbowPivot.add(propPaletteGroup);
 
   const propCanGroup = new THREE.Group();
-  propCanGroup.position.set(0.02, -0.22, 0.14);
+  propCanGroup.position.set(0.02, -0.23, 0.12);
   propCanGroup.visible = false;
   const canBody = new THREE.Mesh(GEO.propCanBody, STATIC_MAT.rodBrass);
   const canSpout = new THREE.Mesh(GEO.propCanSpout, STATIC_MAT.rodBrass);
@@ -1194,41 +1610,71 @@ export function createMochiRig(): MochiRig {
   canHandle.position.set(0, 0.08, -0.04);
   canHandle.rotation.y = Math.PI / 2;
   propCanGroup.add(canBody, canSpout, canHandle);
-  rightArmPivot.add(propCanGroup);
+  rightElbowPivot.add(propCanGroup);
 
   const propCupGroup = new THREE.Group();
-  propCupGroup.position.set(0, -0.21, 0.08);
+  propCupGroup.position.set(0, -0.22, 0.068);
   propCupGroup.visible = false;
   const cupOuter = new THREE.Mesh(GEO.propCupBody, STATIC_MAT.leaf);
   const cupRim = new THREE.Mesh(GEO.propPaletteDab, STATIC_MAT.cream);
   cupRim.scale.set(2.2, 0.4, 2.2);
   cupRim.position.y = 0.042;
   propCupGroup.add(cupOuter, cupRim);
-  rightArmPivot.add(propCupGroup);
+  rightElbowPivot.add(propCupGroup);
 
   const propPokerGroup = new THREE.Group();
-  propPokerGroup.position.set(0, -0.21, 0.08);
+  propPokerGroup.position.set(0, -0.22, 0.068);
   propPokerGroup.visible = false;
   const pokerShaft = new THREE.Mesh(GEO.propPokerShaft, STATIC_MAT.frameGold);
   pokerShaft.position.set(0, 0, 0.22);
   const pokerTip = new THREE.Mesh(GEO.rodGuide, STATIC_MAT.frameDark);
   pokerTip.position.set(0, 0, 0.45);
   propPokerGroup.add(pokerShaft, pokerTip);
-  rightArmPivot.add(propPokerGroup);
+  rightElbowPivot.add(propPokerGroup);
 
   const propTreatGroup = new THREE.Group();
-  propTreatGroup.position.set(0, -0.21, 0.08);
+  propTreatGroup.position.set(0, -0.22, 0.068);
   propTreatGroup.visible = false;
   const treatCup = new THREE.Mesh(GEO.propCupBody, STATIC_MAT.cream);
   treatCup.scale.set(0.85, 0.85, 0.85);
   const treatBerry = new THREE.Mesh(GEO.propTreatBerry, STATIC_MAT.red);
   treatBerry.position.y = 0.055;
   propTreatGroup.add(treatCup, treatBerry);
-  rightArmPivot.add(propTreatGroup);
+  rightElbowPivot.add(propTreatGroup);
+
+  const subFadeMats: THREE.Material[] = [
+    bellyMat,
+    accentMat,
+    hatMat,
+    hatShadeMat,
+    patMat,
+    noseMat,
+    outfitSoftMat,
+    outfitMat1,
+    outfitMat2,
+    outfitMat3,
+    hairMat,
+    hairShadeMat,
+    hairTipMat,
+    hairAccMat,
+    eyewearMat,
+    jewelryMat,
+  ];
+  const faceFadeMats: THREE.Material[] = [
+    scleraMat,
+    lidMat,
+    lashMat,
+    browMat,
+    irisMatL,
+    irisMatR,
+    mouthInnerMat,
+    tongueMat,
+  ];
 
   return {
     root,
     bodyPivot,
+    spinePivot,
     torsoMesh,
     bellyMesh,
     headGroup,
@@ -1236,19 +1682,36 @@ export function createMochiRig(): MochiRig {
     faceMesh,
     leftFoot,
     rightFoot,
+    leftLegPivot,
+    rightLegPivot,
+    leftKneePivot,
+    rightKneePivot,
     leftLeg,
     rightLeg,
+    leftCalf,
+    rightCalf,
+    leftLegGarmentGroup,
+    rightLegGarmentGroup,
+    leftCalfGarmentGroup,
+    rightCalfGarmentGroup,
     leftArmPivot,
     rightArmPivot,
+    leftElbowPivot,
+    rightElbowPivot,
     leftArm,
     rightArm,
+    leftForearm,
+    rightForearm,
     leftSleeveGroup,
     rightSleeveGroup,
+    leftForearmSleeveGroup,
+    rightForearmSleeveGroup,
     tailGroup,
     backGroup,
     speciesGroup,
     earGroup,
     outfitGroup,
+    outfitLowerGroup,
     hairGroup,
     hairAccGroup,
     eyewearGroup,
@@ -1364,12 +1827,40 @@ export function createMochiRig(): MochiRig {
       airBlend: 0,
       glideBlend: 0,
       diveBlend: 0,
+      flyBlend: 0,
+      moveBlend: 0,
       turnBank: 0,
       landSquash: 0,
       landVel: 0,
       earBounce: 0,
       earBounceVel: 0,
       stridePhase: 0,
+      swimPhase: 0,
+      flyPhase: 0,
+      bodyPitch: 0,
+      bodyRoll: 0,
+      hipLiftY: 0,
+      spinePitch: 0,
+      spineYaw: 0,
+      headPitch: 0,
+      headRoll: 0,
+      headYawPose: 0,
+      legLX: 0,
+      legLZ: -0.03,
+      legRX: 0,
+      legRZ: 0.03,
+      kneeL: 0.05,
+      kneeR: 0.05,
+      footL: 0,
+      footR: 0,
+      armLX: 0,
+      armLY: 0,
+      armLZ: -0.22,
+      armRX: 0,
+      armRY: 0,
+      armRZ: 0.22,
+      elbowL: -0.2,
+      elbowR: -0.2,
       prevTime: 0,
       prevAirborne: false,
       prevJumpVy: 0,
@@ -1381,6 +1872,9 @@ export function createMochiRig(): MochiRig {
     flightWingL,
     flightWingR,
     flightWingMat,
+    flightWingAccentMat,
+    flightWingGlowMat,
+    lastWingKey: '',
     fishingRodGroup,
     fishingRodBasePivot,
     fishingRodMidPivot,
@@ -1395,11 +1889,29 @@ export function createMochiRig(): MochiRig {
     propPokerGroup,
     propTreatGroup,
     frogLids: undefined,
-    torsoBaseScale: [1.06, 0.94, 0.96],
-    bellyBaseScale: [0.95, 0.86, 0.72],
-    footBaseScale: [1, 0.72, 1.32],
-    armBaseScale: [1, 1, 1],
-    armBaseX: 0.282,
+    inkOutlines,
+    headOutlineMesh,
+    torsoBaseScale: [0.78, 1.04, 0.74],
+    bellyBaseScale: [0.64, 0.76, 0.5],
+    footBaseScale: [0.82, 0.68, 1.08],
+    armBaseScale: [0.92, 1.0, 0.92],
+    armBaseX: 0.194,
+    hipBaseX: 0.108,
+    torsoLenScale: 1,
+    legLenScale: 1,
+    armLenScale: 1,
+    limbThickScale: 1,
+    hipWidthScale: 1,
+    spineBaseY: 0.78,
+    shoulderBaseY: 0.33,
+    hipBaseY: 0.71,
+    kneeBaseY: -0.3,
+    footBaseY: -0.345,
+    elbowBaseY: -0.225,
+    pivotH: 0.68,
+    auraCenterY: 0.72,
+    topOutBaseScale: [0.76, 1.04, 0.76],
+    lowOutBaseScale: [0.76, 1.04, 0.76],
     lastSpecKey: '',
     lastHatKey: '',
     lastHairKey: '',
@@ -1414,6 +1926,10 @@ export function createMochiRig(): MochiRig {
     lastHeadTexKey: '',
     lastBellyTexKey: '',
     lastCoatFinish: '',
+    lastVisualColorKey: '',
+    lastMatAlphaKey: '',
+    subFadeMats,
+    faceFadeMats,
   };
 }
 
@@ -1423,12 +1939,137 @@ function clearGroup(g: THREE.Object3D): void {
   }
 }
 
+function enableCharacterShadowReceiving(g: THREE.Object3D): void {
+  g.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (!m.isMesh) return;
+    const mat = m.material as THREE.Material | undefined;
+    if (mat && !mat.transparent) {
+      m.receiveShadow = true;
+    }
+  });
+}
+
 /**
  * Rebuilds authentic 3D species anatomy across all 12 Mochi animal species:
  * sculpted muzzles, noses, dual-part 3D beaks, top frog eyeballs, feathered gills,
  * antlers, swept dragon/owl wings, flippers, webbed feet, curved tails, and 3D eyewear.
  */
-function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number): void {
+interface RigProportionProfile {
+  torsoX: number;
+  torsoY: number;
+  torsoZ: number;
+  shoulderX: number;
+  hipX: number;
+  hipZ: number;
+  torsoLen: number;
+  legLen: number;
+  armLen: number;
+  limbThick: number;
+  headScale: number;
+}
+
+function computeRigProportions(sp: string, bodyType: BodyTypeId = 'balanced'): RigProportionProfile {
+  const isSlime = sp === 'slime';
+  const isHuman = isHumanSpecies(sp);
+  const isMaleHuman = isMaleHumanSpecies(sp);
+  const isFemaleHuman = isFemaleHumanSpecies(sp);
+
+  let torsoX = 1;
+  let torsoY = 1;
+  let torsoZ = 1;
+  let shoulderX = 1;
+  let hipX = 1;
+  let hipZ = 1;
+  let torsoLen = isHuman ? (isMaleHuman ? 1.07 : 1.04) : 1.0;
+  let legLen = isHuman ? (isMaleHuman ? 1.16 : 1.14) : 1.0;
+  let armLen = isHuman ? (isMaleHuman ? 1.08 : 1.05) : 1.0;
+  let limbThick = isHuman ? (isMaleHuman ? 0.96 : 0.88) : 1.0;
+  let headScale = isSlime
+    ? 0.96
+    : isMaleHuman
+    ? 0.525
+    : isFemaleHuman
+    ? 0.515
+    : sp === 'bear' || sp === 'frog' || sp === 'axolotl'
+    ? 0.59
+    : 0.57;
+
+  const humanScaleWeight = isHuman ? 1.0 : 0.58;
+  switch (bodyType) {
+    case 'slender':
+      torsoX = 1 - 0.11 * humanScaleWeight;
+      torsoZ = 1 - 0.10 * humanScaleWeight;
+      shoulderX = 1 - 0.08 * humanScaleWeight;
+      hipX = 1 - 0.09 * humanScaleWeight;
+      hipZ = 1 - 0.08 * humanScaleWeight;
+      torsoLen *= 1 + 0.03 * humanScaleWeight;
+      legLen *= 1 + 0.04 * humanScaleWeight;
+      armLen *= 1 + 0.03 * humanScaleWeight;
+      limbThick *= 1 - 0.12 * humanScaleWeight;
+      headScale *= 0.985;
+      break;
+    case 'athletic':
+      torsoX = 1 + 0.04 * humanScaleWeight;
+      torsoZ = 1 + 0.02 * humanScaleWeight;
+      shoulderX = 1 + 0.09 * humanScaleWeight;
+      hipX = 1 - 0.04 * humanScaleWeight;
+      hipZ = 1 - 0.02 * humanScaleWeight;
+      torsoLen *= 1 + 0.02 * humanScaleWeight;
+      legLen *= 1 + 0.03 * humanScaleWeight;
+      armLen *= 1 + 0.02 * humanScaleWeight;
+      limbThick *= 1 + 0.05 * humanScaleWeight;
+      break;
+    case 'curvy':
+      torsoX = 1 + 0.02 * humanScaleWeight;
+      torsoZ = 1 + 0.06 * humanScaleWeight;
+      shoulderX = 1 - 0.04 * humanScaleWeight;
+      hipX = 1 + 0.11 * humanScaleWeight;
+      hipZ = 1 + 0.10 * humanScaleWeight;
+      limbThick *= 0.98;
+      break;
+    case 'broad':
+      torsoX = 1 + 0.14 * humanScaleWeight;
+      torsoZ = 1 + 0.11 * humanScaleWeight;
+      shoulderX = 1 + 0.15 * humanScaleWeight;
+      hipX = 1 + 0.08 * humanScaleWeight;
+      hipZ = 1 + 0.08 * humanScaleWeight;
+      limbThick *= 1 + 0.13 * humanScaleWeight;
+      headScale *= 1.02;
+      break;
+    case 'plush':
+      torsoX = 1 + 0.18 * humanScaleWeight;
+      torsoZ = 1 + 0.18 * humanScaleWeight;
+      shoulderX = 1 + 0.10 * humanScaleWeight;
+      hipX = 1 + 0.15 * humanScaleWeight;
+      hipZ = 1 + 0.16 * humanScaleWeight;
+      torsoLen *= 1 - 0.03 * humanScaleWeight;
+      legLen *= 1 - 0.06 * humanScaleWeight;
+      armLen *= 1 - 0.05 * humanScaleWeight;
+      limbThick *= 1 + 0.15 * humanScaleWeight;
+      headScale *= 1.045;
+      break;
+    case 'balanced':
+    default:
+      break;
+  }
+
+  return {
+    torsoX,
+    torsoY,
+    torsoZ,
+    shoulderX,
+    hipX,
+    hipZ,
+    torsoLen,
+    legLen,
+    armLen,
+    limbThick,
+    headScale,
+  };
+}
+
+function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number, bodyType: BodyTypeId = 'balanced'): void {
   clearGroup(rig.speciesGroup);
   clearGroup(rig.earGroup);
   clearGroup(rig.tailGroup);
@@ -1448,71 +2089,155 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number): void {
   const leafMat = STATIC_MAT.leaf;
   const whiskerMat = STATIC_MAT.whisker;
 
-  // Head & Body Silhouette Proportions per Animal Species
-  if (sp === 'penguin') {
-    rig.headMesh.scale.set(1.04, 1.0, 1.02);
-    rig.faceMesh.scale.set(1.04, 1.0, 1.03);
-    rig.torsoBaseScale = [1.1, 0.96, 1.0];
-    rig.bellyBaseScale = [0.95, 0.86, 0.72];
-    rig.footBaseScale = [1.18, 0.54, 1.48];
-    rig.armBaseScale = [0.58, 1.35, 1.08];
+  const isSlime = sp === 'slime';
+  const isHuman = isHumanSpecies(sp);
+  const isMaleHuman = isMaleHumanSpecies(sp);
+  const isFemaleHuman = isFemaleHumanSpecies(sp);
+  const prof = computeRigProportions(sp, bodyType);
+
+  rig.torsoMesh.geometry = isMaleHuman
+    ? GEO.torsoHumanMale
+    : isFemaleHuman
+    ? GEO.torsoHumanFemale
+    : GEO.torso;
+
+  rig.headMesh.geometry = isMaleHuman
+    ? GEO.humanHeadMale
+    : isFemaleHuman
+    ? GEO.humanHeadFemale
+    : GEO.head;
+  rig.headOutlineMesh.geometry = rig.headMesh.geometry;
+  rig.faceMesh.geometry = isMaleHuman
+    ? GEO.humanFacePlaneMale
+    : isFemaleHuman
+    ? GEO.humanFacePlaneFemale
+    : GEO.facePlane;
+
+  rig.torsoLenScale = prof.torsoLen;
+  rig.legLenScale = prof.legLen;
+  rig.armLenScale = prof.armLen;
+  rig.limbThickScale = prof.limbThick;
+  rig.hipWidthScale = prof.hipX;
+
+  rig.kneeBaseY = -0.3 * prof.legLen;
+  rig.footBaseY = -0.345 * prof.legLen;
+  rig.hipBaseY = isSlime ? 0.71 : 0.065 + (0.3 + 0.345) * prof.legLen;
+  rig.spineBaseY = isSlime ? 0 : rig.hipBaseY + 0.07 * prof.torsoLen;
+  rig.shoulderBaseY = 0.325 * prof.torsoLen;
+  rig.elbowBaseY = -0.225 * prof.armLen;
+  rig.pivotH = isSlime ? 0.36 : rig.hipBaseY - 0.03;
+  rig.auraCenterY = isSlime ? 0.56 : rig.hipBaseY + 0.14 * prof.torsoLen;
+  rig.hipBaseX = (isMaleHuman ? 0.104 : isFemaleHuman ? 0.094 : 0.108) * prof.hipX;
+
+  // Head & Body Silhouette Proportions per Character, Species & Body Type
+  if (isMaleHuman) {
+    rig.headMesh.scale.set(1, 1, 1);
+    rig.faceMesh.scale.set(1, 1, 1);
+    rig.torsoBaseScale = [0.86 * prof.torsoX, 1.04 * prof.torsoLen, 0.78 * prof.torsoZ];
+    rig.bellyBaseScale = [0.58 * prof.torsoX, 0.68 * prof.torsoLen, 0.44 * prof.torsoZ];
+    rig.footBaseScale = [0.76, 0.62, 1.12];
+    rig.armBaseScale = [0.9 * prof.limbThick, prof.armLen, 0.9 * prof.limbThick];
+    rig.leftFoot.material = rig.mainMat;
+    rig.rightFoot.material = rig.mainMat;
+  } else if (isFemaleHuman) {
+    rig.headMesh.scale.set(1, 1, 1);
+    rig.faceMesh.scale.set(1, 1, 1);
+    rig.torsoBaseScale = [0.80 * prof.torsoX, 1.02 * prof.torsoLen, 0.75 * prof.torsoZ];
+    rig.bellyBaseScale = [0.54 * prof.torsoX, 0.66 * prof.torsoLen, 0.42 * prof.torsoZ];
+    rig.footBaseScale = [0.7, 0.58, 1.05];
+    rig.armBaseScale = [0.78 * prof.limbThick, prof.armLen, 0.78 * prof.limbThick];
+    rig.leftFoot.material = rig.mainMat;
+    rig.rightFoot.material = rig.mainMat;
+  } else if (sp === 'penguin') {
+    rig.headMesh.scale.set(0.99, 1.01, 1.01);
+    rig.faceMesh.scale.set(0.99, 1.01, 1.02);
+    rig.torsoBaseScale = [0.82 * prof.torsoX, 1.04 * prof.torsoLen, 0.78 * prof.torsoZ];
+    rig.bellyBaseScale = [0.68 * prof.torsoX, 0.78 * prof.torsoLen, 0.54 * prof.torsoZ];
+    rig.footBaseScale = [0.94, 0.54, 1.18];
+    rig.armBaseScale = [0.64 * prof.limbThick, 1.06 * prof.armLen, 0.96 * prof.limbThick];
     rig.leftFoot.material = beakMat;
     rig.rightFoot.material = beakMat;
   } else if (sp === 'frog') {
-    rig.headMesh.scale.set(1.16, 0.88, 1.06);
-    rig.faceMesh.scale.set(1.16, 0.88, 1.07);
-    rig.torsoBaseScale = [1.12, 0.9, 1.02];
-    rig.bellyBaseScale = [0.98, 0.86, 0.76];
-    rig.footBaseScale = [1.24, 0.52, 1.46];
-    rig.armBaseScale = [0.95, 1.0, 0.95];
+    rig.headMesh.scale.set(1.08, 0.9, 1.03);
+    rig.faceMesh.scale.set(1.08, 0.9, 1.04);
+    rig.torsoBaseScale = [0.83 * prof.torsoX, 1.01 * prof.torsoLen, 0.79 * prof.torsoZ];
+    rig.bellyBaseScale = [0.68 * prof.torsoX, 0.76 * prof.torsoLen, 0.55 * prof.torsoZ];
+    rig.footBaseScale = [0.98, 0.52, 1.18];
+    rig.armBaseScale = [0.92 * prof.limbThick, prof.armLen, 0.92 * prof.limbThick];
     rig.leftFoot.material = rig.mainMat;
     rig.rightFoot.material = rig.mainMat;
   } else if (sp === 'bear') {
-    rig.headMesh.scale.set(1.12, 1.0, 1.02);
-    rig.faceMesh.scale.set(1.12, 1.0, 1.03);
-    rig.torsoBaseScale = [1.14, 0.96, 1.06];
-    rig.bellyBaseScale = [0.98, 0.88, 0.76];
-    rig.footBaseScale = [1.08, 0.72, 1.35];
-    rig.armBaseScale = [1.1, 1.04, 1.1];
+    rig.headMesh.scale.set(1.04, 1.0, 1.01);
+    rig.faceMesh.scale.set(1.04, 1.0, 1.02);
+    rig.torsoBaseScale = [0.84 * prof.torsoX, 1.04 * prof.torsoLen, 0.8 * prof.torsoZ];
+    rig.bellyBaseScale = [0.7 * prof.torsoX, 0.78 * prof.torsoLen, 0.56 * prof.torsoZ];
+    rig.footBaseScale = [0.88, 0.68, 1.12];
+    rig.armBaseScale = [0.98 * prof.limbThick, prof.armLen, 0.98 * prof.limbThick];
     rig.leftFoot.material = rig.mainMat;
     rig.rightFoot.material = rig.mainMat;
   } else if (sp === 'axolotl') {
-    rig.headMesh.scale.set(1.14, 0.92, 1.04);
-    rig.faceMesh.scale.set(1.14, 0.92, 1.05);
-    rig.torsoBaseScale = [1.02, 0.92, 0.98];
-    rig.bellyBaseScale = [0.92, 0.84, 0.72];
-    rig.footBaseScale = [1.0, 0.65, 1.3];
-    rig.armBaseScale = [0.9, 0.95, 0.9];
+    rig.headMesh.scale.set(1.06, 0.94, 1.02);
+    rig.faceMesh.scale.set(1.06, 0.94, 1.03);
+    rig.torsoBaseScale = [0.78 * prof.torsoX, 1.02 * prof.torsoLen, 0.75 * prof.torsoZ];
+    rig.bellyBaseScale = [0.64 * prof.torsoX, 0.75 * prof.torsoLen, 0.52 * prof.torsoZ];
+    rig.footBaseScale = [0.84, 0.64, 1.1];
+    rig.armBaseScale = [0.9 * prof.limbThick, 0.98 * prof.armLen, 0.9 * prof.limbThick];
     rig.leftFoot.material = rig.mainMat;
     rig.rightFoot.material = rig.mainMat;
   } else if (sp === 'slime') {
     rig.headMesh.scale.set(1.06, 0.92, 1.02);
     rig.faceMesh.scale.set(1.06, 0.92, 1.03);
-    rig.torsoBaseScale = [1.24, 1.08, 1.18];
-    rig.bellyBaseScale = [0.95, 0.86, 0.72];
+    rig.torsoBaseScale = [1.24 * prof.torsoX, 1.08 * prof.torsoLen, 1.18 * prof.torsoZ];
+    rig.bellyBaseScale = [0.95 * prof.torsoX, 0.86 * prof.torsoLen, 0.72 * prof.torsoZ];
     rig.footBaseScale = [1, 0.7, 1.35];
     rig.armBaseScale = [1, 1, 1];
     rig.leftFoot.material = rig.mainMat;
     rig.rightFoot.material = rig.mainMat;
   } else {
-    rig.headMesh.scale.set(1.08, 0.98, 1.0);
-    rig.faceMesh.scale.set(1.08, 0.98, 1.01);
-    rig.torsoBaseScale = [1.06, 0.92, 0.96];
-    rig.bellyBaseScale = [0.95, 0.86, 0.72];
-    rig.footBaseScale = [1.0, 0.7, 1.35];
-    rig.armBaseScale = [1, 1, 1];
+    rig.headMesh.scale.set(1.0, 1.01, 1.0);
+    rig.faceMesh.scale.set(1.0, 1.01, 1.01);
+    rig.torsoBaseScale = [0.78 * prof.torsoX, 1.04 * prof.torsoLen, 0.74 * prof.torsoZ];
+    rig.bellyBaseScale = [0.64 * prof.torsoX, 0.76 * prof.torsoLen, 0.5 * prof.torsoZ];
+    rig.footBaseScale = [0.82, 0.68, 1.08];
+    rig.armBaseScale = [0.92 * prof.limbThick, prof.armLen, 0.92 * prof.limbThick];
     rig.leftFoot.material = rig.mainMat;
     rig.rightFoot.material = rig.mainMat;
   }
+
+  const legThickX = (isHuman ? (isMaleHuman ? 0.88 : 0.82) : 1.0) * prof.limbThick;
+  const legThickZ = (isHuman ? (isMaleHuman ? 0.88 : 0.83) : 1.0) * prof.limbThick;
+  rig.leftLeg.scale.set(legThickX, prof.legLen, legThickZ);
+  rig.rightLeg.scale.set(legThickX, prof.legLen, legThickZ);
+  rig.leftCalf.scale.set(legThickX * 0.96, prof.legLen, legThickZ * 0.96);
+  rig.rightCalf.scale.set(legThickX * 0.96, prof.legLen, legThickZ * 0.96);
+
+  rig.leftLegPivot.position.set(-rig.hipBaseX, rig.hipBaseY, 0.01);
+  rig.rightLegPivot.position.set(rig.hipBaseX, rig.hipBaseY, 0.01);
+  rig.leftKneePivot.position.set(0, rig.kneeBaseY, 0);
+  rig.rightKneePivot.position.set(0, rig.kneeBaseY, 0);
+  rig.leftFoot.position.set(0, rig.footBaseY, 0.028);
+  rig.rightFoot.position.set(0, rig.footBaseY, 0.028);
+  rig.leftElbowPivot.position.set(0, rig.elbowBaseY, 0);
+  rig.rightElbowPivot.position.set(0, rig.elbowBaseY, 0);
+
+  if (rig.propBrushGroup) rig.propBrushGroup.position.y = -0.22 * prof.armLen;
+  if (rig.propPaletteGroup) rig.propPaletteGroup.position.y = -0.21 * prof.armLen;
+  if (rig.propCanGroup) rig.propCanGroup.position.y = -0.23 * prof.armLen;
+  if (rig.propCupGroup) rig.propCupGroup.position.y = -0.22 * prof.armLen;
+  if (rig.propPokerGroup) rig.propPokerGroup.position.y = -0.22 * prof.armLen;
+  if (rig.propTreatGroup) rig.propTreatGroup.position.y = -0.22 * prof.armLen;
+
   rig.torsoMesh.scale.set(rig.torsoBaseScale[0], rig.torsoBaseScale[1], rig.torsoBaseScale[2]);
   rig.bellyMesh.scale.set(rig.bellyBaseScale[0], rig.bellyBaseScale[1], rig.bellyBaseScale[2]);
   rig.leftFoot.scale.set(rig.footBaseScale[0], rig.footBaseScale[1], rig.footBaseScale[2]);
   rig.rightFoot.scale.set(rig.footBaseScale[0], rig.footBaseScale[1], rig.footBaseScale[2]);
   rig.leftArm.scale.set(rig.armBaseScale[0], rig.armBaseScale[1], rig.armBaseScale[2]);
   rig.rightArm.scale.set(rig.armBaseScale[0], rig.armBaseScale[1], rig.armBaseScale[2]);
+  rig.leftForearm.scale.set(rig.armBaseScale[0], rig.armBaseScale[1], rig.armBaseScale[2]);
+  rig.rightForearm.scale.set(rig.armBaseScale[0], rig.armBaseScale[1], rig.armBaseScale[2]);
 
-  // Sculpted bare-foot toes / webbed feet / paw beans (inverse-scaled so parent stretch stays round)
-  if (sp !== 'slime') {
+  // Sculpted bare-foot toes / webbed feet / paw beans (skip on slimes and humans)
+  if (sp !== 'slime' && !isHuman) {
     const [fx, fy, fz] = rig.footBaseScale;
     const invX = 1 / fx;
     const invY = 1 / fy;
@@ -1539,8 +2264,26 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number): void {
     }
   }
 
-  // --- SPECIES HEAD ANATOMY & 3D NOSES / BEAKS / EARS / EYES ---
-  if (sp === 'cat') {
+  // --- SPECIES & HUMAN HEAD ANATOMY (EARS, NOSE, MUZZLES, BEAKS) ---
+  if (isHuman) {
+    const earScale = isMaleHuman ? 0.92 : 0.86;
+    const earX = sampleHumanHeadSurfaceX(-0.022, -0.012, isFemaleHuman) - 0.004;
+    for (const k of [-1, 1] as const) {
+      const ear = new THREE.Mesh(k < 0 ? GEO.humanEarL : GEO.humanEarR, rig.mainMat);
+      ear.position.set(k * earX, -0.022, -0.012);
+      ear.rotation.set(0.04, k * 0.24, -k * 0.04);
+      ear.scale.setScalar(earScale);
+      ear.castShadow = true;
+      rig.earGroup.add(ear);
+    }
+    const noseY = -0.056;
+    const noseZ = sampleHumanHeadSurfaceZ(0, noseY, isFemaleHuman) + 0.006;
+    const nose = new THREE.Mesh(GEO.humanNose, rig.noseMat);
+    nose.position.set(0, noseY, noseZ);
+    nose.rotation.x = 0.08;
+    nose.scale.set(isMaleHuman ? 0.95 : 0.82, isMaleHuman ? 1.0 : 0.9, 0.92);
+    rig.speciesGroup.add(nose);
+  } else if (sp === 'cat') {
     for (const k of [-1, 1]) {
       const ear = new THREE.Mesh(GEO.earCone, rig.mainMat);
       ear.position.set(k * 0.27, 0.35, -0.01);
@@ -1712,9 +2455,9 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number): void {
       rig.backGroup.add(backSpike);
     }
     const wingL = new THREE.Group();
-    wingL.position.set(-0.2, 0.46, -0.26);
+    wingL.position.set(-0.16, 0.44, -0.22);
     const wingR = new THREE.Group();
-    wingR.position.set(0.2, 0.46, -0.26);
+    wingR.position.set(0.16, 0.44, -0.22);
     for (const [wg, k] of [[wingL, -1], [wingR, 1]] as const) {
       const mem = new THREE.Mesh(GEO.wingMembrane, rig.accentMat);
       mem.position.set(0, 0, -0.03);
@@ -1760,9 +2503,9 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number): void {
     rig.speciesGroup.add(lowerBeak);
 
     const wingL = new THREE.Group();
-    wingL.position.set(-0.34, 0.42, -0.08);
+    wingL.position.set(-0.26, 0.42, -0.09);
     const wingR = new THREE.Group();
-    wingR.position.set(0.34, 0.42, -0.08);
+    wingR.position.set(0.26, 0.42, -0.09);
     for (const [wg, k] of [[wingL, -1], [wingR, 1]] as const) {
       const mainWing = new THREE.Mesh(GEO.featherBlade, rig.darkMat);
       mainWing.position.set(k * 0.06, -0.08, -0.04);
@@ -1985,8 +2728,8 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number): void {
     rig.earGroup.add(leafB);
   }
 
-  // Body Coat Pattern Flank Accents (look.pat 1, 3, 5, 6, 7)
-  if (pat === 1 || pat === 5 || pat === 6) {
+  // Body Coat Pattern Flank Accents (look.pat 1, 3, 5, 6, 7 - animals only)
+  if (!isHuman && (pat === 1 || pat === 5 || pat === 6)) {
     const pMat = rig.patMat;
     for (const [fx, fy, fz] of [[-0.26, 0.38, -0.16], [0.24, 0.32, -0.2]]) {
       const patch = new THREE.Mesh(GEO.spotDisc, pMat);
@@ -1994,7 +2737,7 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number): void {
       patch.scale.set(1.3, 1.15, 0.75);
       rig.backGroup.add(patch);
     }
-  } else if (pat === 3 || pat === 7) {
+  } else if (!isHuman && (pat === 3 || pat === 7)) {
     const starCol = rig.patMat;
     for (const [fx, fy, fz] of [[-0.2, 0.44, -0.22], [0.18, 0.34, -0.26], [0, 0.46, -0.29]]) {
       const spDot = new THREE.Mesh(GEO.spotDisc, starCol);
@@ -2098,6 +2841,10 @@ function rebuildSpeciesParts(rig: MochiRig, sp: string, pat: number): void {
       rig.tailGroup.add(feather);
     }
   }
+  enableCharacterShadowReceiving(rig.speciesGroup);
+  enableCharacterShadowReceiving(rig.earGroup);
+  enableCharacterShadowReceiving(rig.tailGroup);
+  enableCharacterShadowReceiving(rig.backGroup);
 }
 
 function rebuildHatParts(rig: MochiRig, hat: string, hairId = 'none'): void {
@@ -2498,6 +3245,7 @@ function rebuildHatParts(rig: MochiRig, hat: string, hairId = 'none'): void {
     dome.scale.set(0.95, 0.7, 0.95);
     rig.hatGroup.add(dome);
   }
+  enableCharacterShadowReceiving(rig.hatGroup);
 }
 
 function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'none'): void {
@@ -2519,6 +3267,12 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
 
   const isSlime = sp === 'slime';
   const isFrog = sp === 'frog';
+  const isHuman = isHumanSpecies(sp);
+  const isFemaleHuman = isFemaleHumanSpecies(sp);
+  const hSX = isHuman ? (isFemaleHuman ? 0.895 : 0.925) : 1.0;
+  const hFZ = isHuman ? 0.915 : 1.0;
+  const hBZ = isHuman ? 0.99 : 1.0;
+  const bangS = isHuman ? 0.95 : 1.0;
   const mat = rig.hairMat;
   const shade = rig.hairShadeMat;
   const tipMat = rig.hairTipMat;
@@ -2547,25 +3301,36 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
   rig.hairHasCapHat = hasCapHat;
 
   rig.hairGroup.scale.set(
-    isSlime ? 1.05 : isFrog ? 1.12 : 1.08,
-    isSlime ? 0.86 : isFrog ? 0.88 : 0.98,
-    isSlime ? 1.06 : isFrog ? 1.04 : 1.0
+    isSlime ? 1.05 : isFrog ? 1.07 : 1.0,
+    isSlime ? 0.86 : isFrog ? 0.9 : isHuman ? 1.0 : 1.01,
+    isSlime ? 1.06 : isFrog ? 1.03 : 1.0
   );
-  rig.hairGroup.position.set(0, isSlime ? -0.06 : isFrog ? -0.02 : 0.01, -0.01);
+  rig.hairGroup.position.set(0, isSlime ? -0.06 : isFrog ? -0.02 : isHuman ? 0.002 : 0.01, isHuman ? 0 : -0.01);
 
   // Crown & back hair caps leave the entire face window cleanly open while framing the forehead naturally
   const addCrownCap = (rotX = -0.06) => {
-    const cap = new THREE.Mesh(GEO.hairCap, mat);
-    cap.rotation.x = rotX;
-    cap.scale.set(1.0, isDomeHat ? 0.94 : 1.0, 1.0);
+    const capGeo = isHuman
+      ? isFemaleHuman
+        ? GEO.humanHairCapFemale
+        : GEO.humanHairCapMale
+      : GEO.hairCap;
+    const cap = new THREE.Mesh(capGeo, mat);
+    cap.rotation.x = isHuman ? 0 : rotX;
+    cap.scale.set(1.0, isHuman ? 1.0 : isDomeHat ? 0.96 : 1.0, 1.0);
     cap.castShadow = true;
     rig.hairGroup.add(cap);
   };
 
   const addBackCap = (scaleY = 0.98) => {
-    const back = new THREE.Mesh(GEO.hairBackCap, shade);
-    back.rotation.x = -0.04;
-    back.scale.set(1.0, scaleY, 1.0);
+    const backGeo = isHuman
+      ? isFemaleHuman
+        ? GEO.humanHairBackCapFemale
+        : GEO.humanHairBackCapMale
+      : GEO.hairBackCap;
+    // Use harmonious base mat on human back shell so front & back read as ONE seamless sculpted volume
+    const back = new THREE.Mesh(backGeo, isHuman ? mat : shade);
+    back.rotation.x = isHuman ? 0 : -0.04;
+    back.scale.set(1.0, isHuman ? 1.0 : scaleY, 1.0);
     back.castShadow = true;
     rig.hairGroup.add(back);
   };
@@ -2573,9 +3338,9 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
   const addAhogeWisp = (x = 0.02, rotY = 0.35, sc = 1.0) => {
     if (isDomeHat) return;
     const wisp = new THREE.Mesh(GEO.hairAhoge, tipMat);
-    wisp.position.set(x, hasCapHat ? 0.39 : 0.425, 0.01);
+    wisp.position.set(x, (hasCapHat ? 0.39 : 0.425) + (isHuman ? 0.02 : 0), 0.01 * hFZ);
     wisp.rotation.set(0.08, rotY, -0.08);
-    wisp.scale.setScalar(sc * (hasCapHat ? 0.8 : 1.0));
+    wisp.scale.setScalar(sc * (hasCapHat ? 0.8 : 1.0) * (isHuman ? 0.9 : 1.0));
     wisp.castShadow = true;
     rig.hairGroup.add(wisp);
   };
@@ -2584,18 +3349,18 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
   const addSideLocks = (lenScale = 0.95, sweepZ = 0.08) => {
     for (const k of [-1, 1]) {
       const sideGrp = new THREE.Group();
-      sideGrp.position.set(k * 0.388, 0.14, 0.05);
+      sideGrp.position.set(k * 0.388 * hSX, 0.14, 0.05 * hFZ);
       const lock = new THREE.Mesh(GEO.hairLock, mat);
       lock.position.set(0, -0.13 - (lenScale - 1) * 0.05, 0.01);
       lock.rotation.set(sweepZ, 0, -k * 0.18);
-      lock.scale.set(0.92, lenScale, 0.88);
+      lock.scale.set(0.92 * bangS, lenScale, 0.88 * bangS);
       lock.castShadow = true;
       sideGrp.add(lock);
 
       const innerWisp = new THREE.Mesh(GEO.hairWisp, tipMat);
-      innerWisp.position.set(-k * 0.032, -0.12 - (lenScale - 1) * 0.045, 0.044);
+      innerWisp.position.set(-k * 0.032 * hSX, -0.12 - (lenScale - 1) * 0.045, 0.044);
       innerWisp.rotation.set(sweepZ + 0.08, k * 0.18, -k * 0.1);
-      innerWisp.scale.set(0.95, lenScale * 0.92, 0.92);
+      innerWisp.scale.set(0.95 * bangS, lenScale * 0.92, 0.92 * bangS);
       sideGrp.add(innerWisp);
 
       rig.hairGroup.add(sideGrp);
@@ -2608,26 +3373,590 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
   const addPartedBangs = (spreadX = 0.13, lenScale = 0.85) => {
     for (const k of [-1, 1]) {
       const bang = new THREE.Mesh(GEO.hairLock, mat);
-      bang.position.set(k * spreadX, 0.242, 0.335);
+      bang.position.set(k * spreadX * hSX, 0.242, 0.335 * hFZ);
       bang.rotation.set(-0.34, k * 0.2, k * 0.52);
-      bang.scale.set(0.95, lenScale, 0.72);
+      bang.scale.set(0.95 * bangS, lenScale * (isHuman ? 0.94 : 1.0), 0.72 * bangS);
       rig.hairGroup.add(bang);
 
       const subBang = new THREE.Mesh(GEO.hairLock, shade);
-      subBang.position.set(k * (spreadX + 0.075), 0.228, 0.308);
+      subBang.position.set(k * (spreadX + 0.075) * hSX, 0.228, 0.308 * hFZ);
       subBang.rotation.set(-0.28, k * 0.28, k * 0.38);
-      subBang.scale.set(0.7, lenScale * 0.8, 0.58);
+      subBang.scale.set(0.7 * bangS, lenScale * 0.8, 0.58 * bangS);
       rig.hairGroup.add(subBang);
 
       const wispTip = new THREE.Mesh(GEO.hairWisp, tipMat);
-      wispTip.position.set(k * (spreadX * 0.52), 0.248, 0.352);
+      wispTip.position.set(k * (spreadX * 0.52) * hSX, 0.248, 0.352 * hFZ);
       wispTip.rotation.set(-0.36, k * 0.12, k * 0.34);
-      wispTip.scale.set(0.92, lenScale * 0.86, 0.85);
+      wispTip.scale.set(0.92 * bangS, lenScale * 0.86, 0.85 * bangS);
       rig.hairGroup.add(wispTip);
     }
   };
 
-  // ==================== 1. MALE / SHORT STYLED CUTS ====================
+  // ==================== HUMAN PRECISION SKULL-ANCHORED SMOOTH HAIR SYSTEM ====================
+  // Seamless high-res sculpted dome + skull-hugging fringe & side drapes (zero choppy shards, zero floating gaps)
+  if (isHuman) {
+    const addHumanCrownLayers = (volume = 1.0, hasPart = true) => {
+      addCrownCap(0);
+      // Optional subtle sleek part-side crown lift only — never spiky floating ribbons!
+      if (!isDomeHat && volume > 1.05) {
+        const partOffset = isFemaleHuman ? 0.02 : -0.06;
+        for (const side of [-1, 1] as const) {
+          const arc = new THREE.Mesh(GEO.humanCrownSweep, side === 1 ? mat : shade);
+          arc.position.set(hasPart ? partOffset * 0.3 : 0, 0.392, 0.015);
+          arc.rotation.set(0.02, side * 0.32, side * 0.08);
+          arc.scale.set(1.22, 0.88 + (volume - 1.0) * 0.35, 0.86);
+          arc.castShadow = true;
+          rig.hairGroup.add(arc);
+        }
+      }
+    };
+
+    const addHumanBangsFan = (
+      mode: 'curtain' | 'straight' | 'swept_r' | 'swept_l' | 'spiky' | 'soft_part' | 'airy',
+      lenScale = 0.88
+    ) => {
+      // Smooth overlapping fringe ribbons anchored high along the natural hairline, finishing cleanly above the brows
+      const xs =
+        mode === 'curtain'
+          ? [-0.215, -0.155, -0.10, -0.055, 0.055, 0.10, 0.155, 0.215]
+          : [-0.20, -0.145, -0.09, -0.032, 0.032, 0.09, 0.145, 0.20];
+      for (let i = 0; i < xs.length; i++) {
+        const bx = xs[i];
+        const sideSign = bx < 0 ? -1 : 1;
+        const absX = Math.abs(bx);
+        const by = 0.304 - absX * 0.13;
+        const surfZ = sampleHumanHeadSurfaceZ(absX, by, isFemaleHuman);
+        // Compute local forehead normal so outer ribbon edges never clip into the curved brow
+        const surfZIn = sampleHumanHeadSurfaceZ(Math.max(0, absX - 0.045), by, isFemaleHuman);
+        const normLen = Math.hypot(bx, Math.max(0.08, surfZ)) || 1;
+        const nx = bx / normLen;
+        const nz = Math.max(0.08, surfZ) / normLen;
+        const baseZ = Math.max(surfZ, surfZIn - 0.008);
+        const stagger = (i % 2 === 0 ? 0.010 : 0.015) + absX * 0.045;
+        const useMat = i % 4 === 2 ? tipMat : i % 3 === 1 ? shade : mat;
+        const lock = new THREE.Mesh(GEO.humanForeheadLock, useMat);
+        lock.position.set(bx + nx * stagger * 0.6, by, baseZ + nz * stagger);
+
+        let rotZ = 0;
+        let localLen = lenScale * 0.78 * (0.86 + (absX > 0.13 ? 0.14 : 0));
+        if (mode === 'curtain') {
+          rotZ = sideSign * (0.16 + absX * 0.62);
+          localLen *= 0.90 + absX * 0.40;
+        } else if (mode === 'swept_r') {
+          rotZ = 0.22 + bx * 0.32;
+          localLen *= 0.86 + (bx + 0.18) * 0.22;
+        } else if (mode === 'swept_l') {
+          rotZ = -0.22 + bx * 0.32;
+          localLen *= 0.86 + (0.18 - bx) * 0.22;
+        } else if (mode === 'spiky') {
+          rotZ = -bx * 0.55 + (i % 2 === 0 ? 0.07 : -0.07);
+          localLen *= 0.72 + (i % 2) * 0.10;
+        } else if (mode === 'soft_part') {
+          rotZ = bx < 0.0 ? -0.18 - absX * 0.46 : 0.18 + absX * 0.46;
+          localLen *= 0.84 + absX * 0.22;
+        } else if (mode === 'airy') {
+          rotZ = -bx * 0.42;
+          localLen *= 0.74 + (i % 2) * 0.12;
+        } else {
+          rotZ = -bx * 0.34;
+        }
+
+        const rotY = Math.atan2(bx * 0.92, Math.max(0.14, surfZ));
+        lock.rotation.set(0.0, rotY, rotZ);
+        lock.scale.set(
+          (mode === 'airy' ? 0.94 : 1.12) * (isFemaleHuman ? 0.99 : 1.02),
+          localLen,
+          1.0
+        );
+        lock.castShadow = true;
+        rig.hairGroup.add(lock);
+      }
+    };
+
+    const addHumanTempleLocks = (lenScale = 0.96, hugIn = 0.12) => {
+      for (const k of [-1, 1] as const) {
+        const yRoot = 0.21;
+        const zFront = 0.072;
+        const surfX = sampleHumanHeadSurfaceX(yRoot, zFront, isFemaleHuman);
+        const sideGrp = new THREE.Group();
+        sideGrp.position.set(k * surfX, yRoot, zFront);
+
+        const cheekGeo = k < 0 ? GEO.humanCheekFrameL : GEO.humanCheekFrame;
+        const mainLock = new THREE.Mesh(cheekGeo, mat);
+        mainLock.rotation.set(0.02, k * 0.08, -k * (hugIn * 0.04));
+        mainLock.scale.set(0.95, lenScale, 0.90);
+        mainLock.castShadow = true;
+        sideGrp.add(mainLock);
+
+        const backLock = new THREE.Mesh(cheekGeo, mat);
+        backLock.position.set(k * 0.006, -0.01, -0.068);
+        backLock.rotation.set(0.02, k * 0.05, -k * (hugIn * 0.02));
+        backLock.scale.set(0.98, lenScale * 0.96, 1.0);
+        backLock.castShadow = true;
+        sideGrp.add(backLock);
+
+        rig.hairGroup.add(sideGrp);
+        if (k < 0) rig.hairSideL = sideGrp;
+        else rig.hairSideR = sideGrp;
+      }
+    };
+
+    const addHumanNapeCurtain = (lenScale = 1.0, spread = 1.0, animateGroup = true) => {
+      const grp = new THREE.Group();
+      grp.position.set(0, 0.06, -0.355 * hBZ);
+      const count = 7;
+      for (let i = 0; i < count; i++) {
+        const u = (i / (count - 1)) * 2 - 1;
+        const angle = u * 0.95 * spread;
+        const x = Math.sin(angle) * (isFemaleHuman ? 0.285 : 0.295);
+        const z = (1 - Math.cos(angle)) * 0.135;
+        const strand = new THREE.Mesh(
+          GEO.humanBackCascade,
+          i % 2 === 0 ? (Math.abs(u) < 0.2 ? tipMat : mat) : mat
+        );
+        strand.position.set(x, 0.02 - Math.abs(u) * 0.03, z);
+        strand.rotation.set(-0.10 - (1 - Math.abs(u)) * 0.04, angle * 0.45, u * 0.08);
+        strand.scale.set(1.18, lenScale * (1.0 - Math.abs(u) * 0.10), 0.88);
+        strand.castShadow = true;
+        grp.add(strand);
+      }
+      rig.hairGroup.add(grp);
+      if (animateGroup) rig.hairTailBack = grp;
+      return grp;
+    };
+
+    const addHumanBackShortNape = () => {
+      for (let i = -2; i <= 2; i++) {
+        const u = i / 2;
+        const yRoot = -0.02;
+        const angle = u * 0.62;
+        const rx = isFemaleHuman ? 0.35 : 0.36;
+        const rz = isFemaleHuman ? 0.39 : 0.40;
+        const flick = new THREE.Mesh(GEO.humanForeheadLock, mat);
+        flick.position.set(Math.sin(angle) * rx * 0.72, yRoot + 0.03, -Math.cos(angle) * rz);
+        flick.rotation.set(0.0, Math.PI + angle, u * 0.08);
+        flick.scale.set(1.36, 0.78, 0.78);
+        flick.castShadow = true;
+        rig.hairGroup.add(flick);
+      }
+    };
+
+    // --- Assemble Every Human Hairstyle with Lush UE5 Layered Strands ---
+    if (hairId === 'spiky') {
+      addHumanCrownLayers(1.08, false);
+      addBackCap(0.96);
+      addHumanBackShortNape();
+      addHumanBangsFan('spiky', 0.88);
+      addHumanTempleLocks(0.58, 0.06);
+      if (!isDomeHat) {
+        const crownMul = hasCapHat ? 0.78 : 1.0;
+        const crestGrp = new THREE.Group();
+        crestGrp.position.set(0, 0.34, 0.0);
+        const spikes: [number, number, number, number, number, number, number][] = [
+          [0, 0.11, 0.14, 0.65, 0, 0, 1.15],
+          [-0.12, 0.09, 0.15, 0.58, -0.2, 0.45, 1.04],
+          [0.12, 0.09, 0.15, 0.58, 0.2, -0.45, 1.04],
+          [0, 0.12, -0.02, -0.14, 0, 0.1, 1.12],
+          [-0.18, 0.06, -0.05, 0.05, -0.35, 0.62, 0.96],
+          [0.18, 0.06, -0.05, 0.05, 0.35, -0.62, 0.96],
+          [-0.08, 0.07, -0.20, -0.58, -0.25, 0.22, 0.98],
+          [0.08, 0.07, -0.20, -0.58, 0.25, -0.22, 0.98],
+          [0, 0.06, -0.28, -0.82, 0, 0, 1.0],
+        ];
+        for (let i = 0; i < spikes.length; i++) {
+          const [sx, sy, sz, rx, ry, rz, sc] = spikes[i];
+          const spk = new THREE.Mesh(GEO.hairSpike, i % 3 === 0 ? tipMat : i % 2 === 0 ? mat : shade);
+          spk.position.set(sx, sy * crownMul, sz);
+          spk.rotation.set(rx, ry, rz);
+          spk.scale.set(1.08 * sc, 1.06 * sc * crownMul, 0.92 * sc);
+          spk.castShadow = true;
+          crestGrp.add(spk);
+        }
+        rig.hairGroup.add(crestGrp);
+        rig.hairCrest = crestGrp;
+      }
+    } else if (hairId === 'quiff') {
+      addHumanCrownLayers(1.12, true);
+      addBackCap(0.95);
+      addHumanBackShortNape();
+      addHumanBangsFan('swept_r', 0.80);
+      addHumanTempleLocks(0.56, 0.05);
+      if (!isDomeHat) {
+        const crestGrp = new THREE.Group();
+        crestGrp.position.set(0.01, 0.36, 0.16);
+        for (let i = -2; i <= 2; i++) {
+          const qWave = new THREE.Mesh(GEO.humanCrownSweep, i === 0 ? tipMat : i % 2 === 0 ? mat : shade);
+          qWave.position.set(i * 0.055, 0.035 - Math.abs(i) * 0.012, 0.04);
+          qWave.rotation.set(0.32 - Math.abs(i) * 0.04, 0.24 - i * 0.08, -0.14 + i * 0.05);
+          qWave.scale.set(0.94, 1.08, 0.88);
+          qWave.castShadow = true;
+          crestGrp.add(qWave);
+        }
+        rig.hairGroup.add(crestGrp);
+        rig.hairCrest = crestGrp;
+      }
+    } else if (hairId === 'curtains') {
+      addHumanCrownLayers(1.05, true);
+      addBackCap(0.98);
+      addHumanBackShortNape();
+      addHumanBangsFan('curtain', 1.02);
+      addHumanTempleLocks(0.82, 0.14);
+    } else if (hairId === 'tousled') {
+      addHumanCrownLayers(1.14, false);
+      addBackCap(0.97);
+      addHumanBackShortNape();
+      addAhogeWisp(0.02, 0.28, 0.95);
+      addHumanBangsFan('airy', 0.86);
+      addHumanTempleLocks(0.68, 0.09);
+      if (!isDomeHat) {
+        const crestGrp = new THREE.Group();
+        crestGrp.position.set(0, 0.34, 0.0);
+        const curls = 9;
+        for (let i = 0; i < curls; i++) {
+          const a = (i / curls) * Math.PI * 2;
+          const r = 0.12 + (i % 2) * 0.08;
+          const puff = new THREE.Mesh(GEO.hairSpike, i % 3 === 0 ? tipMat : i % 2 === 0 ? mat : shade);
+          puff.position.set(Math.sin(a) * r, 0.06 + (i % 2) * 0.025, Math.cos(a) * r * 0.96);
+          puff.rotation.set(Math.cos(a) * 0.72, a, -Math.sin(a) * 0.72);
+          puff.scale.set(1.12, 0.92, 0.94);
+          puff.castShadow = true;
+          crestGrp.add(puff);
+        }
+        rig.hairGroup.add(crestGrp);
+        rig.hairCrest = crestGrp;
+      }
+    } else if (hairId === 'undercut') {
+      addHumanCrownLayers(1.06, true);
+      addBackCap(0.96);
+      addHumanBangsFan('swept_l', 0.84);
+      addHumanTempleLocks(0.76, 0.10);
+      addHumanNapeCurtain(0.56, 0.78, true);
+      rig.hairBackAmp = 0.55;
+    } else if (hairId === 'pomp') {
+      addHumanCrownLayers(1.12, false);
+      addBackCap(0.96);
+      addHumanBackShortNape();
+      addHumanTempleLocks(0.55, 0.04);
+      if (!isDomeHat) {
+        const crestGrp = new THREE.Group();
+        crestGrp.position.set(0, 0.35, 0.14);
+        for (let i = -3; i <= 3; i++) {
+          const roll = new THREE.Mesh(GEO.humanCrownSweep, i === 0 ? tipMat : i % 2 === 0 ? mat : shade);
+          roll.position.set(i * 0.042, 0.065 - Math.abs(i) * 0.01, -0.02);
+          roll.rotation.set(0.46, -i * 0.08, i * 0.04);
+          roll.scale.set(0.96, 1.15, 0.96);
+          roll.castShadow = true;
+          crestGrp.add(roll);
+        }
+        rig.hairGroup.add(crestGrp);
+        rig.hairCrest = crestGrp;
+      }
+    } else if (hairId === 'bob') {
+      addHumanCrownLayers(1.04, true);
+      addBackCap(1.04);
+      addHumanBangsFan('straight', 0.84);
+      addHumanTempleLocks(0.92, 0.24);
+      addHumanNapeCurtain(0.64, 1.05, true);
+      rig.hairBackAmp = 0.42;
+    } else if (hairId === 'twintails') {
+      addHumanCrownLayers(1.02, true);
+      addBackCap(0.98);
+      addHumanBangsFan('soft_part', 0.84);
+      addHumanTempleLocks(0.76, 0.12);
+      addAhogeWisp(0.02, 0.38, 0.86);
+      for (const k of [-1, 1] as const) {
+        const xTie = sampleHumanHeadSurfaceX(0.16, -0.08, isFemaleHuman) + 0.018;
+        const band = new THREE.Mesh(GEO.hairBand, bandMat);
+        band.position.set(k * xTie, 0.17, -0.08);
+        band.rotation.y = (k * Math.PI) / 2;
+        band.scale.setScalar(0.94);
+        rig.hairGroup.add(band);
+
+        const tailGrp = new THREE.Group();
+        tailGrp.position.set(k * (xTie + 0.018), 0.17, -0.08);
+        for (let s = 0; s < 3; s++) {
+          const strand = new THREE.Mesh(GEO.humanBackCascade, s === 0 ? mat : s === 1 ? shade : tipMat);
+          strand.position.set(k * (0.04 + s * 0.028), -0.02 - s * 0.02, -s * 0.025);
+          strand.rotation.set(0.08 + s * 0.08, k * (0.25 + s * 0.35), k * (0.34 - s * 0.08));
+          strand.scale.set(0.96 - s * 0.14, 1.02 + s * 0.08, 0.92);
+          strand.castShadow = true;
+          tailGrp.add(strand);
+        }
+        rig.hairGroup.add(tailGrp);
+        if (k < 0) rig.hairTailL = tailGrp;
+        else rig.hairTailR = tailGrp;
+      }
+    } else if (hairId === 'ponytail') {
+      addHumanCrownLayers(1.02, true);
+      addBackCap(0.98);
+      addHumanBangsFan('airy', 0.84);
+      addHumanTempleLocks(0.74, 0.10);
+      const band = new THREE.Mesh(GEO.hairBand, bandMat);
+      band.position.set(0, 0.22, -0.375);
+      band.rotation.x = 0.44;
+      band.scale.setScalar(0.98);
+      rig.hairGroup.add(band);
+
+      const tailGrp = new THREE.Group();
+      tailGrp.position.set(0, 0.22, -0.385);
+      for (let s = -2; s <= 2; s++) {
+        const strand = new THREE.Mesh(GEO.humanBackCascade, s === 0 ? tipMat : Math.abs(s) === 1 ? mat : shade);
+        strand.position.set(s * 0.04, 0.01, -0.02 - Math.abs(s) * 0.01);
+        strand.rotation.set(-0.28 + Math.abs(s) * 0.04, s * 0.22, s * 0.08);
+        strand.scale.set(0.98 - Math.abs(s) * 0.08, 1.08 - Math.abs(s) * 0.06, 0.96);
+        strand.castShadow = true;
+        tailGrp.add(strand);
+      }
+      rig.hairGroup.add(tailGrp);
+      rig.hairTailBack = tailGrp;
+    } else if (hairId === 'long_wavy') {
+      addHumanCrownLayers(1.04, true);
+      addBackCap(1.06);
+      addHumanBangsFan('curtain', 0.94);
+      addHumanTempleLocks(1.16, 0.10);
+      addHumanNapeCurtain(1.18, 1.12, true);
+    } else if (hairId === 'space_buns') {
+      addHumanCrownLayers(1.02, true);
+      addBackCap(0.98);
+      addHumanBangsFan('soft_part', 0.84);
+      addHumanTempleLocks(0.78, 0.11);
+      for (const k of [-1, 1] as const) {
+        const bunGrp = new THREE.Group();
+        bunGrp.position.set(k * (isDomeHat ? 0.36 : 0.29), isDomeHat ? 0.22 : 0.37, -0.11);
+        const bun = new THREE.Mesh(GEO.hairCurl, mat);
+        bun.scale.set(1.10, 1.05, 1.06);
+        bun.castShadow = true;
+        bunGrp.add(bun);
+        const swirl = new THREE.Mesh(GEO.hairSpiral, shade);
+        swirl.position.set(0, 0.055, 0);
+        swirl.rotation.x = Math.PI * 0.42;
+        swirl.scale.set(0.68, 0.34, 0.68);
+        bunGrp.add(swirl);
+        const wrap = new THREE.Mesh(GEO.hairBand, bandMat);
+        wrap.position.set(-k * 0.02, -0.055, 0);
+        wrap.rotation.set(Math.PI / 2, k * 0.35, 0);
+        wrap.scale.setScalar(1.18);
+        bunGrp.add(wrap);
+        rig.hairGroup.add(bunGrp);
+        if (k < 0) rig.hairBunL = bunGrp;
+        else rig.hairBunR = bunGrp;
+      }
+    } else if (hairId === 'braids') {
+      addHumanCrownLayers(1.02, true);
+      addBackCap(0.98);
+      addHumanBangsFan('soft_part', 0.84);
+      rig.hairTailAmp = 0.78;
+      for (const k of [-1, 1] as const) {
+        const xRoot = sampleHumanHeadSurfaceX(0.08, 0.04, isFemaleHuman) + 0.018;
+        const braidGrp = new THREE.Group();
+        braidGrp.position.set(k * xRoot, 0.08, 0.04);
+        const plaitA = new THREE.Mesh(GEO.hairPlaitBraid, mat);
+        plaitA.rotation.set(0.08, 0, k * 0.12);
+        plaitA.scale.set(1.02, 1.12, 1.0);
+        plaitA.castShadow = true;
+        braidGrp.add(plaitA);
+        const plaitB = new THREE.Mesh(GEO.hairPlaitBraid, shade);
+        plaitB.rotation.set(0.08, Math.PI * 0.65, k * 0.12);
+        plaitB.scale.set(0.96, 1.10, 0.96);
+        braidGrp.add(plaitB);
+        const tie = new THREE.Mesh(GEO.hairBand, bandMat);
+        tie.position.set(k * 0.058, -0.39, 0.04);
+        tie.rotation.x = Math.PI / 2;
+        tie.scale.setScalar(0.55);
+        braidGrp.add(tie);
+        const tip = new THREE.Mesh(GEO.hairWisp, tipMat);
+        tip.position.set(k * 0.062, -0.44, 0.045);
+        tip.scale.set(1.05, 0.72, 1.0);
+        braidGrp.add(tip);
+        rig.hairGroup.add(braidGrp);
+        if (k < 0) rig.hairTailL = braidGrp;
+        else rig.hairTailR = braidGrp;
+      }
+    } else if (hairId === 'hime') {
+      addHumanCrownLayers(1.04, false);
+      addBackCap(1.06);
+      addHumanBangsFan('straight', 0.86);
+      addHumanTempleLocks(0.92, 0.04);
+      addHumanNapeCurtain(1.26, 1.12, true);
+      rig.hairBackAmp = 0.82;
+    } else if (hairId === 'pixie_curl') {
+      addHumanCrownLayers(1.04, true);
+      addBackCap(0.96);
+      addHumanBackShortNape();
+      addHumanBangsFan('swept_l', 0.84);
+      addHumanTempleLocks(0.62, 0.12);
+      addAhogeWisp(0.02, 0.22, 0.85);
+    } else if (hairId === 'fluffy_afro') {
+      addCrownCap(-0.02);
+      const ringCount = 12;
+      for (let i = 0; i < ringCount; i++) {
+        const a = (i / ringCount) * Math.PI * 2;
+        if (Math.cos(a) > 0.42) continue;
+        const ringlet = new THREE.Mesh(GEO.hairCurlRinglet, i % 2 === 0 ? mat : shade);
+        ringlet.position.set(Math.sin(a) * 0.355, 0.22, Math.cos(a) * 0.34 - 0.04);
+        ringlet.rotation.set(0.12, a, 0);
+        ringlet.scale.set(1.18, 1.15, 1.18);
+        ringlet.castShadow = true;
+        rig.hairGroup.add(ringlet);
+      }
+      if (!isDomeHat) {
+        const crestGrp = new THREE.Group();
+        crestGrp.position.set(0, 0.34, -0.02);
+        const topCount = 8;
+        for (let i = 0; i < topCount; i++) {
+          const a = (i / topCount) * Math.PI * 2 + 0.35;
+          const puff = new THREE.Mesh(GEO.hairCurl, i % 3 === 0 ? tipMat : i % 2 === 0 ? shade : mat);
+          puff.position.set(Math.sin(a) * 0.21, hasCapHat ? 0.0 : 0.04, Math.cos(a) * 0.20 - 0.01);
+          puff.scale.setScalar(hasCapHat ? 0.90 : 1.08);
+          puff.castShadow = true;
+          crestGrp.add(puff);
+        }
+        rig.hairGroup.add(crestGrp);
+        rig.hairCrest = crestGrp;
+      }
+    } else if (hairId === 'prince_part') {
+      addHumanCrownLayers(1.06, true);
+      addBackCap(1.0);
+      addHumanBackShortNape();
+      addHumanBangsFan('swept_r', 0.94);
+      addHumanTempleLocks(0.76, 0.10);
+    } else if (hairId === 'twin_drills') {
+      addHumanCrownLayers(1.02, true);
+      addBackCap(0.98);
+      addHumanBangsFan('curtain', 0.86);
+      addHumanTempleLocks(0.68, 0.10);
+      for (const k of [-1, 1] as const) {
+        const xTie = sampleHumanHeadSurfaceX(0.16, -0.06, isFemaleHuman) + 0.02;
+        const band = new THREE.Mesh(GEO.hairBand, bandMat);
+        band.position.set(k * xTie, 0.15, -0.06);
+        band.rotation.y = (k * Math.PI) / 2;
+        rig.hairGroup.add(band);
+
+        const drillGrp = new THREE.Group();
+        drillGrp.position.set(k * (xTie + 0.02), 0.15, -0.06);
+        const helix = new THREE.Mesh(GEO.hairSpiral, mat);
+        helix.position.set(k * 0.075, -0.04, -0.01);
+        helix.rotation.z = k * 0.20;
+        helix.scale.set(1.12, 1.12, 1.12);
+        helix.castShadow = true;
+        drillGrp.add(helix);
+        const innerCore = new THREE.Mesh(GEO.hairTail, shade);
+        innerCore.position.set(k * 0.075, -0.20, -0.01);
+        innerCore.rotation.z = k * 0.15;
+        innerCore.scale.set(0.68, 0.95, 0.68);
+        drillGrp.add(innerCore);
+        rig.hairGroup.add(drillGrp);
+        if (k < 0) rig.hairTailL = drillGrp;
+        else rig.hairTailR = drillGrp;
+      }
+    } else if (hairId === 'messy_bun') {
+      addHumanCrownLayers(1.05, true);
+      addBackCap(0.98);
+      addHumanBangsFan('airy', 0.86);
+      addHumanTempleLocks(0.76, 0.12);
+      const bunGrp = new THREE.Group();
+      bunGrp.position.set(0, isDomeHat ? 0.22 : 0.37, isDomeHat ? -0.34 : -0.15);
+      const bun = new THREE.Mesh(GEO.hairCurl, mat);
+      bun.scale.set(1.26, 1.08, 1.14);
+      bun.castShadow = true;
+      bunGrp.add(bun);
+      const swirl = new THREE.Mesh(GEO.hairSpiral, shade);
+      swirl.position.set(0, 0.055, 0);
+      swirl.rotation.x = Math.PI * 0.45;
+      swirl.scale.set(0.80, 0.36, 0.80);
+      bunGrp.add(swirl);
+      const wrap = new THREE.Mesh(GEO.hairBand, bandMat);
+      wrap.rotation.x = Math.PI / 2;
+      wrap.position.y = -0.05;
+      wrap.scale.setScalar(1.22);
+      bunGrp.add(wrap);
+      rig.hairGroup.add(bunGrp);
+      rig.hairTailBack = bunGrp;
+      rig.hairBackAmp = 0.42;
+    } else if (hairId === 'braid_crown') {
+      addHumanCrownLayers(1.02, true);
+      addBackCap(1.0);
+      addHumanBangsFan('soft_part', 0.82);
+      addHumanTempleLocks(0.76, 0.10);
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const arcSeg = new THREE.Mesh(GEO.hairPlaitBraid, i % 2 === 0 ? mat : shade);
+        arcSeg.position.set(Math.sin(a) * 0.34, isDomeHat ? 0.275 : 0.32, Math.cos(a) * 0.335 - 0.015);
+        arcSeg.rotation.set(Math.PI / 2, -a + Math.PI / 2, 0);
+        arcSeg.scale.set(0.84, 0.62, 0.84);
+        rig.hairGroup.add(arcSeg);
+      }
+    } else if (hairId === 'glam_waves') {
+      addHumanCrownLayers(1.06, true);
+      addBackCap(1.06);
+      addHumanBangsFan('swept_r', 0.96);
+      addHumanTempleLocks(1.22, 0.08);
+      addHumanNapeCurtain(1.28, 1.18, true);
+      rig.hairBackAmp = 1.0;
+    } else if (hairId === 'idol_ponytail') {
+      addHumanCrownLayers(1.04, true);
+      addBackCap(0.98);
+      addHumanBangsFan('curtain', 0.88);
+      addHumanTempleLocks(0.88, 0.11);
+      const highBand = new THREE.Mesh(GEO.hairBand, bandMat);
+      highBand.position.set(0, 0.29, -0.345);
+      highBand.rotation.x = 0.52;
+      highBand.scale.setScalar(1.12);
+      rig.hairGroup.add(highBand);
+      const cascade = new THREE.Group();
+      cascade.position.set(0, 0.29, -0.355);
+      for (let s = -2; s <= 2; s++) {
+        const strand = new THREE.Mesh(GEO.humanBackCascade, s === 0 ? tipMat : Math.abs(s) === 1 ? mat : shade);
+        strand.position.set(s * 0.045, 0.0, -0.02 - Math.abs(s) * 0.012);
+        strand.rotation.set(-0.36 + Math.abs(s) * 0.04, s * 0.20, s * 0.09);
+        strand.scale.set(1.06 - Math.abs(s) * 0.08, 1.24 - Math.abs(s) * 0.08, 1.0);
+        strand.castShadow = true;
+        cascade.add(strand);
+      }
+      rig.hairGroup.add(cascade);
+      rig.hairTailBack = cascade;
+      rig.hairTailAmp = 1.1;
+    } else if (hairId === 'sleek_curtain') {
+      addHumanCrownLayers(1.02, true);
+      addBackCap(1.05);
+      addHumanBangsFan('curtain', 1.04);
+      addHumanTempleLocks(1.18, 0.04);
+      addHumanNapeCurtain(1.22, 1.08, true);
+    } else {
+      // ribbon_halfup (default fallback)
+      addHumanCrownLayers(1.04, true);
+      addBackCap(1.02);
+      addHumanBangsFan('soft_part', 0.88);
+      addHumanTempleLocks(1.06, 0.09);
+      const halfTie = new THREE.Group();
+      halfTie.position.set(0, 0.16, -0.365);
+      const bowCenter = new THREE.Mesh(GEO.pom, bandMat);
+      bowCenter.scale.setScalar(0.62);
+      halfTie.add(bowCenter);
+      for (const k of [-1, 1]) {
+        const loop = new THREE.Mesh(GEO.wingPetal, bandMat);
+        loop.position.set(k * 0.085, 0.01, -0.02);
+        loop.rotation.z = k * 0.22;
+        loop.scale.set(0.66, 0.44, 0.34);
+        halfTie.add(loop);
+      }
+      for (let s = -2; s <= 2; s++) {
+        const flow = new THREE.Mesh(GEO.humanBackCascade, s === 0 ? tipMat : Math.abs(s) === 1 ? mat : shade);
+        flow.position.set(s * 0.06, -0.06, -0.02);
+        flow.rotation.set(-0.20, s * 0.15, s * 0.08);
+        flow.scale.set(0.98, 1.12 - Math.abs(s) * 0.06, 0.90);
+        flow.castShadow = true;
+        halfTie.add(flow);
+      }
+      rig.hairGroup.add(halfTie);
+      rig.hairTailBack = halfTie;
+    }
+
+    enableCharacterShadowReceiving(rig.hairGroup);
+    return;
+  }
+
+  // ==================== 1. MALE / SHORT STYLED CUTS (NON-HUMAN MOCHI SPECIES) ====================
   if (hairId === 'spiky') {
     addCrownCap(-0.04);
     if (isDomeHat) {
@@ -2640,9 +3969,9 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
         [0, 0.26, -0.34, -0.95, 0],
       ] as const) {
         const s = new THREE.Mesh(GEO.hairSpike, mat);
-        s.position.set(sx, sy, sz);
+        s.position.set(sx * hSX, sy, sz * (sz >= 0 ? hFZ : hBZ));
         s.rotation.set(rx, 0, rz);
-        s.scale.set(0.85, 0.82, 0.72);
+        s.scale.set(0.85 * bangS, 0.82, 0.72 * bangS);
         rig.hairGroup.add(s);
       }
     } else {
@@ -2660,9 +3989,9 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
       ];
       for (const [x, y, z, rx, ry, rz] of spikeConfigs) {
         const s = new THREE.Mesh(GEO.hairSpike, mat);
-        s.position.set(x, y - 0.32, z - 0.02);
+        s.position.set(x * hSX, y - 0.32, (z - 0.02) * (z >= 0 ? hFZ : hBZ));
         s.rotation.set(rx, ry, rz);
-        s.scale.set(0.95, 1.0 * crownMul, 0.78);
+        s.scale.set(0.95 * bangS, 1.0 * crownMul, 0.78 * bangS);
         s.castShadow = true;
         crestGrp.add(s);
       }
@@ -2671,9 +4000,9 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     }
     for (const k of [-1, 0, 1]) {
       const b = new THREE.Mesh(GEO.hairSpike, shade);
-      b.position.set(k * 0.115, 0.245, 0.33);
+      b.position.set(k * 0.115 * hSX, 0.245, 0.33 * hFZ);
       b.rotation.set(Math.PI - 0.36, 0, -k * 0.36);
-      b.scale.set(0.72, 0.7, 0.52);
+      b.scale.set(0.72 * bangS, 0.7, 0.52 * bangS);
       rig.hairGroup.add(b);
     }
     addSideLocks(0.7, 0.1);
@@ -2681,25 +4010,25 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     addCrownCap(-0.04);
     const waveLift = isDomeHat ? 0.05 : hasCapHat ? 0.02 : 0;
     const crestGrp = new THREE.Group();
-    crestGrp.position.set(0, 0.32, 0.22);
+    crestGrp.position.set(0, 0.32, 0.22 * hFZ);
     const swoop = new THREE.Mesh(GEO.hairLock, mat);
-    swoop.position.set(0.05, 0.37 - waveLift - 0.32, 0.02);
+    swoop.position.set(0.05 * hSX, 0.37 - waveLift - 0.32, 0.02);
     swoop.rotation.set(0.55, 0.15, 1.15);
-    swoop.scale.set(isDomeHat ? 0.95 : 1.18, isDomeHat ? 1.08 : 1.36, isDomeHat ? 0.88 : 1.02);
+    swoop.scale.set((isDomeHat ? 0.95 : 1.18) * bangS, isDomeHat ? 1.08 : 1.36, (isDomeHat ? 0.88 : 1.02) * bangS);
     swoop.castShadow = true;
     crestGrp.add(swoop);
 
     const crest = new THREE.Mesh(GEO.hairCurl, mat);
-    crest.position.set(-0.07, 0.36 - waveLift - 0.32, 0.01);
-    crest.scale.set(1.05, isDomeHat ? 0.62 : 0.78, 0.95);
+    crest.position.set(-0.07 * hSX, 0.36 - waveLift - 0.32, 0.01);
+    crest.scale.set(1.05 * bangS, isDomeHat ? 0.62 : 0.78, 0.95 * bangS);
     crestGrp.add(crest);
     rig.hairGroup.add(crestGrp);
     if (!isDomeHat) rig.hairCrest = crestGrp;
 
     const bangTip = new THREE.Mesh(GEO.hairSpike, shade);
-    bangTip.position.set(0.17, 0.245, 0.325);
+    bangTip.position.set(0.17 * hSX, 0.245, 0.325 * hFZ);
     bangTip.rotation.set(Math.PI - 0.42, 0, -0.78);
-    bangTip.scale.set(0.72, 0.75, 0.5);
+    bangTip.scale.set(0.72 * bangS, 0.75, 0.5 * bangS);
     rig.hairGroup.add(bangTip);
 
     addSideLocks(0.68, 0.08);
@@ -2709,9 +4038,9 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     addPartedBangs(0.15, 0.96);
     for (const k of [-1, 1]) {
       const cheek = new THREE.Mesh(GEO.hairSpike, shade);
-      cheek.position.set(k * 0.31, 0.18, 0.22);
+      cheek.position.set(k * 0.31 * hSX, 0.18, 0.22 * hFZ);
       cheek.rotation.set(2.85, 0, k * 0.32);
-      cheek.scale.set(0.78, 0.85, 0.58);
+      cheek.scale.set(0.78 * bangS, 0.85, 0.58 * bangS);
       rig.hairGroup.add(cheek);
     }
     addSideLocks(0.88, 0.1);
@@ -2743,9 +4072,9 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     for (let i = 0; i < puffs.length; i++) {
       const [px, py, pz, ps] = puffs[i];
       const puff = new THREE.Mesh(i % 2 === 0 ? GEO.hairCurlRinglet : GEO.hairCurl, i % 2 === 0 ? mat : shade);
-      puff.position.set(px, py - 0.32 + (i % 2 === 0 ? 0.06 : 0), pz);
+      puff.position.set(px * hSX, py - 0.32 + (i % 2 === 0 ? 0.06 : 0), pz * (pz >= 0 ? hFZ : hBZ));
       puff.rotation.set(i % 2 === 0 ? 0.35 : 0, i * 0.7, i % 2 === 0 ? (px < 0 ? 0.32 : -0.32) : 0);
-      puff.scale.setScalar(ps * (i % 2 === 0 ? 0.92 : 0.96));
+      puff.scale.setScalar(ps * (i % 2 === 0 ? 0.92 : 0.96) * (isHuman ? 0.88 : 1.0));
       puff.castShadow = true;
       crestGrp.add(puff);
     }
@@ -2754,9 +4083,9 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
 
     for (const k of [-1, 0, 1]) {
       const wisp = new THREE.Mesh(GEO.hairSpike, mat);
-      wisp.position.set(k * 0.105, 0.245, 0.33);
+      wisp.position.set(k * 0.105 * hSX, 0.245, 0.33 * hFZ);
       wisp.rotation.set(Math.PI - 0.36, 0, -k * 0.3);
-      wisp.scale.set(0.65, 0.64, 0.46);
+      wisp.scale.set(0.65 * bangS, 0.64, 0.46 * bangS);
       rig.hairGroup.add(wisp);
     }
   } else if (hairId === 'undercut') {
@@ -2766,19 +4095,19 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
       const a = (i / layerCount) * Math.PI * 2;
       if (isDomeHat && Math.abs(Math.cos(a)) > 0.3) continue;
       const topLayer = new THREE.Mesh(GEO.hairSpike, i % 2 === 0 ? mat : shade);
-      topLayer.position.set(Math.sin(a) * 0.22, isDomeHat ? 0.31 : 0.38, Math.cos(a) * 0.2);
+      topLayer.position.set(Math.sin(a) * 0.22 * hSX, isDomeHat ? 0.31 : 0.38, Math.cos(a) * 0.2 * hFZ);
       topLayer.rotation.set(Math.cos(a) * 0.55, 0, -Math.sin(a) * 0.55);
-      topLayer.scale.set(0.9, isDomeHat ? 0.72 : 0.92, 0.7);
+      topLayer.scale.set(0.9 * bangS, isDomeHat ? 0.72 : 0.92, 0.7 * bangS);
       rig.hairGroup.add(topLayer);
     }
     addSideLocks(1.05, 0.12);
     const napeTail = new THREE.Group();
-    napeTail.position.set(0, 0.04, -0.37);
+    napeTail.position.set(0, 0.04, -0.37 * hBZ);
     for (const k of [-1, 0, 1]) {
       const flick = new THREE.Mesh(GEO.hairSpike, shade);
-      flick.position.set(k * 0.12, -0.06, -0.05);
+      flick.position.set(k * 0.12 * hSX, -0.06, -0.05);
       flick.rotation.set(-2.3, 0, k * 0.25);
-      flick.scale.set(0.85, 1.1, 0.62);
+      flick.scale.set(0.85 * bangS, 1.1, 0.62);
       napeTail.add(flick);
     }
     rig.hairGroup.add(napeTail);
@@ -2786,19 +4115,19 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     rig.hairBackAmp = 0.62;
   } else if (hairId === 'pomp') {
     addCrownCap(-0.04);
-    const pompScale = isDomeHat ? 0.72 : hasCapHat ? 0.85 : 1.0;
+    const pompScale = (isDomeHat ? 0.72 : hasCapHat ? 0.85 : 1.0) * (isHuman ? 0.88 : 1.0);
     const crestGrp = new THREE.Group();
-    crestGrp.position.set(0, 0.34, 0.18);
+    crestGrp.position.set(0, 0.34, 0.18 * hFZ);
     const roll = new THREE.Mesh(GEO.hairLock, mat);
-    roll.position.set(0, (isDomeHat ? 0.35 : 0.4) - 0.34, (isDomeHat ? 0.26 : 0.19) - 0.18);
+    roll.position.set(0, (isDomeHat ? 0.35 : 0.4) - 0.34, (isDomeHat ? 0.26 : 0.19) * hFZ - 0.18 * hFZ);
     roll.rotation.set(0.45, 0, Math.PI / 2);
-    roll.scale.set(1.32 * pompScale, 1.28, 1.32 * pompScale);
+    roll.scale.set(1.32 * pompScale, 1.28 * bangS, 1.32 * pompScale);
     roll.castShadow = true;
     crestGrp.add(roll);
 
     const crestFront = new THREE.Mesh(GEO.hairCurl, mat);
-    crestFront.position.set(0, (isDomeHat ? 0.34 : 0.38) - 0.34, 0.1);
-    crestFront.scale.set(1.12, 0.8 * pompScale, 0.95);
+    crestFront.position.set(0, (isDomeHat ? 0.34 : 0.38) - 0.34, 0.1 * hFZ);
+    crestFront.scale.set(1.12 * bangS, 0.8 * pompScale, 0.95);
     crestGrp.add(crestFront);
     rig.hairGroup.add(crestGrp);
     if (!isDomeHat) rig.hairCrest = crestGrp;
@@ -2812,26 +4141,26 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     addAhogeWisp(-0.02, -0.4, 0.88);
     for (const bx of [-0.16, -0.055, 0.055, 0.16]) {
       const bang = new THREE.Mesh(GEO.hairLock, mat);
-      bang.position.set(bx, 0.245, 0.33);
+      bang.position.set(bx * hSX, 0.245, 0.33 * hFZ);
       bang.rotation.set(-0.36, bx * 0.55, -bx * 0.42);
-      bang.scale.set(0.9, 0.72, 0.64);
+      bang.scale.set(0.9 * bangS, 0.72, 0.64 * bangS);
       rig.hairGroup.add(bang);
     }
     // Sculpted layered inward bob locks flanking temples/cheeks
     for (const k of [-1, 1]) {
       const sideGrp = new THREE.Group();
-      sideGrp.position.set(k * 0.382, 0.15, 0.02);
+      sideGrp.position.set(k * 0.382 * hSX, 0.15, 0.02);
       const bobTail = new THREE.Mesh(GEO.hairTail, mat);
       bobTail.position.set(0, -0.14, 0);
       bobTail.rotation.set(0.12, 0, -k * 0.2);
-      bobTail.scale.set(1.02, 0.68, 1.05);
+      bobTail.scale.set(1.02 * bangS, 0.68, 1.05 * bangS);
       bobTail.castShadow = true;
       sideGrp.add(bobTail);
 
       const bobInward = new THREE.Mesh(GEO.hairWisp, shade);
-      bobInward.position.set(-k * 0.038, -0.17, 0.042);
+      bobInward.position.set(-k * 0.038 * hSX, -0.17, 0.042);
       bobInward.rotation.set(0.18, k * 0.12, -k * 0.24);
-      bobInward.scale.set(1.15, 1.05, 0.95);
+      bobInward.scale.set(1.15 * bangS, 1.05, 0.95);
       sideGrp.add(bobInward);
 
       rig.hairGroup.add(sideGrp);
@@ -2844,29 +4173,30 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     addAhogeWisp(0.02, 0.42, 0.9);
     for (const k of [-1, 1]) {
       const band = new THREE.Mesh(GEO.hairBand, bandMat);
-      band.position.set(k * 0.385, 0.14, -0.08);
+      band.position.set(k * 0.385 * hSX, 0.14, -0.08 * hBZ);
       band.rotation.y = (k * Math.PI) / 2;
+      band.scale.setScalar(bangS);
       rig.hairGroup.add(band);
 
       const tailGrp = new THREE.Group();
-      tailGrp.position.set(k * 0.395, 0.14, -0.09);
+      tailGrp.position.set(k * 0.395 * hSX, 0.14, -0.09 * hBZ);
       const upper = new THREE.Mesh(GEO.hairTail, mat);
       upper.position.set(k * 0.1, -0.15, -0.03);
       upper.rotation.set(0.12, 0, k * 0.42);
-      upper.scale.set(1.12, 1.22, 1.06);
+      upper.scale.set(1.12 * bangS, 1.22, 1.06 * bangS);
       upper.castShadow = true;
       tailGrp.add(upper);
 
       const secondary = new THREE.Mesh(GEO.hairTail, shade);
       secondary.position.set(k * 0.16, -0.2, -0.07);
       secondary.rotation.set(0.22, k * 0.2, k * 0.28);
-      secondary.scale.set(0.84, 1.08, 0.85);
+      secondary.scale.set(0.84 * bangS, 1.08, 0.85 * bangS);
       tailGrp.add(secondary);
 
       const tipRinglet = new THREE.Mesh(GEO.hairCurlRinglet, tipMat);
       tipRinglet.position.set(k * 0.14, -0.16, 0.02);
       tipRinglet.rotation.z = k * 0.32;
-      tipRinglet.scale.set(1.05, 1.35, 1.05);
+      tipRinglet.scale.set(1.05 * bangS, 1.35, 1.05 * bangS);
       tailGrp.add(tipRinglet);
 
       rig.hairGroup.add(tailGrp);
@@ -2878,31 +4208,32 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     addCrownCap(-0.04);
     for (const bx of [-0.14, 0, 0.14]) {
       const bang = new THREE.Mesh(GEO.hairLock, mat);
-      bang.position.set(bx, 0.245, 0.33);
+      bang.position.set(bx * hSX, 0.245, 0.33 * hFZ);
       bang.rotation.set(-0.36, bx * 0.42, -bx * 0.36);
-      bang.scale.set(0.88, 0.7, 0.64);
+      bang.scale.set(0.88 * bangS, 0.7, 0.64 * bangS);
       rig.hairGroup.add(bang);
     }
     addSideLocks(0.82, 0.1);
 
     const band = new THREE.Mesh(GEO.hairBand, bandMat);
-    band.position.set(0, 0.24, -0.385);
+    band.position.set(0, 0.24, -0.385 * hBZ);
     band.rotation.x = 0.4;
+    band.scale.setScalar(bangS);
     rig.hairGroup.add(band);
 
     const tailGrp = new THREE.Group();
-    tailGrp.position.set(0, 0.24, -0.39);
+    tailGrp.position.set(0, 0.24, -0.39 * hBZ);
     const tailMain = new THREE.Mesh(GEO.hairTail, mat);
     tailMain.position.set(0, -0.2, -0.13);
     tailMain.rotation.x = -0.54;
-    tailMain.scale.set(1.24, 1.32, 1.15);
+    tailMain.scale.set(1.24 * bangS, 1.32, 1.15 * bangS);
     tailMain.castShadow = true;
     tailGrp.add(tailMain);
 
     const tailUnder = new THREE.Mesh(GEO.hairTail, shade);
     tailUnder.position.set(0, -0.24, -0.17);
     tailUnder.rotation.x = -0.44;
-    tailUnder.scale.set(0.95, 1.18, 0.92);
+    tailUnder.scale.set(0.95 * bangS, 1.18, 0.92 * bangS);
     tailGrp.add(tailUnder);
 
     rig.hairGroup.add(tailGrp);
@@ -2914,19 +4245,19 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     addSideLocks(1.16, 0.1);
 
     const waveGrp = new THREE.Group();
-    waveGrp.position.set(0, 0.04, -0.345);
+    waveGrp.position.set(0, 0.04, -0.345 * hBZ);
     for (const k of [-1, 0, 1]) {
       const wave = new THREE.Mesh(GEO.hairTail, k === 0 ? mat : shade);
-      wave.position.set(k * 0.18, -0.2, -0.03);
+      wave.position.set(k * 0.18 * hSX, -0.2, -0.03);
       wave.rotation.set(-0.2, 0, k * 0.12);
-      wave.scale.set(1.22, 1.42, 0.94);
+      wave.scale.set(1.22 * bangS, 1.42, 0.94 * bangS);
       wave.castShadow = true;
       waveGrp.add(wave);
 
       const curlEnd = new THREE.Mesh(GEO.hairCurlRinglet, tipMat);
-      curlEnd.position.set(k * 0.2, -0.28, -0.04);
+      curlEnd.position.set(k * 0.2 * hSX, -0.28, -0.04);
       curlEnd.rotation.set(-0.18, k * 0.4, k * 0.1);
-      curlEnd.scale.set(1.12, 1.24, 1.12);
+      curlEnd.scale.set(1.12 * bangS, 1.24, 1.12 * bangS);
       waveGrp.add(curlEnd);
     }
     rig.hairGroup.add(waveGrp);
@@ -2934,12 +4265,12 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
   } else if (hairId === 'space_buns') {
     addCrownCap(-0.04);
     addPartedBangs(0.14, 0.78);
-    const bunX = isDomeHat ? 0.4 : 0.34;
+    const bunX = (isDomeHat ? 0.4 : 0.34) * hSX;
     const bunY = isDomeHat ? 0.22 : 0.35;
-    const bunS = isDomeHat ? 0.98 : 1.15;
+    const bunS = (isDomeHat ? 0.98 : 1.15) * (isHuman ? 0.9 : 1.0);
     for (const k of [-1, 1]) {
       const bunGrp = new THREE.Group();
-      bunGrp.position.set(k * bunX, bunY, -0.14);
+      bunGrp.position.set(k * bunX, bunY, -0.14 * hBZ);
       const bun = new THREE.Mesh(GEO.hairCurl, mat);
       bun.scale.set(1.12 * bunS, 1.08 * bunS, 1.08 * bunS);
       bun.castShadow = true;
@@ -2968,30 +4299,30 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     rig.hairTailAmp = 0.82;
     for (const k of [-1, 1]) {
       const braidGrp = new THREE.Group();
-      braidGrp.position.set(k * 0.392, 0.06, 0.02);
+      braidGrp.position.set(k * 0.392 * hSX, 0.06, 0.02);
 
       const plaitA = new THREE.Mesh(GEO.hairPlaitBraid, mat);
       plaitA.position.set(k * 0.02, 0, 0.01);
       plaitA.rotation.set(0.08, 0, k * 0.12);
-      plaitA.scale.set(1.08, 1.08, 1.05);
+      plaitA.scale.set(1.08 * bangS, 1.08, 1.05 * bangS);
       plaitA.castShadow = true;
       braidGrp.add(plaitA);
 
       const plaitB = new THREE.Mesh(GEO.hairPlaitBraid, shade);
       plaitB.position.set(k * 0.025, 0, 0.012);
       plaitB.rotation.set(0.08, Math.PI * 0.65, k * 0.12);
-      plaitB.scale.set(1.02, 1.06, 1.0);
+      plaitB.scale.set(1.02 * bangS, 1.06, 1.0 * bangS);
       braidGrp.add(plaitB);
 
       const tie = new THREE.Mesh(GEO.hairBand, bandMat);
       tie.position.set(k * 0.062, -0.37, 0.04);
       tie.rotation.x = Math.PI / 2;
-      tie.scale.setScalar(0.55);
+      tie.scale.setScalar(0.55 * bangS);
       braidGrp.add(tie);
 
       const tip = new THREE.Mesh(GEO.hairWisp, tipMat);
       tip.position.set(k * 0.065, -0.42, 0.045);
-      tip.scale.set(1.05, 0.72, 1.0);
+      tip.scale.set(1.05 * bangS, 0.72, 1.0 * bangS);
       braidGrp.add(tip);
 
       rig.hairGroup.add(braidGrp);
@@ -3003,18 +4334,18 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     addBackCap(1.06);
     for (const bx of [-0.17, -0.085, 0, 0.085, 0.17]) {
       const bang = new THREE.Mesh(GEO.hairLock, mat);
-      bang.position.set(bx, 0.242, 0.33);
+      bang.position.set(bx * hSX, 0.242, 0.33 * hFZ);
       bang.rotation.set(-0.35, bx * 0.4, -bx * 0.15);
-      bang.scale.set(0.86, 0.68, 0.62);
+      bang.scale.set(0.86 * bangS, 0.68, 0.62 * bangS);
       rig.hairGroup.add(bang);
     }
     for (const k of [-1, 1]) {
       const sideGrp = new THREE.Group();
-      sideGrp.position.set(k * 0.382, 0.14, 0.05);
+      sideGrp.position.set(k * 0.382 * hSX, 0.14, 0.05 * hFZ);
       const himeLock = new THREE.Mesh(GEO.hairTail, mat);
       himeLock.position.set(0, -0.18, 0);
       himeLock.rotation.z = -k * 0.06;
-      himeLock.scale.set(0.92, 0.9, 0.76);
+      himeLock.scale.set(0.92 * bangS, 0.9, 0.76 * bangS);
       himeLock.castShadow = true;
       sideGrp.add(himeLock);
       rig.hairGroup.add(sideGrp);
@@ -3022,12 +4353,12 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
       else rig.hairSideR = sideGrp;
     }
     const backVeil = new THREE.Group();
-    backVeil.position.set(0, 0.04, -0.345);
+    backVeil.position.set(0, 0.04, -0.345 * hBZ);
     for (const k of [-1, 0, 1]) {
       const veil = new THREE.Mesh(GEO.hairTail, k === 0 ? mat : shade);
-      veil.position.set(k * 0.19, -0.2, -0.04);
+      veil.position.set(k * 0.19 * hSX, -0.2, -0.04);
       veil.rotation.x = -0.18;
-      veil.scale.set(1.22, 1.48, 0.78);
+      veil.scale.set(1.22 * bangS, 1.48, 0.78 * bangS);
       backVeil.add(veil);
     }
     rig.hairGroup.add(backVeil);
@@ -3037,17 +4368,17 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     addCrownCap(-0.04);
     addAhogeWisp(0.02, 0.18, 0.95);
     const sweep = new THREE.Mesh(GEO.hairLock, mat);
-    sweep.position.set(-0.06, 0.245, 0.33);
+    sweep.position.set(-0.06 * hSX, 0.245, 0.33 * hFZ);
     sweep.rotation.set(-0.36, -0.18, -0.75);
-    sweep.scale.set(0.95, 1.04, 0.68);
+    sweep.scale.set(0.95 * bangS, 1.04, 0.68 * bangS);
     rig.hairGroup.add(sweep);
 
     for (const k of [-1, 1]) {
       const sideGrp = new THREE.Group();
-      sideGrp.position.set(k * 0.382, 0.12, 0.02);
+      sideGrp.position.set(k * 0.382 * hSX, 0.12, 0.02);
       const earCurl = new THREE.Mesh(GEO.hairCurl, shade);
       earCurl.position.set(0, -0.08, 0);
-      earCurl.scale.set(0.76, 0.98, 0.85);
+      earCurl.scale.set(0.76 * bangS, 0.98, 0.85 * bangS);
       sideGrp.add(earCurl);
       rig.hairGroup.add(sideGrp);
       if (k < 0) rig.hairSideL = sideGrp;
@@ -3059,9 +4390,9 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
       const a = (i / ringCount) * Math.PI * 2;
       if (Math.cos(a) > 0.32) continue;
       const ringlet = new THREE.Mesh(GEO.hairCurlRinglet, i % 2 === 0 ? mat : shade);
-      ringlet.position.set(Math.sin(a) * 0.37, 0.24, Math.cos(a) * 0.35 - 0.04);
+      ringlet.position.set(Math.sin(a) * 0.37 * hSX, 0.24, (Math.cos(a) * 0.35 - 0.04) * hBZ);
       ringlet.rotation.set(0.12, a, 0);
-      ringlet.scale.set(1.22, 1.15, 1.22);
+      ringlet.scale.set(1.22 * bangS, 1.15, 1.22 * bangS);
       ringlet.castShadow = true;
       rig.hairGroup.add(ringlet);
     }
@@ -3072,8 +4403,8 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
       for (let i = 0; i < topCount; i++) {
         const a = (i / topCount) * Math.PI * 2 + 0.35;
         const puff = new THREE.Mesh(GEO.hairCurl, i % 2 === 0 ? shade : mat);
-        puff.position.set(Math.sin(a) * 0.22, (hasCapHat ? 0.34 : 0.37) - 0.34, Math.cos(a) * 0.2 - 0.01);
-        puff.scale.setScalar(hasCapHat ? 0.92 : 1.1);
+        puff.position.set(Math.sin(a) * 0.22 * hSX, (hasCapHat ? 0.34 : 0.37) - 0.34, Math.cos(a) * 0.2 * hBZ - 0.01);
+        puff.scale.setScalar((hasCapHat ? 0.92 : 1.1) * bangS);
         puff.castShadow = true;
         crestGrp.add(puff);
       }
@@ -3087,9 +4418,9 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     addBackCap(0.98);
     addAhogeWisp(-0.02, -0.22, 0.88);
     const swoosh = new THREE.Mesh(GEO.hairLock, mat);
-    swoosh.position.set(0.08, 0.245, 0.33);
+    swoosh.position.set(0.08 * hSX, 0.245, 0.33 * hFZ);
     swoosh.rotation.set(-0.34, 0.22, 0.78);
-    swoosh.scale.set(1.06, 1.18, 0.74);
+    swoosh.scale.set(1.06 * bangS, 1.18, 0.74 * bangS);
     rig.hairGroup.add(swoosh);
     addSideLocks(0.86, 0.1);
   } else if (hairId === 'twin_drills') {
@@ -3098,24 +4429,25 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     addAhogeWisp(0.0, 0.3, 0.92);
     for (const k of [-1, 1]) {
       const band = new THREE.Mesh(GEO.hairBand, bandMat);
-      band.position.set(k * 0.385, 0.14, -0.06);
+      band.position.set(k * 0.385 * hSX, 0.14, -0.06 * hBZ);
       band.rotation.y = (k * Math.PI) / 2;
+      band.scale.setScalar(bangS);
       rig.hairGroup.add(band);
 
       const drillGrp = new THREE.Group();
-      drillGrp.position.set(k * 0.405, 0.14, -0.06);
+      drillGrp.position.set(k * 0.405 * hSX, 0.14, -0.06 * hBZ);
 
       const helix = new THREE.Mesh(GEO.hairSpiral, mat);
       helix.position.set(k * 0.09, -0.04, -0.02);
       helix.rotation.z = k * 0.22;
-      helix.scale.set(1.18, 1.12, 1.18);
+      helix.scale.set(1.18 * bangS, 1.12, 1.18 * bangS);
       helix.castShadow = true;
       drillGrp.add(helix);
 
       const innerCore = new THREE.Mesh(GEO.hairTail, shade);
       innerCore.position.set(k * 0.09, -0.2, -0.02);
       innerCore.rotation.z = k * 0.16;
-      innerCore.scale.set(0.68, 0.95, 0.68);
+      innerCore.scale.set(0.68 * bangS, 0.95, 0.68 * bangS);
       drillGrp.add(innerCore);
 
       rig.hairGroup.add(drillGrp);
@@ -3130,20 +4462,20 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     addSideLocks(0.86, 0.12);
     addAhogeWisp(-0.03, -0.35, 0.85);
     const bunGrp = new THREE.Group();
-    bunGrp.position.set(0, isDomeHat ? 0.22 : 0.38, isDomeHat ? -0.34 : -0.14);
+    bunGrp.position.set(0, isDomeHat ? 0.22 : 0.38, (isDomeHat ? -0.34 : -0.14) * hBZ);
     const bun = new THREE.Mesh(GEO.hairCurl, mat);
-    bun.scale.set(1.32, 1.12, 1.18);
+    bun.scale.set(1.32 * bangS, 1.12 * bangS, 1.18 * bangS);
     bun.castShadow = true;
     bunGrp.add(bun);
     const swirl = new THREE.Mesh(GEO.hairSpiral, shade);
     swirl.position.set(0, 0.06, 0);
     swirl.rotation.x = Math.PI * 0.45;
-    swirl.scale.set(0.82, 0.38, 0.82);
+    swirl.scale.set(0.82 * bangS, 0.38 * bangS, 0.82 * bangS);
     bunGrp.add(swirl);
     const wrap = new THREE.Mesh(GEO.hairBand, bandMat);
     wrap.rotation.x = Math.PI / 2;
     wrap.position.y = -0.05;
-    wrap.scale.setScalar(1.3);
+    wrap.scale.setScalar(1.3 * bangS);
     bunGrp.add(wrap);
     rig.hairGroup.add(bunGrp);
     rig.hairTailBack = bunGrp;
@@ -3155,10 +4487,15 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     addSideLocks(0.82, 0.1);
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
+      const cz = Math.cos(a);
       const arcSeg = new THREE.Mesh(GEO.hairPlaitBraid, i % 2 === 0 ? mat : shade);
-      arcSeg.position.set(Math.sin(a) * 0.345, isDomeHat ? 0.275 : 0.315, Math.cos(a) * 0.325 - 0.02);
+      arcSeg.position.set(
+        Math.sin(a) * 0.345 * hSX,
+        isDomeHat ? 0.275 : 0.315,
+        cz * 0.325 * (cz >= 0 ? hFZ : hBZ) - 0.02
+      );
       arcSeg.rotation.set(Math.PI / 2, -a + Math.PI / 2, 0);
-      arcSeg.scale.set(0.86, 0.65, 0.86);
+      arcSeg.scale.set(0.86 * bangS, 0.65, 0.86 * bangS);
       rig.hairGroup.add(arcSeg);
     }
   } else if (hairId === 'glam_waves') {
@@ -3166,25 +4503,25 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     addBackCap(1.06);
     addAhogeWisp(0.03, 0.28, 0.92);
     const waveBang = new THREE.Mesh(GEO.hairLock, mat);
-    waveBang.position.set(0.08, 0.245, 0.33);
+    waveBang.position.set(0.08 * hSX, 0.245, 0.33 * hFZ);
     waveBang.rotation.set(-0.34, 0.22, 0.68);
-    waveBang.scale.set(1.1, 1.18, 0.78);
+    waveBang.scale.set(1.1 * bangS, 1.18, 0.78 * bangS);
     rig.hairGroup.add(waveBang);
     addSideLocks(1.22, 0.08);
     const cascadeGrp = new THREE.Group();
-    cascadeGrp.position.set(0, 0.05, -0.35);
+    cascadeGrp.position.set(0, 0.05, -0.35 * hBZ);
     for (const k of [-1, 0, 1]) {
       const strand = new THREE.Mesh(GEO.hairTail, k === 0 ? mat : shade);
-      strand.position.set(k * 0.2, -0.22, -0.02);
+      strand.position.set(k * 0.2 * hSX, -0.22, -0.02);
       strand.rotation.set(-0.18, 0, k * 0.14);
-      strand.scale.set(1.28, 1.48, 0.96);
+      strand.scale.set(1.28 * bangS, 1.48, 0.96 * bangS);
       strand.castShadow = true;
       cascadeGrp.add(strand);
 
       const curl = new THREE.Mesh(GEO.hairCurlRinglet, tipMat);
-      curl.position.set(k * 0.22, -0.29, -0.03);
+      curl.position.set(k * 0.22 * hSX, -0.29, -0.03);
       curl.rotation.set(-0.14, k * 0.3, k * 0.12);
-      curl.scale.set(1.18, 1.32, 1.18);
+      curl.scale.set(1.18 * bangS, 1.32, 1.18 * bangS);
       cascadeGrp.add(curl);
     }
     rig.hairGroup.add(cascadeGrp);
@@ -3195,24 +4532,24 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     addPartedBangs(0.14, 0.82);
     addSideLocks(0.95, 0.09);
     const highBand = new THREE.Mesh(GEO.hairBand, bandMat);
-    highBand.position.set(0, 0.28, -0.36);
+    highBand.position.set(0, 0.28, -0.36 * hBZ);
     highBand.rotation.x = 0.52;
-    highBand.scale.setScalar(1.18);
+    highBand.scale.setScalar(1.18 * bangS);
     rig.hairGroup.add(highBand);
 
     const cascade = new THREE.Group();
-    cascade.position.set(0, 0.28, -0.37);
+    cascade.position.set(0, 0.28, -0.37 * hBZ);
     const topSweep = new THREE.Mesh(GEO.hairTail, mat);
     topSweep.position.set(0, -0.22, -0.14);
     topSweep.rotation.x = -0.58;
-    topSweep.scale.set(1.36, 1.52, 1.2);
+    topSweep.scale.set(1.36 * bangS, 1.52, 1.2 * bangS);
     topSweep.castShadow = true;
     cascade.add(topSweep);
 
     const tipSweep = new THREE.Mesh(GEO.hairTail, tipMat);
     tipSweep.position.set(0, -0.32, -0.18);
     tipSweep.rotation.x = -0.48;
-    tipSweep.scale.set(1.02, 1.36, 0.98);
+    tipSweep.scale.set(1.02 * bangS, 1.36, 0.98 * bangS);
     cascade.add(tipSweep);
     rig.hairGroup.add(cascade);
     rig.hairTailBack = cascade;
@@ -3223,12 +4560,12 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     addPartedBangs(0.16, 1.02);
     addSideLocks(1.18, 0.04);
     const backSheet = new THREE.Group();
-    backSheet.position.set(0, 0.04, -0.35);
+    backSheet.position.set(0, 0.04, -0.35 * hBZ);
     for (const k of [-1, 0, 1]) {
       const sheet = new THREE.Mesh(GEO.hairTail, k === 0 ? mat : shade);
-      sheet.position.set(k * 0.16, -0.2, -0.03);
+      sheet.position.set(k * 0.16 * hSX, -0.2, -0.03);
       sheet.rotation.x = -0.14;
-      sheet.scale.set(1.22, 1.38, 0.68);
+      sheet.scale.set(1.22 * bangS, 1.38, 0.68 * bangS);
       backSheet.add(sheet);
     }
     rig.hairGroup.add(backSheet);
@@ -3239,25 +4576,26 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     addPartedBangs(0.14, 0.85);
     addSideLocks(1.12, 0.08);
     const halfTie = new THREE.Group();
-    halfTie.position.set(0, 0.18, -0.37);
+    halfTie.position.set(0, 0.18, -0.37 * hBZ);
     const bowCenter = new THREE.Mesh(GEO.pom, bandMat);
-    bowCenter.scale.setScalar(0.62);
+    bowCenter.scale.setScalar(0.62 * bangS);
     halfTie.add(bowCenter);
     for (const k of [-1, 1]) {
       const loop = new THREE.Mesh(GEO.wingPetal, bandMat);
-      loop.position.set(k * 0.09, 0.01, -0.02);
+      loop.position.set(k * 0.09 * hSX, 0.01, -0.02);
       loop.rotation.z = k * 0.22;
-      loop.scale.set(0.68, 0.44, 0.34);
+      loop.scale.set(0.68 * bangS, 0.44, 0.34);
       halfTie.add(loop);
     }
     const flowTail = new THREE.Mesh(GEO.hairTail, tipMat);
     flowTail.position.set(0, -0.22, -0.06);
     flowTail.rotation.x = -0.25;
-    flowTail.scale.set(1.16, 1.28, 0.9);
+    flowTail.scale.set(1.16 * bangS, 1.28, 0.9 * bangS);
     halfTie.add(flowTail);
     rig.hairGroup.add(halfTie);
     rig.hairTailBack = halfTie;
   }
+  enableCharacterShadowReceiving(rig.hairGroup);
 }
 
 function rebuildEyewearParts(rig: MochiRig, sp: string, eyewearId: string): void {
@@ -3268,9 +4606,18 @@ function rebuildEyewearParts(rig: MochiRig, sp: string, eyewearId: string): void
   const isAxolotl = sp === 'axolotl';
   const isOwl = sp === 'owl';
   const isSlime = sp === 'slime';
-  const eyY = isFrog ? 0.34 : isSlime ? -0.008 : -0.004;
-  const eyZ = isFrog ? 0.345 : isSlime ? 0.395 : 0.422;
-  const spanX = isFrog ? 0.225 : isAxolotl ? 0.126 : isOwl ? 0.102 : 0.112;
+  const isHuman = isHumanSpecies(sp);
+  const isFemaleHuman = isFemaleHumanSpecies(sp);
+  const eyY = isFrog ? 0.34 : isSlime ? -0.008 : isHuman ? -0.008 : -0.004;
+  const spanX = isFrog ? 0.225 : isAxolotl ? 0.126 : isOwl ? 0.102 : isHuman ? (isFemaleHuman ? 0.106 : 0.112) : 0.112;
+  const eyZ = isFrog
+    ? 0.345
+    : isSlime
+    ? 0.395
+    : isHuman
+    ? sampleHumanHeadSurfaceZ(spanX, eyY, isFemaleHuman) + 0.042
+    : 0.422;
+  const glScale = isHuman ? 0.88 : 1.0;
 
   const frameMat = rig.eyewearMat;
   const tintMat = rig.eyewearTintMat;
@@ -3280,40 +4627,40 @@ function rebuildEyewearParts(rig: MochiRig, sp: string, eyewearId: string): void
       const rim = new THREE.Mesh(GEO.glassesRim, frameMat);
       rim.position.set(k * spanX, eyY, eyZ);
       rim.rotation.y = k * 0.16;
-      rim.scale.setScalar(isFrog ? 0.88 : 0.86);
+      rim.scale.setScalar((isFrog ? 0.88 : 0.86) * glScale);
       rig.eyewearGroup.add(rim);
 
       const lens = new THREE.Mesh(GEO.spotDisc, STATIC_MAT.lensGlass);
       lens.position.set(k * spanX, eyY, eyZ - 0.004);
       lens.rotation.y = k * 0.16;
-      lens.scale.set(1.48, 1.48, 0.2);
+      lens.scale.set(1.48 * glScale, 1.48 * glScale, 0.2);
       rig.eyewearGroup.add(lens);
 
       const temple = new THREE.Mesh(GEO.glassesBridge, frameMat);
-      temple.position.set(k * (spanX + 0.135), eyY + 0.01, eyZ - 0.11);
+      temple.position.set(k * (spanX + 0.135 * glScale), eyY + 0.01, eyZ - 0.11);
       temple.rotation.y = Math.PI / 2 - k * 0.16;
       temple.scale.set(1, 2.4, 1);
       rig.eyewearGroup.add(temple);
     }
     const bridge = new THREE.Mesh(GEO.glassesBridge, frameMat);
     bridge.position.set(0, eyY + 0.012, eyZ + 0.014);
-    bridge.scale.set(isFrog ? 2.4 : 0.88, 1.0, 1.0);
+    bridge.scale.set(isFrog ? 2.4 : 0.88 * glScale, 1.0, 1.0);
     rig.eyewearGroup.add(bridge);
   } else if (eyewearId === 'monocle') {
     const rim = new THREE.Mesh(GEO.glassesRim, STATIC_MAT.frameGold);
     rim.position.set(spanX, eyY, eyZ + 0.004);
     rim.rotation.y = 0.16;
-    rim.scale.setScalar(isFrog ? 0.92 : 0.9);
+    rim.scale.setScalar((isFrog ? 0.92 : 0.9) * glScale);
     rig.eyewearGroup.add(rim);
 
     const lens = new THREE.Mesh(GEO.spotDisc, STATIC_MAT.lensGlass);
     lens.position.set(spanX, eyY, eyZ);
     lens.rotation.y = 0.16;
-    lens.scale.set(1.52, 1.52, 0.2);
+    lens.scale.set(1.52 * glScale, 1.52 * glScale, 0.2);
     rig.eyewearGroup.add(lens);
 
     const chain = new THREE.Mesh(GEO.glassesBridge, STATIC_MAT.frameGold);
-    chain.position.set(spanX + 0.095, eyY - 0.08, eyZ - 0.015);
+    chain.position.set(spanX + 0.095 * glScale, eyY - 0.08, eyZ - 0.015);
     chain.rotation.z = Math.PI / 2 - 0.18;
     chain.scale.set(0.65, 2.2, 0.65);
     rig.eyewearGroup.add(chain);
@@ -3321,13 +4668,13 @@ function rebuildEyewearParts(rig: MochiRig, sp: string, eyewearId: string): void
     const mask = new THREE.Mesh(GEO.sleepMask, tintMat);
     mask.position.set(0, eyY + 0.165, eyZ - 0.045);
     mask.rotation.x = -0.38;
-    mask.scale.set(isFrog ? 1.28 : 1.02, 0.92, 1.0);
+    mask.scale.set((isFrog ? 1.28 : 1.02) * (isHuman ? 0.84 : 1.0), 0.92, 1.0);
     rig.eyewearGroup.add(mask);
 
     const strap = new THREE.Mesh(GEO.headbandArch, frameMat);
     strap.position.set(0, eyY + 0.14, 0.0);
     strap.rotation.x = Math.PI / 2 - 0.25;
-    strap.scale.set(1.18, 1.08, 1.0);
+    strap.scale.set(isHuman ? 0.94 : 1.18, 1.08, 1.0);
     rig.eyewearGroup.add(strap);
   } else {
     const lensGeo =
@@ -3344,27 +4691,28 @@ function rebuildEyewearParts(rig: MochiRig, sp: string, eyewearId: string): void
       lens.position.set(k * spanX, eyY, eyZ + 0.008);
       lens.rotation.y = k * 0.16;
       if (eyewearId === 'cat_eye') {
-        lens.scale.set(k * 0.96, 0.96, 1.0);
+        lens.scale.set(0.96 * glScale, 0.96 * glScale, 1.0);
+        lens.rotation.z = k * 0.14;
       } else {
-        lens.scale.set(0.9, 0.9, 1.0);
+        lens.scale.set(0.9 * glScale, 0.9 * glScale, 1.0);
       }
       rig.eyewearGroup.add(lens);
 
       const browTrim = new THREE.Mesh(GEO.glassesBridge, frameMat);
-      browTrim.position.set(k * spanX, eyY + 0.062, eyZ + 0.015);
+      browTrim.position.set(k * spanX, eyY + 0.062 * glScale, eyZ + 0.015);
       browTrim.rotation.y = k * 0.16;
-      browTrim.scale.set(2.1, 1.0, 1.0);
+      browTrim.scale.set(2.1 * glScale, 1.0, 1.0);
       rig.eyewearGroup.add(browTrim);
 
       const temple = new THREE.Mesh(GEO.glassesBridge, frameMat);
-      temple.position.set(k * (spanX + 0.135), eyY + 0.02, eyZ - 0.105);
+      temple.position.set(k * (spanX + 0.135 * glScale), eyY + 0.02, eyZ - 0.105);
       temple.rotation.y = Math.PI / 2 - k * 0.16;
       temple.scale.set(1.2, 2.4, 1.2);
       rig.eyewearGroup.add(temple);
     }
     const bridge = new THREE.Mesh(GEO.glassesBridge, frameMat);
-    bridge.position.set(0, eyY + 0.04, eyZ + 0.02);
-    bridge.scale.set(isFrog ? 2.5 : 0.96, 1.1, 1.1);
+    bridge.position.set(0, eyY + 0.04 * glScale, eyZ + 0.02);
+    bridge.scale.set(isFrog ? 2.5 : 0.96 * glScale, 1.1, 1.1);
     rig.eyewearGroup.add(bridge);
   }
 }
@@ -3378,14 +4726,18 @@ function rebuildHairAccParts(rig: MochiRig, hairAccId: string, sp: string, hatKe
   const whiteMat = STATIC_MAT.white;
   const yLift = hatKey && hatKey !== 'none' ? 0.04 : 0;
   const isFrog = sp === 'frog';
-  const yBase = (isFrog ? 0.34 : 0.36) + yLift;
+  const isHuman = isHumanSpecies(sp);
+  const isFemaleHuman = isFemaleHumanSpecies(sp);
+  const hSX = isHuman ? (isFemaleHuman ? 0.895 : 0.925) : 1.0;
+  const hFZ = isHuman ? 0.915 : 1.0;
+  const yBase = (isFrog ? 0.34 : isHuman ? 0.37 : 0.36) + yLift;
 
   if (hairAccId === 'side_bow') {
     const grp = new THREE.Group();
-    grp.position.set(-0.27, yBase - 0.05, 0.19);
+    grp.position.set(-0.27 * hSX, yBase - 0.05, 0.19 * hFZ);
     grp.rotation.set(0.15, -0.45, 0.35);
     const knot = new THREE.Mesh(GEO.pom, accMat);
-    knot.scale.setScalar(0.58);
+    knot.scale.setScalar(0.58 * (isHuman ? 0.88 : 1));
     grp.add(knot);
     for (const k of [-1, 1]) {
       const wing = new THREE.Mesh(GEO.wingPetal, accMat);
@@ -3398,8 +4750,8 @@ function rebuildHairAccParts(rig: MochiRig, hairAccId: string, sp: string, hatKe
   } else if (hairAccId === 'pearl_clips') {
     for (let i = 0; i < 3; i++) {
       const pearl = new THREE.Mesh(GEO.pearlBead, whiteMat);
-      pearl.position.set(-0.24 - i * 0.032, 0.25 - i * 0.022, 0.26 - i * 0.025);
-      pearl.scale.setScalar(0.95 - i * 0.08);
+      pearl.position.set((-0.24 - i * 0.032) * hSX, 0.25 - i * 0.022, (0.26 - i * 0.025) * hFZ);
+      pearl.scale.setScalar((0.95 - i * 0.08) * (isHuman ? 0.86 : 1));
       rig.hairAccGroup.add(pearl);
     }
   } else if (hairAccId === 'star_pins') {
@@ -3408,15 +4760,16 @@ function rebuildHairAccParts(rig: MochiRig, hairAccId: string, sp: string, hatKe
       [0.29, 0.21, 0.2, 0.36],
     ] as const) {
       const star = new THREE.Mesh(GEO.starLens, accMat);
-      star.position.set(px, py, pz);
+      star.position.set(px * hSX, py, pz * hFZ);
       star.rotation.y = 0.55;
-      star.scale.setScalar(sc);
+      star.scale.setScalar(sc * (isHuman ? 0.86 : 1));
       rig.hairAccGroup.add(star);
     }
   } else if (hairAccId === 'tiara') {
     const arch = new THREE.Mesh(GEO.tiaraArch, goldMat);
-    arch.position.set(0, yBase + 0.02, 0.18);
+    arch.position.set(0, yBase + 0.02, 0.18 * hFZ);
     arch.rotation.x = 0.18;
+    arch.scale.set(hSX, 1, hFZ);
     rig.hairAccGroup.add(arch);
     for (const [gx, gy, sc] of [
       [0, yBase + 0.19, 0.65],
@@ -3424,35 +4777,35 @@ function rebuildHairAccParts(rig: MochiRig, hairAccId: string, sp: string, hatKe
       [0.085, yBase + 0.16, 0.45],
     ] as const) {
       const gem = new THREE.Mesh(GEO.gemFacet, accMat);
-      gem.position.set(gx, gy, 0.21);
-      gem.scale.setScalar(sc);
+      gem.position.set(gx * hSX, gy, 0.21 * hFZ);
+      gem.scale.setScalar(sc * (isHuman ? 0.88 : 1));
       rig.hairAccGroup.add(gem);
     }
   } else if (hairAccId === 'flower_crown') {
     for (let i = -2; i <= 2; i++) {
       const ang = i * 0.42;
       const fl = new THREE.Mesh(GEO.flowerPetal, i % 2 === 0 ? accMat : whiteMat);
-      fl.position.set(Math.sin(ang) * 0.31, yBase - 0.01, Math.cos(ang) * 0.28);
+      fl.position.set(Math.sin(ang) * 0.31 * hSX, yBase - 0.01, Math.cos(ang) * 0.28 * hFZ);
       fl.rotation.set(0.35, ang, 0);
-      fl.scale.setScalar(1.05);
+      fl.scale.setScalar(1.05 * (isHuman ? 0.88 : 1));
       rig.hairAccGroup.add(fl);
     }
   } else if (hairAccId === 'velvet_band') {
     const band = new THREE.Mesh(GEO.headbandArch, accMat);
     band.position.set(0, 0.08, 0.04);
     band.rotation.z = -0.05;
-    band.scale.set(1.22, 1.18, 1.15);
+    band.scale.set(1.22 * hSX, 1.18, 1.15 * hFZ);
     rig.hairAccGroup.add(band);
   } else if (hairAccId === 'butterfly_clips') {
     for (const k of [-1, 1]) {
       const bGrp = new THREE.Group();
-      bGrp.position.set(k * 0.27, 0.25, 0.21);
+      bGrp.position.set(k * 0.27 * hSX, 0.25, 0.21 * hFZ);
       bGrp.rotation.set(0.18, k * 0.48, -k * 0.25);
       for (const wk of [-1, 1]) {
         const w = new THREE.Mesh(GEO.wingPetal, accMat);
         w.position.set(wk * 0.032, 0.01, 0);
         w.rotation.z = wk * 0.42;
-        w.scale.set(0.42, 0.36, 0.2);
+        w.scale.set(0.42 * (isHuman ? 0.88 : 1), 0.36, 0.2);
         bGrp.add(w);
       }
       rig.hairAccGroup.add(bGrp);
@@ -3460,11 +4813,25 @@ function rebuildHairAccParts(rig: MochiRig, hairAccId: string, sp: string, hatKe
   }
 }
 
-function rebuildNeckAccParts(rig: MochiRig, neckAccId: string, isSlime: boolean): void {
+function rebuildNeckAccParts(
+  rig: MochiRig,
+  neckAccId: string,
+  sp: string,
+  torsoLenScale = 1,
+  limbThickScale = 1
+): void {
   clearGroup(rig.neckAccGroup);
   if (!neckAccId || neckAccId === 'none') return;
 
-  const yNeck = isSlime ? 0.445 : 0.558;
+  const isSlime = sp === 'slime';
+  const isHuman = isHumanSpecies(sp);
+  const isFemaleHuman = isFemaleHumanSpecies(sp);
+  const yNeck = isSlime
+    ? 0.445
+    : (isHuman ? (isFemaleHuman ? 0.43 : 0.45) : 0.375) * torsoLenScale;
+  const rScale = isSlime
+    ? 1.15
+    : (isHuman ? (isFemaleHuman ? 0.52 : 0.6) : 0.62) * (0.9 + limbThickScale * 0.1);
   const matJ = rig.jewelryMat;
 
   if (neckAccId === 'pearl_necklace') {
@@ -3472,8 +4839,12 @@ function rebuildNeckAccParts(rig: MochiRig, neckAccId: string, isSlime: boolean)
     for (let i = 0; i < count; i++) {
       const a = -1.25 + (i / (count - 1)) * 2.5;
       const bead = new THREE.Mesh(GEO.pearlBead, STATIC_MAT.white);
-      bead.position.set(Math.sin(a) * 0.24, yNeck - Math.cos(a) * 0.03, Math.cos(a) * 0.23 + 0.04);
-      bead.scale.setScalar(0.88);
+      bead.position.set(
+        Math.sin(a) * (isSlime ? 0.24 : 0.145 * (rScale / 0.62)),
+        yNeck - Math.cos(a) * (isSlime ? 0.03 : 0.02),
+        Math.cos(a) * (isSlime ? 0.23 : 0.14 * (rScale / 0.62)) + 0.025
+      );
+      bead.scale.setScalar(isSlime ? 0.88 : 0.65);
       rig.neckAccGroup.add(bead);
     }
   } else if (neckAccId === 'ribbon_choker' || neckAccId === 'gold_chain') {
@@ -3481,47 +4852,117 @@ function rebuildNeckAccParts(rig: MochiRig, neckAccId: string, isSlime: boolean)
       GEO.chokerBand,
       neckAccId === 'gold_chain' ? STATIC_MAT.frameGold : matJ
     );
-    band.position.set(0, yNeck, 0.015);
+    band.position.set(0, yNeck, 0.012);
     band.rotation.x = Math.PI / 2 + 0.1;
-    band.scale.set(isSlime ? 1.16 : 1.04, 1.04, neckAccId === 'gold_chain' ? 1.25 : 0.9);
+    band.scale.set(rScale, rScale, (neckAccId === 'gold_chain' ? 1.25 : 0.9) * (isSlime ? 1 : 0.72));
     rig.neckAccGroup.add(band);
 
     const clasp = new THREE.Mesh(
       neckAccId === 'gold_chain' ? GEO.pearlBead : GEO.gemFacet,
       neckAccId === 'gold_chain' ? STATIC_MAT.frameGold : STATIC_MAT.white
     );
-    clasp.position.set(0, yNeck - 0.04, 0.255);
-    clasp.scale.setScalar(0.62);
+    clasp.position.set(0, yNeck - 0.032, isSlime ? 0.255 : 0.155 * (rScale / 0.62));
+    clasp.scale.setScalar(isSlime ? 0.62 : 0.48);
     rig.neckAccGroup.add(clasp);
   } else if (neckAccId === 'gem_pendant' || neckAccId === 'heart_locket') {
     const chain = new THREE.Mesh(GEO.chokerBand, STATIC_MAT.frameGold);
-    chain.position.set(0, yNeck + 0.005, 0.015);
+    chain.position.set(0, yNeck + 0.004, 0.012);
     chain.rotation.x = Math.PI / 2 + 0.14;
-    chain.scale.set(isSlime ? 1.15 : 1.02, 1.02, 0.55);
+    chain.scale.set(rScale, rScale, 0.52);
     rig.neckAccGroup.add(chain);
 
     const charm = new THREE.Mesh(
       neckAccId === 'heart_locket' ? GEO.heartLens : GEO.gemFacet,
       matJ
     );
-    charm.position.set(0, yNeck - 0.068, 0.285);
-    charm.scale.setScalar(neckAccId === 'heart_locket' ? 0.52 : 0.72);
+    charm.position.set(0, yNeck - 0.054, isSlime ? 0.285 : 0.17 * (rScale / 0.62));
+    charm.scale.setScalar((neckAccId === 'heart_locket' ? 0.52 : 0.72) * (isSlime ? 1 : 0.76));
     rig.neckAccGroup.add(charm);
   }
 }
 
 function applyFabricToMat(
-  mat: THREE.MeshStandardMaterial,
+  mat: THREE.MeshPhysicalMaterial,
   kind: FabricKind,
   outPattern = 'solid',
-  bumpScale = 0.01
+  bumpScale = 0.01,
+  finishOverride = 'auto',
+  patternScale = 1
 ): void {
-  const fm = getPatternedFabricMaps(kind, outPattern);
+  const effectiveKind: FabricKind =
+    finishOverride === 'denim'
+      ? 'denim'
+      : finishOverride === 'knit'
+      ? 'knit'
+      : finishOverride === 'leather'
+      ? 'leather'
+      : finishOverride === 'velvet' || finishOverride === 'silk'
+      ? 'brocade'
+      : kind;
+  const fm = getPatternedFabricMaps(effectiveKind, outPattern);
   const changed = mat.map !== fm.map || mat.bumpMap !== fm.bumpMap;
   mat.map = fm.map;
   mat.bumpMap = fm.bumpMap;
-  mat.bumpScale = bumpScale;
+  const rep = Math.max(1, Math.min(4, Math.round(patternScale * 2)));
+  if (fm.map && outPattern !== 'solid') {
+    fm.map.repeat.set(rep, rep);
+  }
+  mat.bumpScale = finishOverride === 'silk' || finishOverride === 'metallic' ? bumpScale * 0.35 : bumpScale;
+  if (finishOverride === 'silk') {
+    mat.roughness = 0.24;
+    mat.metalness = 0.12;
+    mat.clearcoat = 0.42;
+    mat.clearcoatRoughness = 0.20;
+    mat.sheen = 0.85;
+    mat.sheenRoughness = 0.28;
+  } else if (finishOverride === 'velvet') {
+    mat.roughness = 0.78;
+    mat.metalness = 0.02;
+    mat.clearcoat = 0.0;
+    mat.sheen = 0.95;
+    mat.sheenRoughness = 0.52;
+  } else if (finishOverride === 'metallic') {
+    mat.roughness = 0.22;
+    mat.metalness = 0.78;
+    mat.clearcoat = 0.55;
+    mat.clearcoatRoughness = 0.16;
+    mat.sheen = 0.25;
+  } else if (effectiveKind === 'leather') {
+    mat.roughness = 0.36;
+    mat.metalness = 0.1;
+    mat.clearcoat = 0.34;
+    mat.clearcoatRoughness = 0.24;
+    mat.sheen = 0.14;
+  } else if (effectiveKind === 'brocade') {
+    mat.roughness = 0.42;
+    mat.metalness = 0.06;
+    mat.clearcoat = 0.14;
+    mat.clearcoatRoughness = 0.32;
+    mat.sheen = 0.62;
+    mat.sheenRoughness = 0.42;
+  } else if (effectiveKind === 'knit' || effectiveKind === 'fleece') {
+    mat.roughness = 0.72;
+    mat.metalness = 0.01;
+    mat.clearcoat = 0;
+    mat.sheen = 0.58;
+    mat.sheenRoughness = 0.68;
+  } else {
+    mat.roughness = effectiveKind === 'denim' ? 0.68 : 0.56;
+    mat.metalness = 0.02;
+    mat.clearcoat = 0;
+    mat.sheen = 0.34;
+    mat.sheenRoughness = 0.58;
+  }
   if (changed) mat.needsUpdate = true;
+}
+
+interface CustomOutfitTuning {
+  fabricFinish?: string;
+  hemScale?: number;
+  flareScale?: number;
+  patternScale?: number;
+  neckline?: string;
+  sleeveCut?: string;
 }
 
 function rebuildOutfitParts(
@@ -3531,44 +4972,89 @@ function rebuildOutfitParts(
   layer: string,
   shoes: string,
   outPattern: string,
-  isSlime: boolean
+  sp: string,
+  isSlime: boolean,
+  bodyType: BodyTypeId = 'balanced',
+  tuning: CustomOutfitTuning = {}
 ): void {
+  const isHuman = isHumanSpecies(sp);
+  const isMaleHuman = isMaleHumanSpecies(sp);
+  const isFemaleHuman = isFemaleHumanSpecies(sp);
+  const prof = computeRigProportions(sp, bodyType);
   clearGroup(rig.outfitGroup);
+  clearGroup(rig.outfitLowerGroup);
   clearGroup(rig.leftShoeGroup);
   clearGroup(rig.rightShoeGroup);
   clearGroup(rig.leftSleeveGroup);
   clearGroup(rig.rightSleeveGroup);
+  clearGroup(rig.leftForearmSleeveGroup);
+  clearGroup(rig.rightForearmSleeveGroup);
+  clearGroup(rig.leftLegGarmentGroup);
+  clearGroup(rig.rightLegGarmentGroup);
+  clearGroup(rig.leftCalfGarmentGroup);
+  clearGroup(rig.rightCalfGarmentGroup);
   rig.outfitCapeMesh = undefined;
   rig.outfitTailMesh = undefined;
   rig.outfitWingL = undefined;
   rig.outfitWingR = undefined;
 
+  const finishOverride = tuning.fabricFinish || 'auto';
+  const hemScale = THREE.MathUtils.clamp(tuning.hemScale ?? 1.0, 0.45, 1.05);
+  const flareScale = THREE.MathUtils.clamp(tuning.flareScale ?? 1.0, 0.72, 1.45);
+  const patternScale = THREE.MathUtils.clamp(tuning.patternScale ?? 1.0, 0.5, 2.0);
+  const necklineOv = tuning.neckline || 'auto';
+  const sleeveOv = tuning.sleeveCut || 'auto';
+
   const hasLongSleeves =
-    top === 'hoodie' ||
-    top === 'cardigan' ||
-    top === 'blazer' ||
-    top === 'varsity' ||
-    top === 'peacoat' ||
-    top === 'tunic' ||
-    top === 'kimono_top' ||
-    top === 'blouse' ||
-    top === 'sailor_top' ||
-    top === 'parka' ||
-    top === 'velvet_jacket' ||
-    top === 'popstar_crop';
+    sleeveOv === 'long' ||
+    sleeveOv === 'bell' ||
+    (sleeveOv === 'auto' &&
+      (top === 'hoodie' ||
+        top === 'cardigan' ||
+        top === 'blazer' ||
+        top === 'tailcoat_top' ||
+        top === 'varsity' ||
+        top === 'leather_jacket' ||
+        top === 'bomber_crop' ||
+        top === 'peacoat' ||
+        top === 'trench_top' ||
+        top === 'chef_coat' ||
+        top === 'tunic' ||
+        top === 'mage_robe_top' ||
+        top === 'hanfu_top' ||
+        top === 'kimono_top' ||
+        top === 'blouse' ||
+        top === 'sailor_top' ||
+        top === 'parka' ||
+        top === 'velvet_jacket' ||
+        top === 'popstar_crop'));
 
   const armMat =
     top === 'varsity'
       ? rig.outfitMat2
-      : top === 'sailor_top'
+      : top === 'sailor_top' || top === 'chef_coat'
       ? STATIC_MAT.white
       : hasLongSleeves
       ? rig.outfitMat1
       : rig.mainMat;
-  rig.leftArm.material = armMat;
-  rig.rightArm.material = armMat;
+  // Bare sculpted arms & hands stay in mainMat; tailored 3D sleeve shells wrap over them cleanly!
+  rig.leftArm.material = rig.mainMat;
+  rig.rightArm.material = rig.mainMat;
+  rig.leftForearm.material = rig.mainMat;
+  rig.rightForearm.material = rig.mainMat;
 
-  const armX = hasLongSleeves ? 0.298 : 0.282;
+  const baseArmX = isMaleHuman
+    ? hasLongSleeves
+      ? 0.238
+      : 0.228
+    : isFemaleHuman
+    ? hasLongSleeves
+      ? 0.188
+      : 0.18
+    : hasLongSleeves
+    ? 0.204
+    : 0.194;
+  const armX = baseArmX * prof.shoulderX;
   rig.armBaseX = armX;
   rig.leftArmPivot.position.x = -armX;
   rig.rightArmPivot.position.x = armX;
@@ -3580,6 +5066,7 @@ function rebuildOutfitParts(
     bottom === 'jeans' ||
     bottom === 'shorts' ||
     bottom === 'cargo_pants' ||
+    bottom === 'wide_cargo' ||
     bottom === 'high_waist_flare';
   const hasSkirt =
     bottom === 'pleated_skirt' ||
@@ -3587,7 +5074,13 @@ function rebuildOutfitParts(
     bottom === 'petal_skirt' ||
     bottom === 'hakama' ||
     bottom === 'sequin_mini' ||
-    bottom === 'tulle_gown';
+    bottom === 'tulle_gown' ||
+    bottom === 'floor_ballgown' ||
+    bottom === 'mermaid_gown' ||
+    bottom === 'column_maxi' ||
+    bottom === 'pleated_maxi' ||
+    bottom === 'hanfu_robe' ||
+    bottom === 'trench_coat_hem';
   const hasBottom = hasPants || hasSkirt;
   const tuckedW = hasSkirt ? 0.99 : hasPants ? 1.03 : 1.07;
 
@@ -3634,19 +5127,37 @@ function rebuildOutfitParts(
     rig.outfitMat1,
     topFabric,
     outPattern,
-    topFabric === 'knit' || topFabric === 'fleece' ? 0.013 : 0.009
+    topFabric === 'knit' || topFabric === 'fleece' ? 0.013 : 0.009,
+    finishOverride,
+    patternScale
   );
   applyFabricToMat(
     rig.outfitMat2,
     bottom !== 'none' ? bottomFabric : layer === 'scarf' ? 'knit' : 'cotton',
     outPattern,
-    bottomFabric === 'denim' ? 0.012 : 0.009
+    bottomFabric === 'denim' ? 0.012 : 0.009,
+    finishOverride,
+    patternScale
   );
   applyFabricToMat(rig.outfitMat3, trimFabric, 'solid', trimFabric === 'leather' ? 0.011 : 0.008);
   applyFabricToMat(rig.outfitSoftMat, softFabric, 'solid', 0.01);
 
-  rig.outfitGroup.scale.set(isSlime ? 1.18 : 1.0, isSlime ? 0.96 : 1.0, isSlime ? 1.24 : 1.0);
-  rig.outfitGroup.position.set(0, isSlime ? -0.05 : 0, 0);
+  const topOutScaleX = (isSlime ? 1.18 : isMaleHuman ? 0.85 : isFemaleHuman ? 0.78 : 0.76) * prof.torsoX;
+  const topOutScaleY = (isSlime ? 0.96 : isHuman ? 1.04 : 1.04) * prof.torsoLen;
+  const topOutScaleZ = (isSlime ? 1.24 : isMaleHuman ? 0.78 : isFemaleHuman ? 0.75 : 0.76) * prof.torsoZ;
+  const lowOutScaleX = (isSlime ? 1.18 : isMaleHuman ? 0.83 : isFemaleHuman ? 0.79 : 0.76) * prof.hipX;
+  const lowOutScaleY = isSlime ? 0.96 : (isHuman ? 1.04 : 1.04) * (0.85 + 0.15 * prof.legLen);
+  const lowOutScaleZ = topOutScaleZ * (prof.hipZ / prof.torsoZ);
+  rig.topOutBaseScale = [topOutScaleX, topOutScaleY, topOutScaleZ];
+  rig.lowOutBaseScale = [lowOutScaleX, lowOutScaleY, lowOutScaleZ];
+  rig.outfitGroup.scale.set(topOutScaleX, topOutScaleY, topOutScaleZ);
+  rig.outfitGroup.position.set(0, isSlime ? -0.05 : -0.22 * prof.torsoLen, 0);
+  rig.outfitLowerGroup.scale.set(lowOutScaleX, lowOutScaleY, lowOutScaleZ);
+  rig.outfitLowerGroup.position.set(
+    0,
+    isSlime ? -0.05 : rig.hipBaseY - 0.15 + (prof.torsoLen - 1) * 0.05,
+    0
+  );
 
   const goldMat = STATIC_MAT.gold;
   const whiteMat = STATIC_MAT.white;
@@ -3658,151 +5169,187 @@ function rebuildOutfitParts(
   const mat2 = rig.outfitMat2;
   const mat3 = rig.outfitMat3;
 
-  // Arm-pivoted 3D sleeves, cuffs, and sculpted articulated plush paws (thumb, 3 fingers, paw pad)
+  // Articulated Upper-Arm & Forearm 3D Sleeves, Cuffs & Sculpted Hands
   if (!isSlime) {
-    for (const [sleeveGrp, k] of [
-      [rig.leftSleeveGroup, -1],
-      [rig.rightSleeveGroup, 1],
+    for (const [upperGrp, forearmGrp, k] of [
+      [rig.leftSleeveGroup, rig.leftForearmSleeveGroup, -1],
+      [rig.rightSleeveGroup, rig.rightForearmSleeveGroup, 1],
     ] as const) {
-      // Plush articulated digits & thumb on hand tip (always visible at palm/cuff)
       const handMat = rig.mainMat;
       const thumb = new THREE.Mesh(GEO.handThumb, handMat);
-      thumb.position.set(-k * 0.054, -0.194, 0.032);
-      thumb.rotation.set(0.32, 0, k * 0.62);
-      sleeveGrp.add(thumb);
+      thumb.position.set(-k * 0.032 * prof.limbThick, -0.214 * prof.armLen, 0.018);
+      thumb.rotation.set(0.32, 0, k * 0.52);
+      thumb.scale.set(0.68 * prof.limbThick, 0.68, 0.68 * prof.limbThick);
+      forearmGrp.add(thumb);
 
       for (let fi = 0; fi < 3; fi++) {
-        const fAng = (fi - 1) * 0.34;
+        const fAng = (fi - 1) * 0.28;
         const finger = new THREE.Mesh(GEO.handFinger, handMat);
         finger.position.set(
-          Math.sin(fAng) * 0.032,
-          -0.214 + (fi === 1 ? -0.005 : 0.002),
-          0.02 + Math.cos(fAng) * 0.016
+          Math.sin(fAng) * 0.017 * prof.limbThick,
+          (-0.232 + (fi === 1 ? -0.004 : 0.002)) * prof.armLen,
+          0.012 + Math.cos(fAng) * 0.009
         );
-        finger.rotation.set(0.45, 0, -Math.sin(fAng) * 0.24);
-        finger.scale.set(0.92, fi === 1 ? 1.02 : 0.88, 0.92);
-        sleeveGrp.add(finger);
+        finger.rotation.set(0.38, 0, -Math.sin(fAng) * 0.16);
+        finger.scale.set(0.66 * prof.limbThick, fi === 1 ? 0.78 : 0.66, 0.66 * prof.limbThick);
+        forearmGrp.add(finger);
       }
 
-      if (!hasLongSleeves) {
+      if (!hasLongSleeves && !isHuman) {
         const pawPad = new THREE.Mesh(GEO.handPawPad, STATIC_MAT.pink);
-        pawPad.position.set(0, -0.198, 0.058);
-        pawPad.scale.set(0.88, 0.72, 0.42);
-        sleeveGrp.add(pawPad);
+        pawPad.position.set(0, -0.216 * prof.armLen, 0.034);
+        pawPad.scale.set(0.56 * prof.limbThick, 0.48, 0.28);
+        forearmGrp.add(pawPad);
       }
-      if (top === 'tshirt' || top === 'ballerina_leotard') {
+
+      if (sleeveOv === 'sleeveless') {
+        // intentionally sleeveless
+      } else if (sleeveOv === 'short' || (sleeveOv === 'auto' && (top === 'tshirt' || top === 'polo_top' || top === 'ballerina_leotard'))) {
         const shortSleeve = new THREE.Mesh(GEO.outfitPuffSleeve, mat1);
         shortSleeve.position.set(0, -0.012, 0);
-        shortSleeve.scale.set(0.86, 0.72, 0.86);
+        shortSleeve.scale.set(0.76 * prof.limbThick, 0.88 * prof.armLen, 0.76 * prof.limbThick);
         shortSleeve.castShadow = true;
-        sleeveGrp.add(shortSleeve);
-      } else if (top === 'blouse' || top === 'corset_top' || top === 'sequin_bodice') {
-        const puff = new THREE.Mesh(GEO.outfitPuffSleeve, top === 'corset_top' ? whiteMat : mat1);
-        puff.position.set(0, -0.015, 0);
-        puff.scale.set(0.95, 0.96, 0.95);
+        upperGrp.add(shortSleeve);
+      } else if (
+        sleeveOv === 'puff' ||
+        (sleeveOv === 'auto' && (top === 'blouse' || top === 'corset_top' || top === 'sequin_bodice' || top === 'lace_bodice' || top === 'velvet_bodice' || top === 'draped_top'))
+      ) {
+        const puff = new THREE.Mesh(GEO.outfitPuffSleeve, top === 'corset_top' || top === 'lace_bodice' ? whiteMat : mat1);
+        puff.position.set(0, -0.014, 0);
+        puff.scale.set(0.86 * prof.limbThick, 1.05 * prof.armLen, 0.86 * prof.limbThick);
         puff.castShadow = true;
-        sleeveGrp.add(puff);
+        upperGrp.add(puff);
 
-        const laceCuff = new THREE.Mesh(GEO.outfitCuff, top === 'sequin_bodice' ? goldMat : whiteMat);
-        laceCuff.position.set(0, -0.11, 0);
+        const laceCuff = new THREE.Mesh(GEO.outfitCuff, top === 'sequin_bodice' || top === 'velvet_bodice' ? goldMat : whiteMat);
+        laceCuff.position.set(0, -0.114 * prof.armLen, 0);
         laceCuff.rotation.x = Math.PI / 2;
-        laceCuff.scale.set(0.82, 0.82, 0.78);
-        sleeveGrp.add(laceCuff);
-      } else if (top === 'kimono_top') {
-        const drape = new THREE.Mesh(GEO.outfitPuffSleeve, mat1);
-        drape.position.set(0, -0.04, 0);
-        drape.scale.set(1.04, 1.48, 1.24);
-        drape.castShadow = true;
-        sleeveGrp.add(drape);
+        laceCuff.scale.set(0.78 * prof.limbThick, 0.78 * prof.limbThick, 0.76);
+        upperGrp.add(laceCuff);
+      } else if (
+        sleeveOv === 'bell' ||
+        (sleeveOv === 'auto' && (top === 'kimono_top' || top === 'hanfu_top' || top === 'mage_robe_top'))
+      ) {
+        const drapeUpper = new THREE.Mesh(GEO.outfitPuffSleeve, mat1);
+        drapeUpper.position.set(0, -0.055 * prof.armLen, 0);
+        drapeUpper.scale.set(0.92 * prof.limbThick, 1.72 * prof.armLen, 1.12 * prof.limbThick);
+        drapeUpper.castShadow = true;
+        upperGrp.add(drapeUpper);
+
+        const drapeLower = new THREE.Mesh(GEO.forearmSleeve, mat1);
+        drapeLower.scale.set(1.18 * prof.limbThick, 1.04 * prof.armLen, 1.38 * prof.limbThick);
+        drapeLower.castShadow = true;
+        forearmGrp.add(drapeLower);
 
         const trimCuff = new THREE.Mesh(GEO.outfitCuff, mat2);
-        trimCuff.position.set(0, -0.195, 0);
+        trimCuff.position.set(0, -0.172 * prof.armLen, 0);
         trimCuff.rotation.x = Math.PI / 2;
-        trimCuff.scale.set(0.94, 1.05, 0.92);
-        sleeveGrp.add(trimCuff);
-      } else if (
-        top === 'hoodie' ||
-        top === 'parka' ||
-        top === 'varsity' ||
-        top === 'cardigan' ||
-        top === 'blazer' ||
-        top === 'peacoat' ||
-        top === 'sailor_top' ||
-        top === 'velvet_jacket' ||
-        top === 'popstar_crop'
-      ) {
+        trimCuff.scale.set(1.02 * prof.limbThick, 1.16 * prof.limbThick, 0.9);
+        forearmGrp.add(trimCuff);
+      } else if (hasLongSleeves) {
+        const upShell = new THREE.Mesh(GEO.upperSleeve, armMat);
+        upShell.scale.set(prof.limbThick, prof.armLen, prof.limbThick);
+        upShell.castShadow = true;
+        upperGrp.add(upShell);
+
+        const lowShell = new THREE.Mesh(GEO.forearmSleeve, armMat);
+        lowShell.scale.set(prof.limbThick, prof.armLen, prof.limbThick);
+        lowShell.castShadow = true;
+        forearmGrp.add(lowShell);
+
         const cuffMat =
           top === 'parka' || top === 'sailor_top'
             ? whiteMat
-            : top === 'hoodie' || top === 'varsity' || top === 'blazer' || top === 'velvet_jacket' || top === 'popstar_crop'
+            : top === 'hoodie' ||
+              top === 'varsity' ||
+              top === 'blazer' ||
+              top === 'velvet_jacket' ||
+              top === 'popstar_crop'
             ? mat2
             : mat1;
         const cuff = new THREE.Mesh(GEO.outfitCuff, cuffMat);
-        cuff.position.set(0, -0.2, 0);
+        cuff.position.set(0, -0.172 * prof.armLen, 0);
         cuff.rotation.x = Math.PI / 2;
-        cuff.scale.set(0.86, 0.86, 0.95);
-        sleeveGrp.add(cuff);
+        cuff.scale.set(0.84 * prof.limbThick, 0.84 * prof.limbThick, 0.92);
+        forearmGrp.add(cuff);
       }
     }
   }
 
-  // ==================== 1. BOTTOMS (Trousers, Jeans, Shorts, Cargo Pants, Skirts, Gown, Tutu) ====================
+  // ==================== 1. BOTTOMS (Attached to outfitLowerGroup on bodyPivot so hips/skirts track legs) ====================
   if (
     bottom === 'trousers' ||
     bottom === 'jeans' ||
     bottom === 'shorts' ||
     bottom === 'cargo_pants' ||
+    bottom === 'wide_cargo' ||
     bottom === 'high_waist_flare'
   ) {
     const hipMat = mat2;
     const hips = new THREE.Mesh(GEO.outfitTunic, hipMat);
-    hips.position.set(0, 0.21, 0);
-    hips.scale.set(1.09, bottom === 'shorts' ? 0.44 : 0.56, 1.05);
+    hips.position.set(0, 0.2, 0);
+    hips.scale.set(1.04, bottom === 'shorts' ? 0.44 : 0.52, 1.02);
     hips.castShadow = true;
-    rig.outfitGroup.add(hips);
+    rig.outfitLowerGroup.add(hips);
 
     const belt = new THREE.Mesh(GEO.outfitBelt, bottom === 'high_waist_flare' ? goldMat : mat3);
-    belt.position.set(0, bottom === 'high_waist_flare' ? 0.31 : 0.295, 0);
+    belt.position.set(0, bottom === 'high_waist_flare' ? 0.3 : 0.285, 0);
     belt.rotation.x = Math.PI / 2;
-    belt.scale.set(1.07, 1.03, 0.85);
-    rig.outfitGroup.add(belt);
+    belt.scale.set(1.03, 1.0, 0.85);
+    rig.outfitLowerGroup.add(belt);
 
     if (bottom === 'jeans' || bottom === 'cargo_pants' || bottom === 'high_waist_flare') {
       const buckle = new THREE.Mesh(GEO.pom, goldMat);
-      buckle.position.set(0, 0.295, 0.41);
-      buckle.scale.set(0.62, 0.52, 0.3);
-      rig.outfitGroup.add(buckle);
+      buckle.position.set(0, 0.285, 0.39);
+      buckle.scale.set(0.6, 0.5, 0.3);
+      rig.outfitLowerGroup.add(buckle);
     }
 
     if (!isSlime) {
-      const legLen = bottom === 'shorts' ? 0.48 : 0.68;
-      const legY = bottom === 'shorts' ? 0.195 : 0.155;
-      for (const k of [-1, 1]) {
-        const leg = new THREE.Mesh(GEO.pantLeg, hipMat);
-        leg.position.set(k * 0.14, legY, 0.02);
-        leg.scale.set(
-          bottom === 'high_waist_flare' ? 1.15 : 1.05,
-          legLen,
-          bottom === 'high_waist_flare' ? 1.18 : 1.08
+      const isShorts = bottom === 'shorts';
+      for (const [legGarment, calfGarment, k] of [
+        [rig.leftLegGarmentGroup, rig.leftCalfGarmentGroup, -1],
+        [rig.rightLegGarmentGroup, rig.rightCalfGarmentGroup, 1],
+      ] as const) {
+        const thigh = new THREE.Mesh(GEO.pantThigh, hipMat);
+        thigh.position.set(0, (isShorts ? -0.105 : -0.155) * prof.legLen, 0);
+        thigh.scale.set(
+          prof.limbThick,
+          (isShorts ? 0.68 : 1.02) * prof.legLen,
+          1.02 * prof.limbThick
         );
-        rig.outfitGroup.add(leg);
+        thigh.castShadow = true;
+        legGarment.add(thigh);
 
         if (bottom === 'cargo_pants') {
           const pocket = new THREE.Mesh(GEO.outfitBib, mat1);
-          pocket.position.set(k * 0.24, 0.17, 0.04);
+          pocket.position.set(k * 0.088 * prof.limbThick, -0.16 * prof.legLen, 0.015);
           pocket.rotation.y = (k * Math.PI) / 2;
-          pocket.scale.set(0.36, 0.32, 0.52);
-          rig.outfitGroup.add(pocket);
-        } else if (bottom === 'jeans') {
-          const cuff = new THREE.Mesh(GEO.shoeCuff, whiteMat);
-          cuff.position.set(k * 0.14, 0.098, 0.02);
-          cuff.scale.set(1.12, 0.35, 1.15);
-          rig.outfitGroup.add(cuff);
-        } else if (bottom === 'high_waist_flare') {
-          const bell = new THREE.Mesh(GEO.shoeCuff, hipMat);
-          bell.position.set(k * 0.14, 0.09, 0.02);
-          bell.scale.set(1.28, 0.65, 1.28);
-          rig.outfitGroup.add(bell);
+          pocket.scale.set(0.32, 0.32, 0.44);
+          legGarment.add(pocket);
+        }
+
+        if (!isShorts) {
+          const calf = new THREE.Mesh(GEO.pantCalf, hipMat);
+          calf.position.set(0, -0.155 * prof.legLen, 0);
+          calf.scale.set(
+            (bottom === 'high_waist_flare' ? 1.12 : 1.0) * prof.limbThick,
+            1.02 * prof.legLen,
+            (bottom === 'high_waist_flare' ? 1.14 : 1.02) * prof.limbThick
+          );
+          calf.castShadow = true;
+          calfGarment.add(calf);
+
+          if (bottom === 'jeans') {
+            const cuff = new THREE.Mesh(GEO.shoeCuff, whiteMat);
+            cuff.position.set(0, -0.295 * prof.legLen, 0);
+            cuff.scale.set(0.76 * prof.limbThick, 0.38, 0.78 * prof.limbThick);
+            calfGarment.add(cuff);
+          } else if (bottom === 'high_waist_flare') {
+            const bell = new THREE.Mesh(GEO.shoeCuff, hipMat);
+            bell.position.set(0, -0.28 * prof.legLen, 0);
+            bell.scale.set(0.98 * prof.limbThick, 0.85, 0.98 * prof.limbThick);
+            calfGarment.add(bell);
+          }
         }
       }
     }
@@ -3811,13 +5358,13 @@ function rebuildOutfitParts(
     skirt.position.set(0, bottom === 'sequin_mini' ? 0.22 : 0.2, 0);
     skirt.scale.set(1.02, bottom === 'sequin_mini' ? 0.8 : 0.96, 1.02);
     skirt.castShadow = true;
-    rig.outfitGroup.add(skirt);
+    rig.outfitLowerGroup.add(skirt);
 
     const waist = new THREE.Mesh(GEO.outfitBelt, bottom === 'sequin_mini' ? goldMat : mat1);
     waist.position.set(0, 0.31, 0);
     waist.rotation.x = Math.PI / 2;
     waist.scale.set(0.95, 0.95, 0.9);
-    rig.outfitGroup.add(waist);
+    rig.outfitLowerGroup.add(waist);
 
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2;
@@ -3830,13 +5377,13 @@ function rebuildOutfitParts(
       pleat.rotation.x = -0.22;
       pleat.scale.setScalar(bottom === 'sequin_mini' ? 0.42 : 1);
       if (bottom !== 'sequin_mini') pleat.scale.set(0.45, 0.92, 0.45);
-      rig.outfitGroup.add(pleat);
+      rig.outfitLowerGroup.add(pleat);
     }
     const hem = new THREE.Mesh(GEO.outfitBelt, bottom === 'sequin_mini' ? mat1 : whiteMat);
     hem.position.set(0, bottom === 'sequin_mini' ? 0.11 : 0.085, 0);
     hem.rotation.x = Math.PI / 2;
     hem.scale.set(1.22, 1.22, 0.55);
-    rig.outfitGroup.add(hem);
+    rig.outfitLowerGroup.add(hem);
   } else if (bottom === 'flared_skirt' || bottom === 'tulle_gown') {
     const gown = new THREE.Mesh(
       bottom === 'tulle_gown' ? GEO.ballgownSkirt : GEO.skirtFlare,
@@ -3845,31 +5392,31 @@ function rebuildOutfitParts(
     gown.position.set(0, bottom === 'tulle_gown' ? 0.16 : 0.18, 0);
     gown.scale.set(bottom === 'tulle_gown' ? 1.12 : 1.05, 1.0, bottom === 'tulle_gown' ? 1.12 : 1.05);
     gown.castShadow = true;
-    rig.outfitGroup.add(gown);
+    rig.outfitLowerGroup.add(gown);
 
     const peplum = new THREE.Mesh(GEO.skirtTutu, mat1);
     peplum.position.set(0, 0.27, 0);
     peplum.scale.set(1.06, 0.95, 1.06);
-    rig.outfitGroup.add(peplum);
+    rig.outfitLowerGroup.add(peplum);
 
     if (bottom === 'tulle_gown') {
       const ruffle = new THREE.Mesh(GEO.skirtTutu, whiteMat);
       ruffle.position.set(0, 0.14, 0);
       ruffle.scale.set(1.26, 0.85, 1.26);
-      rig.outfitGroup.add(ruffle);
+      rig.outfitLowerGroup.add(ruffle);
     }
 
     const hem = new THREE.Mesh(GEO.outfitBelt, goldMat);
     hem.position.set(0, 0.04, 0);
     hem.rotation.x = Math.PI / 2;
     hem.scale.set(1.42, 1.42, 0.65);
-    rig.outfitGroup.add(hem);
+    rig.outfitLowerGroup.add(hem);
   } else if (bottom === 'petal_skirt') {
     const baseSkirt = new THREE.Mesh(GEO.skirtCone, mat2);
     baseSkirt.position.set(0, 0.19, 0);
     baseSkirt.scale.set(1.02, 0.92, 1.02);
     baseSkirt.castShadow = true;
-    rig.outfitGroup.add(baseSkirt);
+    rig.outfitLowerGroup.add(baseSkirt);
 
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
@@ -3878,14 +5425,63 @@ function rebuildOutfitParts(
       petal.rotation.y = a;
       petal.rotation.x = Math.PI - 0.36;
       petal.scale.set(2.1, 1.65, 1.1);
-      rig.outfitGroup.add(petal);
+      rig.outfitLowerGroup.add(petal);
     }
   } else if (bottom === 'hakama') {
     const robeHem = new THREE.Mesh(GEO.skirtCone, mat1);
     robeHem.position.set(0, 0.19, 0);
     robeHem.scale.set(0.95, 0.9, 0.95);
     robeHem.castShadow = true;
-    rig.outfitGroup.add(robeHem);
+    rig.outfitLowerGroup.add(robeHem);
+  } else if (
+    bottom === 'floor_ballgown' ||
+    bottom === 'mermaid_gown' ||
+    bottom === 'column_maxi' ||
+    bottom === 'pleated_maxi' ||
+    bottom === 'hanfu_robe' ||
+    bottom === 'trench_coat_hem'
+  ) {
+    const geoMap: Record<string, THREE.BufferGeometry> = {
+      floor_ballgown: GEO.floorBallgownSkirt,
+      mermaid_gown: GEO.mermaidGownSkirt,
+      column_maxi: GEO.columnMaxiSkirt,
+      pleated_maxi: GEO.pleatedMaxiSkirt,
+      hanfu_robe: GEO.hanfuRobeSkirt,
+      trench_coat_hem: GEO.trenchCoatSkirt,
+    };
+    const isCoat = bottom === 'trench_coat_hem';
+    const isRobe = bottom === 'hanfu_robe';
+    const useMat = isCoat || isRobe ? mat1 : mat2;
+    const gownMesh = new THREE.Mesh(geoMap[bottom], useMat);
+    const waistY = 0.29;
+    // Scale hem around waist pivot so Designer hem slider stretches seamlessly from mini -> floor-length!
+    gownMesh.position.set(0, waistY * (1 - hemScale), 0);
+    gownMesh.scale.set(flareScale, hemScale, flareScale);
+    gownMesh.castShadow = true;
+    gownMesh.receiveShadow = true;
+    rig.outfitLowerGroup.add(gownMesh);
+
+    const waistBelt = new THREE.Mesh(GEO.outfitBelt, isCoat ? mat3 : bottom === 'floor_ballgown' || bottom === 'mermaid_gown' ? goldMat : mat2);
+    waistBelt.position.set(0, waistY + 0.015, 0);
+    waistBelt.rotation.x = Math.PI / 2;
+    waistBelt.scale.set(0.92, 0.92, 0.85);
+    rig.outfitLowerGroup.add(waistBelt);
+
+    if (bottom === 'floor_ballgown' || bottom === 'hanfu_robe') {
+      const hemTrim = new THREE.Mesh(GEO.outfitBelt, bottom === 'hanfu_robe' ? mat2 : goldMat);
+      const trimY = waistY - 0.77 * hemScale;
+      hemTrim.position.set(0, trimY, 0);
+      hemTrim.rotation.x = Math.PI / 2;
+      const rTrim = (bottom === 'floor_ballgown' ? 2.15 : 1.78) * flareScale;
+      hemTrim.scale.set(rTrim, rTrim, 0.6);
+      rig.outfitLowerGroup.add(hemTrim);
+    }
+    if (bottom === 'floor_ballgown') {
+      const peplum = new THREE.Mesh(GEO.skirtTutu, mat1);
+      peplum.position.set(0, waistY - 0.04, 0);
+      peplum.scale.set(1.04 * flareScale, 0.85, 1.04 * flareScale);
+      rig.outfitLowerGroup.add(peplum);
+    }
   }
 
   // ==================== 2. TOPS ====================
@@ -4277,6 +5873,103 @@ function rebuildOutfitParts(
     zipper.position.set(0, 0.33, 0.395);
     zipper.scale.set(0.35, 1.15, 0.55);
     rig.outfitGroup.add(zipper);
+  } else if (
+    top === 'polo_top' ||
+    top === 'tailcoat_top' ||
+    top === 'leather_jacket' ||
+    top === 'bomber_crop' ||
+    top === 'trench_top' ||
+    top === 'chef_coat' ||
+    top === 'mage_robe_top' ||
+    top === 'hanfu_top' ||
+    top === 'draped_top' ||
+    top === 'lace_bodice' ||
+    top === 'velvet_bodice'
+  ) {
+    const isCrop = top === 'bomber_crop';
+    const isGownBodice = top === 'lace_bodice' || top === 'velvet_bodice' || top === 'draped_top';
+    const body = new THREE.Mesh(GEO.outfitTunic, mat1);
+    body.position.set(0, isCrop ? 0.4 : hasBottom ? 0.37 : 0.35, 0);
+    body.scale.set(
+      isGownBodice ? tuckedW * 0.98 : 1.09,
+      isCrop ? 0.62 : top === 'tailcoat_top' || top === 'trench_top' || top === 'mage_robe_top' ? 0.94 : 0.78,
+      isGownBodice ? tuckedW * 0.94 : 1.05
+    );
+    body.castShadow = true;
+    rig.outfitGroup.add(body);
+
+    const colMat =
+      top === 'velvet_bodice' || top === 'tailcoat_top' || top === 'mage_robe_top'
+        ? goldMat
+        : top === 'lace_bodice' || top === 'chef_coat' || top === 'polo_top'
+        ? whiteMat
+        : top === 'leather_jacket'
+        ? darkMat
+        : mat2;
+    const collar = new THREE.Mesh(GEO.outfitCollar, colMat);
+    collar.position.set(0, isSlime ? 0.45 : 0.555, 0);
+    collar.rotation.x = Math.PI / 2;
+    collar.scale.set(1.06, 1.02, top === 'mage_robe_top' ? 0.95 : 0.78);
+    rig.outfitGroup.add(collar);
+
+    if (top === 'chef_coat' || top === 'trench_top' || top === 'tailcoat_top') {
+      const cols = top === 'tailcoat_top' ? [-0.075, 0.075] : [-0.06, 0.06];
+      for (const bx of cols) {
+        for (let b = 0; b < 3; b++) {
+          const btn = new THREE.Mesh(GEO.pom, top === 'chef_coat' ? darkMat : goldMat);
+          btn.position.set(bx, 0.46 - b * 0.09, 0.385);
+          btn.scale.set(0.32, 0.32, 0.22);
+          rig.outfitGroup.add(btn);
+        }
+      }
+    } else if (top === 'velvet_bodice' || top === 'lace_bodice' || top === 'draped_top') {
+      const belt = new THREE.Mesh(GEO.outfitBelt, top === 'lace_bodice' ? whiteMat : goldMat);
+      belt.position.set(0, 0.30, 0);
+      belt.rotation.x = Math.PI / 2;
+      belt.scale.set(1.02, 0.98, 0.88);
+      rig.outfitGroup.add(belt);
+      const brooch = new THREE.Mesh(GEO.gemFacet, goldMat);
+      brooch.position.set(0, 0.47, 0.36);
+      brooch.scale.setScalar(0.42);
+      rig.outfitGroup.add(brooch);
+    } else if (top === 'hanfu_top' || top === 'mage_robe_top') {
+      for (const k of [-1, 1]) {
+        const lapel = new THREE.Mesh(GEO.outfitStrap, top === 'mage_robe_top' ? goldMat : mat2);
+        lapel.position.set(k * 0.06, 0.41, 0.34);
+        lapel.rotation.z = k * 0.38;
+        lapel.scale.set(0.75, 1.05, 0.55);
+        rig.outfitGroup.add(lapel);
+      }
+    } else if (top === 'leather_jacket' || top === 'bomber_crop') {
+      const zip = new THREE.Mesh(GEO.outfitStrap, goldMat);
+      zip.position.set(0.03, 0.40, 0.39);
+      zip.scale.set(0.28, 0.92, 0.45);
+      rig.outfitGroup.add(zip);
+    }
+  }
+
+  // Optional Custom Designer Neckline Collar Overlay
+  if (top !== 'none' && necklineOv !== 'auto') {
+    const ovMat =
+      necklineOv === 'gold'
+        ? goldMat
+        : necklineOv === 'ruffle' || necklineOv === 'fur'
+        ? whiteMat
+        : necklineOv === 'sailor'
+        ? mat2
+        : mat1;
+    const ovCollar = new THREE.Mesh(
+      necklineOv === 'ruffle' ? GEO.skirtTutu : GEO.outfitCollar,
+      ovMat
+    );
+    ovCollar.position.set(0, isSlime ? 0.45 : 0.555, 0);
+    if (necklineOv !== 'ruffle') ovCollar.rotation.x = Math.PI / 2;
+    ovCollar.scale.set(
+      necklineOv === 'ruffle' ? 0.68 : 1.08,
+      necklineOv === 'ruffle' ? 0.45 : 1.04,
+      necklineOv === 'fur' ? 1.35 : 0.85
+    );
+    rig.outfitGroup.add(ovCollar);
   }
 
   // ==================== 3. OUTERWEAR / NECK / BACK LAYERS ====================
@@ -4347,14 +6040,15 @@ function rebuildOutfitParts(
     bell.position.set(0, isSlime ? 0.4 : 0.505, 0.36);
     bell.scale.setScalar(0.88);
     rig.outfitGroup.add(bell);
-  } else if (layer === 'cape' || layer === 'royal_cape' || layer === 'star_cloak') {
-    const isRoyal = layer === 'royal_cape';
+  } else if (layer === 'cape' || layer === 'royal_cape' || layer === 'star_cloak' || layer === 'royal_train') {
+    const isRoyal = layer === 'royal_cape' || layer === 'royal_train';
     const isStar = layer === 'star_cloak';
+    const isTrain = layer === 'royal_train';
     const capeMat = top !== 'none' ? mat2 : mat1;
-    const cape = new THREE.Mesh(GEO.outfitCape, capeMat);
-    cape.position.set(0, 0.34, -0.04);
-    cape.rotation.x = 0.18;
-    cape.scale.set(isRoyal || isStar ? 1.12 : 1.04, isRoyal || isStar ? 1.08 : 1.0, 1.02);
+    const cape = new THREE.Mesh(isTrain ? GEO.royalTrainCape : GEO.outfitCape, capeMat);
+    cape.position.set(0, isTrain ? 0.04 : 0.34, isTrain ? -0.02 : -0.04);
+    cape.rotation.x = isTrain ? 0.08 : 0.18;
+    cape.scale.set(isTrain ? 1.02 : isRoyal || isStar ? 1.12 : 1.04, isTrain ? 1.0 : isRoyal || isStar ? 1.08 : 1.0, isTrain ? 1.04 : 1.02);
     cape.castShadow = true;
     rig.outfitGroup.add(cape);
     rig.outfitCapeMesh = cape;
@@ -4474,13 +6168,13 @@ function rebuildOutfitParts(
         shoes === 'boots' ? mat3 : shoes === 'loafers' ? mat3 : shoes === 'sneakers' ? mat1 : mat2;
       const upper = new THREE.Mesh(GEO.shoeUpper, upperMat);
       upper.position.set(0, 0.008, 0.01);
-      upper.scale.set(1.06, 0.78, 1.36);
+      upper.scale.set(1.04, 0.82, 1.28);
       upper.castShadow = true;
       shoeGrp.add(upper);
 
       const sole = new THREE.Mesh(GEO.shoeSole, shoes === 'sneakers' ? whiteMat : darkMat);
-      sole.position.set(0, -0.068, 0.01);
-      sole.scale.set(1.06, shoes === 'boots' ? 1.25 : 1.0, 1.38);
+      sole.position.set(0, -0.054, 0.01);
+      sole.scale.set(1.0, shoes === 'boots' ? 1.2 : 0.96, 1.28);
       shoeGrp.add(sole);
 
       if (shoes === 'sneakers') {
@@ -4557,6 +6251,18 @@ function rebuildOutfitParts(
       }
     }
   }
+  enableCharacterShadowReceiving(rig.outfitGroup);
+  enableCharacterShadowReceiving(rig.outfitLowerGroup);
+  enableCharacterShadowReceiving(rig.leftSleeveGroup);
+  enableCharacterShadowReceiving(rig.rightSleeveGroup);
+  enableCharacterShadowReceiving(rig.leftForearmSleeveGroup);
+  enableCharacterShadowReceiving(rig.rightForearmSleeveGroup);
+  enableCharacterShadowReceiving(rig.leftLegGarmentGroup);
+  enableCharacterShadowReceiving(rig.rightLegGarmentGroup);
+  enableCharacterShadowReceiving(rig.leftCalfGarmentGroup);
+  enableCharacterShadowReceiving(rig.rightCalfGarmentGroup);
+  enableCharacterShadowReceiving(rig.leftFoot);
+  enableCharacterShadowReceiving(rig.rightFoot);
 }
 
 export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
@@ -4592,205 +6298,259 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
 
   const resolvedOut = resolveOutfitParts(look);
   const patVal = look.pat || 0;
-
-  // Resolve base + hollow interpolated colors with zero allocations
   const colHex = look.col || '#ffb3c7';
-  resolveCachedColor(colHex, '#ffb3c7', _baseCol);
-  if (look.c2) {
-    resolveCachedColor(look.c2, '#ffeef4', _c2Col);
-  } else {
-    _c2Col.copy(_baseCol).lerp(STATIC_MAT.white.color, 0.55);
-  }
-  resolveCachedColor(look.ac, '#ff7aa8', _acCol);
-  resolveCachedColor(look.hatCol || look.ac, '#ff7aa8', _hatCol);
-  if (look.patCol) {
-    resolveCachedColor(look.patCol, '#ffffff', _patCol);
-  } else if (patVal === 6) {
-    _patCol.setHex(0xffffff);
-  } else if (patVal === 7) {
-    _patCol.setHex(0xffd23f);
-  } else if (look.dye2) {
-    resolveCachedColor(look.dye2, '#d984a0', _patCol);
-  } else {
-    _patCol.copy(_baseCol).multiplyScalar(0.72);
-  }
-  const defaultNoseHex =
-    sp === 'cat' || sp === 'bunny'
-      ? '#ff7aa8'
-      : sp === 'bear' || sp === 'fox' || sp === 'otter' || sp === 'deer'
-      ? '#2a1d32'
-      : '#ff7aa8';
-  resolveCachedColor(look.noseCol, defaultNoseHex, _noseCol);
-
-  resolveCachedColor(resolvedOut.col1, '#ff7aa8', _outCol1);
-  resolveCachedColor(resolvedOut.col2, '#ffffff', _outCol2);
-  if (resolvedOut.col3) {
-    resolveCachedColor(resolvedOut.col3, '#5c4338', _outCol3);
-  } else {
-    _outCol3.copy(_outCol2).multiplyScalar(0.58);
-  }
+  const isHuman = isHumanSpecies(sp);
+  const isMaleHuman = isMaleHumanSpecies(sp);
+  const isFemaleHuman = isFemaleHumanSpecies(sp);
   const resolvedHairHex = resolveHairColor(look.hairCol, colHex);
-  resolveCachedColor(resolvedHairHex, '#6e473b', _hairCol);
-  if (look.hairTipCol) {
-    resolveCachedColor(look.hairTipCol, '#ff8fb8', _hairTipCol);
-  } else {
-    _hairTipCol.copy(_hairCol).multiplyScalar(0.82);
-  }
-  resolveCachedColor(look.hairAccCol || look.ac, '#ff7aa8', _hairAccCol);
-  resolveCachedColor(look.eyewearCol, '#2d243b', _eyewearCol);
-  resolveCachedColor(look.jewelryCol, '#ffd23f', _jewelryCol);
-
-  if (bloom < 1) {
-    _baseCol.lerp(_hollowColA, 1 - bloom);
-    _c2Col.lerp(_hollowColB, 1 - bloom);
-    _acCol.lerp(_hollowColC, 1 - bloom);
-    _hatCol.lerp(_hollowColC, 1 - bloom);
-    _patCol.lerp(_hollowColC, 1 - bloom);
-    _noseCol.lerp(_hollowColC, 1 - bloom);
-    _outCol1.lerp(_hollowColC, 1 - bloom);
-    _outCol2.lerp(_hollowColB, 1 - bloom);
-    _outCol3.lerp(_hollowColA, 1 - bloom);
-    _hairCol.lerp(_hollowColA, 1 - bloom);
-    _hairTipCol.lerp(_hollowColA, 1 - bloom);
-    _hairAccCol.lerp(_hollowColC, 1 - bloom);
-    _eyewearCol.lerp(_hollowColC, 1 - bloom);
-    _jewelryCol.lerp(_hollowColB, 1 - bloom);
-  } else {
-    boostPlushColor(_baseCol, 0.16, -0.025);
-    boostPlushColor(_c2Col, 0.12, -0.015);
-    boostPlushColor(_acCol, 0.2, -0.03);
-    boostPlushColor(_hatCol, 0.2, -0.03);
-    boostPlushColor(_patCol, 0.16, -0.02);
-    boostPlushColor(_outCol1, 0.16, -0.02);
-    boostPlushColor(_outCol2, 0.14, -0.015);
-    if (resolvedOut.col3) boostPlushColor(_outCol3, 0.14, -0.02);
-    boostPlushColor(_hairCol, 0.14, -0.01);
-    if (look.hairTipCol) boostPlushColor(_hairTipCol, 0.16, -0.01);
-  }
-
-  rig.mainMat.color.setHex(0xffffff);
-  rig.headMat.color.setHex(0xffffff);
-  rig.bellyMat.color.copy(_c2Col);
-  rig.accentMat.color.copy(_acCol);
-  rig.hatMat.color.copy(_hatCol);
-  rig.hatShadeMat.color.copy(_hatCol).multiplyScalar(0.76);
-  rig.patMat.color.copy(_patCol);
-  rig.noseMat.color.copy(_noseCol);
-  rig.outfitSoftMat.color.copy(_acCol).lerp(STATIC_MAT.white.color, 0.22);
-  rig.outfitMat1.color.copy(_outCol1);
-  rig.outfitMat2.color.copy(_outCol2);
-  rig.outfitMat3.color.copy(_outCol3);
-  rig.hairMat.color.copy(_hairCol);
-  rig.hairShadeMat.color.copy(_hairCol).multiplyScalar(0.8);
-  rig.hairTipMat.color.copy(_hairTipCol);
-  rig.hairAccMat.color.copy(_hairAccCol);
-  rig.eyewearMat.color.copy(_eyewearCol);
-  rig.eyewearTintMat.color.copy(_eyewearCol);
-  rig.jewelryMat.color.copy(_jewelryCol);
-  rig.darkMat.color.copy(_baseCol).multiplyScalar(0.74);
-  rig.shadowMat.opacity = 0.54;
-
-  // Coat finish PBR material properties + subtle plush bump/roughness maps
   const coatFinish: CoatFinishKind = isSlime ? 'pearl' : (look.coatFinish as CoatFinishKind) || 'plush';
-  if (rig.lastCoatFinish !== coatFinish) {
-    rig.lastCoatFinish = coatFinish;
-    const furMaps = getFurSurfaceMaps(coatFinish);
-    rig.mainMat.bumpMap = furMaps.bumpMap;
-    rig.mainMat.roughnessMap = furMaps.roughnessMap;
-    rig.mainMat.bumpScale =
-      coatFinish === 'velvet' ? 0.006 : coatFinish === 'plush' ? 0.004 : coatFinish === 'silk' ? 0.0025 : 0.0015;
-    rig.headMat.bumpMap = furMaps.bumpMap;
-    rig.headMat.roughnessMap = furMaps.roughnessMap;
-    rig.headMat.bumpScale = rig.mainMat.bumpScale;
-    rig.bellyMat.bumpMap = furMaps.bumpMap;
-    rig.darkMat.bumpMap = furMaps.bumpMap;
-    rig.mainMat.needsUpdate = true;
-    rig.headMat.needsUpdate = true;
-    rig.bellyMat.needsUpdate = true;
-    rig.darkMat.needsUpdate = true;
-  }
+  const finishKey = isHuman ? 'human_skin' : coatFinish;
+  const lipStyle = look.lipStyle || 'none';
 
-  if (isSlime) {
-    rig.mainMat.roughness = 0.14;
-    rig.mainMat.sheen = 0.2;
-    rig.mainMat.clearcoat = 0.75;
-    rig.mainMat.clearcoatRoughness = 0.12;
-  } else if (coatFinish === 'velvet') {
-    rig.mainMat.roughness = 0.74;
-    rig.mainMat.sheen = 0.78;
-    rig.mainMat.sheenRoughness = 0.45;
-    rig.mainMat.clearcoat = 0;
-  } else if (coatFinish === 'pearl') {
-    rig.mainMat.roughness = 0.24;
-    rig.mainMat.sheen = 0.45;
-    rig.mainMat.sheenRoughness = 0.35;
-    rig.mainMat.clearcoat = 0.65;
-    rig.mainMat.clearcoatRoughness = 0.18;
-  } else if (coatFinish === 'silk') {
-    rig.mainMat.roughness = 0.28;
-    rig.mainMat.sheen = 0.56;
-    rig.mainMat.sheenRoughness = 0.38;
-    rig.mainMat.clearcoat = 0.3;
-    rig.mainMat.clearcoatRoughness = 0.25;
-  } else {
-    rig.mainMat.roughness = 0.54;
-    rig.mainMat.sheen = 0.34;
-    rig.mainMat.sheenRoughness = 0.62;
-    rig.mainMat.clearcoat = 0;
-  }
-  _sheenCol.copy(_baseCol).lerp(STATIC_MAT.white.color, 0.72);
-  rig.mainMat.sheenColor.copy(_sheenCol);
-  rig.headMat.roughness = rig.mainMat.roughness;
-  rig.headMat.sheen = rig.mainMat.sheen;
-  rig.headMat.sheenRoughness = rig.mainMat.sheenRoughness;
-  rig.headMat.clearcoat = rig.mainMat.clearcoat;
-  rig.headMat.clearcoatRoughness = rig.mainMat.clearcoatRoughness;
-  rig.headMat.sheenColor.copy(_sheenCol);
+  // Zero-GC material color/finish caching (skips 20+ HSL conversions & copies when look is static)
+  const visualColorKey = `${sp}|${colHex}|${look.c2 || ''}|${look.ac || ''}|${look.hatCol || ''}|${patVal}|${look.patCol || ''}|${look.dye2 || ''}|${look.noseCol || ''}|${resolvedOut.col1}|${resolvedOut.col2}|${resolvedOut.col3 || ''}|${resolvedHairHex}|${look.hairTipCol || ''}|${look.hairAccCol || ''}|${look.eyewearCol || ''}|${look.jewelryCol || ''}|${look.lipCol || ''}|${lipStyle}|${look.browStyle || ''}|${look.eyeliner || ''}|${finishKey}|${Math.round(bloom * 100)}`;
+  if (rig.lastVisualColorKey !== visualColorKey) {
+    rig.lastVisualColorKey = visualColorKey;
 
-  const isTranslucent = opacity < 0.99 || isSlime;
-  const targetOpacity = isSlime ? Math.min(opacity, 0.84) : opacity;
-  if (rig.mainMat.transparent !== isTranslucent) {
-    rig.mainMat.transparent = isTranslucent;
-    rig.mainMat.needsUpdate = true;
-  }
-  if (rig.headMat.transparent !== isTranslucent) {
-    rig.headMat.transparent = isTranslucent;
-    rig.headMat.needsUpdate = true;
-  }
-  rig.mainMat.opacity = targetOpacity;
-  rig.headMat.opacity = targetOpacity;
-  rig.faceMat.opacity = opacity;
-  rig.eyewearTintMat.opacity = 0.72 * opacity;
-  const subTrans = opacity < 0.99;
-  for (const mat of [
-    rig.bellyMat,
-    rig.accentMat,
-    rig.hatMat,
-    rig.hatShadeMat,
-    rig.patMat,
-    rig.noseMat,
-    rig.outfitSoftMat,
-    rig.outfitMat1,
-    rig.outfitMat2,
-    rig.outfitMat3,
-    rig.hairMat,
-    rig.hairShadeMat,
-    rig.hairTipMat,
-    rig.hairAccMat,
-    rig.eyewearMat,
-    rig.jewelryMat,
-  ]) {
-    if (mat.transparent !== subTrans) {
-      mat.transparent = subTrans;
-      mat.needsUpdate = true;
+    resolveCachedColor(colHex, '#ffb3c7', _baseCol);
+    if (look.c2) {
+      resolveCachedColor(look.c2, '#ffeef4', _c2Col);
+    } else {
+      _c2Col.copy(_baseCol).lerp(STATIC_MAT.white.color, 0.55);
     }
-    mat.opacity = opacity;
+    resolveCachedColor(look.ac, '#ff7aa8', _acCol);
+    resolveCachedColor(look.hatCol || look.ac, '#ff7aa8', _hatCol);
+    if (look.patCol) {
+      resolveCachedColor(look.patCol, '#ffffff', _patCol);
+    } else if (patVal === 6) {
+      _patCol.setHex(0xffffff);
+    } else if (patVal === 7) {
+      _patCol.setHex(0xffd23f);
+    } else if (look.dye2) {
+      resolveCachedColor(look.dye2, '#d984a0', _patCol);
+    } else {
+      _patCol.copy(_baseCol).multiplyScalar(0.72);
+    }
+    const defaultNoseHex =
+      sp === 'cat' || sp === 'bunny'
+        ? '#ff7aa8'
+        : sp === 'bear' || sp === 'fox' || sp === 'otter' || sp === 'deer'
+        ? '#2a1d32'
+        : '#ff7aa8';
+    if (isHuman && !look.noseCol) {
+      _noseCol.copy(_baseCol);
+      _noseCol.r *= 0.98;
+      _noseCol.g *= 0.85;
+      _noseCol.b *= 0.8;
+    } else {
+      resolveCachedColor(look.noseCol, defaultNoseHex, _noseCol);
+    }
+
+    resolveCachedColor(resolvedOut.col1, '#ff7aa8', _outCol1);
+    resolveCachedColor(resolvedOut.col2, '#ffffff', _outCol2);
+    if (resolvedOut.col3) {
+      resolveCachedColor(resolvedOut.col3, '#5c4338', _outCol3);
+    } else {
+      _outCol3.copy(_outCol2).multiplyScalar(0.58);
+    }
+    resolveCachedColor(resolvedHairHex, '#6e473b', _hairCol);
+    if (look.hairTipCol) {
+      resolveCachedColor(look.hairTipCol, '#ff8fb8', _hairTipCol);
+    } else {
+      _hairTipCol.copy(_hairCol).multiplyScalar(0.82);
+    }
+    resolveCachedColor(look.hairAccCol || look.ac, '#ff7aa8', _hairAccCol);
+    resolveCachedColor(look.eyewearCol, '#2d243b', _eyewearCol);
+    resolveCachedColor(look.jewelryCol, '#ffd23f', _jewelryCol);
+
+    if (bloom < 1) {
+      _baseCol.lerp(_hollowColA, 1 - bloom);
+      _c2Col.lerp(_hollowColB, 1 - bloom);
+      _acCol.lerp(_hollowColC, 1 - bloom);
+      _hatCol.lerp(_hollowColC, 1 - bloom);
+      _patCol.lerp(_hollowColC, 1 - bloom);
+      _noseCol.lerp(_hollowColC, 1 - bloom);
+      _outCol1.lerp(_hollowColC, 1 - bloom);
+      _outCol2.lerp(_hollowColB, 1 - bloom);
+      _outCol3.lerp(_hollowColA, 1 - bloom);
+      _hairCol.lerp(_hollowColA, 1 - bloom);
+      _hairTipCol.lerp(_hollowColA, 1 - bloom);
+      _hairAccCol.lerp(_hollowColC, 1 - bloom);
+      _eyewearCol.lerp(_hollowColC, 1 - bloom);
+      _jewelryCol.lerp(_hollowColB, 1 - bloom);
+    } else {
+      boostPlushColor(_baseCol, isHuman ? 0.06 : 0.16, isHuman ? -0.01 : -0.025);
+      boostPlushColor(_c2Col, 0.12, -0.015);
+      boostPlushColor(_acCol, 0.2, -0.03);
+      boostPlushColor(_hatCol, 0.2, -0.03);
+      boostPlushColor(_patCol, 0.16, -0.02);
+      boostPlushColor(_outCol1, 0.16, -0.02);
+      boostPlushColor(_outCol2, 0.14, -0.015);
+      if (resolvedOut.col3) boostPlushColor(_outCol3, 0.14, -0.02);
+      boostPlushColor(_hairCol, 0.14, -0.01);
+      if (look.hairTipCol) boostPlushColor(_hairTipCol, 0.16, -0.01);
+    }
+
+    rig.mainMat.color.setHex(0xffffff);
+    rig.headMat.color.setHex(0xffffff);
+    rig.bellyMat.color.copy(_c2Col);
+    rig.accentMat.color.copy(_acCol);
+    rig.hatMat.color.copy(_hatCol);
+    rig.hatShadeMat.color.copy(_hatCol).multiplyScalar(0.76);
+    rig.patMat.color.copy(_patCol);
+    rig.noseMat.color.copy(_noseCol);
+    rig.outfitSoftMat.color.copy(_acCol).lerp(STATIC_MAT.white.color, 0.22);
+    rig.outfitMat1.color.copy(_outCol1);
+    rig.outfitMat2.color.copy(_outCol2);
+    rig.outfitMat3.color.copy(_outCol3);
+    _sheenCol.copy(_outCol1).lerp(STATIC_MAT.white.color, 0.68);
+    rig.outfitMat1.sheenColor.copy(_sheenCol);
+    _sheenCol.copy(_outCol2).lerp(STATIC_MAT.white.color, 0.68);
+    rig.outfitMat2.sheenColor.copy(_sheenCol);
+    _sheenCol.copy(_hatCol).lerp(STATIC_MAT.white.color, 0.66);
+    rig.hatMat.sheenColor.copy(_sheenCol);
+    _sheenCol.copy(rig.outfitSoftMat.color).lerp(STATIC_MAT.white.color, 0.68);
+    rig.outfitSoftMat.sheenColor.copy(_sheenCol);
+    rig.hairMat.color.copy(_hairCol);
+    rig.hairShadeMat.color.copy(_hairCol).multiplyScalar(0.8);
+    rig.hairTipMat.color.copy(_hairTipCol);
+    rig.hairAccMat.color.copy(_hairAccCol);
+    rig.eyewearMat.color.copy(_eyewearCol);
+    rig.eyewearTintMat.color.copy(_eyewearCol);
+    rig.jewelryMat.color.copy(_jewelryCol);
+    rig.darkMat.color.copy(_baseCol).multiplyScalar(0.74);
+    rig.shadowMat.opacity = 0.54;
+
+    if (rig.lastCoatFinish !== finishKey) {
+      rig.lastCoatFinish = finishKey;
+      if (isHuman) {
+        rig.mainMat.bumpMap = null;
+        rig.mainMat.roughnessMap = null;
+        rig.mainMat.bumpScale = 0;
+        rig.headMat.bumpMap = null;
+        rig.headMat.roughnessMap = null;
+        rig.headMat.bumpScale = 0;
+        rig.bellyMat.bumpMap = null;
+        rig.darkMat.bumpMap = null;
+      } else {
+        const furMaps = getFurSurfaceMaps(coatFinish);
+        rig.mainMat.bumpMap = furMaps.bumpMap;
+        rig.mainMat.roughnessMap = furMaps.roughnessMap;
+        rig.mainMat.bumpScale =
+          coatFinish === 'velvet' ? 0.006 : coatFinish === 'plush' ? 0.004 : coatFinish === 'silk' ? 0.0025 : 0.0015;
+        rig.headMat.bumpMap = furMaps.bumpMap;
+        rig.headMat.roughnessMap = furMaps.roughnessMap;
+        rig.headMat.bumpScale = rig.mainMat.bumpScale;
+        rig.bellyMat.bumpMap = furMaps.bumpMap;
+        rig.darkMat.bumpMap = furMaps.bumpMap;
+      }
+      rig.mainMat.needsUpdate = true;
+      rig.headMat.needsUpdate = true;
+      rig.bellyMat.needsUpdate = true;
+      rig.darkMat.needsUpdate = true;
+    }
+
+    if (isSlime) {
+      rig.mainMat.roughness = 0.14;
+      rig.mainMat.sheen = 0.2;
+      rig.mainMat.clearcoat = 0.75;
+      rig.mainMat.clearcoatRoughness = 0.12;
+    } else if (isHuman) {
+      rig.mainMat.roughness = 0.4;
+      rig.mainMat.sheen = 0.22;
+      rig.mainMat.sheenRoughness = 0.52;
+      rig.mainMat.clearcoat = 0.06;
+      rig.mainMat.clearcoatRoughness = 0.35;
+    } else if (coatFinish === 'velvet') {
+      rig.mainMat.roughness = 0.74;
+      rig.mainMat.sheen = 0.78;
+      rig.mainMat.sheenRoughness = 0.45;
+      rig.mainMat.clearcoat = 0;
+    } else if (coatFinish === 'pearl') {
+      rig.mainMat.roughness = 0.24;
+      rig.mainMat.sheen = 0.45;
+      rig.mainMat.sheenRoughness = 0.35;
+      rig.mainMat.clearcoat = 0.65;
+      rig.mainMat.clearcoatRoughness = 0.18;
+    } else if (coatFinish === 'silk') {
+      rig.mainMat.roughness = 0.28;
+      rig.mainMat.sheen = 0.56;
+      rig.mainMat.sheenRoughness = 0.38;
+      rig.mainMat.clearcoat = 0.3;
+      rig.mainMat.clearcoatRoughness = 0.25;
+    } else {
+      rig.mainMat.roughness = 0.54;
+      rig.mainMat.sheen = 0.34;
+      rig.mainMat.sheenRoughness = 0.62;
+      rig.mainMat.clearcoat = 0;
+    }
+    _sheenCol.copy(_baseCol).lerp(STATIC_MAT.white.color, 0.72);
+    rig.mainMat.sheenColor.copy(_sheenCol);
+    rig.headMat.roughness = rig.mainMat.roughness;
+    rig.headMat.sheen = rig.mainMat.sheen;
+    rig.headMat.sheenRoughness = rig.mainMat.sheenRoughness;
+    rig.headMat.clearcoat = rig.mainMat.clearcoat;
+    rig.headMat.clearcoatRoughness = rig.mainMat.clearcoatRoughness;
+    rig.headMat.sheenColor.copy(_sheenCol);
+
+    // Sync 3D facial colors & clearcoat only when look changes
+    rig.lidMat.color.copy(_baseCol);
+    rig.lidMat.sheenColor.copy(_sheenCol);
+    _browCol.copy(_hairCol).lerp(STATIC_MAT.noseDark.color, look.browStyle === 'bold' ? 0.52 : 0.36);
+    rig.browMat.color.copy(_browCol);
+    rig.lashMat.color.setHex(look.eyeliner === 'none' ? 0x3a2648 : 0x22142e);
+
+    resolveCachedColor(look.lipCol, '#ff5e95', _lipCol);
+    if (bloom < 1) _lipCol.lerp(_hollowColA, 1 - bloom);
+    rig.lipMat.color.copy(_lipCol);
+    rig.lipMat.clearcoat = lipStyle === 'gloss' || lipStyle === 'ombre_rose' || lipStyle === 'heart_pop' ? 0.96 : 0.32;
+    rig.lipMat.clearcoatRoughness = lipStyle === 'gloss' ? 0.06 : 0.22;
   }
 
-  // Rebuild geometry sub-groups only when species, pattern, eyewear, hair, hat, or outfit structure changes
+  const matAlphaKey = `${Math.round(opacity * 200)}|${isSlime ? 1 : 0}|${lipStyle}`;
+  if (rig.lastMatAlphaKey !== matAlphaKey) {
+    rig.lastMatAlphaKey = matAlphaKey;
+    const isTranslucent = opacity < 0.99 || isSlime;
+    const targetOpacity = isSlime ? Math.min(opacity, 0.84) : opacity;
+    if (rig.mainMat.transparent !== isTranslucent) {
+      rig.mainMat.transparent = isTranslucent;
+      rig.mainMat.needsUpdate = true;
+    }
+    if (rig.headMat.transparent !== isTranslucent) {
+      rig.headMat.transparent = isTranslucent;
+      rig.headMat.needsUpdate = true;
+    }
+    rig.mainMat.opacity = targetOpacity;
+    rig.headMat.opacity = targetOpacity;
+    rig.faceMat.opacity = opacity;
+    rig.eyewearTintMat.opacity = 0.72 * opacity;
+    const subTrans = opacity < 0.99;
+    for (let i = 0; i < rig.subFadeMats.length; i++) {
+      const mat = rig.subFadeMats[i];
+      if (mat.transparent !== subTrans) {
+        mat.transparent = subTrans;
+        mat.needsUpdate = true;
+      }
+      mat.opacity = opacity;
+    }
+    for (let i = 0; i < rig.faceFadeMats.length; i++) {
+      const fMat = rig.faceFadeMats[i];
+      const trans = fMat === rig.irisMatL || fMat === rig.irisMatR || opacity < 0.99;
+      if (fMat.transparent !== trans) {
+        fMat.transparent = trans;
+        fMat.needsUpdate = true;
+      }
+      fMat.opacity = opacity;
+    }
+    rig.corneaMat.opacity = 0.16 * opacity;
+    rig.lipMat.opacity = (lipStyle === 'tint' ? 0.72 : 0.9) * opacity;
+  }
+
+  // Rebuild geometry sub-groups only when species, bodyType, pattern, eyewear, hair, hat, or outfit structure changes
   const faceVal = look.face || 0;
-  const specKey = `${sp}|${patVal}`;
-  const hairId = look.hair || 'none';
+  const bodyType: BodyTypeId = look.bodyType || 'balanced';
+  const specKey = `${sp}|${patVal}|${bodyType}`;
+  const hairId = resolveHairStyleId(look.hair);
   const hatKey = look.hat || 'none';
   const eyewearId = resolveEyewearId(look);
   const hairAccId = look.hairAcc || 'none';
@@ -4820,8 +6580,9 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
         ? 0.042
         : 0.028
       : 0;
-    rig.hatGroup.position.y = (isSlime ? 0.33 : 0.39) + hairTopLift;
-    const hatScale = hasHairCrown && isFullDomeHat ? (hairId === 'fluffy_afro' ? 1.07 : 1.03) : 1.0;
+    rig.hatGroup.position.y = (isSlime ? 0.33 : isHuman ? 0.405 : 0.39) + hairTopLift;
+    const crownFit = hasHairCrown && isFullDomeHat ? (hairId === 'fluffy_afro' ? 1.07 : 1.03) : 1.0;
+    const hatScale = crownFit * (isHuman ? (isFemaleHuman ? 0.94 : 0.97) : 1.0);
     rig.hatGroup.scale.setScalar(hatScale);
   };
 
@@ -4841,23 +6602,52 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
 
   if (rig.lastSpecKey !== specKey) {
     rig.lastSpecKey = specKey;
-    rebuildSpeciesParts(rig, sp, patVal);
-    rig.leftArmPivot.visible = !isSlime;
-    rig.rightArmPivot.visible = !isSlime;
-    rig.leftArm.visible = !isSlime;
-    rig.rightArm.visible = !isSlime;
+    rebuildSpeciesParts(rig, sp, patVal, bodyType);
+    const prof = computeRigProportions(sp, bodyType);
     rig.headMesh.visible = !isSlime;
-    rig.torsoMesh.position.y = isSlime ? 0.38 : 0.37;
-    rig.headGroup.position.y = isSlime ? 0.44 : 0.875;
+    rig.spinePivot.position.set(0, rig.spineBaseY, 0);
+    rig.torsoMesh.position.y = isSlime ? 0.38 : 0.16 * rig.torsoLenScale;
+    rig.bellyMesh.position.y = isSlime ? 0.34 : 0.12 * rig.torsoLenScale;
+    rig.backGroup.position.y = isSlime ? 0 : -0.22 * rig.torsoLenScale;
+    rig.tailGroup.position.set(0, isSlime ? 0.24 : rig.hipBaseY + 0.03, isSlime ? -0.255 : -0.18);
+    const headProportionScale = prof.headScale;
+    rig.headGroup.scale.setScalar(headProportionScale);
+    rig.headGroup.position.y = isSlime
+      ? 0.44
+      : isHuman
+      ? rig.torsoMesh.position.y + 0.338 * rig.torsoBaseScale[1] + 0.395 * headProportionScale - 0.052
+      : 0.6 + (rig.torsoLenScale - 1) * 0.44;
+    rig.neckAccGroup.position.y = 0;
+    if (rig.flightWingsGroup) {
+      rig.flightWingsGroup.position.set(0, isSlime ? 0.38 : 0.2 * rig.torsoLenScale, isSlime ? -0.34 : -0.22);
+    }
+    if (rig.propBookGroup) {
+      rig.propBookGroup.position.set(0, isSlime ? 0.41 : 0.18 * rig.torsoLenScale, 0.34);
+    }
     syncHatPlacement();
   }
+  // Disable chunky cartoon inverted-hull outlines so UE5 PBR shaders, SSS & Fresnel rims read cleanly
+  const showOutlines = false;
+  for (let i = 0; i < rig.inkOutlines.length; i++) {
+    rig.inkOutlines[i].visible = showOutlines;
+  }
+  rig.leftArmPivot.visible = !isSlime;
+  rig.rightArmPivot.visible = !isSlime;
+  rig.leftArm.visible = !isSlime;
+  rig.rightArm.visible = !isSlime;
+  rig.leftForearm.visible = !isSlime;
+  rig.rightForearm.visible = !isSlime;
+  rig.leftLegPivot.visible = !isSlime;
+  rig.rightLegPivot.visible = !isSlime;
   rig.leftLeg.visible = !isSlime && !hasFullPants;
   rig.rightLeg.visible = !isSlime && !hasFullPants;
+  rig.leftCalf.visible = !isSlime && !hasFullPants;
+  rig.rightCalf.visible = !isSlime && !hasFullPants;
   rig.leftFoot.visible = !isSlime && !hasShoes;
   rig.rightFoot.visible = !isSlime && !hasShoes;
   rig.leftShoeGroup.visible = hasShoes;
   rig.rightShoeGroup.visible = hasShoes;
-  rig.bellyMesh.visible = !isSlime && !hasFullChestTop;
+  rig.bellyMesh.visible = !isSlime && !isHuman && !hasFullChestTop;
 
   const eyewearKey = `${eyewearId}|${sp}`;
   if (rig.lastEyewearKey !== eyewearKey) {
@@ -4871,10 +6661,10 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     rebuildHairAccParts(rig, hairAccId, sp, hatKey);
   }
 
-  const neckAccKey = `${neckAccId}|${isSlime ? 1 : 0}`;
+  const neckAccKey = `${neckAccId}|${sp}|${bodyType}`;
   if (rig.lastNeckAccKey !== neckAccKey) {
     rig.lastNeckAccKey = neckAccKey;
-    rebuildNeckAccParts(rig, neckAccId, isSlime);
+    rebuildNeckAccParts(rig, neckAccId, sp, rig.torsoLenScale, rig.limbThickScale);
   }
 
   const hairKey = `${hairId}|${sp}|${hatKey}`;
@@ -4884,17 +6674,42 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     syncHatPlacement();
   }
 
-  const hatFullKey = `${hatKey}|${hasHairCrown ? 1 : 0}`;
+  const hatFullKey = `${hatKey}|${hasHairCrown ? 1 : 0}|${isHuman ? (isFemaleHuman ? 'F' : 'M') : 'A'}`;
   if (rig.lastHatKey !== hatFullKey) {
     rig.lastHatKey = hatFullKey;
     rebuildHatParts(rig, hatKey, hairId);
     syncHatPlacement();
   }
 
-  const outKey = `${resolvedOut.top}|${resolvedOut.bottom}|${resolvedOut.layer}|${resolvedOut.shoes}|${outPattern}|${isSlime ? 1 : 0}`;
+  const outFinish = look.outFabricFinish || 'auto';
+  const outHem = Number((look.outHemScale ?? 1).toFixed(2));
+  const outFlare = Number((look.outFlareScale ?? 1).toFixed(2));
+  const outPatScale = Number((look.outPatternScale ?? 1).toFixed(2));
+  const outNeck = look.outNeckline || 'auto';
+  const outSleeve = look.outSleeveCut || 'auto';
+  const bodyClass = isSlime ? 'S' : isMaleHuman ? 'M' : isFemaleHuman ? 'F' : 'A';
+  const outKey = `${resolvedOut.top}|${resolvedOut.bottom}|${resolvedOut.layer}|${resolvedOut.shoes}|${outPattern}|${outFinish}|${outHem}|${outFlare}|${outPatScale}|${outNeck}|${outSleeve}|${bodyClass}|${bodyType}`;
   if (rig.lastOutKey !== outKey) {
     rig.lastOutKey = outKey;
-    rebuildOutfitParts(rig, resolvedOut.top, resolvedOut.bottom, resolvedOut.layer, resolvedOut.shoes, outPattern, isSlime);
+    rebuildOutfitParts(
+      rig,
+      resolvedOut.top,
+      resolvedOut.bottom,
+      resolvedOut.layer,
+      resolvedOut.shoes,
+      outPattern,
+      sp,
+      isSlime,
+      bodyType,
+      {
+        fabricFinish: outFinish,
+        hemScale: outHem,
+        flareScale: outFlare,
+        patternScale: outPatScale,
+        neckline: outNeck,
+        sleeveCut: outSleeve,
+      }
+    );
   }
 
   // Body Coat, Head Fur Mask & Belly CanvasTextures
@@ -4985,41 +6800,45 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     rig.irisMatR.needsUpdate = true;
   }
 
-  // Sync 3D Facial Material colors & translucency
-  rig.lidMat.color.copy(_baseCol);
-  rig.lidMat.sheenColor.copy(_sheenCol);
-  _browCol.copy(_hairCol).lerp(STATIC_MAT.noseDark.color, (look.browStyle === 'bold') ? 0.52 : 0.36);
-  rig.browMat.color.copy(_browCol);
-  if (look.eyeliner === 'none') {
-    rig.lashMat.color.setHex(0x3a2648);
-  } else {
-    rig.lashMat.color.setHex(0x22142e);
-  }
-
-  const lipStyle = look.lipStyle || 'none';
-  resolveCachedColor(look.lipCol, '#ff5e95', _lipCol);
-  if (bloom < 1) _lipCol.lerp(_hollowColA, 1 - bloom);
-  rig.lipMat.color.copy(_lipCol);
-  rig.lipMat.clearcoat = lipStyle === 'gloss' || lipStyle === 'ombre_rose' || lipStyle === 'heart_pop' ? 0.96 : 0.32;
-  rig.lipMat.clearcoatRoughness = lipStyle === 'gloss' ? 0.06 : 0.22;
-
-  for (const fMat of [rig.scleraMat, rig.lidMat, rig.lashMat, rig.browMat, rig.irisMatL, rig.irisMatR, rig.mouthInnerMat, rig.tongueMat]) {
-    const trans = fMat === rig.irisMatL || fMat === rig.irisMatR || opacity < 0.99;
-    if (fMat.transparent !== trans) {
-      fMat.transparent = trans;
-      fMat.needsUpdate = true;
-    }
-    fMat.opacity = opacity;
-  }
-  rig.corneaMat.opacity = 0.16 * opacity;
-  rig.lipMat.opacity = (lipStyle === 'tint' ? 0.72 : 0.9) * opacity;
+  // Facial opacity & translucency handled in matAlphaKey block above (zero per-frame loop)
 
   // True 3D Facial Alignment & Live Expression Animation (Eyes, Lids, Lashes, Brows, Lips & Mouth)
   const isFrog = sp === 'frog';
-  const spanX = sp === 'axolotl' ? 0.128 : sp === 'owl' ? 0.104 : sp === 'bear' ? 0.118 : isSlime ? 0.112 : 0.114;
-  const eyY = isSlime ? -0.012 : -0.004;
-  const eyZ = isSlime ? 0.334 : sp === 'axolotl' ? 0.368 : sp === 'bear' ? 0.364 : sp === 'owl' ? 0.362 : 0.356;
-  const eyRotY = isSlime ? 0.2 : 0.22;
+  const spanX =
+    isFemaleHuman
+      ? 0.106
+      : isMaleHuman
+      ? 0.112
+      : sp === 'axolotl'
+      ? 0.122
+      : sp === 'owl'
+      ? 0.1
+      : sp === 'bear'
+      ? 0.112
+      : isSlime
+      ? 0.11
+      : 0.106;
+  const eyY = isSlime ? -0.012 : isHuman ? -0.008 : -0.004;
+  const eyZ =
+    isSlime
+      ? 0.334
+      : isHuman
+      ? sampleHumanHeadSurfaceZ(spanX, eyY, isFemaleHuman) - 0.016
+      : sp === 'axolotl'
+      ? 0.368
+      : sp === 'bear'
+      ? 0.364
+      : sp === 'owl'
+      ? 0.362
+      : 0.354;
+  const eyRotY = isHuman ? 0.2 : isSlime ? 0.2 : 0.22;
+
+  const eyeScale = isHuman ? (isFemaleHuman ? 0.84 : 0.78) : 1.0;
+  rig.eyeGroupL.scale.setScalar(eyeScale);
+  rig.eyeGroupR.scale.setScalar(eyeScale);
+  const browScale = isHuman ? (isFemaleHuman ? 0.84 : 0.88) : 1.0;
+  rig.browGroupL.scale.setScalar(browScale);
+  rig.browGroupR.scale.setScalar(browScale);
 
   rig.eyeGroupL.visible = !isFrog;
   rig.eyeGroupR.visible = !isFrog;
@@ -5136,8 +6955,16 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
 
     const browLiftL = (isSurprised ? 0.014 : isPonder ? -0.006 : happySquint ? 0.01 : 0) + (eyesVal === 6 ? 0.008 : 0);
     const browLiftR = (isSurprised ? 0.014 : isPonder ? 0.012 : happySquint ? 0.01 : 0);
-    rig.browGroupL.position.set(-spanX, eyY + 0.088 + browLiftL, eyZ + 0.042);
-    rig.browGroupR.position.set(spanX, eyY + 0.088 + browLiftR, eyZ + 0.042);
+    const browYL = eyY + (isHuman ? (isFemaleHuman ? 0.08 : 0.076) : 0.088) + browLiftL * (isHuman ? 0.8 : 1);
+    const browYR = eyY + (isHuman ? (isFemaleHuman ? 0.08 : 0.076) : 0.088) + browLiftR * (isHuman ? 0.8 : 1);
+    const browZL = isHuman
+      ? sampleHumanHeadSurfaceZ(spanX, browYL, isFemaleHuman) + 0.012
+      : eyZ + 0.042;
+    const browZR = isHuman
+      ? sampleHumanHeadSurfaceZ(spanX, browYR, isFemaleHuman) + 0.012
+      : eyZ + 0.042;
+    rig.browGroupL.position.set(-spanX, browYL, browZL);
+    rig.browGroupR.position.set(spanX, browYR, browZR);
     rig.browGroupL.rotation.set(0, -eyRotY, browBaseTilt + (isPonder ? -0.22 : 0));
     rig.browGroupR.rotation.set(0, eyRotY, -browBaseTilt + (isPonder ? -0.18 : 0));
   }
@@ -5147,9 +6974,14 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
   const mouthHidden = isBeakBird && mouthVal !== 1;
   rig.mouthGroup.visible = !mouthHidden;
   if (!mouthHidden) {
-    const mouthY = isFrog ? -0.062 : isSlime ? -0.072 : -0.076;
-    const mouthZ = isSlime ? 0.364 : 0.394;
+    const mouthY = isFrog ? -0.062 : isSlime ? -0.072 : isHuman ? -0.118 : -0.076;
+    const mouthZ = isSlime
+      ? 0.364
+      : isHuman
+      ? sampleHumanHeadSurfaceZ(0, mouthY, isFemaleHuman) + 0.012
+      : 0.394;
     rig.mouthGroup.position.set(0, mouthY, mouthZ);
+    rig.mouthGroup.scale.setScalar(isHuman ? (isFemaleHuman ? 0.86 : 0.88) : 1.0);
 
     const showLips = !isBeakBird && lipStyle !== 'none';
     rig.lipCushionUpper.visible = showLips;
@@ -5232,7 +7064,31 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
   const isHousePoseMode = Boolean(housePose) && !isFishingMode;
   const fishProg = THREE.MathUtils.clamp(opts.fishingProgress ?? 0, 0, 1);
   const isWingFlapping = Boolean(opts.isWingFlapping);
-  const isAirborne = !isFishingMode && !isHousePoseMode && !isDiving && (jumpZ > 0.03 || isWingFlapping);
+  const isFlyRequested =
+    !isFishingMode &&
+    !isHousePoseMode &&
+    !isDiving &&
+    (Boolean(opts.isFlying) ||
+      (!isSwimming && jumpZ > 0.24 && (Boolean(opts.cloudWings) || isGliding || isWingFlapping)));
+  const isFlying = isFlyRequested;
+  // Prevent shallow water splashes (jumpZ <= 0.18) from snapping swimmer into upright airborne jump pose
+  const isAirborne =
+    !isFishingMode &&
+    !isHousePoseMode &&
+    !isDiving &&
+    (isFlying || isWingFlapping || (isSwimming ? jumpZ > 0.18 : jumpZ > 0.03));
+
+  const effMoveSpd = THREE.MathUtils.clamp(
+    opts.moveSpeed !== undefined ? opts.moveSpeed : isMoving || emoteAnim === 'walk' ? (isSprinting ? 1.48 : 1.0) : 0,
+    0,
+    2.2
+  );
+  const targetWalk = !isAirborne && !isSwimming && !isDiving && (isMoving || emoteAnim === 'walk') ? 1 : 0;
+  const targetMoveBlend = THREE.MathUtils.clamp(
+    isMoving || emoteAnim === 'walk' ? Math.max(0.2, effMoveSpd / 1.15) : 0,
+    0,
+    1.25
+  );
 
   // Frame-rate independent damped motion state & landing/ear springs
   const ms = rig.motionState;
@@ -5245,59 +7101,83 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
   const dt = THREE.MathUtils.clamp(rawDt, 0, 0.05);
 
   if (!ms.initialized || rawDt < -0.02 || rawDt > 0.5) {
-    ms.walkBlend = isMoving || emoteAnim === 'walk' ? 1 : 0;
-    ms.sprintBlend = (isMoving || emoteAnim === 'walk') && isSprinting ? 1 : 0;
-    ms.swimBlend = isSwimming ? 1 : 0;
+    ms.walkBlend = targetWalk;
+    ms.sprintBlend = targetWalk * (isSprinting ? 1 : 0);
+    ms.swimBlend = isSwimming && !isAirborne ? 1 : 0;
     ms.airBlend = isAirborne ? 1 : 0;
     ms.glideBlend = isAirborne && isGliding ? 1 : 0;
     ms.diveBlend = isDiving ? 1 : 0;
+    ms.flyBlend = isFlying ? 1 : 0;
+    ms.moveBlend = THREE.MathUtils.clamp(targetMoveBlend, 0, 1);
     ms.turnBank = 0;
     ms.landSquash = 0;
     ms.landVel = 0;
     ms.earBounce = 0;
     ms.earBounceVel = 0;
     ms.stridePhase = 0;
+    ms.swimPhase = bobOffset;
+    ms.flyPhase = bobOffset;
     ms.prevTime = time;
     ms.prevAirborne = isAirborne;
     ms.prevJumpVy = jumpVy;
-    ms.initialized = true;
   } else {
-    ms.walkBlend = THREE.MathUtils.damp(ms.walkBlend, isMoving || emoteAnim === 'walk' ? 1 : 0, 12, dt);
-    ms.sprintBlend = THREE.MathUtils.damp(
-      ms.sprintBlend,
-      (isMoving || emoteAnim === 'walk') && isSprinting ? 1 : 0,
-      10,
-      dt
-    );
-    ms.swimBlend = THREE.MathUtils.damp(ms.swimBlend, isSwimming ? 1 : 0, 10, dt);
-    ms.airBlend = THREE.MathUtils.damp(ms.airBlend, isAirborne ? 1 : 0, 14, dt);
-    ms.glideBlend = THREE.MathUtils.damp(ms.glideBlend, isAirborne && isGliding ? 1 : 0, 11, dt);
-    ms.diveBlend = THREE.MathUtils.damp(ms.diveBlend, isDiving ? 1 : 0, 9, dt);
+    ms.walkBlend = THREE.MathUtils.damp(ms.walkBlend, targetWalk, 14, dt);
+    ms.sprintBlend = THREE.MathUtils.damp(ms.sprintBlend, (isMoving || emoteAnim === 'walk') && isSprinting ? 1 : 0, 11, dt);
+    ms.swimBlend = THREE.MathUtils.damp(ms.swimBlend, isSwimming && !isAirborne ? 1 : 0, 12, dt);
+    ms.airBlend = THREE.MathUtils.damp(ms.airBlend, isAirborne ? 1 : 0, 15, dt);
+    ms.glideBlend = THREE.MathUtils.damp(ms.glideBlend, isAirborne && isGliding ? 1 : 0, 12, dt);
+    ms.diveBlend = THREE.MathUtils.damp(ms.diveBlend, isDiving ? 1 : 0, 10, dt);
+    ms.flyBlend = THREE.MathUtils.damp(ms.flyBlend, isFlying ? 1 : 0, 12, dt);
+    ms.moveBlend = THREE.MathUtils.damp(ms.moveBlend, THREE.MathUtils.clamp(targetMoveBlend, 0, 1), 11, dt);
+
     const bankGain =
-      ms.glideBlend > 0.25 || isSwimming || isDiving ? 0.082 : isSprinting ? 0.062 : 0.036;
-    const targetBank = isMoving || isAirborne
-      ? THREE.MathUtils.clamp(-turnRate * bankGain, -0.32, 0.32)
-      : 0;
+      ms.flyBlend > 0.25 || ms.glideBlend > 0.25
+        ? 0.062
+        : isSwimming || isDiving
+        ? 0.048
+        : isSprinting
+        ? 0.045
+        : 0.03;
+    const targetBank = isMoving || isAirborne ? THREE.MathUtils.clamp(-turnRate * bankGain, -0.28, 0.28) : 0;
     ms.turnBank = THREE.MathUtils.damp(ms.turnBank, targetBank, 10, dt);
 
     if (ms.prevAirborne && !isAirborne) {
-      const impact = THREE.MathUtils.clamp(Math.abs(ms.prevJumpVy) * 0.025 + 0.11, 0.1, 0.24);
+      const impact = THREE.MathUtils.clamp(Math.abs(ms.prevJumpVy) * 0.024 + 0.09, 0.08, 0.22);
       ms.landVel += impact * 7.5;
-      ms.earBounceVel += impact * 9.0;
+      ms.earBounceVel += impact * 8.5;
     } else if (!ms.prevAirborne && isAirborne && jumpVy > 0.5) {
-      ms.earBounceVel -= 1.2;
+      ms.earBounceVel -= 1.1;
     }
 
     const landAcc = -ms.landSquash * 185 - ms.landVel * 14.5;
     ms.landVel += landAcc * dt;
-    ms.landSquash = THREE.MathUtils.clamp(ms.landSquash + ms.landVel * dt, -0.14, 0.2);
+    ms.landSquash = THREE.MathUtils.clamp(ms.landSquash + ms.landVel * dt, -0.12, 0.18);
 
     const targetEar = -ms.walkBlend * 0.04;
     const earAcc = (targetEar - ms.earBounce) * 155 - ms.earBounceVel * 11.8;
     ms.earBounceVel += earAcc * dt;
     ms.earBounce = THREE.MathUtils.clamp(ms.earBounce + ms.earBounceVel * dt, -0.22, 0.26);
 
-    ms.stridePhase += dt * (isSprinting ? 16.5 : 12) * Math.max(0.15, ms.walkBlend);
+    // Synced accumulated phase integrators (eliminates speed/mode phase jumps)
+    const walkStrideRate = 9.4 * Math.max(0.28, effMoveSpd);
+    ms.stridePhase += dt * walkStrideRate * (ms.walkBlend > 0.02 ? 1 : 0);
+
+    const swimStrokeRate = isDiving
+      ? isMoving || Math.abs(jumpVy) > 0.45
+        ? isSprinting
+          ? 8.8
+          : 6.8
+        : 3.4
+      : isMoving
+      ? isSprinting
+        ? 10.8
+        : 7.8
+      : 3.8;
+    ms.swimPhase += dt * swimStrokeRate;
+
+    const flyBeatRate = isWingFlapping ? 13.0 : isGliding ? 4.4 : isMoving ? 10.2 : 5.6;
+    ms.flyPhase += dt * flyBeatRate;
+
     ms.prevTime = time;
     ms.prevAirborne = isAirborne;
     ms.prevJumpVy = jumpVy;
@@ -5315,12 +7195,14 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     rig.bellyBaseScale[1],
     rig.bellyBaseScale[2] * chonk * (1 + breath * 1.15)
   );
-  const outfitChonk = (isSlime ? 1.18 : 1.0) * (0.94 + chonk * 0.06) * (1 + breath * 0.7);
-  rig.outfitGroup.scale.set(
-    outfitChonk,
-    isSlime ? 0.96 : 1.0,
-    (isSlime ? 1.24 : 1.0) * (0.94 + chonk * 0.06) * (1 + breath * 0.7)
-  );
+  const topOutX = rig.topOutBaseScale[0] * (0.94 + chonk * 0.06) * (1 + breath * 0.7);
+  const topOutY = rig.topOutBaseScale[1];
+  const topOutZ = rig.topOutBaseScale[2] * (0.94 + chonk * 0.06) * (1 + breath * 0.7);
+  const lowOutX = rig.lowOutBaseScale[0] * (0.94 + chonk * 0.06) * (1 + breath * 0.7);
+  const lowOutY = rig.lowOutBaseScale[1];
+  const lowOutZ = rig.lowOutBaseScale[2] * (0.94 + chonk * 0.06) * (1 + breath * 0.7);
+  rig.outfitGroup.scale.set(topOutX, topOutY, topOutZ);
+  rig.outfitLowerGroup.scale.set(lowOutX, lowOutY, lowOutZ);
 
   let sizeMul = scale;
   if (look.size === 'tiny') sizeMul *= 0.84;
@@ -5332,8 +7214,6 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
   rig.earGroup.position.y = Math.sin(time * 3.1 + bobOffset) * 0.008 + ms.earBounce * 0.035;
   rig.earGroup.rotation.x = THREE.MathUtils.clamp(ms.earBounce * 0.42 - ms.walkBlend * 0.06, -0.26, 0.28);
 
-  const swimFreq = isSprinting ? 14.5 : 9.2;
-  const swimBob = Math.sin(time * (isMoving ? swimFreq * 0.5 : 3.2) + bobOffset) * 0.045;
   const isDancing = !isFishingMode && !isAirborne && !isSwimming && (weatherBehavior === 'dancing' || emoteAnim === 'dance');
   const isTwirling = !isFishingMode && !isAirborne && !isSwimming && emoteAnim === 'twirl';
   const isCheering = !isFishingMode && !isAirborne && !isSwimming && emoteAnim === 'cheer';
@@ -5350,19 +7230,160 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
   const isShivering = !isFishingMode && !isAirborne && !isSwimming && weatherBehavior === 'shivering';
   const isSheltering = !isFishingMode && !isAirborne && !isSwimming && weatherBehavior === 'sheltering';
 
-  let hop = 0;
+  // Target Pose Channels (continuously damped below for zero-snap locomotion transitions!)
+  const pivotH = rig.pivotH;
+  let tHipLiftY = 0;
+  let tBodyPitch = 0;
+  let tBodyRoll = 0;
+  let tSpinePitch = 0;
+  let tSpineYaw = 0;
+  let tHeadPitch = headPitch;
+  let tHeadRoll = 0;
+  let tHeadYaw = headYaw;
+  let tLegLX = 0;
+  let tLegLZ = -0.03;
+  let tLegRX = 0;
+  let tLegRZ = 0.03;
+  let tKneeL = 0.05;
+  let tKneeR = 0.05;
+  let tFootL = 0;
+  let tFootR = 0;
+  let tArmLX = 0;
+  let tArmLY = 0;
+  let tArmLZ = -0.22;
+  let tArmRX = 0;
+  let tArmRY = 0;
+  let tArmRZ = 0.22;
+  let tElbowL = -0.2;
+  let tElbowR = -0.2;
+  let bodyYawExtra = 0;
+  let snapPoseThisFrame = !ms.initialized;
+
   if (isHouseBedSleep) {
-    hop = 0.2 + Math.sin(time * 1.6 + bobOffset) * 0.012;
+    snapPoseThisFrame = true;
+    tHipLiftY = 0.2 + Math.sin(time * 1.6 + bobOffset) * 0.012;
+    tBodyPitch = -Math.PI / 2 + 0.06;
+    tBodyRoll = Math.sin(time * 1.6 + bobOffset) * 0.025;
+    tHeadPitch = 0.08;
+    tHeadRoll = Math.sin(time * 0.8 + bobOffset) * 0.09;
+    tHeadYaw = headYaw + Math.sin(time * 0.8 + bobOffset) * 0.06;
+    tLegLX = 0.05; tLegLZ = -0.04;
+    tLegRX = 0.05; tLegRZ = 0.04;
+    tKneeL = 0.08; tKneeR = 0.08;
+    tFootL = 0.22; tFootR = 0.22;
+    tArmLX = -0.12; tArmLZ = -0.28 + Math.sin(time * 1.6) * 0.03;
+    tArmRX = -0.12; tArmRZ = 0.28 - Math.sin(time * 1.6) * 0.03;
+    tElbowL = -0.26; tElbowR = -0.26;
   } else if (isHouseBath) {
-    hop = -0.14 + Math.sin(time * 2.1 + bobOffset) * 0.02;
+    snapPoseThisFrame = true;
+    const splash = Math.sin(time * 3.1 + bobOffset);
+    tHipLiftY = -0.14 + Math.sin(time * 2.1 + bobOffset) * 0.02;
+    tBodyPitch = -0.08 + Math.sin(time * 1.5) * 0.02;
+    tBodyRoll = Math.sin(time * 1.2 + bobOffset) * 0.035;
+    tHeadPitch = -0.06 + Math.sin(time * 1.4) * 0.03;
+    tHeadRoll = Math.sin(time * 1.3 + bobOffset) * 0.07;
+    tHeadYaw = headYaw + Math.sin(time * 1.4 + bobOffset) * 0.1;
+    tLegLX = -1.32; tLegLZ = -0.1;
+    tLegRX = -1.32; tLegRZ = 0.1;
+    tKneeL = 0.75 + splash * 0.14; tKneeR = 0.75 - splash * 0.14;
+    tFootL = 0.38 + splash * 0.1; tFootR = 0.38 - splash * 0.1;
+    tArmLX = -0.36 + splash * 0.12; tArmLY = 0.15; tArmLZ = -0.58 + splash * 0.08;
+    tArmRX = -0.36 - splash * 0.12; tArmRY = -0.15; tArmRZ = 0.58 - splash * 0.08;
+    tElbowL = -0.48; tElbowR = -0.48;
   } else if (isHouseStargaze) {
-    hop = 0.02 + Math.sin(time * 2.0 + bobOffset) * 0.008;
+    snapPoseThisFrame = true;
+    const peer = Math.sin(time * 1.6 + bobOffset) * 0.025;
+    tHipLiftY = 0.02 + Math.sin(time * 2.0 + bobOffset) * 0.008;
+    tBodyPitch = 0.16 + peer * 0.4;
+    tBodyRoll = Math.sin(time * 1.1 + bobOffset) * 0.02;
+    tHeadPitch = -0.34 + peer * 0.5;
+    tHeadRoll = 0.06;
+    tHeadYaw = headYaw + Math.sin(time * 1.4 + bobOffset) * 0.1;
+    tLegLX = -0.08; tLegLZ = -0.04;
+    tLegRX = 0.1; tLegRZ = 0.04;
+    tKneeL = 0.14; tKneeR = 0.08;
+    tFootL = -0.06; tFootR = -0.18;
+    tArmLX = -0.68 + peer; tArmLY = 0.22; tArmLZ = 0.14;
+    tArmRX = -0.66 - peer; tArmRY = -0.22; tArmRZ = -0.14;
+    tElbowL = -0.82; tElbowR = -0.82;
   } else if (isHouseSeatedMode) {
-    const isInstrument = housePose === 'piano' || housePose === 'harp';
+    snapPoseThisFrame = true;
+    const sway = Math.sin(time * 2.0 + bobOffset) * 0.08;
+    const isReading = housePose === 'read';
+    const isPiano = housePose === 'piano';
+    const isHarp = housePose === 'harp';
+    const isFeast = housePose === 'feast';
+    const isTea = housePose === 'tea';
+    const isWriteSit = housePose === 'write';
     const isSwing = housePose === 'sit' && houseSpotId === 'sit_swing';
-    hop = -0.11 + (isSwing ? Math.abs(Math.sin(time * 1.2)) * 0.04 : Math.sin(time * (isInstrument ? 4.4 : 2.2) + bobOffset) * (isInstrument ? 0.018 : 0.008));
+
+    tHipLiftY =
+      -0.11 +
+      (isSwing
+        ? Math.abs(Math.sin(time * 1.2)) * 0.04
+        : Math.sin(time * (isPiano || isHarp ? 4.4 : 2.2) + bobOffset) * (isPiano || isHarp ? 0.018 : 0.008));
+    tBodyPitch = isReading || isWriteSit
+      ? 0.12
+      : isPiano
+      ? 0.08 + Math.sin(time * 3.2) * 0.04
+      : isSwing
+      ? Math.sin(time * 1.2) * 0.14
+      : isTea || isFeast
+      ? 0.06 + Math.sin(time * 2.4) * 0.04
+      : -0.03 + Math.sin(time * 1.5) * 0.015;
+    tBodyRoll = isPiano || isHarp ? Math.sin(time * 2.6 + bobOffset) * 0.075 : Math.sin(time * 1.2 + bobOffset) * 0.025;
+    tHeadPitch = isReading || isWriteSit
+      ? 0.18
+      : isTea && Math.sin(time * 2.1) > 0.25
+      ? -0.16
+      : -0.02 + Math.sin(time * 1.6) * 0.03;
+    tHeadRoll = isPiano || isHarp ? Math.sin(time * 3.2) * 0.11 : Math.sin(time * 1.1 + bobOffset) * 0.045;
+    tHeadYaw = headYaw + Math.sin(time * 1.4 + bobOffset) * 0.1;
+
+    tLegLX = -1.42 + sway * 0.18; tLegLZ = -0.04;
+    tLegRX = -1.42 - sway * 0.18; tLegRZ = 0.04;
+    tKneeL = 1.24 + sway * 0.5; tKneeR = 1.24 - sway * 0.5;
+    tFootL = 0.24 + sway * 0.2; tFootR = 0.24 - sway * 0.2;
+
+    if (isPiano) {
+      const keyL = Math.sin(time * 10.5);
+      const keyR = Math.cos(time * 11.2);
+      tArmLX = -0.56 + keyL * 0.14; tArmLY = 0.16 + Math.sin(time * 3.1) * 0.2; tArmLZ = 0.14;
+      tArmRX = -0.56 + keyR * 0.14; tArmRY = -0.16 + Math.cos(time * 3.1) * 0.2; tArmRZ = -0.14;
+      tElbowL = -0.88 + keyL * 0.12; tElbowR = -0.88 + keyR * 0.12;
+    } else if (isHarp) {
+      const strum = Math.sin(time * 4.4);
+      tArmLX = -0.54 + strum * 0.12; tArmLY = 0.26 + strum * 0.24; tArmLZ = 0.18;
+      tArmRX = -0.54 - strum * 0.12; tArmRY = -0.26 - strum * 0.24; tArmRZ = -0.18;
+      tElbowL = -0.84; tElbowR = -0.84;
+    } else if (isTea) {
+      const sipping = Math.sin(time * 2.1) > 0.25;
+      const whisk = Math.sin(time * 12);
+      tArmLX = -0.42; tArmLY = 0.22; tArmLZ = 0.18;
+      tArmRX = sipping ? -0.78 : -0.5 + whisk * 0.08; tArmRY = sipping ? -0.3 : -0.18 + whisk * 0.12; tArmRZ = -0.18;
+      tElbowL = -0.72; tElbowR = sipping ? -1.16 : -0.78;
+    } else if (isFeast) {
+      const toast = Math.sin(time * 3.4);
+      tArmLX = -0.36; tArmLY = 0.16; tArmLZ = -0.12;
+      tArmRX = -0.68 + toast * 0.18; tArmRY = -0.2; tArmRZ = -0.16;
+      tElbowL = -0.58; tElbowR = -0.92 + toast * 0.14;
+    } else if (isWriteSit) {
+      const conduct = Math.sin(time * 5.2);
+      tArmLX = -0.44; tArmLY = 0.18; tArmLZ = 0.16;
+      tArmRX = -0.58 + conduct * 0.16; tArmRY = -0.16 + Math.cos(time * 4.2) * 0.18; tArmRZ = -0.18;
+      tElbowL = -0.78; tElbowR = -0.82;
+    } else if (isReading) {
+      tArmLX = -0.5; tArmLY = 0.24; tArmLZ = 0.2;
+      tArmRX = -0.5; tArmRY = -0.24; tArmRZ = -0.2;
+      tElbowL = -0.84; tElbowR = -0.84;
+    } else {
+      tArmLX = -0.24; tArmLY = 0.08; tArmLZ = -0.26 + Math.sin(time * 2.1) * 0.04;
+      tArmRX = -0.24; tArmRY = -0.08; tArmRZ = 0.26 - Math.sin(time * 2.1) * 0.04;
+      tElbowL = -0.52; tElbowR = -0.52;
+    }
   } else if (isHouseStandingAction) {
-    hop =
+    snapPoseThisFrame = true;
+    tHipLiftY =
       housePose === 'plant' || housePose === 'tend_fire'
         ? -0.05 + Math.abs(Math.sin(time * 6.0)) * 0.03
         : housePose === 'pantry'
@@ -5370,42 +7391,607 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
         : housePose === 'clock' || housePose === 'wardrobe' || housePose === 'mirror'
         ? Math.abs(Math.sin(time * 5.2)) * 0.05
         : Math.sin(time * 3.2 + bobOffset) * 0.018;
-  } else if (isFishingCelebrate) {
-    hop = 0.22 + Math.abs(Math.sin(time * 7.8)) * 0.24;
-  } else if (isFishingReel) {
-    hop = 0.19 + Math.abs(Math.sin(time * 5.2)) * 0.025;
-  } else if (isFishingIdle) {
-    hop = 0.175 + Math.sin(time * 2.2) * 0.012;
+    tHeadYaw =
+      headYaw +
+      (housePose === 'mirror' || housePose === 'wardrobe' || housePose === 'pantry' || housePose === 'feed_fish'
+        ? Math.sin(time * 3.2) * 0.18
+        : Math.sin(time * 1.4 + bobOffset) * 0.1);
+    if (housePose === 'mirror') bodyYawExtra = Math.sin(time * 2.8) * 0.36;
+    else if (housePose === 'water') bodyYawExtra = Math.sin(time * 2.5) * 0.24;
+
+    tLegLX = 0.04; tLegLZ = -0.04;
+    tLegRX = -0.04; tLegRZ = 0.04;
+    tKneeL = 0.08; tKneeR = 0.08;
+    tFootL = -0.06; tFootR = -0.04;
+
+    if (housePose === 'paint') {
+      const stroke = Math.sin(time * 5.2);
+      const sweep = Math.cos(time * 3.8);
+      bodyYawExtra = sweep * 0.06;
+      tBodyPitch = 0.06; tBodyRoll = Math.sin(time * 2.2) * 0.05;
+      tHeadPitch = -0.08; tHeadYaw = headYaw + sweep * 0.12; tHeadRoll = Math.sin(time * 1.9) * 0.09;
+      tArmLX = -0.48; tArmLY = 0.3; tArmLZ = 0.2;
+      tArmRX = -0.72 + stroke * 0.22; tArmRY = -0.18 + sweep * 0.26; tArmRZ = -0.16;
+      tElbowL = -0.84; tElbowR = -0.68;
+    } else if (housePose === 'water') {
+      const pour = Math.sin(time * 3.8);
+      tBodyPitch = 0.1; tBodyRoll = Math.sin(time * 2.5) * 0.06;
+      tHeadPitch = 0.14;
+      tArmLX = -0.25; tArmLZ = -0.32;
+      tArmRX = -0.74 + pour * 0.12; tArmRY = -0.14; tArmRZ = 0.16;
+      tElbowL = -0.28; tElbowR = -0.62;
+    } else if (housePose === 'plant' || housePose === 'birdbath') {
+      const pat = Math.sin(time * 6.5);
+      tBodyPitch = 0.26 + pat * 0.05; tBodyRoll = Math.sin(time * 3.2) * 0.04;
+      tHeadPitch = 0.18;
+      tArmLX = -0.66 + pat * 0.2; tArmLY = 0.2; tArmLZ = 0.16;
+      tArmRX = -0.7 - pat * 0.2; tArmRY = -0.2; tArmRZ = -0.16;
+      tElbowL = -0.64; tElbowR = -0.64;
+    } else if (housePose === 'tend_fire') {
+      const poke = Math.sin(time * 5.8);
+      tBodyPitch = 0.22 + poke * 0.04;
+      tHeadPitch = 0.08;
+      tArmLX = -0.32; tArmLY = 0.15; tArmLZ = -0.24;
+      tArmRX = -0.68 + poke * 0.24; tArmRY = -0.18; tArmRZ = -0.12;
+      tElbowL = -0.34; tElbowR = -0.56;
+    } else if (housePose === 'clock') {
+      tBodyPitch = -0.06; tBodyRoll = Math.sin(time * 2.2) * 0.05;
+      tHeadPitch = -0.36 + Math.sin(time * 4.5) * 0.06; tHeadRoll = 0.12;
+      tArmLX = -0.26; tArmLY = 0.12; tArmLZ = -0.28;
+      tArmRX = -0.62; tArmRY = -0.22; tArmRZ = 0.2;
+      tElbowL = -0.26; tElbowR = -0.72;
+    } else if (housePose === 'wind_box') {
+      const crank = time * 11.5;
+      tBodyPitch = 0.18; tBodyRoll = Math.sin(time * 3.5) * 0.05;
+      tHeadPitch = 0.16;
+      tArmLX = -0.48; tArmLY = 0.22; tArmLZ = 0.18;
+      tArmRX = -0.58 + Math.sin(crank) * 0.2; tArmRY = -0.18 + Math.cos(crank) * 0.2; tArmRZ = -0.18;
+      tElbowL = -0.68; tElbowR = -0.74;
+    } else if (housePose === 'cook' || housePose === 'brew') {
+      const stir = time * 8.2;
+      tBodyPitch = 0.1 + Math.sin(time * 3.0) * 0.04; tBodyRoll = Math.sin(time * 2.4) * 0.04;
+      tHeadPitch = 0.08;
+      tArmLX = -0.46; tArmLY = 0.2; tArmLZ = 0.16;
+      tArmRX = -0.62 + Math.sin(stir) * 0.18; tArmRY = -0.15 + Math.cos(stir) * 0.2; tArmRZ = -0.18;
+      tElbowL = -0.62; tElbowR = -0.72;
+    } else if (housePose === 'pantry') {
+      const reach = Math.sin(time * 5.2);
+      tBodyPitch = -0.05; tBodyRoll = Math.sin(time * 3.2) * 0.05;
+      tHeadPitch = -0.26;
+      tArmLX = -0.28; tArmLY = 0.1; tArmLZ = -0.32;
+      tArmRX = -1.75 + reach * 0.18; tArmRY = -0.12; tArmRZ = 0.2;
+      tElbowL = -0.28; tElbowR = -0.34;
+    } else if (housePose === 'icebox') {
+      const nibble = Math.sin(time * 7.5);
+      tBodyPitch = 0.06; tBodyRoll = Math.sin(time * 2.5) * 0.04;
+      tHeadPitch = -0.08 + Math.max(0, nibble) * 0.08;
+      tArmLX = -0.56; tArmLY = 0.16; tArmLZ = 0.18;
+      tArmRX = -0.74 + nibble * 0.14; tArmRY = -0.28; tArmRZ = -0.2;
+      tElbowL = -0.72; tElbowR = -1.05;
+    } else if (housePose === 'wardrobe' || housePose === 'china') {
+      const wave = Math.sin(time * 5.2);
+      tBodyPitch = 0.08; tBodyRoll = Math.sin(time * 3.1) * 0.06;
+      tHeadPitch = -0.08;
+      tArmLX = -0.62 + wave * 0.14; tArmLY = 0.22; tArmLZ = 0.22;
+      tArmRX = -0.62 - wave * 0.14; tArmRY = -0.22; tArmRZ = -0.22;
+      tElbowL = -0.56; tElbowR = -0.56;
+    } else if (housePose === 'mirror') {
+      const primp = Math.sin(time * 6.5);
+      tBodyPitch = 0.03; tBodyRoll = Math.sin(time * 2.8) * 0.08;
+      tHeadPitch = -0.06; tHeadRoll = Math.sin(time * 3.0) * 0.11;
+      tArmLX = -0.36; tArmLY = 0.12; tArmLZ = -0.4;
+      tArmRX = -0.82 + primp * 0.14; tArmRY = -0.32; tArmRZ = 0.34 + primp * 0.12;
+      tElbowL = -0.36; tElbowR = -0.98;
+    } else if (housePose === 'spin_globe' || housePose === 'orrery') {
+      const swipe = Math.sin(time * 7.0);
+      tBodyPitch = 0.12; tBodyRoll = swipe * 0.05;
+      tHeadPitch = -0.06;
+      tArmLX = -0.42; tArmLY = 0.16; tArmLZ = 0.16;
+      tArmRX = -0.72 + swipe * 0.24; tArmRY = -0.18 + Math.cos(time * 7.0) * 0.28; tArmRZ = -0.2;
+      tElbowL = -0.48; tElbowR = -0.54;
+    } else if (housePose === 'feed_fish') {
+      const sprinkle = Math.sin(time * 10.5);
+      tBodyPitch = 0.08; tBodyRoll = Math.sin(time * 3.0) * 0.04;
+      tHeadPitch = -0.06;
+      tArmLX = -0.28; tArmLY = 0.1; tArmLZ = -0.28;
+      tArmRX = -0.76 + sprinkle * 0.18; tArmRY = -0.18 + Math.cos(time * 9) * 0.16; tArmRZ = -0.22;
+      tElbowL = -0.34; tElbowR = -0.7;
+    } else if (housePose === 'write') {
+      const brush = Math.sin(time * 6.5);
+      tBodyPitch = 0.18; tBodyRoll = Math.sin(time * 2.2) * 0.03;
+      tHeadPitch = 0.18;
+      tArmLX = -0.48; tArmLY = 0.22; tArmLZ = 0.18;
+      tArmRX = -0.64 + brush * 0.14; tArmRY = -0.18 + Math.cos(time * 4.5) * 0.2; tArmRZ = -0.18;
+      tElbowL = -0.72; tElbowR = -0.78;
+    } else {
+      const wave = Math.sin(time * 4.8);
+      tBodyPitch = 0.12; tBodyRoll = Math.sin(time * 2.5) * 0.03;
+      tHeadPitch = 0.04;
+      tArmLX = -0.36; tArmLY = 0.15; tArmLZ = -0.26;
+      tArmRX = -0.66 + wave * 0.16; tArmRY = -0.18; tArmRZ = 0.2;
+      tElbowL = -0.4; tElbowR = -0.68;
+    }
+  } else if (isFishingMode) {
+    snapPoseThisFrame = true;
+    if (isFishingCelebrate) {
+      const cheer = Math.sin(time * 9.5);
+      bodyYawExtra = Math.sin(time * 6.5) * 0.24;
+      tHipLiftY = 0.22 + Math.abs(Math.sin(time * 7.8)) * 0.24;
+      tBodyPitch = -0.06; tBodyRoll = Math.sin(time * 6.5) * 0.08;
+      tHeadPitch = -0.14 + Math.sin(time * 7.8) * 0.05; tHeadYaw = headYaw + Math.sin(time * 6.5) * 0.14; tHeadRoll = Math.sin(time * 6.5) * 0.11;
+      tLegLX = -0.14 - Math.max(0, cheer) * 0.28; tLegLZ = -0.06;
+      tLegRX = -0.14 - Math.max(0, -cheer) * 0.28; tLegRZ = 0.06;
+      tKneeL = 0.24 + Math.max(0, cheer) * 0.44; tKneeR = 0.24 + Math.max(0, -cheer) * 0.44;
+      tFootL = 0.1; tFootR = 0.1;
+      tArmLX = -0.36; tArmLZ = -(1.75 + cheer * 0.32);
+      tArmRX = -0.36; tArmRZ = 1.75 + cheer * 0.32;
+      tElbowL = -0.42; tElbowR = -0.42;
+    } else if (isFishingReel) {
+      const crank = time * 14.5;
+      const tugPump = Math.sin(time * 5.4);
+      tHipLiftY = 0.19 + Math.abs(Math.sin(time * 5.2)) * 0.025;
+      tBodyPitch = -0.22 + tugPump * 0.075; tBodyRoll = Math.sin(time * 5.4) * 0.055;
+      tHeadPitch = 0.09 - tugPump * 0.05; tHeadYaw = headYaw + Math.sin(time * 5.2) * 0.06; tHeadRoll = Math.sin(time * 5.4) * 0.04;
+      tLegLX = -1.12 + Math.sin(time * 8) * 0.08; tLegLZ = -0.04;
+      tLegRX = -1.12 - Math.sin(time * 8) * 0.08; tLegRZ = 0.04;
+      tKneeL = 1.18 + Math.sin(time * 8) * 0.14; tKneeR = 1.18 - Math.sin(time * 8) * 0.14;
+      tFootL = 0.28; tFootR = 0.28;
+      tArmLX = -0.62 + tugPump * 0.12; tArmLY = 0.2; tArmLZ = 0.2;
+      tArmRX = -0.58 + Math.sin(crank) * 0.24; tArmRY = -0.2 + Math.cos(crank) * 0.15; tArmRZ = -0.22 + Math.cos(crank) * 0.12;
+      tElbowL = -0.78; tElbowR = -0.92;
+    } else {
+      const dangleL = Math.sin(time * 2.1) * 0.14;
+      const dangleR = Math.sin(time * 2.1 + 1.8) * 0.14;
+      const calmHold = Math.sin(time * 2.1) * 0.04;
+      tHipLiftY = 0.175 + Math.sin(time * 2.2) * 0.012;
+      tBodyPitch = 0.05 + Math.sin(time * 1.9) * 0.02; tBodyRoll = Math.sin(time * 1.3) * 0.025;
+      tHeadPitch = -0.05 + Math.sin(time * 1.5) * 0.03; tHeadYaw = headYaw + Math.sin(time * 0.95) * 0.11; tHeadRoll = Math.sin(time * 1.1) * 0.04;
+      tLegLX = -1.38 + dangleL * 0.25; tLegLZ = -0.04;
+      tLegRX = -1.38 + dangleR * 0.25; tLegRZ = 0.04;
+      tKneeL = 1.12 + dangleL * 0.8; tKneeR = 1.12 + dangleR * 0.8;
+      tFootL = 0.32 + dangleL * 0.4; tFootR = 0.32 + dangleR * 0.4;
+      tArmLX = -0.48 + calmHold; tArmLY = 0.18; tArmLZ = 0.22;
+      tArmRX = -0.48 + calmHold; tArmRY = -0.18; tArmRZ = -0.22;
+      tElbowL = -0.7; tElbowR = -0.7;
+    }
+  } else if (isFlying || (isAirborne && (ms.flyBlend > 0.16 || ms.glideBlend > 0.16))) {
+    // Unified Aerodynamic 3D Flight & Gliding (true YXZ heading-aligned pitch, clean banking, level head)
+    const flyMove = THREE.MathUtils.clamp(ms.moveBlend, 0, 1);
+    const flapPulse = Math.sin(ms.flyPhase);
+    const flapCos = Math.cos(ms.flyPhase);
+    const hoverFloat = Math.sin(time * 2.7 + bobOffset);
+    const isActiveWing = Boolean(isFlying || isWingFlapping);
+    const diveSwoop = THREE.MathUtils.clamp(-jumpVy * 0.2, 0, 1);
+    const climbTilt = THREE.MathUtils.clamp(-jumpVy * 0.068, -0.42, 0.38);
+
+    if (isActiveWing) {
+      const hoverPitch = isSlime ? 0.1 + hoverFloat * 0.03 : 0.18 + hoverFloat * 0.035;
+      const cruisePitch = isSlime ? 0.36 + ms.sprintBlend * 0.08 : 0.94 + ms.sprintBlend * 0.16;
+      const flightPitch = THREE.MathUtils.clamp(
+        THREE.MathUtils.lerp(hoverPitch, cruisePitch, flyMove) + climbTilt * (isSlime ? 0.45 : 1),
+        isSlime ? -0.14 : -0.22,
+        isSlime ? 0.52 : 1.24
+      );
+
+      tBodyPitch = flightPitch;
+      tHipLiftY =
+        pivotH * (1 - Math.cos(flightPitch)) +
+        (1 - flyMove) * (0.06 + hoverFloat * 0.045) +
+        flyMove * flapPulse * 0.018;
+      tBodyRoll =
+        ms.turnBank * (0.95 + flyMove * 0.25) +
+        (1 - flyMove) * Math.sin(time * 1.9 + bobOffset) * 0.03;
+      tSpinePitch = THREE.MathUtils.lerp(-0.03, -0.07, flyMove);
+      tSpineYaw = 0;
+      tHeadPitch = THREE.MathUtils.clamp(
+        -0.1 - flightPitch * 0.78 - tSpinePitch * 0.5 + hoverFloat * 0.02,
+        -1.05,
+        0.14
+      );
+      tHeadYaw = headYaw * (1 - flyMove * 0.55);
+      tHeadRoll = -tBodyRoll * 0.35;
+
+      const kickFlutter = isWingFlapping ? Math.sin(ms.flyPhase * 1.5) * 0.1 : Math.sin(time * 4.2 + bobOffset) * 0.035;
+      tLegLX = THREE.MathUtils.lerp(0.05 + hoverFloat * 0.05, 0.2 + ms.sprintBlend * 0.1 + kickFlutter, flyMove);
+      tLegRX = THREE.MathUtils.lerp(0.18 - hoverFloat * 0.05, 0.28 + ms.sprintBlend * 0.1 - kickFlutter, flyMove);
+      tLegLZ = -0.04;
+      tLegRZ = 0.04;
+      tKneeL = THREE.MathUtils.lerp(0.38 + hoverFloat * 0.06, 0.14 + diveSwoop * 0.08, flyMove);
+      tKneeR = THREE.MathUtils.lerp(0.52 - hoverFloat * 0.06, 0.24 + diveSwoop * 0.08, flyMove);
+      tFootL = THREE.MathUtils.lerp(0.42, 0.72, flyMove);
+      tFootR = THREE.MathUtils.lerp(0.48, 0.76, flyMove);
+
+      const flapCounter = isWingFlapping ? flapCos * 0.18 : Math.sin(time * 4.0 + bobOffset) * 0.04;
+      tArmLX = THREE.MathUtils.lerp(-0.26 + hoverFloat * 0.05, 0.38 + ms.sprintBlend * 0.22 + flapCounter, flyMove);
+      tArmRX = tArmLX;
+      const wingSpread =
+        THREE.MathUtils.lerp(0.68, 0.56 - ms.sprintBlend * 0.16 - diveSwoop * 0.14, flyMove) +
+        (isWingFlapping ? flapPulse * 0.24 : 0);
+      tArmLZ = -wingSpread;
+      tArmRZ = wingSpread;
+      tElbowL = THREE.MathUtils.lerp(-0.34, -0.2 - ms.sprintBlend * 0.08, flyMove);
+      tElbowR = tElbowL;
+    } else {
+      // Aerodynamic Wind-Glider Pose (double-jump / surface glide: arms sweep out catching airflow, clean banking)
+      const glidePitch = isSlime
+        ? THREE.MathUtils.lerp(0.14, 0.38, flyMove)
+        : THREE.MathUtils.clamp(
+            THREE.MathUtils.lerp(0.26, 0.74 + ms.sprintBlend * 0.14, flyMove) + climbTilt * 0.75,
+            0.08,
+            1.05
+          );
+      tBodyPitch = glidePitch;
+      tHipLiftY = pivotH * (1 - Math.cos(glidePitch)) + 0.04 + hoverFloat * 0.025;
+      tBodyRoll = ms.turnBank * (0.95 + flyMove * 0.28) + Math.sin(time * 3.1 + bobOffset) * 0.03;
+      tSpinePitch = -0.06;
+      tSpineYaw = 0;
+      tHeadPitch = THREE.MathUtils.clamp(-0.12 - glidePitch * 0.76, -0.92, 0.12);
+      tHeadYaw = headYaw * (1 - flyMove * 0.5);
+      tHeadRoll = -tBodyRoll * 0.35;
+
+      const trailKick = Math.sin(time * 6.4 + bobOffset) * 0.07;
+      tLegLX = 0.18 + flyMove * 0.14 + trailKick;
+      tLegRX = 0.3 + flyMove * 0.14 - trailKick;
+      tLegLZ = -0.045;
+      tLegRZ = 0.045;
+      tKneeL = 0.34 - flyMove * 0.1;
+      tKneeR = 0.48 - flyMove * 0.12;
+      tFootL = 0.58;
+      tFootR = 0.64;
+
+      const windFlutter = Math.sin(time * 6.8 + bobOffset) * 0.05;
+      tArmLX = THREE.MathUtils.lerp(-0.45, -0.25 + diveSwoop * 0.45, flyMove);
+      tArmRX = tArmLX;
+      const gliderSpan = 1.16 - diveSwoop * 0.28 + windFlutter;
+      tArmLZ = -gliderSpan;
+      tArmRZ = gliderSpan;
+      tElbowL = -0.3;
+      tElbowR = -0.3;
+    }
   } else if (isAirborne) {
-    hop = ms.glideBlend * Math.sin(time * 4.5 + bobOffset) * 0.032;
-  } else if (isSwimming) {
-    hop = swimBob;
-  } else if (ms.diveBlend > 0.08) {
-    const diveHover = 0.16 + Math.sin(time * (isMoving ? 5.2 : 2.5) + bobOffset) * 0.055;
-    const diveWalk = Math.abs(Math.sin(ms.stridePhase + bobOffset)) * 0.12 * ms.walkBlend;
-    hop = THREE.MathUtils.lerp(diveWalk, diveHover, ms.diveBlend);
-  } else if (isFloating) {
-    hop = 0.18 + Math.sin(time * 2.6 + bobOffset) * 0.07;
-  } else if (isSleeping) {
-    hop = -0.02 + Math.sin(time * 1.5 + bobOffset) * 0.012;
-  } else if (isMoving || emoteAnim === 'walk') {
-    hop =
-      Math.abs(Math.sin(ms.stridePhase + bobOffset)) *
-      (0.14 + ms.sprintBlend * 0.042) *
-      ms.walkBlend;
-  } else if (isDancing || isCheering) {
-    hop = Math.abs(Math.sin(time * 6.8 + bobOffset)) * (isCheering ? 0.2 : 0.16);
-  } else if (isTwirling) {
-    hop = Math.abs(Math.sin(time * 5.2 + bobOffset)) * 0.1;
-  } else if (isWinking || isWhistling) {
-    hop = Math.abs(Math.sin(time * 4.4 + bobOffset)) * 0.055;
-  } else if (isStargazing) {
-    hop = 0.16 + Math.sin(time * 2.5 + bobOffset) * 0.09;
+    // True Airborne Jump Arc: expressive upward tuck & downward brace
+    const riseBlend = THREE.MathUtils.clamp(jumpVy * 0.085, -1, 1);
+    tBodyPitch = THREE.MathUtils.clamp(-jumpVy * 0.036, -0.16, 0.18);
+    tHipLiftY = pivotH * (1 - Math.cos(tBodyPitch));
+    tBodyRoll = ms.turnBank * 0.95;
+    tHeadPitch = THREE.MathUtils.clamp(-0.1 - jumpVy * 0.015, -0.26, 0.08);
+    tHeadRoll = ms.turnBank * 0.24;
+
+    tLegLX = THREE.MathUtils.lerp(0.18, -0.58, Math.max(0, riseBlend));
+    tLegRX = THREE.MathUtils.lerp(-0.14, 0.26, Math.max(0, riseBlend));
+    tKneeL = THREE.MathUtils.lerp(0.32, 0.88, Math.max(0, riseBlend));
+    tKneeR = THREE.MathUtils.lerp(0.42, 0.46, Math.max(0, riseBlend));
+    tFootL = 0.26;
+    tFootR = 0.34;
+    tArmLX = THREE.MathUtils.lerp(-0.22, -0.52, Math.max(0, riseBlend));
+    tArmRX = THREE.MathUtils.lerp(-0.22, -0.46, Math.max(0, riseBlend));
+    tArmLZ = -0.96;
+    tArmRZ = 0.96;
+    tElbowL = -0.44;
+    tElbowR = -0.44;
+  } else if (isSwimming || isDiving || ms.diveBlend > 0.12) {
+    // True 3D Swimming & Underwater Diving (accumulated phase, waterline-locked depth, zero gimbal twist)
+    const vertMove = isDiving ? THREE.MathUtils.clamp(Math.abs(jumpVy) * 0.55, 0, 1) : 0;
+    const swimActive = THREE.MathUtils.clamp(Math.max(ms.moveBlend, vertMove), 0, 1);
+    const sPh = ms.swimPhase;
+    const bob = Math.sin(sPh * 0.5 + bobOffset);
+
+    if (isDiving || ms.diveBlend > 0.35) {
+      // Underwater Dive: Neutral-buoyancy streamlined breaststroke & dolphin/flutter propulsion
+      const depthClear = THREE.MathUtils.clamp(jumpZ / 0.55, 0, 1);
+      const divePitchScale = jumpVy > 0 ? 1.0 : 0.62 + 0.38 * depthClear;
+      const vertDivePitch = THREE.MathUtils.clamp(-jumpVy * 0.15, -0.68, 0.68) * divePitchScale;
+      const baseDivePitch = isSlime
+        ? THREE.MathUtils.lerp(0.16, 0.42, swimActive)
+        : THREE.MathUtils.lerp(0.42, isSprinting ? 1.24 : 1.14, swimActive);
+      tBodyPitch = THREE.MathUtils.clamp(baseDivePitch + vertDivePitch * (isSlime ? 0.5 : 1), -0.25, isSlime ? 0.55 : 1.38);
+      tHipLiftY = pivotH * (1 - Math.cos(tBodyPitch)) + 0.04 + bob * 0.03;
+      tBodyRoll =
+        THREE.MathUtils.lerp(Math.sin(sPh * 0.5) * 0.035, Math.sin(sPh * 0.5) * 0.09, swimActive) +
+        ms.turnBank * 0.95;
+      tSpinePitch = THREE.MathUtils.lerp(-0.04, -0.08, swimActive);
+      tSpineYaw = swimActive * Math.sin(sPh) * 0.1;
+      tHeadPitch = THREE.MathUtils.clamp(
+        THREE.MathUtils.lerp(-0.18, isSlime ? -0.38 : -0.88, swimActive) - vertDivePitch * 0.52,
+        -1.06,
+        0.18
+      );
+      tHeadYaw = headYaw * (1 - swimActive * 0.55);
+      tHeadRoll = -tBodyRoll * 0.32;
+
+      const kickAmp = THREE.MathUtils.lerp(0.14, 0.34, swimActive);
+      const kick = Math.sin(sPh * 1.55) * kickAmp;
+      tLegLX = 0.2 + kick;
+      tLegRX = 0.2 - kick;
+      tLegLZ = -0.045;
+      tLegRZ = 0.045;
+      tKneeL = 0.22 + Math.max(0, -kick) * 0.72;
+      tKneeR = 0.22 + Math.max(0, kick) * 0.72;
+      tFootL = 0.72;
+      tFootR = 0.72;
+
+      // Full wide breaststroke: forward glide reach -> wide outward water scoop -> narrow hip tuck -> shoot forward
+      const ph = sPh * 0.85;
+      const pullWave = Math.sin(ph);
+      const glideWave = Math.cos(ph);
+      const scull = Math.sin(sPh * 0.9);
+      tArmLX = THREE.MathUtils.lerp(-0.48, -1.4 - glideWave * 0.85, swimActive);
+      tArmRX = tArmLX;
+      tArmLY = THREE.MathUtils.lerp(0.08, -0.22 * Math.max(0, pullWave), swimActive);
+      tArmRY = -tArmLY;
+      tArmLZ = THREE.MathUtils.lerp(-0.74 + scull * 0.22, -0.2 - Math.max(0, pullWave) * 0.96, swimActive);
+      tArmRZ = THREE.MathUtils.lerp(0.74 - scull * 0.22, 0.2 + Math.max(0, pullWave) * 0.96, swimActive);
+      tElbowL = THREE.MathUtils.lerp(-0.4, -0.22 - Math.max(0, pullWave) * 0.54, swimActive);
+      tElbowR = tElbowL;
+    } else {
+      // Surface Water: True Waterline-Locked Transition (Head/Eyes cleanly above water <-> Skimming Freestyle Crawl)
+      const crawlPitch = isSlime ? 0.45 : isSprinting ? 1.18 : 1.1;
+      const treadPitch = 0.08 + bob * 0.02;
+      tBodyPitch = THREE.MathUtils.lerp(treadPitch, crawlPitch, swimActive);
+
+      // Anchor neck/upper-chest cleanly above water surface so head is never buried below lake level
+      const torsoUpperH = isSlime ? 0.22 : 1.11;
+      const targetUpperLocalY = isSlime
+        ? THREE.MathUtils.lerp(-0.1, -0.05, swimActive)
+        : THREE.MathUtils.lerp(0.32, 0.24, swimActive);
+      tHipLiftY =
+        targetUpperLocalY -
+        torsoUpperH * Math.cos(tBodyPitch) +
+        (1 - swimActive) * (bob * 0.025) +
+        swimActive * Math.sin(sPh * 2.0) * 0.014;
+
+      const strokeL = sPh;
+      const bodyRollCrawl = -Math.sin(strokeL) * (isSlime ? 0.08 : 0.16);
+      tBodyRoll = THREE.MathUtils.lerp(Math.sin(sPh * 0.5) * 0.04, bodyRollCrawl, swimActive) + ms.turnBank * 0.95;
+      tSpinePitch = THREE.MathUtils.lerp(-0.04, -0.06, swimActive);
+      tSpineYaw = swimActive * Math.sin(strokeL) * 0.18;
+      tHeadPitch = THREE.MathUtils.lerp(-0.08 + bob * 0.02, isSlime ? -0.36 : -0.92, swimActive);
+      tHeadYaw = headYaw * (1 - swimActive * 0.65) + swimActive * Math.sin(strokeL) * 0.08;
+      tHeadRoll = -bodyRollCrawl * 0.45 * swimActive - ms.turnBank * 0.35;
+
+      const treadLegX = -0.32 + bob * 0.24;
+      const crawlKick = Math.sin(sPh * 2.0) * 0.32;
+      tLegLX = THREE.MathUtils.lerp(treadLegX, 0.14 + crawlKick, swimActive);
+      tLegRX = THREE.MathUtils.lerp(-0.32 - bob * 0.24, 0.14 - crawlKick, swimActive);
+      tLegLZ = THREE.MathUtils.lerp(-0.08, -0.045, swimActive);
+      tLegRZ = THREE.MathUtils.lerp(0.08, 0.045, swimActive);
+      tKneeL = THREE.MathUtils.lerp(0.64 - bob * 0.24, 0.2 + Math.max(0, -crawlKick) * 0.64, swimActive);
+      tKneeR = THREE.MathUtils.lerp(0.64 + bob * 0.24, 0.2 + Math.max(0, crawlKick) * 0.64, swimActive);
+      tFootL = THREE.MathUtils.lerp(0.45, 0.72, swimActive);
+      tFootR = tFootL;
+
+      // Damped baseline for treading & smooth arm-flare / athletic elbow bend synced with 360° crawl cycle
+      const treadArmLX = -0.22 + Math.cos(sPh) * 0.18;
+      const treadArmRX = -0.22 - Math.cos(sPh) * 0.18;
+      const treadArmZ = 0.94 + bob * 0.18;
+      const flareL = Math.max(0, Math.sin(strokeL));
+      const flareR = Math.max(0, -Math.sin(strokeL));
+      const overAirL = Math.max(0, -Math.cos(strokeL));
+      const overAirR = Math.max(0, Math.cos(strokeL));
+      const crawlArmLZ = -(0.18 + flareL * 0.48 + overAirL * 0.22);
+      const crawlArmRZ = 0.18 + flareR * 0.48 + overAirR * 0.22;
+      const crawlElbowL = -0.22 - overAirL * 0.28 - flareL * 0.28;
+      const crawlElbowR = -0.22 - overAirR * 0.28 - flareR * 0.28;
+
+      tArmLX = treadArmLX;
+      tArmRX = treadArmRX;
+      tArmLZ = THREE.MathUtils.lerp(-treadArmZ, crawlArmLZ, swimActive);
+      tArmRZ = THREE.MathUtils.lerp(treadArmZ, crawlArmRZ, swimActive);
+      tElbowL = THREE.MathUtils.lerp(-0.44, crawlElbowL, swimActive);
+      tElbowR = THREE.MathUtils.lerp(-0.44, crawlElbowR, swimActive);
+    }
   } else {
-    hop = Math.max(0, Math.sin(time * 2.8 + bobOffset)) * 0.036;
+    // Grounded Idle, Walking & Sprinting (natural foot-planted contact, hip drop on extension, swing knee clearance)
+    const wb = ms.walkBlend;
+    const sb = ms.sprintBlend;
+    const phase = ms.stridePhase + bobOffset;
+    const stride = Math.sin(phase) * wb;
+    const swingClearL = Math.max(0, Math.cos(phase)) * wb;
+    const swingClearR = Math.max(0, -Math.cos(phase)) * wb;
+    const walkLean = (0.055 + sb * 0.11) * wb;
+
+    // Subtle grounded weight drop during stride extension so soles remain anchored on terrain (no moon-bounce hop!)
+    const walkVertical = (-Math.abs(stride) * (0.036 + sb * 0.038) + Math.abs(Math.cos(phase)) * 0.014) * wb;
+    const idleVertical = isFloating
+      ? 0.18 + Math.sin(time * 2.6 + bobOffset) * 0.07
+      : isSleeping
+      ? -0.02 + Math.sin(time * 1.5 + bobOffset) * 0.012
+      : isDancing || isCheering
+      ? Math.abs(Math.sin(time * 6.8 + bobOffset)) * (isCheering ? 0.18 : 0.14)
+      : isTwirling
+      ? Math.abs(Math.sin(time * 5.2 + bobOffset)) * 0.09
+      : isWinking || isWhistling
+      ? Math.abs(Math.sin(time * 4.4 + bobOffset)) * 0.045
+      : isStargazing
+      ? 0.12 + Math.sin(time * 2.5 + bobOffset) * 0.06
+      : Math.max(0, Math.sin(time * 2.8 + bobOffset)) * 0.018;
+    tHipLiftY = THREE.MathUtils.lerp(idleVertical, walkVertical, wb);
+
+    tSpineYaw = wb * -stride * (0.14 + sb * 0.12);
+    tSpinePitch = wb * (0.035 + sb * 0.06);
+
+    tBodyPitch = isBowing
+      ? 0.34 * (0.5 + 0.5 * Math.sin(time * 2.4 + bobOffset))
+      : isSleeping
+      ? 0.12
+      : isSheltering
+      ? 0.12
+      : isStargazing
+      ? -0.08
+      : walkLean;
+    tBodyRoll =
+      (wb > 0.04
+        ? Math.sin(phase) * 0.035 * wb
+        : isDancing
+        ? Math.sin(time * 3.4 + bobOffset) * 0.14
+        : isSleeping
+        ? 0.05 + Math.sin(time * 1.4 + bobOffset) * 0.02
+        : Math.sin(time * 1.8 + bobOffset) * 0.025) + ms.turnBank;
+    if (isTwirling) bodyYawExtra = time * 4.2;
+    else if (isDancing && !isMoving) bodyYawExtra = Math.sin(time * 3.4 + bobOffset) * 0.28;
+
+    tHeadYaw =
+      headYaw +
+      (isPondering
+        ? -0.18
+        : !isMoving && !isWaving && !isTwirling && !isBowing
+        ? Math.sin(time * 1.45 + bobOffset) * 0.12
+        : 0);
+    tHeadPitch =
+      headPitch +
+      (isBowing
+        ? 0.24 * (0.5 + 0.5 * Math.sin(time * 2.4 + bobOffset))
+        : isYawning
+        ? -0.16 - Math.sin(time * 2.2) * 0.05
+        : isSleeping
+        ? 0.16
+        : isStargazing
+        ? -0.26
+        : isSheltering
+        ? 0.14
+        : -walkLean * 0.6 + Math.sin(time * 2.4 + bobOffset) * 0.03);
+    tHeadRoll = isDancing
+      ? Math.sin(time * 3.4 + bobOffset) * 0.12
+      : isPondering
+      ? -0.16
+      : isWinking
+      ? 0.18
+      : isSleeping
+      ? 0.12
+      : isWhistling
+      ? Math.sin(time * 3.8 + bobOffset) * 0.14
+      : Math.sin(time * 1.6 + bobOffset * 1.7) * 0.045 + ms.turnBank * 0.22;
+
+    const hipAmp = (0.52 + sb * 0.34) * THREE.MathUtils.clamp(ms.moveBlend, 0.35, 1.15);
+    tLegLX = -stride * hipAmp;
+    tLegRX = stride * hipAmp;
+    tLegLZ = -0.03;
+    tLegRZ = 0.03;
+    tKneeL = wb * (0.08 + swingClearL * (0.64 + sb * 0.44) + Math.max(0, -stride) * 0.12) + (1 - wb) * 0.05;
+    tKneeR = wb * (0.08 + swingClearR * (0.64 + sb * 0.44) + Math.max(0, stride) * 0.12) + (1 - wb) * 0.05;
+    // Counter-pitch ankles keep planted foot flat on terrain during stance while toes drop slightly during push-off
+    tFootL = THREE.MathUtils.clamp(-tLegLX - tKneeL * 0.48 + swingClearL * 0.22, -0.45, 0.42);
+    tFootR = THREE.MathUtils.clamp(-tLegRX - tKneeR * 0.48 + swingClearR * 0.22, -0.45, 0.42);
+
+    if (isWaving && !isMoving) {
+      tArmLX = -0.12; tArmLZ = -0.26;
+      tArmRX = -0.42; tArmRZ = 2.15 + Math.sin(time * 10 + bobOffset) * 0.32;
+      tElbowL = -0.24; tElbowR = -0.48 + Math.sin(time * 10 + bobOffset) * 0.18;
+    } else if ((isDancing || isCheering) && !isMoving) {
+      const cheer = Math.sin(time * 6.8 + bobOffset);
+      const lift = (isCheering ? 1.82 : 1.25) + cheer * 0.42;
+      tArmLX = -0.32; tArmLZ = -lift;
+      tArmRX = -0.32; tArmRZ = lift;
+      tElbowL = -0.44; tElbowR = -0.44;
+    } else if (isTwirling) {
+      tArmLX = -0.22; tArmLZ = -1.28;
+      tArmRX = -0.22; tArmRZ = 1.28;
+      tElbowL = -0.34; tElbowR = -0.34;
+    } else if (isPondering) {
+      tArmLX = -0.32; tArmLZ = 0.26;
+      tArmRX = -0.74; tArmRZ = -0.28;
+      tElbowL = -0.56; tElbowR = -1.14;
+    } else if (isWinking) {
+      tArmLX = -0.16; tArmLZ = -0.34;
+      tArmRX = -0.44; tArmRZ = 1.52;
+      tElbowL = -0.26; tElbowR = -0.68;
+    } else if (isFloating) {
+      const fSway = Math.sin(time * 2.6 + bobOffset) * 0.14;
+      tArmLX = -0.24; tArmLZ = -1.08 + fSway;
+      tArmRX = -0.24; tArmRZ = 1.08 - fSway;
+      tElbowL = -0.36; tElbowR = -0.36;
+    } else if (isYawning) {
+      const yLift = 1.92 + Math.sin(time * 2.2) * 0.16;
+      tArmLX = -0.32; tArmLZ = -yLift;
+      tArmRX = -0.32; tArmRZ = yLift;
+      tElbowL = -0.52; tElbowR = -0.52;
+    } else if (isHugging) {
+      const hPulse = Math.sin(time * 3.2 + bobOffset) * 0.12;
+      tArmLX = -0.72; tArmLZ = 0.18 + hPulse;
+      tArmRX = -0.72; tArmRZ = -0.18 - hPulse;
+      tElbowL = -0.82; tElbowR = -0.82;
+    } else if (isBowing) {
+      tArmLX = -0.18; tArmLZ = -0.2;
+      tArmRX = -0.18; tArmRZ = 0.2;
+      tElbowL = -0.28; tElbowR = -0.28;
+    } else if (isSleeping) {
+      tArmLX = -0.28; tArmLZ = -0.22;
+      tArmRX = -0.28; tArmRZ = 0.22;
+      tElbowL = -0.38; tElbowR = -0.38;
+    } else if (isWhistling) {
+      const wSwing = Math.sin(time * 3.8 + bobOffset) * 0.2;
+      tArmLX = 0.32 + wSwing; tArmLZ = -0.24;
+      tArmRX = 0.32 - wSwing; tArmRZ = 0.24;
+      tElbowL = -0.34; tElbowR = -0.34;
+    } else if (isShivering || isSheltering) {
+      const hugTuck = isShivering ? Math.sin(time * 22 + bobOffset) * 0.08 : 0;
+      tArmLX = -0.52; tArmLY = 0.18; tArmLZ = 0.36 + hugTuck;
+      tArmRX = -0.52; tArmRY = -0.18; tArmRZ = -0.36 - hugTuck;
+      tElbowL = -0.88; tElbowR = -0.88;
+    } else {
+      const idleSwing = Math.sin(time * 2.4 + bobOffset) * 0.06 * (1 - wb);
+      const baseSpread = (sp === 'penguin' ? 0.36 : 0.22) + sb * 0.12;
+      const armPump = (0.56 + sb * 0.36) * THREE.MathUtils.clamp(ms.moveBlend, 0.35, 1.15);
+      tArmLX = stride * armPump + idleSwing;
+      tArmRX = -stride * armPump - idleSwing;
+      tArmLZ = -baseSpread;
+      tArmRZ = baseSpread;
+      tElbowL = -(0.18 + wb * (0.28 + sb * 0.38 + Math.max(0, -stride) * 0.22));
+      tElbowR = -(0.18 + wb * (0.28 + sb * 0.38 + Math.max(0, stride) * 0.22));
+    }
   }
 
-  const airStretch = isAirborne ? THREE.MathUtils.clamp(jumpVy * 0.032, -0.1, 0.16) : 0;
+  // Smooth exponential damping across all pose channels (silky walk<->jump<->fly<->swim<->dive transitions!)
+  if (snapPoseThisFrame || dt <= 0.0001) {
+    ms.bodyPitch = tBodyPitch;
+    ms.bodyRoll = tBodyRoll;
+    ms.hipLiftY = tHipLiftY;
+    ms.spinePitch = tSpinePitch;
+    ms.spineYaw = tSpineYaw;
+    ms.headPitch = tHeadPitch;
+    ms.headRoll = tHeadRoll;
+    ms.headYawPose = tHeadYaw;
+    ms.legLX = tLegLX; ms.legLZ = tLegLZ;
+    ms.legRX = tLegRX; ms.legRZ = tLegRZ;
+    ms.kneeL = tKneeL; ms.kneeR = tKneeR;
+    ms.footL = tFootL; ms.footR = tFootR;
+    ms.armLX = tArmLX; ms.armLY = tArmLY; ms.armLZ = tArmLZ;
+    ms.armRX = tArmRX; ms.armRY = tArmRY; ms.armRZ = tArmRZ;
+    ms.elbowL = tElbowL; ms.elbowR = tElbowR;
+    ms.initialized = true;
+  } else {
+    const bodyLam = 15;
+    const limbLam = 20;
+    ms.bodyPitch = THREE.MathUtils.damp(ms.bodyPitch, tBodyPitch, bodyLam, dt);
+    ms.bodyRoll = THREE.MathUtils.damp(ms.bodyRoll, tBodyRoll, bodyLam, dt);
+    ms.hipLiftY = THREE.MathUtils.damp(ms.hipLiftY, tHipLiftY, bodyLam, dt);
+    ms.spinePitch = THREE.MathUtils.damp(ms.spinePitch, tSpinePitch, bodyLam, dt);
+    ms.spineYaw = THREE.MathUtils.damp(ms.spineYaw, tSpineYaw, bodyLam, dt);
+    ms.headPitch = THREE.MathUtils.damp(ms.headPitch, tHeadPitch, bodyLam, dt);
+    ms.headRoll = THREE.MathUtils.damp(ms.headRoll, tHeadRoll, bodyLam, dt);
+    ms.headYawPose = THREE.MathUtils.damp(ms.headYawPose, tHeadYaw, bodyLam, dt);
+
+    ms.legLX = THREE.MathUtils.damp(ms.legLX, tLegLX, limbLam, dt);
+    ms.legLZ = THREE.MathUtils.damp(ms.legLZ, tLegLZ, limbLam, dt);
+    ms.legRX = THREE.MathUtils.damp(ms.legRX, tLegRX, limbLam, dt);
+    ms.legRZ = THREE.MathUtils.damp(ms.legRZ, tLegRZ, limbLam, dt);
+    ms.kneeL = THREE.MathUtils.damp(ms.kneeL, tKneeL, limbLam, dt);
+    ms.kneeR = THREE.MathUtils.damp(ms.kneeR, tKneeR, limbLam, dt);
+    ms.footL = THREE.MathUtils.damp(ms.footL, tFootL, limbLam, dt);
+    ms.footR = THREE.MathUtils.damp(ms.footR, tFootR, limbLam, dt);
+
+    ms.armLX = THREE.MathUtils.damp(ms.armLX, tArmLX, limbLam, dt);
+    ms.armLY = THREE.MathUtils.damp(ms.armLY, tArmLY, limbLam, dt);
+    ms.armLZ = THREE.MathUtils.damp(ms.armLZ, tArmLZ, limbLam, dt);
+    ms.armRX = THREE.MathUtils.damp(ms.armRX, tArmRX, limbLam, dt);
+    ms.armRY = THREE.MathUtils.damp(ms.armRY, tArmRY, limbLam, dt);
+    ms.armRZ = THREE.MathUtils.damp(ms.armRZ, tArmRZ, limbLam, dt);
+    ms.elbowL = THREE.MathUtils.damp(ms.elbowL, tElbowL, limbLam, dt);
+    ms.elbowR = THREE.MathUtils.damp(ms.elbowR, tElbowR, limbLam, dt);
+  }
+
+  const hop = ms.hipLiftY;
+  const airStretch = isAirborne && !isFlying ? THREE.MathUtils.clamp(jumpVy * 0.028, -0.09, 0.14) : 0;
   const squash = isHouseBedSleep
     ? Math.sin(time * 1.6 + bobOffset) * 0.022
     : isHouseBath || isHouseSeatedMode || isHouseStandingAction
@@ -5419,544 +8005,97 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     : isAirborne
     ? -airStretch
     : isSwimming
-    ? Math.sin(time * (isMoving ? swimFreq : 3.2) + bobOffset) * 0.035
+    ? Math.sin(ms.swimPhase) * 0.028
     : isMoving || emoteAnim === 'walk'
-    ? Math.sin(ms.stridePhase * 2 + bobOffset) * 0.052 * ms.walkBlend
+    ? Math.sin(ms.stridePhase * 2 + bobOffset) * 0.035 * ms.walkBlend
     : isDancing || isCheering
     ? Math.sin(time * 13.6 + bobOffset) * 0.06
     : isSheltering
     ? 0.05 + Math.sin(time * 4 + bobOffset) * 0.015
-    : Math.sin(time * 2.8 + bobOffset) * 0.022;
+    : Math.sin(time * 2.8 + bobOffset) * 0.018;
 
   const totalSquash = squash + ms.landSquash;
   const shiverX = isShivering ? Math.sin(time * 26 + bobOffset) * 0.025 : 0;
   const swingExtraZ = isHouseSeatedMode && houseSpotId === 'sit_swing' ? Math.sin(time * 1.2) * 0.14 : 0;
-  rig.bodyPivot.position.set(
-    shiverX,
-    (isHousePoseMode ? 0 : jumpZ) + hop,
-    (isHouseBedSleep ? 0.34 : 0) + swingExtraZ
-  );
+
+  rig.bodyPivot.position.set(shiverX, (isHousePoseMode ? 0 : jumpZ) + hop, (isHouseBedSleep ? 0.34 : 0) + swingExtraZ);
   rig.bodyPivot.scale.set(1 + totalSquash * 0.85, 1 - totalSquash, 1 + totalSquash * 0.85);
-  rig.bodyPivot.rotation.y =
-    facingYaw +
-    (housePose === 'mirror'
-      ? Math.sin(time * 2.8) * 0.36
-      : housePose === 'water'
-      ? Math.sin(time * 2.5) * 0.24
-      : isFishingCelebrate
-      ? Math.sin(time * 6.5) * 0.24
-      : isTwirling
-      ? time * 4.2
-      : isDancing && !isMoving
-      ? Math.sin(time * 3.4 + bobOffset) * 0.28
-      : 0);
-  rig.headGroup.rotation.y =
-    headYaw +
-    (isHouseBedSleep
-      ? Math.sin(time * 0.8 + bobOffset) * 0.06
-      : housePose === 'mirror' || housePose === 'wardrobe' || housePose === 'pantry' || housePose === 'feed_fish'
-      ? Math.sin(time * 3.2) * 0.18
-      : isHouseBath || isHouseSeatedMode || isHouseStandingAction
-      ? Math.sin(time * 1.4 + bobOffset) * 0.1
-      : isFishingIdle
-      ? Math.sin(time * 0.95) * 0.11
-      : isFishingReel
-      ? Math.sin(time * 5.2) * 0.06
-      : isFishingCelebrate
-      ? Math.sin(time * 6.5) * 0.14
-      : isPondering
-      ? -0.18
-      : !isMoving && !isWaving && !isTwirling && !isBowing
-      ? Math.sin(time * 1.45 + bobOffset) * 0.12
-      : 0);
+  rig.bodyPivot.rotation.set(ms.bodyPitch, facingYaw + bodyYawExtra, ms.bodyRoll);
 
-  // Align shoulder arm pivot X offset with current outfit armBaseX
-  rig.leftArmPivot.position.x = -rig.armBaseX;
-  rig.rightArmPivot.position.x = rig.armBaseX;
+  rig.spinePivot.position.set(0, rig.spineBaseY, 0);
+  rig.spinePivot.rotation.set(ms.spinePitch, ms.spineYaw, 0);
 
-  if (isHouseBedSleep) {
-    const breathRoll = Math.sin(time * 1.6 + bobOffset) * 0.025;
-    rig.bodyPivot.rotation.x = -Math.PI / 2 + 0.06;
-    rig.bodyPivot.rotation.z = breathRoll;
-    rig.headGroup.rotation.x = 0.08;
-    rig.headGroup.rotation.z = Math.sin(time * 0.8 + bobOffset) * 0.09;
-    rig.leftFoot.position.set(-0.145, 0.09, 0.03);
-    rig.rightFoot.position.set(0.145, 0.09, 0.03);
-    rig.leftFoot.rotation.set(0.16, 0, 0);
-    rig.rightFoot.rotation.set(0.16, 0, 0);
-    rig.leftLeg.position.set(-0.145, 0.165, 0.02);
-    rig.rightLeg.position.set(0.145, 0.165, 0.02);
-    rig.leftLeg.rotation.set(0, 0, 0);
-    rig.rightLeg.rotation.set(0, 0, 0);
-    rig.leftArmPivot.rotation.set(-0.12, 0, -0.28 + Math.sin(time * 1.6) * 0.03);
-    rig.rightArmPivot.rotation.set(-0.12, 0, 0.28 - Math.sin(time * 1.6) * 0.03);
-  } else if (isHouseBath) {
-    const splash = Math.sin(time * 3.1 + bobOffset);
-    rig.bodyPivot.rotation.x = -0.08 + Math.sin(time * 1.5) * 0.02;
-    rig.bodyPivot.rotation.z = Math.sin(time * 1.2 + bobOffset) * 0.035;
-    rig.headGroup.rotation.x = -0.06 + Math.sin(time * 1.4) * 0.03;
-    rig.headGroup.rotation.z = Math.sin(time * 1.3 + bobOffset) * 0.07;
-    rig.leftFoot.position.set(-0.15, 0.04, 0.27);
-    rig.rightFoot.position.set(0.15, 0.04, 0.27);
-    rig.leftFoot.rotation.set(0.55 + splash * 0.08, 0, 0);
-    rig.rightFoot.rotation.set(0.55 - splash * 0.08, 0, 0);
-    rig.leftLeg.position.set(-0.15, 0.13, 0.16);
-    rig.rightLeg.position.set(0.15, 0.13, 0.16);
-    rig.leftLeg.rotation.set(-1.12, 0, 0.1);
-    rig.rightLeg.rotation.set(-1.12, 0, -0.1);
-    rig.leftArmPivot.rotation.set(-0.46 + splash * 0.12, 0.15, -0.58 + splash * 0.08);
-    rig.rightArmPivot.rotation.set(-0.46 - splash * 0.12, -0.15, 0.58 - splash * 0.08);
-  } else if (isHouseStargaze) {
-    const peer = Math.sin(time * 1.6 + bobOffset) * 0.025;
-    rig.bodyPivot.rotation.x = 0.16 + peer * 0.4;
-    rig.bodyPivot.rotation.z = Math.sin(time * 1.1 + bobOffset) * 0.02;
-    rig.headGroup.rotation.x = -0.34 + peer * 0.5;
-    rig.headGroup.rotation.z = 0.06;
-    rig.leftFoot.position.set(-0.145, 0.086, 0.05);
-    rig.rightFoot.position.set(0.145, 0.086, 0.07);
-    rig.leftFoot.rotation.set(0, 0, 0);
-    rig.rightFoot.rotation.set(0, 0, 0);
-    rig.leftLeg.position.set(-0.145, 0.165, 0.04);
-    rig.rightLeg.position.set(0.145, 0.165, 0.05);
-    rig.leftLeg.rotation.set(0, 0, 0);
-    rig.rightLeg.rotation.set(0, 0, 0);
-    rig.leftArmPivot.rotation.set(-1.12 + peer, 0.22, 0.18);
-    rig.rightArmPivot.rotation.set(-1.08 - peer, -0.22, -0.18);
-  } else if (isHouseSeatedMode) {
-    const sway = Math.sin(time * 2.0 + bobOffset) * 0.08;
-    const isReading = housePose === 'read';
-    const isPiano = housePose === 'piano';
-    const isHarp = housePose === 'harp';
-    const isFeast = housePose === 'feast';
-    const isTea = housePose === 'tea';
-    const isWriteSit = housePose === 'write';
-    const isSwing = housePose === 'sit' && houseSpotId === 'sit_swing';
+  rig.headGroup.rotation.set(ms.headPitch, ms.headYawPose, ms.headRoll);
 
-    rig.bodyPivot.rotation.x = isReading || isWriteSit
-      ? 0.12
-      : isPiano
-      ? 0.08 + Math.sin(time * 3.2) * 0.04
-      : isSwing
-      ? Math.sin(time * 1.2) * 0.14
-      : isTea || isFeast
-      ? 0.06 + Math.sin(time * 2.4) * 0.04
-      : -0.03 + Math.sin(time * 1.5) * 0.015;
-    rig.bodyPivot.rotation.z = isPiano || isHarp
-      ? Math.sin(time * 2.6 + bobOffset) * 0.075
-      : Math.sin(time * 1.2 + bobOffset) * 0.025;
-    rig.headGroup.rotation.x = isReading || isWriteSit
-      ? 0.18
-      : isTea && Math.sin(time * 2.1) > 0.25
-      ? -0.16
-      : -0.02 + Math.sin(time * 1.6) * 0.03;
-    rig.headGroup.rotation.z = isPiano || isHarp ? Math.sin(time * 3.2) * 0.11 : Math.sin(time * 1.1 + bobOffset) * 0.045;
+  rig.leftArmPivot.position.set(-rig.armBaseX, rig.shoulderBaseY, 0.01);
+  rig.rightArmPivot.position.set(rig.armBaseX, rig.shoulderBaseY, 0.01);
+  rig.leftLegPivot.position.set(-rig.hipBaseX, rig.hipBaseY, 0.01);
+  rig.rightLegPivot.position.set(rig.hipBaseX, rig.hipBaseY, 0.01);
+  rig.leftKneePivot.position.set(0, rig.kneeBaseY, 0);
+  rig.rightKneePivot.position.set(0, rig.kneeBaseY, 0);
+  rig.leftFoot.position.set(0, rig.footBaseY, 0.028);
+  rig.rightFoot.position.set(0, rig.footBaseY, 0.028);
 
-    rig.leftFoot.position.set(-0.145, 0.04 + Math.max(0, sway) * 0.02, 0.31);
-    rig.rightFoot.position.set(0.145, 0.04 + Math.max(0, -sway) * 0.02, 0.31);
-    rig.leftFoot.rotation.set(0.55 + sway, 0, 0);
-    rig.rightFoot.rotation.set(0.55 - sway, 0, 0);
-    rig.leftLeg.position.set(-0.145, 0.14, 0.17);
-    rig.rightLeg.position.set(0.145, 0.14, 0.17);
-    rig.leftLeg.rotation.set(-1.24 + sway * 0.4, 0, 0);
-    rig.rightLeg.rotation.set(-1.24 - sway * 0.4, 0, 0);
+  rig.leftLegPivot.rotation.set(ms.legLX, 0, ms.legLZ);
+  rig.rightLegPivot.rotation.set(ms.legRX, 0, ms.legRZ);
+  rig.leftKneePivot.rotation.set(ms.kneeL, 0, 0);
+  rig.rightKneePivot.rotation.set(ms.kneeR, 0, 0);
+  rig.leftFoot.rotation.set(ms.footL, 0, 0);
+  rig.rightFoot.rotation.set(ms.footR, 0, 0);
 
-    if (isPiano) {
-      const keyL = Math.sin(time * 10.5);
-      const keyR = Math.cos(time * 11.2);
-      rig.leftArmPivot.rotation.set(-1.08 + keyL * 0.18, 0.16 + Math.sin(time * 3.1) * 0.22, 0.14);
-      rig.rightArmPivot.rotation.set(-1.08 + keyR * 0.18, -0.16 + Math.cos(time * 3.1) * 0.22, -0.14);
-    } else if (isHarp) {
-      const strum = Math.sin(time * 4.4);
-      rig.leftArmPivot.rotation.set(-0.98 + strum * 0.12, 0.28 + strum * 0.26, 0.18);
-      rig.rightArmPivot.rotation.set(-0.98 - strum * 0.12, -0.28 - strum * 0.26, -0.18);
-    } else if (isTea) {
-      const sipping = Math.sin(time * 2.1) > 0.25;
-      const whisk = Math.sin(time * 12);
-      rig.leftArmPivot.rotation.set(-0.76, 0.22, 0.22);
-      rig.rightArmPivot.rotation.set(sipping ? -1.42 : -0.92 + whisk * 0.08, sipping ? -0.35 : -0.18 + whisk * 0.12, -0.2);
-    } else if (isFeast) {
-      const toast = Math.sin(time * 3.4);
-      rig.leftArmPivot.rotation.set(-0.62, 0.18, -0.12);
-      rig.rightArmPivot.rotation.set(-1.18 + toast * 0.24, -0.22, -0.18);
-    } else if (isWriteSit) {
-      const conduct = Math.sin(time * 5.2);
-      rig.leftArmPivot.rotation.set(-0.78, 0.18, 0.18);
-      rig.rightArmPivot.rotation.set(-1.02 + conduct * 0.18, -0.16 + Math.cos(time * 4.2) * 0.2, -0.2);
-    } else if (isReading) {
-      rig.leftArmPivot.rotation.set(-0.88, 0.25, 0.24);
-      rig.rightArmPivot.rotation.set(-0.88, -0.25, -0.24);
-    } else {
-      rig.leftArmPivot.rotation.set(-0.34, 0.1, -0.32 + Math.sin(time * 2.1) * 0.04);
-      rig.rightArmPivot.rotation.set(-0.34, -0.1, 0.32 - Math.sin(time * 2.1) * 0.04);
-    }
-  } else if (isHouseStandingAction) {
-    rig.leftFoot.position.set(-0.145, 0.086, 0.04);
-    rig.rightFoot.position.set(0.145, 0.086, 0.04);
-    rig.leftFoot.rotation.set(0, 0, 0);
-    rig.rightFoot.rotation.set(0, 0, 0);
-    rig.leftLeg.position.set(-0.145, 0.165, 0.02);
-    rig.rightLeg.position.set(0.145, 0.165, 0.02);
-    rig.leftLeg.rotation.set(0, 0, 0);
-    rig.rightLeg.rotation.set(0, 0, 0);
+  rig.leftArmPivot.rotation.set(ms.armLX, ms.armLY, ms.armLZ);
+  rig.rightArmPivot.rotation.set(ms.armRX, ms.armRY, ms.armRZ);
+  rig.leftElbowPivot.rotation.set(ms.elbowL, 0, 0);
+  rig.rightElbowPivot.rotation.set(ms.elbowR, 0, 0);
 
-    if (housePose === 'paint') {
-      const stroke = Math.sin(time * 5.2);
-      const sweep = Math.cos(time * 3.8);
-      rig.bodyPivot.rotation.set(0.06, facingYaw + sweep * 0.06, Math.sin(time * 2.2) * 0.05);
-      rig.headGroup.rotation.set(-0.08, headYaw + sweep * 0.12, Math.sin(time * 1.9) * 0.09);
-      rig.leftArmPivot.rotation.set(-0.92, 0.34, 0.22);
-      rig.rightArmPivot.rotation.set(-1.14 + stroke * 0.24, -0.18 + sweep * 0.28, -0.16);
-    } else if (housePose === 'water') {
-      const pour = Math.sin(time * 3.8);
-      rig.bodyPivot.rotation.x = 0.1;
-      rig.bodyPivot.rotation.z = Math.sin(time * 2.5) * 0.06;
-      rig.headGroup.rotation.x = 0.14;
-      rig.leftArmPivot.rotation.set(-0.35, 0, -0.36);
-      rig.rightArmPivot.rotation.set(-1.12 + pour * 0.12, -0.14, 0.18);
-    } else if (housePose === 'plant' || housePose === 'birdbath') {
-      const pat = Math.sin(time * 6.5);
-      rig.bodyPivot.rotation.x = 0.26 + pat * 0.05;
-      rig.bodyPivot.rotation.z = Math.sin(time * 3.2) * 0.04;
-      rig.headGroup.rotation.x = 0.18;
-      rig.leftArmPivot.rotation.set(-1.02 + pat * 0.22, 0.2, 0.18);
-      rig.rightArmPivot.rotation.set(-1.08 - pat * 0.22, -0.2, -0.18);
-    } else if (housePose === 'tend_fire') {
-      const poke = Math.sin(time * 5.8);
-      rig.bodyPivot.rotation.x = 0.22 + poke * 0.04;
-      rig.bodyPivot.rotation.z = 0;
-      rig.headGroup.rotation.x = 0.08;
-      rig.leftArmPivot.rotation.set(-0.45, 0.15, -0.26);
-      rig.rightArmPivot.rotation.set(-1.04 + poke * 0.28, -0.18, -0.12);
-    } else if (housePose === 'clock') {
-      rig.bodyPivot.rotation.x = -0.06;
-      rig.bodyPivot.rotation.z = Math.sin(time * 2.2) * 0.05;
-      rig.headGroup.rotation.x = -0.36 + Math.sin(time * 4.5) * 0.06;
-      rig.headGroup.rotation.z = 0.12;
-      rig.leftArmPivot.rotation.set(-0.36, 0.12, -0.3);
-      rig.rightArmPivot.rotation.set(-0.96, -0.22, 0.2);
-    } else if (housePose === 'wind_box') {
-      const crank = time * 11.5;
-      rig.bodyPivot.rotation.x = 0.18;
-      rig.bodyPivot.rotation.z = Math.sin(time * 3.5) * 0.05;
-      rig.headGroup.rotation.x = 0.16;
-      rig.leftArmPivot.rotation.set(-0.82, 0.22, 0.2);
-      rig.rightArmPivot.rotation.set(-0.96 + Math.sin(crank) * 0.22, -0.18 + Math.cos(crank) * 0.22, -0.18);
-    } else if (housePose === 'cook' || housePose === 'brew') {
-      const stir = time * 8.2;
-      rig.bodyPivot.rotation.x = 0.1 + Math.sin(time * 3.0) * 0.04;
-      rig.bodyPivot.rotation.z = Math.sin(time * 2.4) * 0.04;
-      rig.headGroup.rotation.x = 0.08;
-      rig.leftArmPivot.rotation.set(-0.74, 0.2, 0.18);
-      rig.rightArmPivot.rotation.set(-0.98 + Math.sin(stir) * 0.18, -0.15 + Math.cos(stir) * 0.22, -0.18);
-    } else if (housePose === 'pantry') {
-      const reach = Math.sin(time * 5.2);
-      rig.bodyPivot.rotation.x = -0.05;
-      rig.bodyPivot.rotation.z = Math.sin(time * 3.2) * 0.05;
-      rig.headGroup.rotation.x = -0.26;
-      rig.leftArmPivot.rotation.set(-0.4, 0.1, -0.35);
-      rig.rightArmPivot.rotation.set(-2.05 + reach * 0.18, -0.12, 0.2);
-    } else if (housePose === 'icebox') {
-      const nibble = Math.sin(time * 7.5);
-      rig.bodyPivot.rotation.x = 0.06;
-      rig.bodyPivot.rotation.z = Math.sin(time * 2.5) * 0.04;
-      rig.headGroup.rotation.x = -0.08 + Math.max(0, nibble) * 0.08;
-      rig.leftArmPivot.rotation.set(-0.95, 0.16, 0.2);
-      rig.rightArmPivot.rotation.set(-1.26 + nibble * 0.14, -0.32, -0.22);
-    } else if (housePose === 'wardrobe' || housePose === 'china') {
-      const wave = Math.sin(time * 5.2);
-      rig.bodyPivot.rotation.x = 0.08;
-      rig.bodyPivot.rotation.z = Math.sin(time * 3.1) * 0.06;
-      rig.headGroup.rotation.x = -0.08;
-      rig.leftArmPivot.rotation.set(-0.98 + wave * 0.14, 0.25, 0.24);
-      rig.rightArmPivot.rotation.set(-0.98 - wave * 0.14, -0.25, -0.24);
-    } else if (housePose === 'mirror') {
-      const primp = Math.sin(time * 6.5);
-      rig.bodyPivot.rotation.x = 0.03;
-      rig.bodyPivot.rotation.z = Math.sin(time * 2.8) * 0.08;
-      rig.headGroup.rotation.x = -0.06;
-      rig.headGroup.rotation.z = Math.sin(time * 3.0) * 0.11;
-      rig.leftArmPivot.rotation.set(-0.52, 0.12, -0.45);
-      rig.rightArmPivot.rotation.set(-1.35 + primp * 0.16, -0.34, 0.35 + primp * 0.14);
-    } else if (housePose === 'spin_globe' || housePose === 'orrery') {
-      const swipe = Math.sin(time * 7.0);
-      rig.bodyPivot.rotation.x = 0.12;
-      rig.bodyPivot.rotation.z = swipe * 0.05;
-      rig.headGroup.rotation.x = -0.06;
-      rig.leftArmPivot.rotation.set(-0.68, 0.16, 0.18);
-      rig.rightArmPivot.rotation.set(-1.08 + swipe * 0.26, -0.18 + Math.cos(time * 7.0) * 0.32, -0.22);
-    } else if (housePose === 'feed_fish') {
-      const sprinkle = Math.sin(time * 10.5);
-      rig.bodyPivot.rotation.x = 0.08;
-      rig.bodyPivot.rotation.z = Math.sin(time * 3.0) * 0.04;
-      rig.headGroup.rotation.x = -0.06;
-      rig.leftArmPivot.rotation.set(-0.42, 0.1, -0.32);
-      rig.rightArmPivot.rotation.set(-1.18 + sprinkle * 0.2, -0.18 + Math.cos(time * 9) * 0.16, -0.24);
-    } else if (housePose === 'write') {
-      const brush = Math.sin(time * 6.5);
-      rig.bodyPivot.rotation.x = 0.18;
-      rig.bodyPivot.rotation.z = Math.sin(time * 2.2) * 0.03;
-      rig.headGroup.rotation.x = 0.18;
-      rig.leftArmPivot.rotation.set(-0.82, 0.22, 0.2);
-      rig.rightArmPivot.rotation.set(-1.04 + brush * 0.14, -0.18 + Math.cos(time * 4.5) * 0.22, -0.18);
-    } else {
-      // incense or fallback standing interact
-      const wave = Math.sin(time * 4.8);
-      rig.bodyPivot.rotation.x = 0.12;
-      rig.bodyPivot.rotation.z = Math.sin(time * 2.5) * 0.03;
-      rig.headGroup.rotation.x = 0.04;
-      rig.leftArmPivot.rotation.set(-0.55, 0.15, -0.28);
-      rig.rightArmPivot.rotation.set(-1.02 + wave * 0.18, -0.18, 0.22);
-    }
-  } else if (isFishingMode) {
-    if (isFishingCelebrate) {
-      const cheer = Math.sin(time * 9.5);
-      rig.bodyPivot.rotation.x = -0.06;
-      rig.bodyPivot.rotation.z = Math.sin(time * 6.5) * 0.08;
-      rig.headGroup.rotation.x = -0.14 + Math.sin(time * 7.8) * 0.05;
-      rig.headGroup.rotation.z = Math.sin(time * 6.5) * 0.11;
-      rig.leftFoot.position.set(-0.145, 0.086 + Math.max(0, cheer) * 0.04, 0.06);
-      rig.rightFoot.position.set(0.145, 0.086 + Math.max(0, -cheer) * 0.04, 0.06);
-      rig.leftFoot.rotation.set(0, 0, 0);
-      rig.rightFoot.rotation.set(0, 0, 0);
-      rig.leftLeg.position.set(-0.145, 0.165 + Math.max(0, cheer) * 0.03, 0.04);
-      rig.rightLeg.position.set(0.145, 0.165 + Math.max(0, -cheer) * 0.03, 0.04);
-      rig.leftLeg.rotation.set(0, 0, 0);
-      rig.rightLeg.rotation.set(0, 0, 0);
-      rig.leftArmPivot.rotation.set(-0.36, 0, -(1.75 + cheer * 0.32));
-      rig.rightArmPivot.rotation.set(-0.36, 0, 1.75 + cheer * 0.32);
-    } else if (isFishingReel) {
-      const crank = time * 14.5;
-      const tugPump = Math.sin(time * 5.4);
-      rig.bodyPivot.rotation.x = -0.22 + tugPump * 0.075;
-      rig.bodyPivot.rotation.z = Math.sin(time * 5.4) * 0.055;
-      rig.headGroup.rotation.x = 0.09 - tugPump * 0.05;
-      rig.headGroup.rotation.z = Math.sin(time * 5.4) * 0.04;
-      rig.leftFoot.position.set(-0.145, -0.02 + Math.sin(time * 8) * 0.025, 0.31);
-      rig.rightFoot.position.set(0.145, -0.02 - Math.sin(time * 8) * 0.025, 0.31);
-      rig.leftFoot.rotation.set(0.68 + Math.sin(time * 8) * 0.14, 0, 0);
-      rig.rightFoot.rotation.set(0.68 - Math.sin(time * 8) * 0.14, 0, 0);
-      rig.leftLeg.position.set(-0.145, 0.115, 0.17);
-      rig.rightLeg.position.set(0.145, 0.115, 0.17);
-      rig.leftLeg.rotation.set(-0.78 + Math.sin(time * 8) * 0.08, 0, 0);
-      rig.rightLeg.rotation.set(-0.78 - Math.sin(time * 8) * 0.08, 0, 0);
-      rig.leftArmPivot.rotation.set(-0.98 + tugPump * 0.12, 0.22, 0.22);
-      rig.rightArmPivot.rotation.set(
-        -0.94 + Math.sin(crank) * 0.26,
-        -0.22 + Math.cos(crank) * 0.16,
-        -0.24 + Math.cos(crank) * 0.14
-      );
-    } else {
-      const dangleL = Math.sin(time * 2.1) * 0.14;
-      const dangleR = Math.sin(time * 2.1 + 1.8) * 0.14;
-      rig.bodyPivot.rotation.x = 0.05 + Math.sin(time * 1.9) * 0.02;
-      rig.bodyPivot.rotation.z = Math.sin(time * 1.3) * 0.025;
-      rig.headGroup.rotation.x = -0.05 + Math.sin(time * 1.5) * 0.03;
-      rig.headGroup.rotation.z = Math.sin(time * 1.1) * 0.04;
-      rig.leftFoot.position.set(-0.145, -0.03, 0.32);
-      rig.rightFoot.position.set(0.145, -0.03, 0.32);
-      rig.leftFoot.rotation.set(0.58 + dangleL, 0, 0);
-      rig.rightFoot.rotation.set(0.58 + dangleR, 0, 0);
-      rig.leftLeg.position.set(-0.145, 0.11, 0.18);
-      rig.rightLeg.position.set(0.145, 0.11, 0.18);
-      rig.leftLeg.rotation.set(-0.82 + dangleL * 0.6, 0, 0);
-      rig.rightLeg.rotation.set(-0.82 + dangleR * 0.6, 0, 0);
-      const calmHold = Math.sin(time * 2.1) * 0.04;
-      rig.leftArmPivot.rotation.set(-0.78 + calmHold, 0.2, 0.24);
-      rig.rightArmPivot.rotation.set(-0.78 + calmHold, -0.2, -0.24);
-    }
-  } else if (isAirborne) {
-    const gb = ms.glideBlend;
-    const flapPulse = isWingFlapping ? Math.sin(time * 13.5 + bobOffset) : 0;
-    const baseAirPitch = isWingFlapping
-      ? -0.18 + flapPulse * 0.08
-      : isSwimming
-      ? THREE.MathUtils.clamp(-jumpVy * 0.075, -0.45, 0.52)
-      : THREE.MathUtils.clamp(-jumpVy * 0.032, -0.18, 0.18);
-    rig.bodyPivot.rotation.x = THREE.MathUtils.lerp(baseAirPitch, 0.22, gb * (isWingFlapping ? 0.3 : 1));
-    rig.bodyPivot.rotation.z = ms.turnBank * (0.95 + gb * 0.65);
-    rig.headGroup.rotation.x = isWingFlapping
-      ? -0.22 + flapPulse * 0.05
-      : THREE.MathUtils.lerp(-0.12, -0.22, gb);
-    rig.headGroup.rotation.z = ms.turnBank * 0.28;
-
-    const glideKick = Math.sin(time * 7.5 + bobOffset) * 0.08 * gb;
-    const flapKick = isWingFlapping ? flapPulse * 0.14 : 0;
-    rig.leftFoot.position.set(-0.145, 0.185 - 0.03 * gb, -0.05 - 0.09 * gb);
-    rig.rightFoot.position.set(0.145, 0.155, THREE.MathUtils.lerp(0.07, -0.14, gb));
-    rig.leftFoot.rotation.set(0.18 + 0.34 * gb + glideKick + flapKick, 0, 0);
-    rig.rightFoot.rotation.set(-0.14 + 0.66 * gb - glideKick - flapKick, 0, 0);
-    rig.leftLeg.position.set(-0.145, 0.22 - 0.02 * gb, -0.02 - 0.05 * gb);
-    rig.rightLeg.position.set(0.145, 0.205, THREE.MathUtils.lerp(0.045, -0.07, gb));
-    rig.leftLeg.rotation.set(0.24 + 0.34 * gb + glideKick + flapKick, 0, 0);
-    rig.rightLeg.rotation.set(-0.22 + 0.8 * gb - glideKick - flapKick, 0, 0);
-
-    const wingSpread = 1.48 + Math.sin(time * 6.8 + bobOffset) * 0.08;
-    const flapArmZ = 1.28 + flapPulse * 0.62;
-    const targetArmX = isWingFlapping ? -0.32 + flapPulse * 0.22 : THREE.MathUtils.lerp(-0.42, -0.16, gb);
-    const targetArmZ = isWingFlapping ? flapArmZ : THREE.MathUtils.lerp(0.92, wingSpread, gb);
-    rig.leftArmPivot.rotation.set(targetArmX, 0, -targetArmZ);
-    rig.rightArmPivot.rotation.set(targetArmX, 0, targetArmZ);
-  } else if (isSwimming || isDiving) {
-    const diveFactor = ms.diveBlend;
-    const vertSpeedMag = Math.abs(jumpVy);
-    const isSteepDepthSwim = isDiving && (vertSpeedMag > 0.5 || jumpZ > 0.18);
-    const effFreq = isDiving
-      ? isSprinting || isSteepDepthSwim
-        ? 11.4
-        : 7.8
-      : swimFreq;
-    const activeSwim = isMoving || isSteepDepthSwim;
-    const paddle = activeSwim ? Math.sin(time * effFreq) : Math.sin(time * 4.2 + bobOffset) * 0.45;
-    const depthClear = THREE.MathUtils.clamp(jumpZ / 0.9, 0, 1);
-    const divePitchScale = jumpVy > 0 ? 0.95 : 0.32 + 0.68 * depthClear;
-    const vertDivePitch = isDiving
-      ? THREE.MathUtils.clamp(-jumpVy * 0.12, -0.72, 0.78) * divePitchScale
+  // Continuous 360° freestyle crawl rotation overlay (bypasses scalar ±π wrap damping lock!)
+  const crawlSpinWeight =
+    !isFishingMode && !isHousePoseMode
+      ? ms.swimBlend * (1 - ms.diveBlend) * (1 - ms.airBlend) * THREE.MathUtils.clamp(ms.moveBlend, 0, 1)
       : 0;
-    const baseBodyPitch = activeSwim
-      ? (isSprinting ? (isDiving ? 0.78 : 0.72) : isDiving ? 0.54 : 0.54)
-      : isDiving
-      ? 0.22
-      : 0.16;
-    rig.bodyPivot.rotation.x = THREE.MathUtils.clamp(baseBodyPitch + vertDivePitch, -0.68, 1.08);
-    rig.bodyPivot.rotation.z =
-      (activeSwim ? Math.sin(time * effFreq * 0.5) * 0.14 : Math.sin(time * 2.4 + bobOffset) * 0.05) +
-      ms.turnBank * 1.15;
-    rig.headGroup.rotation.x = THREE.MathUtils.clamp(
-      (activeSwim ? (isSprinting ? -0.48 : -0.36) : -0.14) - vertDivePitch * 0.28,
-      -0.66,
-      0.24
+  if (crawlSpinWeight > 0.01) {
+    const rawL = ms.swimPhase % (Math.PI * 2);
+    const wrapL = rawL > Math.PI ? rawL - Math.PI * 2 : rawL < -Math.PI ? rawL + Math.PI * 2 : rawL;
+    const rawR = (ms.swimPhase + Math.PI) % (Math.PI * 2);
+    const wrapR = rawR > Math.PI ? rawR - Math.PI * 2 : rawR < -Math.PI ? rawR + Math.PI * 2 : rawR;
+    const diffL = ((wrapL - ms.armLX + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+    const diffR = ((wrapR - ms.armRX + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+    rig.leftArmPivot.rotation.x = ms.armLX + diffL * crawlSpinWeight;
+    rig.rightArmPivot.rotation.x = ms.armRX + diffR * crawlSpinWeight;
+  }
+
+  // Expressive spell cast wand/arm sweep & upward poise (blends smoothly even while moving/flying)
+  const castAge = opts.spellCastAge;
+  if (
+    !isHousePoseMode &&
+    !isFishingMode &&
+    castAge !== undefined &&
+    castAge >= 0 &&
+    castAge < 0.52
+  ) {
+    const castArc = Math.sin((castAge / 0.52) * Math.PI);
+    rig.rightArmPivot.rotation.x = THREE.MathUtils.lerp(
+      rig.rightArmPivot.rotation.x,
+      -1.85,
+      castArc
     );
-    rig.headGroup.rotation.z = ms.turnBank * 0.25;
-
-    const kick = activeSwim
-      ? Math.sin(time * effFreq * (isDiving ? 1.25 : 1.45)) * (0.09 + diveFactor * 0.03)
-      : Math.sin(time * 4.2 + bobOffset) * 0.03;
-    rig.leftFoot.position.set(-0.145, 0.14 + kick, -0.14);
-    rig.rightFoot.position.set(0.145, 0.14 - kick, -0.14);
-    rig.leftFoot.rotation.set(0.28 + diveFactor * 0.18, 0, 0);
-    rig.rightFoot.rotation.set(0.28 + diveFactor * 0.18, 0, 0);
-    rig.leftLeg.position.set(-0.145, 0.185 + kick * 0.6, -0.07);
-    rig.rightLeg.position.set(0.145, 0.185 - kick * 0.6, -0.07);
-    rig.leftLeg.rotation.set(0.45 + diveFactor * 0.16, 0, 0);
-    rig.rightLeg.rotation.set(0.45 + diveFactor * 0.16, 0, 0);
-
-    if (activeSwim) {
-      const strokeReach = isSprinting || isSteepDepthSwim ? 1.18 : 1.05;
-      rig.leftArmPivot.rotation.set(-0.62 + paddle * strokeReach, 0, -0.52 - diveFactor * 0.18);
-      rig.rightArmPivot.rotation.set(-0.62 - paddle * strokeReach, 0, 0.52 + diveFactor * 0.18);
-    } else {
-      rig.leftArmPivot.rotation.set(-0.32, 0, -0.64 + paddle * 0.28);
-      rig.rightArmPivot.rotation.set(-0.32, 0, 0.64 - paddle * 0.28);
-    }
-  } else {
-    const stride = Math.sin(ms.stridePhase + bobOffset) * ms.walkBlend;
-    const walkLean = (0.065 + ms.sprintBlend * 0.105) * ms.walkBlend;
-
-    rig.bodyPivot.rotation.x = isBowing
-      ? 0.34 * (0.5 + 0.5 * Math.sin(time * 2.4 + bobOffset))
-      : isSleeping
-      ? 0.12
-      : isSheltering
-      ? 0.12
-      : isStargazing
-      ? -0.08
-      : walkLean;
-    rig.bodyPivot.rotation.z =
-      (ms.walkBlend > 0.05
-        ? Math.sin(ms.stridePhase * 0.5 + bobOffset) * 0.068 * ms.walkBlend
-        : isDancing
-        ? Math.sin(time * 3.4 + bobOffset) * 0.14
-        : isSleeping
-        ? 0.05 + Math.sin(time * 1.4 + bobOffset) * 0.02
-        : Math.sin(time * 1.8 + bobOffset) * 0.032) + ms.turnBank;
-
-    rig.headGroup.rotation.x =
-      headPitch +
-      (isBowing
-        ? 0.24 * (0.5 + 0.5 * Math.sin(time * 2.4 + bobOffset))
-        : isYawning
-        ? -0.16 - Math.sin(time * 2.2) * 0.05
-        : isSleeping
-        ? 0.16
-        : isStargazing
-        ? -0.26
-        : isSheltering
-        ? 0.14
-        : -walkLean * 0.6 + Math.sin(time * 2.4 + bobOffset) * 0.035);
-    rig.headGroup.rotation.z = isDancing
-      ? Math.sin(time * 3.4 + bobOffset) * 0.12
-      : isPondering
-      ? -0.16
-      : isWinking
-      ? 0.18
-      : isSleeping
-      ? 0.12
-      : isWhistling
-      ? Math.sin(time * 3.8 + bobOffset) * 0.14
-      : Math.sin(time * 1.6 + bobOffset * 1.7) * 0.055 + ms.turnBank * 0.22;
-
-    const footLiftL = Math.max(0, stride) * (0.075 + ms.sprintBlend * 0.032);
-    const footLiftR = Math.max(0, -stride) * (0.075 + ms.sprintBlend * 0.032);
-    const strideDepth = 0.12 + ms.sprintBlend * 0.035;
-    rig.leftFoot.position.set(-0.145, 0.086 + footLiftL, 0.04 + stride * strideDepth);
-    rig.rightFoot.position.set(0.145, 0.086 + footLiftR, 0.04 - stride * strideDepth);
-    rig.leftFoot.rotation.set(-stride * (0.28 + ms.sprintBlend * 0.12), 0, 0);
-    rig.rightFoot.rotation.set(stride * (0.28 + ms.sprintBlend * 0.12), 0, 0);
-    rig.leftLeg.position.set(-0.145, 0.165 + footLiftL * 0.55, 0.02 + stride * (0.065 + ms.sprintBlend * 0.025));
-    rig.rightLeg.position.set(0.145, 0.165 + footLiftR * 0.55, 0.02 - stride * (0.065 + ms.sprintBlend * 0.025));
-    rig.leftLeg.rotation.set(-stride * (0.45 + ms.sprintBlend * 0.18), 0, 0);
-    rig.rightLeg.rotation.set(stride * (0.45 + ms.sprintBlend * 0.18), 0, 0);
-
-    if (isWaving && !isMoving) {
-      rig.leftArmPivot.rotation.set(-0.12, 0, -0.36);
-      rig.rightArmPivot.rotation.set(-0.42, 0, 2.22 + Math.sin(time * 10 + bobOffset) * 0.36);
-    } else if ((isDancing || isCheering) && !isMoving) {
-      const cheer = Math.sin(time * 6.8 + bobOffset);
-      const lift = (isCheering ? 1.82 : 1.25) + cheer * 0.42;
-      rig.leftArmPivot.rotation.set(-0.32, 0, -lift);
-      rig.rightArmPivot.rotation.set(-0.32, 0, lift);
-    } else if (isTwirling) {
-      rig.leftArmPivot.rotation.set(-0.22, 0, -1.28);
-      rig.rightArmPivot.rotation.set(-0.22, 0, 1.28);
-    } else if (isPondering) {
-      rig.leftArmPivot.rotation.set(-0.48, 0, 0.34);
-      rig.rightArmPivot.rotation.set(-1.34, 0, -0.36);
-    } else if (isWinking) {
-      rig.leftArmPivot.rotation.set(-0.18, 0, -0.46);
-      rig.rightArmPivot.rotation.set(-0.48, 0, 1.65);
-    } else if (isFloating) {
-      const fSway = Math.sin(time * 2.6 + bobOffset) * 0.14;
-      rig.leftArmPivot.rotation.set(-0.24, 0, -1.12 + fSway);
-      rig.rightArmPivot.rotation.set(-0.24, 0, 1.12 - fSway);
-    } else if (isYawning) {
-      const yLift = 1.95 + Math.sin(time * 2.2) * 0.16;
-      rig.leftArmPivot.rotation.set(-0.32, 0, -yLift);
-      rig.rightArmPivot.rotation.set(-0.32, 0, yLift);
-    } else if (isHugging) {
-      const hPulse = Math.sin(time * 3.2 + bobOffset) * 0.12;
-      rig.leftArmPivot.rotation.set(-1.05, 0, 0.18 + hPulse);
-      rig.rightArmPivot.rotation.set(-1.05, 0, -0.18 - hPulse);
-    } else if (isBowing) {
-      rig.leftArmPivot.rotation.set(-0.2, 0, -0.22);
-      rig.rightArmPivot.rotation.set(-0.2, 0, 0.22);
-    } else if (isSleeping) {
-      rig.leftArmPivot.rotation.set(-0.35, 0, -0.24);
-      rig.rightArmPivot.rotation.set(-0.35, 0, 0.24);
-    } else if (isWhistling) {
-      const wSwing = Math.sin(time * 3.8 + bobOffset) * 0.2;
-      rig.leftArmPivot.rotation.set(0.35 + wSwing, 0, -0.28);
-      rig.rightArmPivot.rotation.set(0.35 - wSwing, 0, 0.28);
-    } else if (isShivering || isSheltering) {
-      const hugTuck = isShivering ? Math.sin(time * 22 + bobOffset) * 0.08 : 0;
-      rig.leftArmPivot.rotation.set(-0.74, 0.18, 0.48 + hugTuck);
-      rig.rightArmPivot.rotation.set(-0.74, -0.18, -0.48 - hugTuck);
-    } else {
-      const idleSwing = Math.sin(time * 2.4 + bobOffset) * 0.09 * (1 - ms.walkBlend);
-      const baseSpread = (sp === 'penguin' ? 0.54 : 0.36) + ms.sprintBlend * 0.16;
-      const armPump = 0.62 + ms.sprintBlend * 0.34;
-      rig.leftArmPivot.rotation.set(stride * armPump + idleSwing, 0, -baseSpread);
-      rig.rightArmPivot.rotation.set(-stride * armPump - idleSwing, 0, baseSpread);
-    }
+    rig.rightArmPivot.rotation.z = THREE.MathUtils.lerp(
+      rig.rightArmPivot.rotation.z,
+      0.68,
+      castArc * 0.85
+    );
+    rig.rightElbowPivot.rotation.x = THREE.MathUtils.lerp(
+      rig.rightElbowPivot.rotation.x,
+      -0.28,
+      castArc
+    );
+    rig.leftArmPivot.rotation.z = THREE.MathUtils.lerp(
+      rig.leftArmPivot.rotation.z,
+      -0.78,
+      castArc * 0.45
+    );
+    rig.bodyPivot.rotation.x -= 0.09 * castArc;
+    rig.headGroup.rotation.x -= 0.14 * castArc;
   }
 
   // Sync sculpted shoes seamlessly with foot motion across walk, sprint, swim, jump & fishing
@@ -5986,7 +8125,7 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     rig.fishingRodGroup.visible = isFishingMode;
     if (isFishingMode) {
       if (isFishingCelebrate) {
-        rig.fishingRodGroup.position.set(0.32, 0.34, 0.18);
+        rig.fishingRodGroup.position.set(0.28, 0.1, 0.18);
         rig.fishingRodGroup.rotation.set(0, 0.14, -0.24);
         rig.fishingRodBasePivot.rotation.set(-0.52 + Math.sin(time * 7) * 0.06, 0, 0);
         rig.fishingRodMidPivot.rotation.set(0.06, 0, 0);
@@ -5995,7 +8134,7 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
       } else if (isFishingReel) {
         const tugPump = Math.sin(time * 5.4);
         const flex = 0.26 + fishProg * 0.18 + Math.max(0, Math.sin(time * 11.2)) * 0.16;
-        rig.fishingRodGroup.position.set(0.11, 0.35, 0.27);
+        rig.fishingRodGroup.position.set(0.11, 0.1, 0.26);
         rig.fishingRodGroup.rotation.set(0, -0.06, 0);
         rig.fishingRodBasePivot.rotation.set(-0.46 - tugPump * 0.09, 0, 0);
         rig.fishingRodMidPivot.rotation.set(flex * 0.62, 0, 0);
@@ -6003,7 +8142,7 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
         rig.fishingReelHandle.rotation.x = time * 14.5;
       } else {
         const calmSway = Math.sin(time * 2.1);
-        rig.fishingRodGroup.position.set(0.1, 0.33, 0.28);
+        rig.fishingRodGroup.position.set(0.1, 0.08, 0.27);
         rig.fishingRodGroup.rotation.set(0, -0.04, 0);
         rig.fishingRodBasePivot.rotation.set(-0.34 + calmSway * 0.03, 0, 0);
         rig.fishingRodMidPivot.rotation.set(0.07 + calmSway * 0.02, 0, 0);
@@ -6017,9 +8156,7 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
   rig.tailGroup.rotation.y = Math.sin(time * (isSwimming ? 7 : isMoving || isDancing ? 5.2 : 3.6) + bobOffset) * 0.38;
   rig.tailGroup.rotation.x = Math.cos(time * 2.8 + bobOffset) * 0.08;
   if (rig.wingL && rig.wingR) {
-    const flapSpeed = isAirborne || isMoving ? 12 : isDancing ? 8 : 3.2;
-    const flapAmp = isAirborne ? 0.45 : isMoving ? 0.28 : isDancing ? 0.24 : 0.14;
-    const flap = Math.sin(time * flapSpeed + bobOffset) * flapAmp;
+    const flap = Math.sin(isAirborne ? ms.flyPhase : time * (isMoving ? 10 : isDancing ? 8 : 3.2) + bobOffset) * (isAirborne ? 0.48 : isMoving ? 0.26 : isDancing ? 0.24 : 0.14);
     rig.wingL.rotation.y = flap;
     rig.wingR.rotation.y = -flap;
   }
@@ -6028,24 +8165,24 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     rig.outfitCapeMesh.rotation.x =
       0.18 +
       (isAirborne
-        ? 0.36
+        ? 0.38
         : isSwimming
         ? 0.44
         : isMoving
-        ? 0.2 + Math.sin(time * 10 + bobOffset) * 0.08
+        ? 0.2 + Math.sin(ms.stridePhase + bobOffset) * 0.08
         : Math.sin(time * 2.8 + bobOffset) * 0.04);
   }
   if (rig.outfitTailMesh) {
     rig.outfitTailMesh.rotation.x =
-      -0.22 - (isAirborne || isMoving ? 0.14 + Math.sin(time * 9 + bobOffset) * 0.06 : Math.sin(time * 3.2 + bobOffset) * 0.04);
+      -0.22 - (isAirborne || isMoving ? 0.14 + Math.sin(ms.stridePhase + bobOffset) * 0.06 : Math.sin(time * 3.2 + bobOffset) * 0.04);
   }
   if (rig.outfitWingL && rig.outfitWingR) {
-    const fFlap = Math.sin(time * (isAirborne ? 16 : isMoving ? 11 : 4.2) + bobOffset) * (isAirborne ? 0.45 : 0.22);
+    const fFlap = Math.sin(isAirborne ? ms.flyPhase : time * (isMoving ? 11 : 4.2) + bobOffset) * (isAirborne ? 0.46 : 0.22);
     rig.outfitWingL.rotation.y = fFlap;
     rig.outfitWingR.rotation.y = -fFlap;
   }
 
-  // Frame-rate independent second-order spring physics for hair
+  // Frame-rate independent second-order spring physics for hair (respecting lowDetail CPU budget)
   if (
     rig.hairTailL ||
     rig.hairTailR ||
@@ -6058,14 +8195,7 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
   ) {
     const hs = rig.hairSpring;
     const stepDt = dt;
-    const speedNorm =
-      opts.moveSpeed !== undefined
-        ? THREE.MathUtils.clamp(opts.moveSpeed, 0, 2.4)
-        : isMoving
-        ? isSprinting
-          ? 1.55
-          : 1.0
-        : 0;
+    const speedNorm = THREE.MathUtils.clamp(effMoveSpd, 0, 2.4);
     const totalYaw = facingYaw + headYaw * 0.7;
 
     if (!hs.initialized || rawDt < -0.02 || rawDt > 0.5 || Math.abs(jumpZ - hs.prevJumpZ) > 0.85) {
@@ -6132,7 +8262,7 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
         0.38
       );
 
-      const subSteps = stepDt > 0.018 ? 3 : 2;
+      const subSteps = opts.lowDetail ? 1 : stepDt > 0.018 ? 3 : 2;
       const h = stepDt / subSteps;
       const pitchK = isSwimming ? 58 : 138;
       const pitchC = isSwimming ? 11.2 : 13.6;
@@ -6238,10 +8368,18 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
   rig.leftShoeGroup.rotation.copy(rig.leftFoot.rotation);
   rig.rightShoeGroup.rotation.copy(rig.rightFoot.rotation);
 
-  const shadowScale = isFishingMode ? 0.78 : Math.max(0.22, 1 - Math.max(0, jumpZ) * 0.14 - hop * 0.95);
-  rig.shadowMesh.visible = !isHouseBedSleep && !isHouseBath && jumpZ > -0.15;
+  const shadowScale = isFishingMode
+    ? 0.78
+    : Math.max(0.22, 1 - Math.max(0, jumpZ) * 0.14 - Math.max(0, hop) * 0.65);
+  // Hide floating black shadow disc over open water surface (kept underwater on seabed when close to reef floor)
+  rig.shadowMesh.visible =
+    !isHouseBedSleep &&
+    !isHouseBath &&
+    !(isSwimming && !isAirborne) &&
+    (!isDiving || jumpZ < 2.4) &&
+    jumpZ > -0.15;
   rig.shadowMesh.scale.setScalar(isHouseSeatedMode ? 0.72 : shadowScale);
-  rig.shadowMesh.position.y = isFishingMode ? 0.2 : isSwimming && !isAirborne ? 0.14 : 0.02;
+  rig.shadowMesh.position.y = isFishingMode ? 0.2 : 0.02;
 
   rig.highlightRing.visible = highlighted;
   if (highlighted) {
@@ -6249,28 +8387,336 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     rig.highlightRing.scale.setScalar(pulse);
   }
 
-  if (rig.flightWingsGroup && rig.flightWingL && rig.flightWingR && rig.flightWingMat) {
-    const showFlight = Boolean(opts.cloudWings) || ms.glideBlend > 0.08 || isWingFlapping;
+  if (
+    rig.flightWingsGroup &&
+    rig.flightWingL &&
+    rig.flightWingR &&
+    rig.flightWingMat &&
+    rig.flightWingAccentMat &&
+    rig.flightWingGlowMat
+  ) {
+    const showFlight =
+      Boolean(opts.forceShowWings) ||
+      Boolean(opts.cloudWings) ||
+      ms.flyBlend > 0.08 ||
+      ms.glideBlend > 0.08 ||
+      isWingFlapping;
     rig.flightWingsGroup.visible = showFlight;
     if (showFlight) {
+      const styleDef = getWingStyleDef(look.wingStyle);
+      const wingShape = look.wingShape || 'classic';
+      const wingSize = THREE.MathUtils.clamp(look.wingSize ?? 1.0, 0.65, 1.55);
+      const wingOpacity = THREE.MathUtils.clamp(look.wingOpacity ?? styleDef.defaultOpacity, 0.35, 0.99);
+      const wingIridescent = look.wingIridescent ?? styleDef.defaultIridescent;
+      const col1Hex = look.wingCol1 || styleDef.defaultCol1;
+      const col2Hex = look.wingCol2 || styleDef.defaultCol2;
+      const glowHex = look.wingGlowCol || styleDef.defaultGlow;
+      const wingBuildKey = `${styleDef.id}|${wingShape}`;
+
+      if (rig.lastWingKey !== wingBuildKey) {
+        rig.lastWingKey = wingBuildKey;
+        const primaryMat = rig.flightWingMat;
+        const accentMat = rig.flightWingAccentMat;
+        const glowMat = rig.flightWingGlowMat;
+
+        for (const [wg, k] of [
+          [rig.flightWingL, -1],
+          [rig.flightWingR, 1],
+        ] as const) {
+          wg.clear();
+          const holder = new THREE.Group();
+          const buildSingleWingSet = (target: THREE.Group, isLowerTier: boolean) => {
+            const side = new THREE.Group();
+            const tierMul = isLowerTier ? 0.62 : 1.0;
+            side.scale.set(k * tierMul, tierMul, tierMul);
+            if (isLowerTier) {
+              side.position.set(k * 0.02, -0.22, -0.04);
+              side.rotation.set(0.08, -k * 0.06, -k * 0.42);
+            }
+
+            const addMesh = (
+              geo: THREE.BufferGeometry,
+              mat: THREE.Material,
+              px: number,
+              py: number,
+              pz: number,
+              rx = 0,
+              ry = 0,
+              rz = 0,
+              sx = 1,
+              sy = 1,
+              sz = 1
+            ) => {
+              const m = new THREE.Mesh(geo, mat);
+              m.position.set(px, py, pz);
+              m.rotation.set(rx, ry, rz);
+              m.scale.set(sx, sy, sz);
+              side.add(m);
+              return m;
+            };
+
+            switch (styleDef.id) {
+              case 'fairy': {
+                addMesh(GEO.wingFairyUpper, primaryMat, 0, 0.05, 0, 0.06, -0.14, 0.08, 1.02, 1.06, 1.0);
+                addMesh(GEO.wingFairyLower, primaryMat, 0.01, 0.0, -0.01, 0.08, -0.16, -0.04, 1.0, 1.02, 1.0);
+                // Filigree glowing veins & crest
+                addMesh(GEO.wingFairyRib, glowMat, 0, 0.05, 0.008, 0.06, -0.14, 0.08, 1.0, 1.04, 1.0);
+                addMesh(GEO.wingFairyRib, accentMat, 0.02, -0.02, 0.008, 0.06, -0.14, -0.46, 0.72, 0.68, 0.9);
+                addMesh(GEO.wingFairyRib, glowMat, 0.01, -0.08, 0.006, 0.06, -0.14, -0.82, 0.56, 0.56, 0.8);
+                // Sparkle dew gems along outer upper curve
+                addMesh(GEO.pom, glowMat, 0.58, 0.36, 0.02, 0, 0, 0, 0.28, 0.28, 0.22);
+                addMesh(GEO.pom, accentMat, 0.88, 0.44, 0.015, 0, 0, 0, 0.22, 0.22, 0.2);
+                addMesh(GEO.pom, glowMat, 0.48, -0.34, 0.01, 0, 0, 0, 0.22, 0.22, 0.18);
+                break;
+              }
+              case 'angel': {
+                addMesh(GEO.pom, accentMat, 0.12, 0.1, 0.02, 0, 0, 0, 0.85, 0.68, 0.55);
+                // Sweeping outer primary feathers with gold accent tips
+                const angFeathers: [number, number, number, number, number, number, number][] = [
+                  [0.64, 0.34, -0.04, 0.1, 0.16, -0.12, 3.25],
+                  [0.58, 0.2, -0.04, 0.12, 0.14, -0.24, 2.95],
+                  [0.48, 0.07, -0.045, 0.12, 0.12, -0.36, 2.55],
+                  [0.39, -0.07, -0.05, 0.1, 0.1, -0.5, 2.18],
+                  [0.29, -0.2, -0.055, 0.08, 0.08, -0.66, 1.78],
+                  [0.2, -0.32, -0.06, 0.06, 0.06, -0.82, 1.38],
+                ];
+                angFeathers.forEach(([x, y, z, rx, ry, rz, sx], i) => {
+                  const mat = i === 0 || i === 2 ? accentMat : primaryMat;
+                  addMesh(GEO.wingPetal, mat, x, y, z, rx, -ry, rz, sx, 1.18 - i * 0.07, 0.24);
+                  // Inner bright rachis highlight on top 3 feathers
+                  if (i < 3) {
+                    addMesh(GEO.wingFairyRib, glowMat, 0.04, 0.06 - i * 0.04, 0.0, rx, -ry, rz - 0.12, 0.62 - i * 0.1, 0.55, 0.65);
+                  }
+                });
+                break;
+              }
+              case 'dragon': {
+                addMesh(GEO.wingDragonMembrane, primaryMat, 0, 0, 0, 0.06, -0.14, 0.08, 1.0, 1.0, 1.0);
+                addMesh(GEO.wingDragonArm, accentMat, 0, 0, 0.008, 0.06, -0.14, 0.08, 1.0, 1.0, 1.0);
+                addMesh(GEO.wingDragonSpoke, accentMat, 0, 0, 0.006, 0.06, -0.14, 0.08, 1.0, 1.0, 1.0);
+                addMesh(GEO.wingDragonSpoke, accentMat, -0.26, -0.06, 0.006, 0.06, -0.14, -0.14, 0.85, 0.9, 0.95);
+                addMesh(GEO.wingDragonSpoke, accentMat, -0.46, -0.16, 0.005, 0.06, -0.14, -0.34, 0.68, 0.72, 0.85);
+                // Wrist thumb talon & glowing wing edge sigil
+                addMesh(GEO.dragonHorn, glowMat, 0.72, 0.56, 0.02, 0.16, 0, -0.45, 0.52, 0.62, 0.52);
+                addMesh(GEO.pom, glowMat, 0.7, 0.48, 0.025, 0, 0, 0, 0.24, 0.24, 0.22);
+                break;
+              }
+              case 'butterfly': {
+                addMesh(GEO.wingButterflyUpper, primaryMat, 0, 0.04, 0, 0.06, -0.14, 0.1, 1.04, 1.04, 1.0);
+                addMesh(GEO.wingButterflyLower, primaryMat, 0, -0.02, -0.015, 0.08, -0.16, -0.02, 1.0, 1.04, 1.0);
+                // Contrasting wing border veins & ocelli eyespots
+                addMesh(GEO.wingFairyRib, accentMat, 0, 0.05, 0.01, 0.06, -0.14, 0.12, 0.98, 1.0, 1.0);
+                addMesh(GEO.wingFairyRib, accentMat, 0, 0.0, 0.01, 0.06, -0.14, -0.38, 0.72, 0.68, 0.95);
+                addMesh(GEO.pom, accentMat, 0.66, 0.34, 0.02, 0, 0, 0, 0.58, 0.52, 0.18);
+                addMesh(GEO.pom, glowMat, 0.66, 0.34, 0.032, 0, 0, 0, 0.28, 0.26, 0.16);
+                addMesh(GEO.pom, glowMat, 0.42, -0.36, 0.016, 0, 0, 0, 0.36, 0.42, 0.16);
+                break;
+              }
+              case 'crystal': {
+                // Floating faceted prism shards with glowing center core
+                addMesh(GEO.pom, glowMat, 0.12, 0.06, 0.01, 0, 0, 0, 0.42, 0.42, 0.28);
+                const shards: [number, number, number, number, number, number][] = [
+                  [0.14, 0.18, -0.01, 0.42, 1.12, 0.95],
+                  [0.16, 0.07, -0.02, 0.16, 1.02, 0.88],
+                  [0.14, -0.06, -0.025, -0.14, 0.84, 0.82],
+                  [0.12, -0.18, -0.03, -0.44, 0.68, 0.76],
+                  [0.24, 0.36, 0.02, 0.66, 0.54, 0.6],
+                ];
+                shards.forEach(([x, y, z, rz, sx, sy], i) => {
+                  const mat = i % 2 === 0 ? primaryMat : accentMat;
+                  addMesh(GEO.wingCrystalShard, mat, x, y, z, 0.06, -0.18, rz, sx, sy, 1.0);
+                  if (i < 3) {
+                    addMesh(GEO.wingCrystalShard, glowMat, x + 0.04, y, z + 0.015, 0.06, -0.18, rz, sx * 0.62, sy * 0.34, 0.65);
+                  }
+                });
+                break;
+              }
+              case 'phoenix': {
+                addMesh(GEO.pom, glowMat, 0.14, 0.08, 0.02, 0, 0, 0, 0.8, 0.62, 0.52);
+                const flames: [number, number, number, number, number, number, number][] = [
+                  [0.72, 0.42, -0.03, 0.1, -0.16, 0.18, 3.35],
+                  [0.58, 0.24, -0.035, 0.1, -0.14, 0.02, 2.95],
+                  [0.48, 0.06, -0.04, 0.08, -0.12, -0.18, 2.55],
+                  [0.36, -0.12, -0.045, 0.08, -0.1, -0.4, 2.1],
+                  [0.24, -0.28, -0.05, 0.06, -0.08, -0.64, 1.65],
+                ];
+                flames.forEach(([x, y, z, rx, ry, rz, sx], i) => {
+                  const mat = i === 0 || i === 3 ? accentMat : i === 1 ? primaryMat : glowMat;
+                  addMesh(GEO.wingPetal, mat, x, y, z, rx, ry, rz, sx, 1.24 - i * 0.08, 0.26);
+                });
+                // Hovering fiery ember tips
+                addMesh(GEO.pom, glowMat, 1.12, 0.52, -0.02, 0, 0, 0, 0.26, 0.38, 0.2);
+                addMesh(GEO.pom, accentMat, 0.94, 0.18, -0.02, 0, 0, 0, 0.22, 0.28, 0.2);
+                break;
+              }
+              case 'moth': {
+                addMesh(GEO.wingMothUpper, primaryMat, 0, 0.05, 0, 0.06, -0.14, 0.1, 1.04, 1.02, 1.0);
+                addMesh(GEO.wingMothTail, primaryMat, 0, -0.02, -0.012, 0.08, -0.16, -0.04, 1.02, 1.06, 1.0);
+                // Fluffy pale collar base & moonlit crescent eyespots
+                addMesh(GEO.pom, accentMat, 0.1, 0.08, 0.03, 0, 0, 0, 0.65, 0.62, 0.45);
+                addMesh(GEO.ring, glowMat, 0.56, 0.16, 0.028, Math.PI / 2, 0, 0, 0.32, 0.32, 0.2);
+                addMesh(GEO.pom, accentMat, 0.56, 0.16, 0.03, 0, 0, 0, 0.2, 0.2, 0.15);
+                addMesh(GEO.wingFairyRib, accentMat, 0, 0.06, 0.012, 0.06, -0.14, 0.06, 0.92, 0.85, 0.9);
+                break;
+              }
+              case 'petal': {
+                addMesh(GEO.pom, glowMat, 0.08, 0.02, 0.02, 0, 0, 0, 0.52, 0.46, 0.36);
+                const petals: [number, number, number, number, number, number, THREE.Material][] = [
+                  [0.08, 0.08, -0.01, 0.54, 1.24, 1.08, primaryMat],
+                  [0.08, 0.03, -0.02, 0.2, 1.12, 1.02, primaryMat],
+                  [0.06, -0.03, -0.028, -0.16, 0.96, 0.95, primaryMat],
+                  [0.04, -0.08, -0.035, -0.54, 0.78, 0.88, accentMat],
+                  [0.06, 0.04, 0.01, 0.38, 0.64, 0.72, accentMat],
+                ];
+                petals.forEach(([x, y, z, rz, sx, sy, mat]) => {
+                  addMesh(GEO.wingPetalBlade, mat, x, y, z, 0.06, -0.14, rz, sx, sy, 1.0);
+                });
+                addMesh(GEO.pom, glowMat, 0.78, 0.48, 0.02, 0, 0, 0, 0.22, 0.22, 0.18);
+                break;
+              }
+              case 'starlight': {
+                addMesh(GEO.wingFairyUpper, primaryMat, 0, 0.06, -0.01, 0.06, -0.16, 0.12, 1.06, 1.02, 0.95);
+                addMesh(GEO.wingFairyLower, primaryMat, 0, -0.02, -0.02, 0.08, -0.16, -0.06, 0.9, 0.9, 0.95);
+                // Celestial golden orbital rings & floating stars
+                addMesh(GEO.ring, accentMat, 0.58, 0.18, 0.03, Math.PI / 2 - 0.18, 0.28, 0.22, 1.05, 1.05, 0.45);
+                addMesh(GEO.ring, glowMat, 0.42, -0.16, 0.02, Math.PI / 2 + 0.16, -0.22, -0.3, 0.62, 0.62, 0.35);
+                addMesh(GEO.pom, glowMat, 0.96, 0.5, 0.04, 0, 0, 0, 0.32, 0.32, 0.25);
+                addMesh(GEO.pom, accentMat, 0.52, -0.44, 0.03, 0, 0, 0, 0.24, 0.24, 0.2);
+                addMesh(GEO.pom, glowMat, 0.78, 0.08, 0.05, 0, 0, 0, 0.22, 0.22, 0.18);
+                break;
+              }
+              case 'tech': {
+                addMesh(GEO.wingTechPane, primaryMat, 0, 0.05, 0, 0.06, -0.14, 0.06, 1.02, 1.04, 1.0);
+                addMesh(GEO.wingTechPane, accentMat, 0.04, -0.14, -0.025, 0.06, -0.14, -0.42, 0.72, 0.72, 0.9);
+                // Holographic neon edge bars
+                addMesh(GEO.wingFairyRib, glowMat, 0, 0.08, 0.015, 0.06, -0.14, 0.14, 1.04, 1.0, 0.85);
+                addMesh(GEO.wingCrystalShard, glowMat, 0.28, 0.2, 0.022, 0.06, -0.14, 0.36, 0.85, 0.22, 0.75);
+                addMesh(GEO.wingCrystalShard, glowMat, 0.24, -0.04, 0.022, 0.06, -0.14, -0.22, 0.68, 0.2, 0.75);
+                addMesh(GEO.pom, glowMat, 0.12, 0.04, 0.025, 0, 0, 0, 0.34, 0.34, 0.3);
+                break;
+              }
+              case 'bat': {
+                addMesh(GEO.wingBatMembrane, primaryMat, 0, 0.04, 0, 0.06, -0.14, 0.12, 1.06, 1.08, 1.0);
+                addMesh(GEO.wingDragonArm, accentMat, 0, 0.04, 0.008, 0.06, -0.14, 0.08, 0.82, 0.82, 0.85);
+                addMesh(GEO.wingDragonSpoke, accentMat, -0.08, 0.0, 0.008, 0.06, -0.14, -0.08, 0.74, 0.82, 0.85);
+                addMesh(GEO.wingDragonSpoke, accentMat, -0.34, -0.12, 0.008, 0.06, -0.14, -0.32, 0.62, 0.62, 0.8);
+                // Subtle glowing crest gem
+                addMesh(GEO.dragonHorn, glowMat, 0.56, 0.42, 0.018, 0.16, 0, -0.4, 0.38, 0.48, 0.38);
+                break;
+              }
+              case 'cloud':
+              default: {
+                addMesh(GEO.pom, primaryMat, 0.14, 0.06, 0.01, 0, 0, 0, 1.35, 0.95, 0.85);
+                addMesh(GEO.wingPetal, primaryMat, 0.68, 0.24, -0.05, 0.14, 0.24, -0.28, 3.2, 1.38, 0.22);
+                addMesh(GEO.wingPetal, primaryMat, 0.44, 0.12, -0.04, 0.16, 0.24, -0.34, 2.55, 1.24, 0.22);
+                addMesh(GEO.wingPetal, accentMat, 0.34, -0.03, -0.05, 0.12, 0.2, -0.14, 2.05, 1.02, 0.2);
+                addMesh(GEO.wingPetal, primaryMat, 0.24, -0.15, -0.05, 0.08, 0.16, 0.16, 1.5, 0.78, 0.18);
+                addMesh(GEO.pom, glowMat, 0.28, 0.14, 0.01, 0, 0, 0, 0.46, 0.4, 0.32);
+                break;
+              }
+            }
+
+            target.add(side);
+          };
+
+          buildSingleWingSet(holder, false);
+          if (wingShape === 'double') {
+            buildSingleWingSet(holder, true);
+          }
+
+          // Shape silhouette modifiers
+          let sx = 1.0;
+          let sy = 1.0;
+          let sz = 1.0;
+          let rotY = 0;
+          let rotZ = 0;
+          if (wingShape === 'swept') {
+            sx = 1.1;
+            sy = 0.88;
+            rotY = -0.32;
+            rotZ = 0.22;
+          } else if (wingShape === 'wide') {
+            sx = 1.24;
+            sy = 1.06;
+            rotZ = -0.04;
+          } else if (wingShape === 'pointed') {
+            sx = 1.18;
+            sy = 1.26;
+            rotZ = 0.18;
+          } else if (wingShape === 'delicate') {
+            sx = 0.8;
+            sy = 0.84;
+          }
+          holder.scale.set(sx, sy, sz);
+          holder.rotation.set(0, k * rotY, k * rotZ);
+          wg.add(holder);
+        }
+      }
+
+      // Live material color, opacity, thermal override, and iridescent shimmer
       const isThermal = Boolean(opts.thermalWings);
-      rig.flightWingMat.color.setHex(isThermal ? 0xffe4b8 : 0xf4fbff);
-      rig.flightWingMat.emissive.setHex(isThermal ? 0xff7b39 : 0x8fd5ff);
+      if (isThermal) {
+        rig.flightWingMat.color.setHex(0xffe4b8);
+        rig.flightWingMat.emissive.setHex(0xff7b39);
+        rig.flightWingAccentMat.color.setHex(0xffc966);
+        rig.flightWingAccentMat.emissive.setHex(0xff6020);
+        rig.flightWingGlowMat.color.setHex(0xfff1c1);
+        rig.flightWingGlowMat.emissive.setHex(0xff5b2a);
+      } else {
+        rig.flightWingMat.color.set(col1Hex);
+        rig.flightWingMat.emissive.set(glowHex);
+        rig.flightWingAccentMat.color.set(col2Hex);
+        rig.flightWingAccentMat.emissive.set(glowHex);
+        rig.flightWingGlowMat.color.set(glowHex);
+        rig.flightWingGlowMat.emissive.set(glowHex);
+        if (wingIridescent) {
+          const shift = Math.sin(time * 2.4) * 0.085;
+          rig.flightWingMat.color.offsetHSL(shift, 0.08, 0.02);
+          rig.flightWingMat.emissive.offsetHSL(-shift * 1.4, 0.12, 0.04);
+          rig.flightWingGlowMat.emissive.offsetHSL(shift * 1.8, 0.1, 0.03);
+        }
+      }
+
+      const visWeight =
+        opts.forceShowWings || opts.cloudWings || isWingFlapping
+          ? 1
+          : Math.min(1, Math.max(ms.flyBlend, ms.glideBlend));
       rig.flightWingMat.emissiveIntensity = isThermal
         ? 0.72 + Math.sin(time * 9) * 0.18
-        : (0.45 + Math.sin(time * 6) * 0.12) *
-          (opts.cloudWings || isWingFlapping ? 1 : Math.min(1, ms.glideBlend));
-      const wingAlphaMul = opts.cloudWings || isWingFlapping ? 0.9 : 0.76 * ms.glideBlend;
-      rig.flightWingMat.opacity = Math.min(wingAlphaMul, opacity);
-      const wingFlap = isWingFlapping
-        ? Math.sin(time * 13.5 + bobOffset) * 0.72 - 0.05
-        : isGliding
-        ? Math.sin(time * 4.5 + bobOffset) * 0.14 - 0.12
-        : Math.sin(time * (isMoving ? 12.5 : 7.2) + bobOffset) * (isMoving ? 0.52 : 0.28);
-      rig.flightWingL.rotation.y = wingFlap;
-      rig.flightWingR.rotation.y = -wingFlap;
-      rig.flightWingL.rotation.z = Math.cos(time * (isWingFlapping ? 13.5 : 6) + bobOffset) * (isWingFlapping ? 0.22 : 0.08);
-      rig.flightWingR.rotation.z = -Math.cos(time * (isWingFlapping ? 13.5 : 6) + bobOffset) * (isWingFlapping ? 0.22 : 0.08);
+        : (0.42 + (wingIridescent ? 0.18 : 0) + Math.sin(time * 5.2) * 0.12) * visWeight;
+      rig.flightWingAccentMat.emissiveIntensity = (0.28 + Math.sin(time * 4.4 + 0.8) * 0.08) * visWeight;
+      rig.flightWingGlowMat.emissiveIntensity = (0.88 + Math.sin(time * 6.8) * 0.24) * visWeight;
+
+      const effectiveOpacity = Math.min(wingOpacity * (opts.forceShowWings || opts.cloudWings || isWingFlapping ? 1 : visWeight), opacity);
+      rig.flightWingMat.opacity = effectiveOpacity;
+      rig.flightWingAccentMat.opacity = Math.min(0.98, effectiveOpacity + 0.12);
+      rig.flightWingGlowMat.opacity = Math.min(0.96, effectiveOpacity + 0.16);
+
+      // Apply wingspan + Winx transform reveal scale
+      const revealMul = opts.wingRevealScale !== undefined ? THREE.MathUtils.clamp(opts.wingRevealScale, 0, 1.35) : 1;
+      rig.flightWingsGroup.scale.setScalar(wingSize * revealMul);
+
+      const isPreviewOnly = Boolean(opts.forceShowWings) && !isFlying && !isGliding && !isWingFlapping;
+      const swoopFold = isPreviewOnly
+        ? 0
+        : THREE.MathUtils.clamp(ms.moveBlend * 0.24 + Math.max(0, -jumpVy * 0.075), 0, 0.56);
+      const wingSweepY = isWingFlapping
+        ? Math.sin(ms.flyPhase) * 0.78 - 0.16
+        : isPreviewOnly
+        ? Math.sin(time * 2.2) * 0.11 - 0.08
+        : isGliding && !isFlying
+        ? Math.sin(time * 6.5 + bobOffset) * 0.09 - 0.22 - swoopFold * 0.45
+        : Math.sin(ms.flyPhase) * (isMoving ? 0.34 : 0.28) - swoopFold;
+      const wingDihedralZ = isWingFlapping
+        ? Math.cos(ms.flyPhase) * 0.28 + 0.08
+        : isPreviewOnly
+        ? Math.cos(time * 2.2) * 0.05 + 0.08
+        : isGliding && !isFlying
+        ? 0.14 + Math.sin(time * 6.5 + bobOffset) * 0.04
+        : Math.cos(ms.flyPhase) * (isMoving ? 0.16 : 0.12) + 0.06;
+
+      rig.flightWingL.rotation.set(0.12 + swoopFold * 0.28, wingSweepY, wingDihedralZ);
+      rig.flightWingR.rotation.set(0.12 + swoopFold * 0.28, -wingSweepY, -wingDihedralZ);
     }
   }
 
@@ -6281,7 +8727,7 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     orb.visible = hasAura;
     if (hasAura) {
       const a = time * 2.1 + (i * Math.PI * 2) / rig.auraOrbs.length;
-      orb.position.set(Math.cos(a) * 0.62, 0.52 + Math.sin(a * 1.5) * 0.2, Math.sin(a) * 0.62);
+      orb.position.set(Math.cos(a) * 0.56, rig.auraCenterY + Math.sin(a * 1.5) * 0.24, Math.sin(a) * 0.56);
       (orb.material as THREE.MeshBasicMaterial).color.setHex(auraHex);
     }
   }
@@ -6312,6 +8758,7 @@ export interface CompanionRig {
 export function createCompanionRig(): CompanionRig {
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
+  bodyGroup.rotation.order = 'YXZ';
   root.add(bodyGroup);
   const shadowMat = new THREE.MeshBasicMaterial({
     map: getSoftShadowTexture(),

@@ -7,6 +7,7 @@
 
 import * as THREE from 'three';
 import { PlayerLook, shadeColor } from './engine';
+import { isHumanSpecies, isFemaleHumanSpecies } from './constants';
 
 export type CoatFinishKind = 'plush' | 'velvet' | 'pearl' | 'silk';
 export type FabricKind = 'knit' | 'cotton' | 'denim' | 'brocade' | 'fleece' | 'leather';
@@ -185,31 +186,31 @@ export function getOrCreateIrisTexture(
     ctx.arc(cx, cy, R, 0, Math.PI * 2);
     ctx.clip();
 
-    // Rich vertical + jewel iris base gradient
+    // Rich multi-stop Nintendo/Pokemon jewel iris gradient
     const baseGrad = ctx.createLinearGradient(cx, cy - R, cx, cy + R);
-    baseGrad.addColorStop(0.0, mixHex(effIris, '#120920', 0.68));
-    baseGrad.addColorStop(0.36, mixHex(effIris, '#26143d', 0.16));
-    baseGrad.addColorStop(0.68, effIris);
-    baseGrad.addColorStop(0.9, mixHex(effIris, '#ffffff', 0.52));
-    baseGrad.addColorStop(1.0, mixHex(effIris, '#1d102c', 0.25));
+    baseGrad.addColorStop(0.0, mixHex(effIris, '#0c0518', 0.76));
+    baseGrad.addColorStop(0.32, mixHex(effIris, '#1e0f36', 0.24));
+    baseGrad.addColorStop(0.64, effIris);
+    baseGrad.addColorStop(0.88, mixHex(effIris, '#fff8ff', 0.6));
+    baseGrad.addColorStop(1.0, mixHex(effIris, '#180c28', 0.3));
     ctx.fillStyle = baseGrad;
     ctx.fillRect(0, 0, size, size);
 
-    // Subtle radial stroma fiber striations + layered inner glow wisps
-    const fiberCount = compact ? 38 : 64;
+    // High-density iris stroma fiber striations + prismatic gemstone shimmer rays
+    const fiberCount = compact ? 64 : 120;
     const rnd = seededRand(eyeStyle * 97 + irisHex.length * 31 + sp.charCodeAt(0));
     for (let i = 0; i < fiberCount; i++) {
-      const a = (i / fiberCount) * Math.PI * 2 + (rnd() - 0.5) * 0.05;
-      const rIn = R * (0.28 + rnd() * 0.08);
-      const rOut = R * (0.85 + rnd() * 0.11);
+      const a = (i / fiberCount) * Math.PI * 2 + (rnd() - 0.5) * 0.036;
+      const rIn = R * (0.22 + rnd() * 0.08);
+      const rOut = R * (0.88 + rnd() * 0.1);
       ctx.strokeStyle =
-        i % 3 === 0
-          ? mixHex(effIris, '#fff6d6', 0.44)
-          : i % 2 === 0
-          ? mixHex(effIris, '#ffffff', 0.34)
-          : mixHex(effIris, '#160c26', 0.46);
-      ctx.globalAlpha = 0.24 + rnd() * 0.24;
-      ctx.lineWidth = (1.0 + rnd() * 1.4) * S;
+        i % 5 === 0
+          ? mixHex(effIris, '#fff8dc', 0.62)
+          : i % 3 === 0
+          ? mixHex(effIris, '#ffffff', 0.44)
+          : mixHex(effIris, '#0e061c', 0.58);
+      ctx.globalAlpha = 0.28 + rnd() * 0.34;
+      ctx.lineWidth = (0.75 + rnd() * 1.15) * S;
       ctx.beginPath();
       ctx.moveTo(cx + Math.cos(a) * rIn, cy + Math.sin(a) * rIn);
       ctx.lineTo(cx + Math.cos(a) * rOut, cy + Math.sin(a) * rOut);
@@ -218,30 +219,30 @@ export function getOrCreateIrisTexture(
     ctx.globalAlpha = 1;
 
     // Warm jewel pupillary collarette ring framing the pupil
-    const collarette = ctx.createRadialGradient(cx, cy, R * 0.36, cx, cy, R * 0.62);
-    collarette.addColorStop(0, 'rgba(255, 240, 200, 0)');
-    collarette.addColorStop(0.55, 'rgba(255, 232, 184, 0.36)');
-    collarette.addColorStop(1, 'rgba(255, 232, 184, 0)');
+    const collarette = ctx.createRadialGradient(cx, cy, R * 0.32, cx, cy, R * 0.66);
+    collarette.addColorStop(0, 'rgba(255, 242, 204, 0)');
+    collarette.addColorStop(0.55, 'rgba(255, 236, 188, 0.52)');
+    collarette.addColorStop(1, 'rgba(255, 236, 188, 0)');
     ctx.fillStyle = collarette;
     ctx.beginPath();
-    ctx.arc(cx, cy, R * 0.64, 0, Math.PI * 2);
+    ctx.arc(cx, cy, R * 0.68, 0, Math.PI * 2);
     ctx.fill();
 
-    // Luminous lower iris caustic bounce crescent
-    const glowGrad = ctx.createRadialGradient(cx, cy + R * 0.44, R * 0.06, cx, cy + R * 0.32, R * 0.86);
-    glowGrad.addColorStop(0, 'rgba(255, 255, 255, 0.62)');
-    glowGrad.addColorStop(0.45, 'rgba(255, 245, 255, 0.24)');
+    // Luminous lower iris caustic bounce crescent (signature Nintendo/anime eye glow)
+    const glowGrad = ctx.createRadialGradient(cx, cy + R * 0.45, R * 0.05, cx, cy + R * 0.32, R * 0.88);
+    glowGrad.addColorStop(0, 'rgba(255, 255, 255, 0.84)');
+    glowGrad.addColorStop(0.42, 'rgba(255, 248, 255, 0.38)');
     glowGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
     ctx.fillStyle = glowGrad;
     ctx.beginPath();
-    ctx.arc(cx, cy, R * 0.9, 0.22, Math.PI - 0.22);
+    ctx.arc(cx, cy, R * 0.9, 0.16, Math.PI - 0.16);
     ctx.fill();
 
-    // Limbal dark ring depth around iris circumference
-    const limbal = ctx.createRadialGradient(cx, cy, R * 0.66, cx, cy, R);
-    limbal.addColorStop(0, 'rgba(18, 8, 30, 0)');
-    limbal.addColorStop(0.82, 'rgba(18, 8, 30, 0.3)');
-    limbal.addColorStop(1, 'rgba(12, 5, 22, 0.88)');
+    // Crisp outer limbal dark ring for unmistakable iris silhouette pop
+    const limbal = ctx.createRadialGradient(cx, cy, R * 0.62, cx, cy, R);
+    limbal.addColorStop(0, 'rgba(14, 6, 26, 0)');
+    limbal.addColorStop(0.76, 'rgba(14, 6, 26, 0.42)');
+    limbal.addColorStop(1, 'rgba(8, 3, 18, 0.96)');
     ctx.fillStyle = limbal;
     ctx.beginPath();
     ctx.arc(cx, cy, R, 0, Math.PI * 2);
@@ -309,19 +310,20 @@ export function getOrCreateIrisTexture(
       ctx.fill();
     }
 
-    // Soft upper eyelid ambient occlusion shadow across top 30%
-    const topShadow = ctx.createLinearGradient(0, cy - R, 0, cy - R * 0.08);
-    topShadow.addColorStop(0, 'rgba(18, 10, 32, 0.62)');
+    // Crisp upper eyelid ambient occlusion shadow across top 34%
+    const topShadow = ctx.createLinearGradient(0, cy - R, 0, cy - R * 0.04);
+    topShadow.addColorStop(0, 'rgba(14, 6, 28, 0.72)');
+    topShadow.addColorStop(0.55, 'rgba(18, 10, 32, 0.28)');
     topShadow.addColorStop(1, 'rgba(18, 10, 32, 0)');
     ctx.fillStyle = topShadow;
     ctx.fillRect(0, 0, size, size);
 
     // Subtle upper cornea sky-arc sheen
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
-    ctx.lineWidth = 2.0 * S;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
+    ctx.lineWidth = 2.2 * S;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.arc(cx, cy, R * 0.78, Math.PI * 1.18, Math.PI * 1.56);
+    ctx.arc(cx, cy, R * 0.78, Math.PI * 1.16, Math.PI * 1.58);
     ctx.stroke();
 
     // Multi-point crystal specular catchlights
@@ -478,9 +480,11 @@ export function getOrCreateFaceTexture(
       ctx.fill();
     };
 
-    const ey = sp === 'frog' ? cy + 3 * S : cy + 1.0 * S;
-    const eyeSpan = sp === 'axolotl' ? 23.0 * S : sp === 'owl' ? 19.5 * S : 21.5 * S;
-    const cheekX = eyeSpan + 8.5 * S;
+    const isHuman = isHumanSpecies(sp);
+    const isFemale = isFemaleHumanSpecies(sp);
+    const ey = sp === 'frog' ? cy + 3 * S : isHuman ? cy + 1.0 * S : cy + 1.0 * S;
+    const eyeSpan = sp === 'axolotl' ? 23.0 * S : sp === 'owl' ? 19.5 * S : isHuman ? 19.6 * S : 21.5 * S;
+    const cheekX = isHuman ? eyeSpan + 6.8 * S : eyeSpan + 8.5 * S;
 
     // Freckles, beauty decals & star cheek accents
     if (pat === 4 || look.face === 4 || faceDecal === 'freckles') {
@@ -558,7 +562,7 @@ export function getOrCreateFaceTexture(
       }
     }
 
-    // Soft airbrushed radial blush gradients nestled beneath outer eye corners
+    // Soft airbrushed radial blush gradients nestled beneath outer eye corners (refined subtle flush on humans)
     const effCheeks = look.face === 3 ? 2 : cheeks;
     if (effCheeks !== 4) {
       const rgb =
@@ -568,21 +572,26 @@ export function getOrCreateFaceTexture(
           ? '255, 76, 134'
           : effCheeks === 3
           ? '255, 125, 178'
+          : isHuman
+          ? '242, 136, 124'
           : '255, 142, 138';
-      const peakA = effCheeks === 2 ? 0.65 : 0.48;
+      const humanBlushMult = isHuman ? (cheeks === 0 && look.face !== 3 ? (isFemale ? 0.38 : 0.14) : 0.68) : 1;
+      const peakA = (effCheeks === 2 ? 0.65 : 0.48) * humanBlushMult;
+      const blushRad = (isHuman ? 6.0 : 7.6) * S;
       for (const k of [-1, 1]) {
         const bx = cx + k * cheekX;
-        const by = ey + 10.8 * S;
+        const by = ey + (isHuman ? 9.4 : 10.8) * S;
         ctx.save();
         ctx.translate(bx, by);
-        ctx.scale(1.5, 0.88);
-        const grad = ctx.createRadialGradient(0, 0, 0.5 * S, 0, 0, 7.6 * S);
+        if (isHuman) ctx.rotate(-k * 0.14);
+        ctx.scale(1.5, 0.86);
+        const grad = ctx.createRadialGradient(0, 0, 0.5 * S, 0, 0, blushRad);
         grad.addColorStop(0, `rgba(${rgb}, ${peakA})`);
-        grad.addColorStop(0.55, `rgba(${rgb}, ${peakA * 0.45})`);
+        grad.addColorStop(0.55, `rgba(${rgb}, ${peakA * 0.42})`);
         grad.addColorStop(1, `rgba(${rgb}, 0)`);
         ctx.fillStyle = grad;
         ctx.beginPath();
-        ctx.arc(0, 0, 7.6 * S, 0, Math.PI * 2);
+        ctx.arc(0, 0, blushRad, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
 
@@ -646,14 +655,15 @@ export function getOrCreateFaceTexture(
         // Angela 2 Eyeshadow halo behind the upper eyelid (rendered on skin shell!)
         if (eyeshadow !== 'none' && !isBlinking) {
           ctx.save();
-          const lidY = ey - 3.6 * S;
+          const lidY = ey - (isHuman ? 2.8 : 3.6) * S;
+          const esScale = isHuman ? 0.78 : 1;
           const esGrad = ctx.createRadialGradient(
-            ex + k * 1.5 * S,
+            ex + k * 1.5 * S * esScale,
             lidY,
-            2 * S,
-            ex + k * 1.5 * S,
+            2 * S * esScale,
+            ex + k * 1.5 * S * esScale,
             lidY - 1.2 * S,
-            14.2 * S
+            14.2 * S * esScale
           );
           if (eyeshadow === 'smoky') {
             esGrad.addColorStop(0, mixHex(eyeshadowCol, '#1d1028', 0.55));
@@ -672,17 +682,17 @@ export function getOrCreateFaceTexture(
           ctx.fillStyle = esGrad;
           ctx.beginPath();
           if (eyeshadow === 'pastel_wing') {
-            ctx.ellipse(ex + k * 3.0 * S, lidY - 1.2 * S, 14.0 * S, 9.2 * S, -k * 0.24, 0, Math.PI * 2);
+            ctx.ellipse(ex + k * 2.6 * S * esScale, lidY - 1.0 * S, 13.5 * S * esScale, 8.6 * S * esScale, -k * 0.24, 0, Math.PI * 2);
           } else {
-            ctx.ellipse(ex + k * 0.8 * S, lidY - 1.0 * S, 13.0 * S, 8.8 * S, 0, 0, Math.PI * 2);
+            ctx.ellipse(ex + k * 0.7 * S * esScale, lidY - 0.8 * S, 12.6 * S * esScale, 8.2 * S * esScale, 0, 0, Math.PI * 2);
           }
           ctx.fill();
           if (eyeshadow === 'starlit' || eyeshadow === 'shimmer') {
             ctx.globalAlpha = 0.9;
             ctx.fillStyle = '#ffffff';
-            drawStarPath(ctx, ex - k * 2.2 * S, ey - 10.6 * S, 1.9 * S, 0.7 * S, 4);
+            drawStarPath(ctx, ex - k * 2.0 * S * esScale, ey - 9.8 * S * esScale, 1.8 * S, 0.7 * S, 4);
             ctx.fill();
-            drawStarPath(ctx, ex + k * 5.2 * S, ey - 9.4 * S, 1.5 * S, 0.55 * S, 4);
+            drawStarPath(ctx, ex + k * 4.8 * S * esScale, ey - 8.6 * S * esScale, 1.4 * S, 0.55 * S, 4);
             ctx.fill();
           }
           ctx.restore();
@@ -1154,7 +1164,17 @@ export function getOrCreateHeadTexture(look: PlayerLook, bloomQ: number): THREE.
     }
 
     // Species facial fur masks rendered seamlessly onto plush head geometry
-    if (sp === 'owl') {
+    if (isHumanSpecies(sp)) {
+      const isFemale = isFemaleHumanSpecies(sp);
+      const warmTint = mixHex(coatHex, '#f5918a', isFemale ? 0.30 : 0.16);
+      const softGlow = mixHex(coatHex, '#fff8f4', 0.22);
+      // Warm gentle subsurface cheek tint & clean forehead/chin glow (no muddy brown jaw contour!)
+      furOval(-22, 10.5, 13, 7.5, warmTint, isFemale ? 0.26 : 0.12, 0.08, 0.28);
+      furOval(22, 10.5, 13, 7.5, warmTint, isFemale ? 0.26 : 0.12, -0.08, 0.28);
+      furOval(0, -14, 17, 8, softGlow, 0.20, 0, 0.35);
+      furOval(0, 3, 5.2, 9.0, softGlow, 0.18, 0, 0.32);
+      furOval(0, 26, 8.5, 5.0, softGlow, 0.14, 0, 0.35);
+    } else if (sp === 'owl') {
       furOval(-19.5, -1, 25, 24, c2Eff, 0.98, 0, 0.78);
       furOval(19.5, -1, 25, 24, c2Eff, 0.98, 0, 0.78);
       ctx.save();
@@ -1293,7 +1313,15 @@ export function getOrCreateBodyTexture(look: PlayerLook, bloomQ: number): THREE.
     };
 
     // Species coat micro-patterns
-    if (sp === 'owl') {
+    if (isHumanSpecies(sp)) {
+      // Subtle collarbone glow & warm shoulder shading for anime human skin
+      const collarGrad = ctx.createLinearGradient(0, size * 0.08, 0, size * 0.34);
+      collarGrad.addColorStop(0, mixHex(coatHex, '#3b2420', 0.08));
+      collarGrad.addColorStop(0.55, mixHex(coatHex, '#ffffff', 0.08));
+      collarGrad.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = collarGrad;
+      ctx.fillRect(0, 0, size, size * 0.36);
+    } else if (sp === 'owl') {
       ctx.strokeStyle = mixHex(coatHex, '#4a352a', 0.24);
       ctx.lineWidth = 2.0 * S;
       for (let row = 0; row < 5; row++) {
@@ -1579,8 +1607,8 @@ export function getHairSurfaceMaps(): {
   roughnessMap: THREE.CanvasTexture;
 } {
   if (hairMapsCache) return hairMapsCache;
-  const size = isCompactMochiDevice() ? 128 : 256;
-  const S = size / 256;
+  const size = isCompactMochiDevice() ? 256 : 512;
+  const S = size / 512;
 
   const aCan = document.createElement('canvas');
   const bCan = document.createElement('canvas');
@@ -1593,46 +1621,90 @@ export function getHairSurfaceMaps(): {
   const rnd = seededRand(90210);
 
   if (aCtx && bCtx && rCtx) {
-    // Clean silky root-to-tip sheen without pole pinching streaks
+    // Rich root-to-tip ambient occlusion & luminous mid-shaft gradient (no baked fake stripe!)
     const aGrad = aCtx.createLinearGradient(0, 0, 0, size);
-    aGrad.addColorStop(0.0, '#f4f0f8');
-    aGrad.addColorStop(0.32, '#fdfcfe');
-    aGrad.addColorStop(0.5, '#ffffff');
-    aGrad.addColorStop(0.8, '#faf8fc');
-    aGrad.addColorStop(1.0, '#f0ecf5');
+    aGrad.addColorStop(0.0, '#bdb5c6');
+    aGrad.addColorStop(0.14, '#e6e1eb');
+    aGrad.addColorStop(0.45, '#fcfafd');
+    aGrad.addColorStop(0.82, '#f1edf5');
+    aGrad.addColorStop(1.0, '#d8d0e0');
     aCtx.fillStyle = aGrad;
     aCtx.fillRect(0, 0, size, size);
 
-    bCtx.fillStyle = '#808080';
+    // Mid-gray bump baseline for sculpted ridges & deep valleys
+    bCtx.fillStyle = '#787878';
     bCtx.fillRect(0, 0, size, size);
 
+    // Roughness baseline: silky keratin fibers (0.28..0.52) with matte roots
     const rGrad = rCtx.createLinearGradient(0, 0, 0, size);
-    rGrad.addColorStop(0.0, '#aa9fb2');
-    rGrad.addColorStop(0.32, '#625e6b');
-    rGrad.addColorStop(0.45, '#46424d');
-    rGrad.addColorStop(0.62, '#6f6b78');
-    rGrad.addColorStop(1.0, '#9e97a6');
+    rGrad.addColorStop(0.0, '#969696');
+    rGrad.addColorStop(0.22, '#626262');
+    rGrad.addColorStop(0.75, '#545454');
+    rGrad.addColorStop(1.0, '#727272');
     rCtx.fillStyle = rGrad;
     rCtx.fillRect(0, 0, size, size);
 
-    // Crisp multi-tonal silky hair strand grooves + anisotropic highlight ridges
-    const strandCount = Math.round(112 * S);
-    for (let i = 0; i < strandCount; i++) {
-      const x = rnd() * size;
-      const w = (0.85 + rnd() * 1.1) * S;
-      const bright = rnd() > 0.44;
-      const sGrad = aCtx.createLinearGradient(0, 0, 0, size);
-      const peak = bright ? 'rgba(255,255,255,0.18)' : 'rgba(95,78,118,0.06)';
-      sGrad.addColorStop(0, 'rgba(255,255,255,0)');
-      sGrad.addColorStop(0.18, peak);
-      sGrad.addColorStop(0.82, peak);
-      sGrad.addColorStop(1, 'rgba(255,255,255,0)');
-      aCtx.fillStyle = sGrad;
-      aCtx.fillRect(x, 0, w, size);
+    // Layer 1: Gentle tonal clump modulation (silky smooth, zero choppy dark stripes!)
+    const clumpCount = 12;
+    for (let c = 0; c < clumpCount; c++) {
+      const cx0 = (c / clumpCount) * size;
+      const cw = size / clumpCount;
+      const cGrad = aCtx.createLinearGradient(cx0, 0, cx0 + cw, 0);
+      cGrad.addColorStop(0.0, 'rgba(38, 30, 46, 0.08)');
+      cGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.08)');
+      cGrad.addColorStop(1.0, 'rgba(38, 30, 46, 0.08)');
+      aCtx.fillStyle = cGrad;
+      aCtx.fillRect(cx0, 0, cw, size);
 
-      const bv = bright ? 152 : 108;
-      bCtx.fillStyle = `rgba(${bv},${bv},${bv},0.28)`;
-      bCtx.fillRect(x, size * 0.08, w, size * 0.84);
+      const bClump = bCtx.createLinearGradient(cx0, 0, cx0 + cw, 0);
+      bClump.addColorStop(0.0, 'rgba(84, 84, 84, 0.24)');
+      bClump.addColorStop(0.5, 'rgba(182, 182, 182, 0.22)');
+      bClump.addColorStop(1.0, 'rgba(84, 84, 84, 0.24)');
+      bCtx.fillStyle = bClump;
+      bCtx.fillRect(cx0, 0, cw, size);
+
+      const rClump = rCtx.createLinearGradient(cx0, 0, cx0 + cw, 0);
+      rClump.addColorStop(0.0, 'rgba(145, 145, 145, 0.22)');
+      rClump.addColorStop(0.5, 'rgba(78, 78, 78, 0.20)');
+      rClump.addColorStop(1.0, 'rgba(145, 145, 145, 0.22)');
+      rCtx.fillStyle = rClump;
+      rCtx.fillRect(cx0, 0, cw, size);
+    }
+
+    // Layer 2 & 3: Silky fine softly waving individual hair fibers (refined subtle contrast)
+    const fiberCount = Math.round(380 * S);
+    for (let i = 0; i < fiberCount; i++) {
+      const x0 = rnd() * size;
+      const sway1 = (rnd() - 0.5) * 9 * S;
+      const sway2 = (rnd() - 0.5) * 10 * S;
+      const tier = rnd();
+      const lw = (tier > 0.72 ? 0.6 + rnd() * 0.65 : 0.85 + rnd() * 1.45) * S;
+
+      const drawFiber = (ctx: CanvasRenderingContext2D, stroke: string, width: number) => {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = width;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(x0, 0);
+        ctx.bezierCurveTo(x0 + sway1, size * 0.33, x0 + sway2, size * 0.66, x0 + sway1 * 0.25, size);
+        ctx.stroke();
+      };
+
+      if (tier < 0.26) {
+        drawFiber(aCtx, `rgba(42,34,50,${0.08 + rnd() * 0.06})`, lw * 1.05);
+        drawFiber(bCtx, `rgba(88,88,88,${0.22 + rnd() * 0.12})`, lw);
+        drawFiber(rCtx, 'rgba(148,148,148,0.22)', lw);
+      } else if (tier < 0.78) {
+        const shade = Math.round(220 + rnd() * 32);
+        drawFiber(aCtx, `rgba(${shade},${shade},${shade},${0.10 + rnd() * 0.08})`, lw);
+        const bv = Math.round(145 + rnd() * 42);
+        drawFiber(bCtx, `rgba(${bv},${bv},${bv},0.26)`, lw);
+        drawFiber(rCtx, 'rgba(90,90,90,0.22)', lw);
+      } else {
+        drawFiber(aCtx, `rgba(255,255,255,${0.20 + rnd() * 0.16})`, lw * 0.8);
+        drawFiber(bCtx, 'rgba(210,210,210,0.34)', lw * 0.85);
+        drawFiber(rCtx, 'rgba(58,58,58,0.36)', lw * 0.9);
+      }
     }
   }
 
@@ -1871,12 +1943,90 @@ export function getPatternedFabricMaps(
       for (let i = 0; i < size; i += 24) {
         ctx.fillRect(i, 0, 10, size);
       }
+    } else if (pat === 'floral') {
+      for (let y = 20; y < size; y += 44) {
+        for (let x = 20; x < size; x += 44) {
+          const fx = (y / 44) % 2 === 0 ? x : (x + 22) % size;
+          ctx.fillStyle = 'rgba(255, 245, 250, 0.82)';
+          for (let p = 0; p < 5; p++) {
+            const a = (p / 5) * Math.PI * 2;
+            ctx.beginPath();
+            ctx.ellipse(fx + Math.cos(a) * 7, y + Math.sin(a) * 7, 5, 3.5, a, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.fillStyle = 'rgba(255, 215, 110, 0.9)';
+          ctx.beginPath();
+          ctx.arc(fx, y, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    } else if (pat === 'damask') {
+      ctx.strokeStyle = 'rgba(255, 244, 210, 0.62)';
+      ctx.lineWidth = 2.2;
+      for (let y = 0; y <= size; y += 64) {
+        for (let x = 0; x <= size; x += 64) {
+          ctx.beginPath();
+          ctx.moveTo(x + 32, y + 8);
+          ctx.quadraticCurveTo(x + 56, y + 32, x + 32, y + 56);
+          ctx.quadraticCurveTo(x + 8, y + 32, x + 32, y + 8);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(x + 32, y + 32, 8, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+    } else if (pat === 'galaxy') {
+      const g = ctx.createRadialGradient(size * 0.45, size * 0.45, 8, size * 0.5, size * 0.5, size * 0.65);
+      g.addColorStop(0, 'rgba(195, 160, 255, 0.48)');
+      g.addColorStop(0.5, 'rgba(120, 215, 255, 0.30)');
+      g.addColorStop(1, 'rgba(30, 18, 56, 0.18)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, size, size);
+      const grnd = seededRand(4411);
+      for (let s = 0; s < 38; s++) {
+        ctx.fillStyle = `rgba(255,252,228,${0.45 + grnd() * 0.5})`;
+        ctx.beginPath();
+        ctx.arc(grnd() * size, grnd() * size, 0.9 + grnd() * 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (pat === 'chevron') {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.62)';
+      ctx.lineWidth = 6;
+      for (let y = -16; y <= size + 16; y += 28) {
+        ctx.beginPath();
+        for (let x = 0; x <= size; x += 32) {
+          const py = (x / 32) % 2 === 0 ? y : y + 14;
+          if (x === 0) ctx.moveTo(x, py);
+          else ctx.lineTo(x, py);
+        }
+        ctx.stroke();
+      }
+    } else if (pat === 'lace') {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+      ctx.lineWidth = 1.6;
+      for (let y = 0; y < size; y += 24) {
+        for (let x = 0; x < size; x += 24) {
+          ctx.beginPath();
+          ctx.arc(x + 12, y + 12, 9, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(x + 12, y + 12, 3, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+    } else if (pat === 'checkered') {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+      for (let y = 0; y < size; y += 32) {
+        for (let x = 0; x < size; x += 32) {
+          if (((x + y) / 32) % 2 === 0) ctx.fillRect(x, y, 32, 32);
+        }
+      }
     }
   }
 
   const map = finalizeTex(canvas, THREE.SRGBColorSpace, true);
   map.repeat.set(2, 2);
-  if (patternedFabricMapsCache.size >= 24) {
+  if (patternedFabricMapsCache.size >= 40) {
     const firstKey = patternedFabricMapsCache.keys().next().value;
     if (firstKey !== undefined) {
       patternedFabricMapsCache.get(firstKey)?.map.dispose();

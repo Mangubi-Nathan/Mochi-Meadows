@@ -366,6 +366,9 @@ class AudioManager {
   private lastPopAtMs: number = 0;
   private lastSpeechAtMs: number = 0;
   private lastChimeAtMs: number = 0;
+  private lastFootstepMs: number = 0;
+  private lastLandMs: number = 0;
+  private lastComboChimeMs: number = 0;
   private hardwareUnlocked: boolean = false;
   private resumeInFlight: Promise<void> | null = null;
   private gestureResumeBound: boolean = false;
@@ -1240,13 +1243,16 @@ class AudioManager {
       const ovEnd = Math.max(st + 0.025, st + safeD * 0.45);
       overtone.type = 'sine';
       overtone.frequency.setValueAtTime(this.safeFreq(f * 2), st);
-      og.gain.setValueAtTime(Math.max(0.00015, amp * 0.2), st);
+      og.gain.setValueAtTime(Math.max(0.00015, amp * 0.22), st);
       og.gain.exponentialRampToValueAtTime(0.0001, ovEnd);
       overtone.connect(og);
       og.connect(out);
       this.trackLiveVoice(nodes, overtone, [og]);
       overtone.start(st);
       overtone.stop(ovEnd + 0.03);
+    }
+    if (this.isFullOrchestraRender(nodes) && this.canAllocateVoice(nodes, 'ornament')) {
+      this.toneWith(nodes, 'sine', f * 1.5, st, Math.max(0.04, safeD * 0.35), amp * 0.075, 0.012, stage === 'L' ? 'R' : 'L', 'ornament');
     }
   }
 
@@ -1350,6 +1356,9 @@ class AudioManager {
 
     if (this.isFullOrchestraRender(nodes)) {
       this.toneWith(nodes, 'sine', f * 2, st, safeD * 0.45, amp * 0.28, 0.004, stage, 'ornament');
+      if (this.canAllocateVoice(nodes, 'ornament')) {
+        this.toneWith(nodes, 'sine', f * 3, st + 0.008, safeD * 0.26, amp * 0.08, 0.004, stage === 'R' ? 'WL' : 'WR', 'ornament');
+      }
     }
   }
 
@@ -1607,7 +1616,7 @@ class AudioManager {
         const o2 = nodes.ctx.createOscillator();
         o2.type = 'sawtooth';
         o2.frequency.setValueAtTime(f, st);
-        o2.detune.setValueAtTime(6.5, st);
+        o2.detune.setValueAtTime(6.8, st);
         o2.connect(lp);
         this.trackLiveVoice(nodes, o2, i === notes.length - 1 ? [lp, g] : []);
         o2.start(st);
@@ -4262,6 +4271,189 @@ class AudioManager {
     if (this.customTracks.length === 0) return;
     this.customIndex = (this.customIndex + 1) % this.customTracks.length;
     this.playCustomTrack();
+  }
+
+  public playFootstep(
+    surface: 'grass' | 'stone' | 'sand' | 'snow' | 'water' | 'wood' | 'crystal',
+    isSprinting: boolean
+  ) {
+    const nowMs = performance.now();
+    const minGap = isSprinting ? 140 : 210;
+    if (nowMs - this.lastFootstepMs < minGap) return;
+    this.lastFootstepMs = nowMs;
+    const nodes = this.getRunningLiveNodes();
+    if (!nodes || !this.canAllocateVoice(nodes, 'ornament')) return;
+    const st = nodes.ctx.currentTime + 0.004;
+    const vol = (isSprinting ? 0.036 : 0.025) * (0.9 + Math.random() * 0.2);
+
+    if (surface === 'water') {
+      const nSrc = nodes.ctx.createBufferSource();
+      const bp = nodes.ctx.createBiquadFilter();
+      const g = nodes.ctx.createGain();
+      nSrc.buffer = nodes.noiseBuffer;
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(860 + Math.random() * 280, st);
+      bp.Q.setValueAtTime(2.2, st);
+      g.gain.setValueAtTime(0.0001, st);
+      g.gain.linearRampToValueAtTime(vol * 1.15, st + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, st + 0.14);
+      nSrc.connect(bp);
+      bp.connect(g);
+      g.connect(nodes.dryBus);
+      this.trackLiveVoice(nodes, nSrc, [bp, g]);
+      nSrc.start(st);
+      nSrc.stop(st + 0.16);
+      return;
+    }
+
+    if (surface === 'snow' || surface === 'sand') {
+      const nSrc = nodes.ctx.createBufferSource();
+      const bp = nodes.ctx.createBiquadFilter();
+      const g = nodes.ctx.createGain();
+      nSrc.buffer = nodes.noiseBuffer;
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(surface === 'snow' ? 2350 + Math.random() * 400 : 1450 + Math.random() * 320, st);
+      bp.Q.setValueAtTime(surface === 'snow' ? 1.8 : 1.4, st);
+      g.gain.setValueAtTime(0.0001, st);
+      g.gain.linearRampToValueAtTime(vol * 0.95, st + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, st + 0.085);
+      nSrc.connect(bp);
+      bp.connect(g);
+      g.connect(nodes.dryBus);
+      this.trackLiveVoice(nodes, nSrc, [bp, g]);
+      nSrc.start(st);
+      nSrc.stop(st + 0.105);
+      return;
+    }
+
+    if (surface === 'crystal') {
+      const pitch = 1120 + Math.random() * 260;
+      this.toneWith(nodes, 'sine', pitch, st, 0.11, vol * 0.72, 0.004, 'C', 'ornament');
+      return;
+    }
+
+    // Soft padded tap for grass / stone / wood
+    const o = nodes.ctx.createOscillator();
+    const g = nodes.ctx.createGain();
+    const baseHz = surface === 'stone' ? 195 : surface === 'wood' ? 165 : 132;
+    const f0 = baseHz * (0.92 + Math.random() * 0.16);
+    o.type = surface === 'stone' ? 'triangle' : 'sine';
+    o.frequency.setValueAtTime(f0 * 1.45, st);
+    o.frequency.exponentialRampToValueAtTime(Math.max(45, f0 * 0.68), st + 0.045);
+    g.gain.setValueAtTime(0.0001, st);
+    g.gain.linearRampToValueAtTime(vol, st + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0001, st + 0.055);
+    o.connect(g);
+    g.connect(nodes.dryBus);
+    this.trackLiveVoice(nodes, o, [g]);
+    o.start(st);
+    o.stop(st + 0.07);
+  }
+
+  public playJump(isDouble: boolean, isSky: boolean = false) {
+    this.init();
+    const nodes = this.getRunningLiveNodes();
+    if (!nodes || !this.canAllocateVoice(nodes, 'normal')) return;
+    const st = nodes.ctx.currentTime + 0.004;
+    const o = nodes.ctx.createOscillator();
+    const g = nodes.ctx.createGain();
+    const fStart = isSky ? 340 : isDouble ? 320 : 230;
+    const fEnd = isSky ? 680 : isDouble ? 620 : 450;
+    o.type = isDouble || isSky ? 'triangle' : 'sine';
+    o.frequency.setValueAtTime(fStart, st);
+    o.frequency.exponentialRampToValueAtTime(fEnd, st + 0.13);
+    g.gain.setValueAtTime(0.0001, st);
+    g.gain.linearRampToValueAtTime(0.055, st + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, st + 0.16);
+    o.connect(g);
+    g.connect(nodes.dryBus);
+    this.trackLiveVoice(nodes, o, [g]);
+    o.start(st);
+    o.stop(st + 0.18);
+    if (isDouble || isSky) {
+      this.toneWith(nodes, 'sine', fEnd * 1.5, st + 0.03, 0.15, 0.025, 0.006, 'C', 'ornament');
+    }
+  }
+
+  public playLand(impactVel: number, inWater: boolean) {
+    const nowMs = performance.now();
+    if (nowMs - this.lastLandMs < 140) return;
+    this.lastLandMs = nowMs;
+    const nodes = this.getRunningLiveNodes();
+    if (!nodes || !this.canAllocateVoice(nodes, 'ornament')) return;
+    const st = nodes.ctx.currentTime + 0.004;
+    const norm = Math.min(1, Math.max(0.25, Math.abs(impactVel) / 300));
+    if (inWater) {
+      const nSrc = nodes.ctx.createBufferSource();
+      const bp = nodes.ctx.createBiquadFilter();
+      const g = nodes.ctx.createGain();
+      nSrc.buffer = nodes.noiseBuffer;
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(640, st);
+      bp.frequency.exponentialRampToValueAtTime(1180, st + 0.12);
+      bp.Q.setValueAtTime(1.5, st);
+      g.gain.setValueAtTime(0.0001, st);
+      g.gain.linearRampToValueAtTime(0.068 * norm, st + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, st + 0.24);
+      nSrc.connect(bp);
+      bp.connect(g);
+      g.connect(nodes.fxGain);
+      this.trackLiveVoice(nodes, nSrc, [bp, g]);
+      nSrc.start(st);
+      nSrc.stop(st + 0.27);
+      return;
+    }
+    const o = nodes.ctx.createOscillator();
+    const g = nodes.ctx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(135, st);
+    o.frequency.exponentialRampToValueAtTime(52, st + 0.09);
+    g.gain.setValueAtTime(0.0001, st);
+    g.gain.linearRampToValueAtTime(0.062 * norm, st + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, st + 0.11);
+    o.connect(g);
+    g.connect(nodes.dryBus);
+    this.trackLiveVoice(nodes, o, [g]);
+    o.start(st);
+    o.stop(st + 0.13);
+  }
+
+  public playDash() {
+    this.init();
+    const nodes = this.getRunningLiveNodes();
+    if (!nodes || !this.canAllocateVoice(nodes, 'normal')) return;
+    const st = nodes.ctx.currentTime + 0.004;
+    const nSrc = nodes.ctx.createBufferSource();
+    const bp = nodes.ctx.createBiquadFilter();
+    const g = nodes.ctx.createGain();
+    nSrc.buffer = nodes.noiseBuffer;
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(520, st);
+    bp.frequency.exponentialRampToValueAtTime(2200, st + 0.14);
+    bp.Q.setValueAtTime(1.9, st);
+    g.gain.setValueAtTime(0.0001, st);
+    g.gain.linearRampToValueAtTime(0.052, st + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, st + 0.18);
+    nSrc.connect(bp);
+    bp.connect(g);
+    g.connect(nodes.fxGain);
+    this.trackLiveVoice(nodes, nSrc, [bp, g]);
+    nSrc.start(st);
+    nSrc.stop(st + 0.2);
+    this.toneWith(nodes, 'triangle', 587, st + 0.01, 0.16, 0.032, 0.005, 'C', 'ornament');
+  }
+
+  public playComboChime(streak: number) {
+    const nowMs = performance.now();
+    if (nowMs - this.lastComboChimeMs < 110) return;
+    this.lastComboChimeMs = nowMs;
+    const nodes = this.getRunningLiveNodes();
+    if (!nodes || !this.canAllocateVoice(nodes, 'high')) return;
+    const st = nodes.ctx.currentTime + 0.008;
+    const scale = [72, 74, 76, 79, 81, 84, 86, 88];
+    const rootMidi = scale[Math.min(scale.length - 1, Math.max(0, streak - 2))];
+    this.bellWith(nodes, rootMidi, st, 0.65, 0.045, 'WL');
+    this.bellWith(nodes, rootMidi + 7, st + 0.045, 0.85, 0.036, 'WR');
   }
 }
 

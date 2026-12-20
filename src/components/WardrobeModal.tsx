@@ -3,11 +3,14 @@ import { CompanionId, HouseDecorThemeId, PlayerLook } from '../game/engine';
 import {
   SPECIES_LIST,
   COLOR_PALETTE,
+  HUMAN_SKIN_PALETTE,
+  isHumanSpecies,
   ACCENT_PALETTE,
   EYE_COLOR_PALETTE,
   PATTERN_COLOR_PALETTE,
   CHEEK_OPTIONS,
   COAT_FINISH_OPTIONS,
+  BODY_TYPE_OPTIONS,
   SIZE_OPTIONS,
   HAT_OPTIONS,
   EYE_OPTIONS,
@@ -20,6 +23,10 @@ import {
   OUTFIT_SHOE_OPTIONS,
   OUTFIT_COLOR_PALETTE,
   OUT_PATTERN_OPTIONS,
+  FABRIC_FINISH_OPTIONS,
+  NECKLINE_OPTIONS,
+  SLEEVE_CUT_OPTIONS,
+  CustomGarmentDesign,
   resolveOutfitParts,
   HAIR_OPTIONS,
   HAIR_COLOR_PALETTE,
@@ -41,6 +48,10 @@ import {
   MUSIC_TRACKS,
   OutfitCategory,
   PieceStyle,
+  WING_STYLE_OPTIONS,
+  WING_SHAPE_OPTIONS,
+  WING_COLOR_SWATCHES,
+  getWingStyleDef,
 } from '../game/constants';
 import { audio } from '../game/audio';
 import {
@@ -49,6 +60,7 @@ import {
   StudioEmote,
   StudioLightingMood,
 } from './MochiStudioPreview3D';
+import { WinxTransformOverlay } from './WinxTransformOverlay';
 import { useDeviceProfile } from '../game/useDeviceProfile';
 
 interface SavedLookSlot {
@@ -58,6 +70,7 @@ interface SavedLookSlot {
 }
 
 const PRESET_STORAGE_KEY = 'mm2_wardrobe_presets_v1';
+const CUSTOM_DESIGNS_KEY = 'mm2_custom_garments_v1';
 
 function loadSavedLookSlots(): SavedLookSlot[] {
   try {
@@ -69,6 +82,53 @@ function loadSavedLookSlots(): SavedLookSlot[] {
     return [];
   }
 }
+
+function loadCustomDesigns(): CustomGarmentDesign[] {
+  try {
+    const raw = localStorage.getItem(CUSTOM_DESIGNS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.slice(0, 24) : [];
+  } catch {
+    return [];
+  }
+}
+
+const FLOOR_LENGTH_BOTTOMS = new Set([
+  'floor_ballgown',
+  'mermaid_gown',
+  'column_maxi',
+  'pleated_maxi',
+  'hanfu_robe',
+  'trench_coat_hem',
+]);
+
+const DESIGNER_BLUEPRINTS: { label: string; patch: Partial<PlayerLook> }[] = [
+  {
+    label: 'Floor Ballgown',
+    patch: { outTop: 'velvet_bodice', outBottom: 'floor_ballgown', outLayer: 'sash', outShoes: 'star_heels', outCol1: '#31215e', outCol2: '#e6c36e', outCol3: '#1f232c', outPattern: 'damask', outFabricFinish: 'velvet', outNeckline: 'gold', outSleeveCut: 'puff', outHemScale: 1.0, outFlareScale: 1.12, outPatternScale: 1.0 },
+  },
+  {
+    label: 'Mermaid Gala',
+    patch: { outTop: 'sequin_bodice', outBottom: 'mermaid_gown', outLayer: 'none', outShoes: 'star_heels', outCol1: '#1f7a8c', outCol2: '#7bd8ff', outCol3: '#ffd23f', outPattern: 'stars', outFabricFinish: 'silk', outNeckline: 'auto', outSleeveCut: 'sleeveless', outHemScale: 1.0, outFlareScale: 1.04, outPatternScale: 1.0 },
+  },
+  {
+    label: 'Imperial Hanfu',
+    patch: { outTop: 'hanfu_top', outBottom: 'hanfu_robe', outLayer: 'sash', outShoes: 'slippers', outCol1: '#d9536f', outCol2: '#f4e3c1', outCol3: '#e6b84c', outPattern: 'floral', outFabricFinish: 'silk', outNeckline: 'auto', outSleeveCut: 'bell', outHemScale: 1.0, outFlareScale: 1.06, outPatternScale: 1.0 },
+  },
+  {
+    label: 'Noir Trench',
+    patch: { outTop: 'trench_top', outBottom: 'trench_coat_hem', outLayer: 'scarf', outShoes: 'boots', outCol1: '#2d3250', outCol2: '#7c1d35', outCol3: '#1f2937', outPattern: 'solid', outFabricFinish: 'leather', outNeckline: 'fur', outSleeveCut: 'long', outHemScale: 0.96, outFlareScale: 1.0, outPatternScale: 1.0 },
+  },
+  {
+    label: 'Streetwear Set',
+    patch: { outTop: 'bomber_crop', outBottom: 'wide_cargo', outLayer: 'backpack', outShoes: 'platform_boots', outCol1: '#232833', outCol2: '#7bd8a4', outCol3: '#8b5e3c', outPattern: 'checkered', outFabricFinish: 'denim', outNeckline: 'crew', outSleeveCut: 'long', outHemScale: 1.0, outFlareScale: 1.0, outPatternScale: 1.0 },
+  },
+  {
+    label: 'Tailored Suit',
+    patch: { outTop: 'tailcoat_top', outBottom: 'trousers', outLayer: 'bowtie', outShoes: 'loafers', outCol1: '#241c38', outCol2: '#c9a24b', outCol3: '#1f2937', outPattern: 'solid', outFabricFinish: 'velvet', outNeckline: 'gold', outSleeveCut: 'long', outHemScale: 1.0, outFlareScale: 1.0, outPatternScale: 1.0 },
+  },
+];
 
 interface WardrobeModalProps {
   look: PlayerLook;
@@ -102,10 +162,13 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
   const useSidePreview = isCompact ? device.width >= 540 : device.width >= 768;
 
   const [activeTab, setActiveTab] = useState<
-    'body' | 'hair' | 'colors' | 'face' | 'outfits' | 'style' | 'companions' | 'music'
+    'body' | 'hair' | 'colors' | 'face' | 'outfits' | 'studio' | 'wings' | 'style' | 'companions' | 'music'
   >('body');
+  const [showWingsPreview, setShowWingsPreview] = useState(false);
+  const [previewWinxActive, setPreviewWinxActive] = useState(false);
+  const [previewWingScale, setPreviewWingScale] = useState<number | undefined>(undefined);
   const [hairFilter, setHairFilter] = useState<'all' | PieceStyle>('all');
-  const [outfitFilter, setOutfitFilter] = useState<'all' | OutfitCategory>('all');
+  const [outfitFilter, setOutfitFilter] = useState<'all' | OutfitCategory | 'floor'>('all');
   const [studioEmote, setStudioEmote] = useState<StudioEmote>('idle');
   const [lightingMood, setLightingMood] = useState<StudioLightingMood>(
     (look.studioBackdrop as StudioLightingMood) || 'day'
@@ -114,6 +177,9 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
   const [presetTrigger, setPresetTrigger] = useState(0);
   const [undoDepth, setUndoDepth] = useState(0);
   const [savedSlots, setSavedSlots] = useState<SavedLookSlot[]>(loadSavedLookSlots);
+  const [customDesigns, setCustomDesigns] = useState<CustomGarmentDesign[]>(loadCustomDesigns);
+  const [designName, setDesignName] = useState('');
+  const [designNotice, setDesignNotice] = useState<string | null>(null);
   const [downloadingIdx, setDownloadingIdx] = useState<number | null>(null);
   const [downloadMsg, setDownloadMsg] = useState<string>('');
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
@@ -155,6 +221,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
       earScale: 1,
       tailScale: 1,
       chonk: 1,
+      bodyType: 'balanced',
       size: 'normal',
       hat: 'none',
       eyes: 0,
@@ -187,6 +254,15 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
       jewelryCol: '',
       face: 0,
       aura: 0,
+      wingStyle: 'cloud',
+      wingShape: 'classic',
+      wingCol1: '',
+      wingCol2: '',
+      wingGlowCol: '',
+      wingSize: 1,
+      wingOpacity: 0.92,
+      wingIridescent: false,
+      wingTransformOn: true,
     });
   };
 
@@ -223,6 +299,69 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
   };
 
   const resolvedOutfit = resolveOutfitParts(look);
+
+  const persistCustomDesigns = (next: CustomGarmentDesign[]) => {
+    setCustomDesigns(next);
+    try {
+      localStorage.setItem(CUSTOM_DESIGNS_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  };
+
+  const handleSaveCustomDesign = () => {
+    const cleanName = designName.trim() || `Design #${customDesigns.length + 1}`;
+    const entry: CustomGarmentDesign = {
+      id: `design_${Date.now()}`,
+      name: cleanName,
+      createdAt: Date.now(),
+      top: resolvedOutfit.top,
+      bottom: resolvedOutfit.bottom,
+      layer: resolvedOutfit.layer,
+      shoes: resolvedOutfit.shoes,
+      col1: resolvedOutfit.col1 || '#ff7aa8',
+      col2: resolvedOutfit.col2 || '#ffffff',
+      col3: resolvedOutfit.col3 || '#5c4338',
+      pattern: look.outPattern || 'solid',
+      fabricFinish: look.outFabricFinish || 'auto',
+      neckline: look.outNeckline || 'auto',
+      sleeveCut: look.outSleeveCut || 'auto',
+      hemScale: look.outHemScale ?? 1.0,
+      flareScale: look.outFlareScale ?? 1.0,
+      patternScale: look.outPatternScale ?? 1.0,
+    };
+    const next = [entry, ...customDesigns].slice(0, 24);
+    persistCustomDesigns(next);
+    applyLook({ customGarmentId: entry.id });
+    setDesignName('');
+    setDesignNotice(`Saved "${cleanName}" to your closet.`);
+    window.setTimeout(() => setDesignNotice(null), 2600);
+  };
+
+  const handleEquipCustomDesign = (d: CustomGarmentDesign) => {
+    applyLook({
+      out: 0,
+      outTop: d.top,
+      outBottom: d.bottom,
+      outLayer: d.layer,
+      outShoes: d.shoes,
+      outCol1: d.col1,
+      outCol2: d.col2,
+      outCol3: d.col3,
+      outPattern: d.pattern,
+      outFabricFinish: d.fabricFinish,
+      outNeckline: d.neckline,
+      outSleeveCut: d.sleeveCut,
+      outHemScale: d.hemScale,
+      outFlareScale: d.flareScale,
+      outPatternScale: d.patternScale,
+      customGarmentId: d.id,
+    });
+  };
+
+  const handleDeleteCustomDesign = (id: string) => {
+    persistCustomDesigns(customDesigns.filter((d) => d.id !== id));
+  };
 
   const updateMixPiece = (patch: Partial<Pick<PlayerLook, 'outTop' | 'outBottom' | 'outLayer' | 'outShoes'>>) => {
     applyLook({
@@ -278,13 +417,15 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
     const styledHairs = HAIR_OPTIONS.filter((h) => h.id !== 'none');
     const chosenHair = Math.random() < 0.1 ? HAIR_OPTIONS[0] : randomItem(styledHairs);
     const finishes = COAT_FINISH_OPTIONS.map((f) => f[0]);
+    const randSp = randomItem(SPECIES_LIST)[0];
+    const randCol = isHumanSpecies(randSp) ? randomItem(HUMAN_SKIN_PALETTE) : randomItem(COLOR_PALETTE);
     applyLook({
-      sp: randomItem(SPECIES_LIST)[0],
-      col: randomItem(COLOR_PALETTE),
-      c2: Math.random() < 0.5 ? '' : randomItem(COLOR_PALETTE),
+      sp: randSp,
+      col: randCol,
+      c2: isHumanSpecies(randSp) ? '' : Math.random() < 0.5 ? '' : randomItem(COLOR_PALETTE),
       ac: randomItem(ACCENT_PALETTE),
       eyeCol: Math.random() < 0.4 ? '' : randomItem(EYE_COLOR_PALETTE),
-      noseCol: Math.random() < 0.6 ? '' : randomItem(ACCENT_PALETTE),
+      noseCol: isHumanSpecies(randSp) ? '' : Math.random() < 0.6 ? '' : randomItem(ACCENT_PALETTE),
       patCol: Math.random() < 0.45 ? '' : randomItem(PATTERN_COLOR_PALETTE),
       hatCol: Math.random() < 0.5 ? '' : randomItem(ACCENT_PALETTE),
       cheeks: randomItem(CHEEK_OPTIONS)[0],
@@ -292,6 +433,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
       earScale: Number((0.9 + Math.random() * 0.32).toFixed(2)),
       tailScale: Number((0.9 + Math.random() * 0.35).toFixed(2)),
       chonk: Number((0.92 + Math.random() * 0.18).toFixed(2)),
+      bodyType: randomItem(BODY_TYPE_OPTIONS)[0],
       size: randomItem(SIZE_OPTIONS)[0],
       hair: chosenHair.id,
       hairCol: Math.random() < 0.2 ? '' : randomItem(HAIR_COLOR_PALETTE),
@@ -358,29 +500,30 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
   const activeCompanionDef = COMPANIONS_LIST.find((c) => c.id === activeCompanionId) ?? null;
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center p-modal-safe bg-[#160f24]/92 pointer-events-auto">
+    <div className="fixed inset-0 z-40 flex items-center justify-center p-modal-safe bg-[#0b0e18]/92 pointer-events-auto wardrobe-backdrop-enter">
       <div
-        className={`relative w-full max-w-5xl storybook-modal rounded-2xl sm:rounded-3xl flex flex-col animate-in fade-in zoom-in-95 duration-150 overflow-hidden ${
-          isCompact ? 'p-2 sm:p-2.5 max-h-[97dvh] gap-1.5' : 'p-3 sm:p-5 max-h-[95dvh] gap-2.5 sm:gap-3'
+        id="wardrobe-modal"
+        className={`relative w-full max-w-5xl storybook-modal rounded-xl sm:rounded-2xl flex flex-col wardrobe-modal-enter overflow-hidden ${
+          isCompact ? 'p-2 sm:p-2.5 max-h-[97dvh] gap-1.5' : 'p-3.5 sm:p-5 max-h-[95dvh] gap-2.5 sm:gap-3'
         }`}
       >
         {/* Header Bar */}
         <div
-          className={`flex items-center justify-between border-b border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 shrink-0 gap-2 ${
-            isCompact ? 'pb-1.5' : 'pb-2'
+          className={`flex items-center justify-between border-b border-[var(--bd)]/55 shrink-0 gap-2 ${
+            isCompact ? 'pb-1.5' : 'pb-2.5'
           }`}
         >
           <div className="min-w-0">
             <h2
-              className={`font-black text-[#4a3550] dark:text-[#fdeeff] leading-none truncate ${
+              className={`font-display font-bold text-[var(--fg)] leading-none truncate ${
                 isCompact ? 'text-sm sm:text-base' : 'text-base sm:text-xl'
               }`}
             >
-              ✨ Mochi Character Studio
+              Mochi Character Atelier
             </h2>
             {!isCompact && (
-              <p className="text-[11px] sm:text-xs font-bold text-[#d85784] dark:text-[#ff9ec0] mt-1 truncate">
-                360° 3D turntable · Fur finishes · Custom dyes · Proportions · Outfits · Soundtrack
+              <p className="text-[11px] sm:text-xs font-semibold text-[#9c7830] dark:text-[#e6c36e] mt-1 truncate">
+                360° 3D turntable · Coat finishes · Custom dyes · Proportions · Couture · Soundtrack
               </p>
             )}
           </div>
@@ -389,7 +532,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
               onClick={handleUndo}
               disabled={undoDepth === 0}
               title="Undo last change"
-              className={`rounded-xl storybook-card hover:border-[#ff7aa8] text-[#4a3550] dark:text-[#fdeeff] font-black transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap ${
+              className={`rounded-lg storybook-well hover:border-[#e6c36e] text-[var(--fg)] font-bold transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap ${
                 isCompact ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1.5 text-xs'
               }`}
             >
@@ -397,8 +540,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
             </button>
             <button
               onClick={onClose}
-              title="Close Studio"
-              className="w-8 h-8 rounded-full storybook-card hover:bg-[#ffd3e2]/50 text-[#4a3550] dark:text-[#fdeeff] font-black text-sm flex items-center justify-center transition-colors active:scale-95 cursor-pointer shrink-0"
+              title="Close Atelier"
+              className="w-8 h-8 rounded-lg storybook-well hover:border-[#e6c36e] text-[var(--fg)] font-bold text-sm flex items-center justify-center transition-colors active:scale-95 cursor-pointer shrink-0"
             >
               ✕
             </button>
@@ -409,7 +552,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
         <div className={`flex-1 min-h-0 flex overflow-hidden ${useSidePreview ? 'flex-row gap-2.5' : 'flex-col gap-2 sm:gap-3'}`}>
           {/* Left Column: Interactive 3D Character Studio */}
           <div
-            className={`flex flex-col shrink-0 storybook-well rounded-2xl overflow-y-auto overscroll-contain ${
+            className={`flex flex-col shrink-0 storybook-well rounded-xl overflow-y-auto overscroll-contain ${
               useSidePreview
                 ? isCompact
                   ? 'w-52 sm:w-60 p-2 gap-1.5'
@@ -426,7 +569,9 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                 lightingMood={lightingMood}
                 cameraPreset={cameraPreset}
                 presetTrigger={presetTrigger}
-                className={`rounded-xl sm:rounded-2xl border border-[#f0c7d8] dark:border-[#6b4a7a] shadow-inner shrink-0 ${
+                forceShowWings={showWingsPreview || activeTab === 'wings' || previewWinxActive}
+                wingRevealScale={previewWingScale}
+                className={`rounded-xl border border-[var(--bd)]/75 shadow-inner shrink-0 ${
                   useSidePreview
                     ? isCompact
                       ? 'w-full h-32 sm:h-36'
@@ -453,10 +598,10 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                     <button
                       key={key}
                       onClick={() => selectCamera(key)}
-                      className={`py-1 rounded-lg border text-[10px] font-black transition-colors cursor-pointer whitespace-nowrap ${
+                      className={`py-1 rounded-md border text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
                         cameraPreset === key
-                          ? 'bg-[#ff7aa8] border-[#ff7aa8] text-white'
-                          : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff] hover:border-[#ff7aa8]'
+                          ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] border-[#f0cf7b] text-[#14110a]'
+                          : 'storybook-card hover:border-[#e6c36e] text-[var(--fg)]'
                       }`}
                     >
                       {label}
@@ -468,21 +613,21 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                 <div className="grid grid-cols-5 gap-1">
                   {(
                     [
-                      ['idle', '✨ Idle'],
-                      ['walk', '🚶 Walk'],
-                      ['wave', '👋 Wave'],
-                      ['twirl', '🩰 Spin'],
-                      ['dance', '💃 Dance'],
+                      ['idle', 'Idle'],
+                      ['walk', 'Walk'],
+                      ['wave', 'Wave'],
+                      ['twirl', 'Spin'],
+                      ['dance', 'Dance'],
                     ] as const
                   ).map(([key, label]) => (
                     <button
                       key={key}
                       onClick={() => setStudioEmote(key)}
                       title={`Preview ${key}`}
-                      className={`py-1 px-0.5 rounded-lg border text-[10px] font-black transition-colors cursor-pointer whitespace-nowrap truncate ${
+                      className={`py-1 px-0.5 rounded-md border text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap truncate ${
                         studioEmote === key
-                          ? 'bg-[#b48cff] border-[#b48cff] text-white'
-                          : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff] hover:border-[#b48cff]'
+                          ? 'bg-linear-to-b from-[#7a54cf] to-[#5837a6] border-[#a084ee] text-white'
+                          : 'storybook-card hover:border-[#e6c36e] text-[var(--fg)]'
                       }`}
                     >
                       {label}
@@ -497,8 +642,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                       ['day', '☀️', 'Daylight Stage'],
                       ['dawn', '🌅', 'Golden Hour Stage'],
                       ['starlight', '🌙', 'Starlight Stage'],
-                      ['boutique', '💖', 'Boutique Glam Pink'],
-                      ['sakura', '🌸', 'Sakura Blossom Stage'],
+                      ['boutique', '💖', 'Boutique Velvet'],
+                      ['sakura', '🌸', 'Sakura Stage'],
                     ] as const
                   ).map(([mood, icon, title]) => (
                     <button
@@ -508,10 +653,10 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                         applyLook({ studioBackdrop: mood }, false);
                       }}
                       title={title}
-                      className={`min-h-[34px] px-2 py-1 rounded-lg border text-xs font-black transition-colors cursor-pointer ${
+                      className={`min-h-[34px] px-2 py-1 rounded-lg border text-xs font-bold transition-colors cursor-pointer ${
                         lightingMood === mood
-                          ? 'bg-[#ffd23f] border-[#e6b800] text-[#3b2a45]'
-                          : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a]'
+                          ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] border-[#f0cf7b] text-[#14110a]'
+                          : 'storybook-card hover:border-[#e6c36e]'
                       }`}
                     >
                       {icon}
@@ -519,14 +664,14 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                   ))}
                   <button
                     onClick={handleRandomize}
-                    className="flex-1 min-h-[34px] py-1 px-2 rounded-lg border border-[#f0c7d8] dark:border-[#6b4a7a] bg-[#fffaf2] dark:bg-[#2b2137] hover:border-[#ff7aa8] text-[#4a3550] dark:text-[#fdeeff] text-[11px] font-black transition-colors cursor-pointer whitespace-nowrap"
+                    className="flex-1 min-h-[34px] py-1 px-2 rounded-lg storybook-card hover:border-[#e6c36e] text-[var(--fg)] text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap"
                   >
                     🎲 Random
                   </button>
                   <button
                     onClick={handleResetLook}
                     title="Reset character look to default"
-                    className="min-h-[34px] py-1 px-2 rounded-lg border border-[#f0c7d8] dark:border-[#6b4a7a] bg-[#fffaf2] dark:bg-[#2b2137] hover:border-[#ff7aa8] text-[#4a3550] dark:text-[#fdeeff] text-[11px] font-black transition-colors cursor-pointer whitespace-nowrap"
+                    className="min-h-[34px] py-1 px-2 rounded-lg storybook-card hover:border-[#e6c36e] text-[var(--fg)] text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap"
                   >
                     ↺
                   </button>
@@ -539,11 +684,11 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                   onChange={(e) => applyLook({ name: e.target.value.slice(0, 12) }, false)}
                   placeholder="Mochi Name"
                   maxLength={12}
-                  className="text-center w-full font-black text-xs bg-[#fffaf2] dark:bg-[#2b2137] border border-[#f0c7d8] dark:border-[#6b4a7a] focus:border-[#ff7aa8] rounded-xl px-2.5 py-1.5 text-[#4a3550] dark:text-[#fdeeff] outline-none"
+                  className="text-center w-full font-display font-bold text-xs storybook-card focus:border-[#e6c36e] rounded-lg px-2.5 py-1.5 text-[var(--fg)] outline-none"
                 />
 
                 {/* Active Outfit Readout */}
-                <div className="w-full rounded-xl bg-white/70 dark:bg-black/25 border border-[#f0c7d8]/80 dark:border-[#6b4a7a]/70 px-2 py-1 text-[10px] font-bold text-[#5a425f] dark:text-[#e6d6ed] truncate text-center">
+                <div className="w-full rounded-lg storybook-card px-2 py-1 text-[10px] font-semibold text-[var(--fg)]/80 truncate text-center">
                   {(() => {
                     const activePreset = OUTFIT_PRESETS.find(
                       (p) =>
@@ -565,14 +710,14 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
             {/* Saved Preset Looks Bar */}
             <div className="storybook-card rounded-xl p-2 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0]">
+                <span className="text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
                   Saved Looks ({savedSlots.length}/8)
                 </span>
                 <button
                   onClick={handleSaveSlot}
-                  className="px-2 py-0.5 rounded-lg bg-[#ff7aa8] text-white text-[10px] font-black cursor-pointer hover:brightness-105 whitespace-nowrap"
+                  className="px-2 py-0.5 rounded-md bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] text-[10px] font-bold cursor-pointer hover:brightness-105 whitespace-nowrap"
                 >
-                  💾 Save Look
+                  Save Look
                 </button>
               </div>
               {savedSlots.length > 0 ? (
@@ -580,18 +725,18 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                   {savedSlots.map((slot) => (
                     <div
                       key={slot.id}
-                      className="inline-flex items-center rounded-lg border border-[#f0c7d8] dark:border-[#6b4a7a] bg-[#fffaf2] dark:bg-[#2b2137] overflow-hidden max-w-full"
+                      className="inline-flex items-center rounded-md storybook-well overflow-hidden max-w-full"
                     >
                       <button
                         onClick={() => applyLook(slot.look)}
-                        className="px-2 py-0.5 text-[10px] font-black text-[#4a3550] dark:text-[#fdeeff] hover:text-[#ff7aa8] truncate max-w-28 cursor-pointer"
+                        className="px-2 py-0.5 text-[10px] font-bold text-[var(--fg)] hover:text-[#c89b3c] dark:hover:text-[#e6c36e] truncate max-w-28 cursor-pointer"
                         title={`Load ${slot.label}`}
                       >
                         {slot.label}
                       </button>
                       <button
                         onClick={() => handleDeleteSlot(slot.id)}
-                        className="px-1.5 py-0.5 text-[10px] font-black text-[#d85784] hover:bg-[#ffd3e2]/40 cursor-pointer"
+                        className="px-1.5 py-0.5 text-[10px] font-bold text-[#c89b3c] dark:text-[#e6c36e] hover:bg-black/15 cursor-pointer"
                         title="Delete saved look"
                       >
                         ×
@@ -600,7 +745,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                   ))}
                 </div>
               ) : (
-                <p className="text-[10px] font-bold text-[#7c6184] dark:text-[#b8a5c4]">
+                <p className="text-[10px] font-medium opacity-70">
                   Drag 3D preview to inspect every angle &amp; save favorite outfits here.
                 </p>
               )}
@@ -610,16 +755,18 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
           {/* Right Column: Category Tabs & Scrollable Content */}
           <div className="flex-1 min-h-0 flex flex-col gap-2.5 overflow-hidden">
             {/* Segmented Navigation Tabs */}
-            <div className="flex storybook-well p-1 rounded-xl sm:rounded-2xl gap-1 w-full overflow-x-auto touch-pan-x select-none scrollbar-none shrink-0">
+            <div className="flex storybook-well p-1 rounded-xl gap-1 w-full overflow-x-auto touch-pan-x select-none scrollbar-none shrink-0">
               {[
-                ['body', '🐾 Body'],
-                ['hair', '💇 Hair Salon'],
-                ['colors', '🎨 Fur Colors'],
-                ['face', '💄 Makeup & Face'],
-                ['outfits', '👗 Couture'],
-                ['style', '🕶️ Glam & Gear'],
-                ['companions', '🧸 Buddies'],
-                ['music', '🎵 Music'],
+                ['body', 'Body'],
+                ['hair', 'Hair Salon'],
+                ['colors', 'Coat Dyes'],
+                ['face', 'Face & Makeup'],
+                ['outfits', 'Couture'],
+                ['studio', 'Designer'],
+                ['wings', 'Wings'],
+                ['style', 'Glam & Gear'],
+                ['companions', 'Buddies'],
+                ['music', 'Music'],
               ].map(([tabKey, label]) => {
                 const isActive = activeTab === tabKey;
                 return (
@@ -633,14 +780,17 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                         selectCamera('companion');
                       } else if (nextTab === 'face') {
                         selectCamera('face');
+                      } else if (nextTab === 'wings') {
+                        setShowWingsPreview(true);
+                        selectCamera('back');
                       } else if (cameraPreset === 'companion') {
                         selectCamera('three_quarter');
                       }
                     }}
-                    className={`flex-1 min-h-[38px] py-1.5 px-2.5 rounded-lg sm:rounded-xl text-[11px] sm:text-xs font-black transition-all cursor-pointer whitespace-nowrap text-center shrink-0 ${
+                    className={`flex-1 min-h-[36px] py-1.5 px-2.5 rounded-lg text-[11px] sm:text-xs font-bold transition-all cursor-pointer whitespace-nowrap text-center shrink-0 ${
                       isActive
-                        ? 'bg-[#ff7aa8] text-white shadow-xs'
-                        : 'text-[#5a425f] dark:text-[#d4c3db] hover:text-[#ff7aa8] hover:bg-white/50 dark:hover:bg-black/25'
+                        ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] shadow-xs'
+                        : 'text-[var(--fg)]/75 hover:text-[#c89b3c] dark:hover:text-[#e6c36e] hover:bg-black/5 dark:hover:bg-white/5'
                     }`}
                   >
                     {label}
@@ -655,18 +805,46 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
               {activeTab === 'body' && (
                 <div className="space-y-2.5">
                   <div className="storybook-card rounded-2xl p-3">
-                    <div className="text-[11px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0] mb-2">
-                      Animal Species (12)
+                    <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e] mb-2">
+                      Heroes &amp; Species ({SPECIES_LIST.length})
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       {SPECIES_LIST.map(([id, label]) => (
                         <button
                           key={id}
-                          onClick={() => applyLook({ sp: id })}
+                          onClick={() => {
+                            const nextHuman = isHumanSpecies(id);
+                            const prevHuman = isHumanSpecies(look.sp);
+                            const patch: Partial<PlayerLook> = { sp: id };
+                            if (nextHuman && !prevHuman) {
+                              if (!(HUMAN_SKIN_PALETTE as readonly string[]).includes(look.col)) {
+                                patch.col = '#e6b99c';
+                              }
+                              if (!look.hair || look.hair === 'none') {
+                                patch.hair = id === 'human_m' ? 'quiff' : 'long_wavy';
+                                patch.hairCol = look.hairCol || '#4e3529';
+                              }
+                              if (!look.bodyType) {
+                                patch.bodyType = id === 'human_m' ? 'athletic' : 'curvy';
+                              }
+                              patch.noseCol = '';
+                              patch.pat = 0;
+                            } else if (!nextHuman && prevHuman) {
+                              if ((HUMAN_SKIN_PALETTE as readonly string[]).includes(look.col)) {
+                                patch.col = '#ffb3c7';
+                              }
+                            } else if (nextHuman && id !== look.sp && (!look.hair || look.hair === 'short_crop' || look.hair === 'long_waves' || look.hair === 'quiff' || look.hair === 'long_wavy')) {
+                              patch.hair = id === 'human_m' ? 'quiff' : 'long_wavy';
+                              if (!look.bodyType || look.bodyType === 'curvy' || look.bodyType === 'athletic') {
+                                patch.bodyType = id === 'human_m' ? 'athletic' : 'curvy';
+                              }
+                            }
+                            applyLook(patch);
+                          }}
                           className={`px-3 py-1 rounded-xl border text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
                             look.sp === id
-                              ? 'bg-[#ff7aa8] text-white border-[#ff7aa8] shadow-xs'
-                              : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff] hover:border-[#ff7aa8]'
+                              ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b] shadow-xs'
+                              : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                           }`}
                         >
                           {label}
@@ -678,7 +856,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                   {/* Size & Fur Material Finish */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div className="storybook-card rounded-2xl p-3">
-                      <div className="text-[11px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0] mb-2">
+                      <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e] mb-2">
                         Body Size
                       </div>
                       <div className="grid grid-cols-2 gap-1.5">
@@ -688,8 +866,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             onClick={() => applyLook({ size: id })}
                             className={`px-2.5 py-1 rounded-xl border text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
                               (look.size || 'normal') === id
-                                ? 'bg-[#ff7aa8] text-white border-[#ff7aa8] shadow-xs'
-                                : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff] hover:border-[#ff7aa8]'
+                                ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b] shadow-xs'
+                                : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                             }`}
                           >
                             {label}
@@ -699,7 +877,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                     </div>
 
                     <div className="storybook-card rounded-2xl p-3">
-                      <div className="text-[11px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0] mb-2">
+                      <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e] mb-2">
                         Coat Material Finish
                       </div>
                       <div className="grid grid-cols-2 gap-1.5">
@@ -709,8 +887,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             onClick={() => applyLook({ coatFinish: id })}
                             className={`px-2.5 py-1 rounded-xl border text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
                               (look.coatFinish || 'plush') === id
-                                ? 'bg-[#ff7aa8] text-white border-[#ff7aa8] shadow-xs'
-                                : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff] hover:border-[#ff7aa8]'
+                                ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b] shadow-xs'
+                                : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                             }`}
                           >
                             {label}
@@ -720,24 +898,51 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                     </div>
                   </div>
 
+                  {/* Body Type Build */}
+                  <div className="storybook-card rounded-2xl p-3">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
+                        Body Type &amp; Build
+                      </span>
+                      <span className="text-[10px] font-bold text-[#7c6184] dark:text-[#b8a5c4]">
+                        Shapes shoulders, waist, hips &amp; limbs
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                      {BODY_TYPE_OPTIONS.map(([id, label]) => (
+                        <button
+                          key={id}
+                          onClick={() => applyLook({ bodyType: id })}
+                          className={`px-2.5 py-1.5 rounded-xl border text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
+                            (look.bodyType || 'balanced') === id
+                              ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b] shadow-xs'
+                              : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
                   {/* Proportion Sliders */}
                   <div className="storybook-card rounded-2xl p-3 space-y-2.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0]">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
                         3D Silhouette Proportions
                       </span>
                       <button
                         onClick={() => applyLook({ chonk: 1, earScale: 1, tailScale: 1 })}
-                        className="text-[10px] font-black text-[#d85784] hover:underline cursor-pointer"
+                        className="text-[10px] font-black text-[#9c7830] dark:text-[#e6c36e] hover:underline cursor-pointer"
                       >
                         Reset Sliders
                       </button>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <label className="block space-y-1">
-                        <div className="flex justify-between text-[11px] font-black text-[#4a3550] dark:text-[#fdeeff]">
+                        <div className="flex justify-between text-[11px] font-black text-[var(--fg)]">
                           <span>Mochi Chonk</span>
-                          <span>{Math.round((look.chonk ?? 1) * 100)}%</span>
+                          <span className="font-mono-num">{Math.round((look.chonk ?? 1) * 100)}%</span>
                         </div>
                         <input
                           type="range"
@@ -746,13 +951,13 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           step={0.01}
                           value={look.chonk ?? 1}
                           onChange={(e) => applyLook({ chonk: parseFloat(e.target.value) }, false)}
-                          className="w-full accent-[#ff7aa8] cursor-pointer"
+                          className="w-full accent-[#c89b3c] cursor-pointer"
                         />
                       </label>
                       <label className="block space-y-1">
-                        <div className="flex justify-between text-[11px] font-black text-[#4a3550] dark:text-[#fdeeff]">
+                        <div className="flex justify-between text-[11px] font-black text-[var(--fg)]">
                           <span>Ears / Horns</span>
-                          <span>{Math.round((look.earScale ?? 1) * 100)}%</span>
+                          <span className="font-mono-num">{Math.round((look.earScale ?? 1) * 100)}%</span>
                         </div>
                         <input
                           type="range"
@@ -761,13 +966,13 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           step={0.01}
                           value={look.earScale ?? 1}
                           onChange={(e) => applyLook({ earScale: parseFloat(e.target.value) }, false)}
-                          className="w-full accent-[#ff7aa8] cursor-pointer"
+                          className="w-full accent-[#c89b3c] cursor-pointer"
                         />
                       </label>
                       <label className="block space-y-1">
-                        <div className="flex justify-between text-[11px] font-black text-[#4a3550] dark:text-[#fdeeff]">
+                        <div className="flex justify-between text-[11px] font-black text-[var(--fg)]">
                           <span>Tail Fluff</span>
-                          <span>{Math.round((look.tailScale ?? 1) * 100)}%</span>
+                          <span className="font-mono-num">{Math.round((look.tailScale ?? 1) * 100)}%</span>
                         </div>
                         <input
                           type="range"
@@ -776,7 +981,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           step={0.01}
                           value={look.tailScale ?? 1}
                           onChange={(e) => applyLook({ tailScale: parseFloat(e.target.value) }, false)}
-                          className="w-full accent-[#ff7aa8] cursor-pointer"
+                          className="w-full accent-[#c89b3c] cursor-pointer"
                         />
                       </label>
                     </div>
@@ -784,7 +989,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
 
                   {/* Coat Patterns + Marking Dye */}
                   <div className="storybook-card rounded-2xl p-3 space-y-2.5">
-                    <div className="text-[11px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0]">
+                    <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
                       Coat Pattern &amp; Markings (10)
                     </div>
                     <div className="flex flex-wrap gap-1.5">
@@ -794,15 +999,15 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           onClick={() => applyLook({ pat: id })}
                           className={`px-3 py-1 rounded-xl border text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
                             look.pat === id
-                              ? 'bg-[#ff7aa8] text-white border-[#ff7aa8] shadow-xs'
-                              : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff] hover:border-[#ff7aa8]'
+                              ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b] shadow-xs'
+                              : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                           }`}
                         >
                           {label}
                         </button>
                       ))}
                     </div>
-                    <div className="pt-2 border-t border-[#f0c7d8]/50 dark:border-[#5b3b6b]/50 flex flex-wrap gap-1.5 items-center">
+                    <div className="pt-2 border-t border-[var(--bd)]/55 flex flex-wrap gap-1.5 items-center">
                       <span className="text-[10px] font-black uppercase text-[#7c6184] dark:text-[#c7b4d3] mr-1">
                         Marking Dye:
                       </span>
@@ -810,8 +1015,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                         onClick={() => applyLook({ patCol: '' })}
                         className={`px-2 py-0.5 rounded-lg border text-[10px] font-black cursor-pointer ${
                           !look.patCol
-                            ? 'bg-[#ff7aa8] text-white border-[#ff7aa8]'
-                            : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff]'
+                            ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                            : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                         }`}
                       >
                         Auto
@@ -821,7 +1026,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           key={c}
                           onClick={() => applyLook({ patCol: c })}
                           className={`w-5 h-5 rounded-full border-2 transition-transform cursor-pointer ${
-                            look.patCol === c ? 'scale-115 border-[#4a3550] dark:border-white shadow-sm' : 'border-[#ffd3e2]'
+                            look.patCol === c ? 'scale-115 border-[#14110a] dark:border-[#f0cf7b] shadow-sm' : 'border-[var(--bd)]'
                           }`}
                           style={{ backgroundColor: c }}
                           title={c}
@@ -831,7 +1036,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                         type="color"
                         value={look.patCol || '#ffffff'}
                         onChange={(e) => applyLook({ patCol: e.target.value }, false)}
-                        className="w-5 h-5 rounded-full border border-[#ffd3e2] cursor-pointer bg-transparent"
+                        className="w-5 h-5 rounded-full border border-[var(--bd)] cursor-pointer bg-transparent"
                         title="Custom Marking Color"
                       />
                     </div>
@@ -857,8 +1062,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           onClick={() => setHairFilter(filterKey)}
                           className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                             hairFilter === filterKey
-                              ? 'bg-[#ff7aa8] text-white shadow-xs'
-                              : 'text-[#5a425f] dark:text-[#d4c3db] hover:text-[#ff7aa8]'
+                              ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] shadow-xs'
+                              : 'text-[var(--fg)]/75 hover:text-[#9c7830] dark:hover:text-[#e6c36e]'
                           }`}
                         >
                           {label}
@@ -876,7 +1081,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           const dye = HAIR_COLOR_PALETTE[Math.floor(Math.random() * HAIR_COLOR_PALETTE.length)];
                           applyLook({ hair: pick.id, hairCol: dye });
                         }}
-                        className="px-2.5 py-1 rounded-xl border border-[#f0c7d8] dark:border-[#6b4a7a] bg-[#fffaf2] dark:bg-[#2b2137] hover:border-[#ff7aa8] text-[#4a3550] dark:text-[#fdeeff] text-[11px] font-black transition-colors cursor-pointer whitespace-nowrap"
+                        className="px-2.5 py-1 rounded-lg border border-[var(--bd)] bg-[#fffaf2] dark:bg-[#1a1f31] hover:border-[#e6c36e] text-[var(--fg)] text-[11px] font-black transition-colors cursor-pointer whitespace-nowrap"
                       >
                         🎲 Random Cut
                       </button>
@@ -884,7 +1089,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                         onClick={() =>
                           applyLook({ hair: 'none', hairCol: '', hairTipCol: '', hairAcc: 'none', hairAccCol: '' })
                         }
-                        className="px-2.5 py-1 rounded-xl border border-[#f0c7d8] dark:border-[#6b4a7a] bg-[#fffaf2] dark:bg-[#2b2137] hover:border-[#ff7aa8] text-[#4a3550] dark:text-[#fdeeff] text-[11px] font-black transition-colors cursor-pointer whitespace-nowrap"
+                        className="px-2.5 py-1 rounded-lg border border-[var(--bd)] bg-[#fffaf2] dark:bg-[#1a1f31] hover:border-[#e6c36e] text-[var(--fg)] text-[11px] font-black transition-colors cursor-pointer whitespace-nowrap"
                       >
                         ↺ Clear
                       </button>
@@ -893,7 +1098,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
 
                   <div className="storybook-card rounded-2xl p-3">
                     <div className="flex items-center justify-between mb-2">
-                      <span className="text-[11px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0]">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
                         Hairstyles ({HAIR_OPTIONS.length})
                       </span>
                       <span className="text-[10px] font-bold text-[#7c6184] dark:text-[#b8a5c4]">
@@ -911,8 +1116,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             onClick={() => applyLook({ hair: h.id })}
                             className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-[11px] font-black transition-all cursor-pointer truncate text-left ${
                               isSelected
-                                ? 'bg-[#ff7aa8] text-white border-[#ff7aa8] shadow-xs'
-                                : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff] hover:border-[#ff7aa8]'
+                                ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b] shadow-xs'
+                                : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                             }`}
                             title={h.label}
                           >
@@ -925,7 +1130,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div className="storybook-card rounded-2xl p-3">
-                      <div className="text-[11px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0] mb-2">
+                      <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e] mb-2">
                         Root Hair Dye
                       </div>
                       <div className="flex flex-wrap gap-1.5 items-center">
@@ -933,8 +1138,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           onClick={() => applyLook({ hairCol: '' })}
                           className={`px-2.5 py-1 rounded-xl border text-[11px] font-black cursor-pointer ${
                             !look.hairCol
-                              ? 'bg-[#ff7aa8] text-white border-[#ff7aa8]'
-                              : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff]'
+                              ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                              : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                           }`}
                         >
                           Auto Match
@@ -944,7 +1149,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             key={c}
                             onClick={() => applyLook({ hairCol: c })}
                             className={`w-6 h-6 rounded-full border-2 transition-transform cursor-pointer ${
-                              look.hairCol === c ? 'scale-115 border-[#4a3550] dark:border-white shadow-sm' : 'border-[#ffd3e2]'
+                              look.hairCol === c ? 'scale-115 border-[#14110a] dark:border-[#f0cf7b] shadow-sm' : 'border-[var(--bd)]'
                             }`}
                             style={{ backgroundColor: c }}
                             title={c}
@@ -954,14 +1159,14 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           type="color"
                           value={resolveHairColor(look.hairCol, look.col)}
                           onChange={(e) => applyLook({ hairCol: e.target.value }, false)}
-                          className="w-6 h-6 rounded-full border border-[#ffd3e2] cursor-pointer bg-transparent"
+                          className="w-6 h-6 rounded-full border border-[var(--bd)] cursor-pointer bg-transparent"
                           title="Custom Hair Dye"
                         />
                       </div>
                     </div>
 
                     <div className="storybook-card rounded-2xl p-3">
-                      <div className="text-[11px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0] mb-2">
+                      <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e] mb-2">
                         Ombré Tips &amp; Streaks
                       </div>
                       <div className="flex flex-wrap gap-1.5 items-center">
@@ -969,8 +1174,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           onClick={() => applyLook({ hairTipCol: '' })}
                           className={`px-2.5 py-1 rounded-xl border text-[11px] font-black cursor-pointer ${
                             !look.hairTipCol
-                              ? 'bg-[#ff7aa8] text-white border-[#ff7aa8]'
-                              : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff]'
+                              ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                              : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                           }`}
                         >
                           Match Root
@@ -980,7 +1185,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             key={c}
                             onClick={() => applyLook({ hairTipCol: c })}
                             className={`w-6 h-6 rounded-full border-2 transition-transform cursor-pointer ${
-                              look.hairTipCol === c ? 'scale-115 border-[#4a3550] dark:border-white shadow-sm' : 'border-[#ffd3e2]'
+                              look.hairTipCol === c ? 'scale-115 border-[#14110a] dark:border-[#f0cf7b] shadow-sm' : 'border-[var(--bd)]'
                             }`}
                             style={{ backgroundColor: c }}
                             title={c}
@@ -990,7 +1195,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           type="color"
                           value={look.hairTipCol || resolveHairColor(look.hairCol, look.col)}
                           onChange={(e) => applyLook({ hairTipCol: e.target.value }, false)}
-                          className="w-6 h-6 rounded-full border border-[#ffd3e2] cursor-pointer bg-transparent"
+                          className="w-6 h-6 rounded-full border border-[var(--bd)] cursor-pointer bg-transparent"
                           title="Custom Hair Highlight Color"
                         />
                       </div>
@@ -999,7 +1204,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
 
                   {/* Hair Clips, Tiaras & Ribbons */}
                   <div className="storybook-card rounded-2xl p-3 space-y-2">
-                    <div className="text-[11px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0]">
+                    <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
                       Hair Clips, Tiaras &amp; Bows ({HAIR_ACC_OPTIONS.length})
                     </div>
                     <div className="flex flex-wrap gap-1.5">
@@ -1009,15 +1214,15 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           onClick={() => applyLook({ hairAcc: id })}
                           className={`min-h-[36px] px-2.5 py-1 rounded-xl border text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
                             (look.hairAcc || 'none') === id
-                              ? 'bg-[#ff7aa8] text-white border-[#ff7aa8]'
-                              : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff]'
+                              ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                              : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                           }`}
                         >
                           {label}
                         </button>
                       ))}
                     </div>
-                    <div className="pt-2 border-t border-[#f0c7d8]/50 dark:border-[#5b3b6b]/50 flex flex-wrap gap-1.5 items-center">
+                    <div className="pt-2 border-t border-[var(--bd)]/55 flex flex-wrap gap-1.5 items-center">
                       <span className="text-[10px] font-black uppercase text-[#7c6184] dark:text-[#c7b4d3] mr-1">
                         Clip Tone:
                       </span>
@@ -1025,8 +1230,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                         onClick={() => applyLook({ hairAccCol: '' })}
                         className={`px-2 py-0.5 rounded-lg border text-[10px] font-black cursor-pointer ${
                           !look.hairAccCol
-                            ? 'bg-[#ff7aa8] text-white border-[#ff7aa8]'
-                            : 'bg-[#fffaf2] dark:bg-[#2b2137] text-[#4a3550] dark:text-[#fdeeff] border-[#f0c7d8] dark:border-[#6b4a7a]'
+                            ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                            : 'bg-[#fffaf2] dark:bg-[#1a1f31] text-[var(--fg)] border-[#d6c299]/55 dark:border-[#3e4866]'
                         }`}
                       >
                         Match Accent
@@ -1036,7 +1241,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           key={c}
                           onClick={() => applyLook({ hairAccCol: c })}
                           className={`w-5 h-5 rounded-full border-2 transition-transform cursor-pointer ${
-                            look.hairAccCol === c ? 'scale-115 border-[#4a3550] dark:border-white' : 'border-[#ffd3e2]'
+                            look.hairAccCol === c ? 'scale-115 border-[#14110a] dark:border-[#f0cf7b]' : 'border-[var(--bd)]'
                           }`}
                           style={{ backgroundColor: c }}
                           title={c}
@@ -1051,16 +1256,16 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
               {activeTab === 'colors' && (
                 <div className="space-y-2.5">
                   <div className="storybook-card rounded-2xl p-3">
-                    <div className="text-[11px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0] mb-2">
-                      Primary Fur / Coat Color
+                    <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e] mb-2">
+                      {isHumanSpecies(look.sp) ? 'Natural Skin Tone' : 'Primary Fur / Coat Color'}
                     </div>
                     <div className="flex flex-wrap gap-1.5 items-center">
-                      {COLOR_PALETTE.map((c) => (
+                      {(isHumanSpecies(look.sp) ? HUMAN_SKIN_PALETTE : COLOR_PALETTE).map((c) => (
                         <button
                           key={c}
                           onClick={() => applyLook({ col: c })}
                           className={`w-6 h-6 rounded-full border-2 transition-transform cursor-pointer ${
-                            look.col === c ? 'scale-115 border-[#4a3550] dark:border-white shadow-sm' : 'border-[#ffd3e2]'
+                            look.col === c ? 'scale-115 border-[#14110a] dark:border-[#f0cf7b] shadow-sm' : 'border-[var(--bd)]'
                           }`}
                           style={{ backgroundColor: c }}
                           title={c}
@@ -1070,14 +1275,14 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                         type="color"
                         value={look.col}
                         onChange={(e) => applyLook({ col: e.target.value }, false)}
-                        className="w-6 h-6 rounded-full border border-[#ffd3e2] cursor-pointer bg-transparent"
-                        title="Custom Body Color"
+                        className="w-6 h-6 rounded-full border border-[var(--bd)] cursor-pointer bg-transparent"
+                        title={isHumanSpecies(look.sp) ? 'Custom Skin Tone' : 'Custom Body Color'}
                       />
                     </div>
                   </div>
 
                   <div className="storybook-card rounded-2xl p-3">
-                    <div className="text-[11px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0] mb-2">
+                    <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e] mb-2">
                       Belly &amp; Muzzle Color
                     </div>
                     <div className="flex flex-wrap gap-1.5 items-center">
@@ -1085,8 +1290,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                         onClick={() => applyLook({ c2: '' })}
                         className={`px-2 py-0.5 rounded-lg border text-[11px] font-black cursor-pointer ${
                           look.c2 === ''
-                            ? 'bg-[#ff7aa8] text-white border-[#ff7aa8]'
-                            : 'bg-[#fffaf2] dark:bg-[#2b2137] text-[#4a3550] dark:text-[#fdeeff] border-[#f0c7d8] dark:border-[#6b4a7a]'
+                            ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                            : 'bg-[#fffaf2] dark:bg-[#1a1f31] text-[var(--fg)] border-[#d6c299]/55 dark:border-[#3e4866]'
                         }`}
                       >
                         Auto
@@ -1096,7 +1301,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           key={c}
                           onClick={() => applyLook({ c2: c })}
                           className={`w-6 h-6 rounded-full border-2 transition-transform cursor-pointer ${
-                            look.c2 === c ? 'scale-115 border-[#4a3550] dark:border-white shadow-sm' : 'border-[#ffd3e2]'
+                            look.c2 === c ? 'scale-115 border-[#14110a] dark:border-[#f0cf7b] shadow-sm' : 'border-[var(--bd)]'
                           }`}
                           style={{ backgroundColor: c }}
                           title={c}
@@ -1106,14 +1311,14 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                         type="color"
                         value={look.c2 || '#ffeef4'}
                         onChange={(e) => applyLook({ c2: e.target.value }, false)}
-                        className="w-6 h-6 rounded-full border border-[#ffd3e2] cursor-pointer bg-transparent"
+                        className="w-6 h-6 rounded-full border border-[var(--bd)] cursor-pointer bg-transparent"
                         title="Custom Belly Color"
                       />
                     </div>
                   </div>
 
                   <div className="storybook-card rounded-2xl p-3">
-                    <div className="text-[11px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0] mb-2">
+                    <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e] mb-2">
                       Pattern Marking Color
                     </div>
                     <div className="flex flex-wrap gap-1.5 items-center">
@@ -1121,8 +1326,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                         onClick={() => applyLook({ patCol: '' })}
                         className={`px-2 py-0.5 rounded-lg border text-[11px] font-black cursor-pointer ${
                           !look.patCol
-                            ? 'bg-[#ff7aa8] text-white border-[#ff7aa8]'
-                            : 'bg-[#fffaf2] dark:bg-[#2b2137] text-[#4a3550] dark:text-[#fdeeff] border-[#f0c7d8] dark:border-[#6b4a7a]'
+                            ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                            : 'bg-[#fffaf2] dark:bg-[#1a1f31] text-[var(--fg)] border-[#d6c299]/55 dark:border-[#3e4866]'
                         }`}
                       >
                         Auto
@@ -1132,7 +1337,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           key={c}
                           onClick={() => applyLook({ patCol: c })}
                           className={`w-6 h-6 rounded-full border-2 transition-transform cursor-pointer ${
-                            look.patCol === c ? 'scale-115 border-[#4a3550] dark:border-white shadow-sm' : 'border-[#ffd3e2]'
+                            look.patCol === c ? 'scale-115 border-[#14110a] dark:border-[#f0cf7b] shadow-sm' : 'border-[var(--bd)]'
                           }`}
                           style={{ backgroundColor: c }}
                           title={c}
@@ -1142,7 +1347,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                         type="color"
                         value={look.patCol || '#ffffff'}
                         onChange={(e) => applyLook({ patCol: e.target.value }, false)}
-                        className="w-6 h-6 rounded-full border border-[#ffd3e2] cursor-pointer bg-transparent"
+                        className="w-6 h-6 rounded-full border border-[var(--bd)] cursor-pointer bg-transparent"
                         title="Custom Pattern Dye"
                       />
                     </div>
@@ -1150,7 +1355,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div className="storybook-card rounded-2xl p-3">
-                      <div className="text-[11px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0] mb-2">
+                      <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e] mb-2">
                         Eye Iris Color
                       </div>
                       <div className="flex flex-wrap gap-1.5 items-center">
@@ -1158,8 +1363,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           onClick={() => applyLook({ eyeCol: '' })}
                           className={`px-2 py-0.5 rounded-lg border text-[10px] font-black cursor-pointer ${
                             !look.eyeCol
-                              ? 'bg-[#ff7aa8] text-white border-[#ff7aa8]'
-                              : 'bg-[#fffaf2] dark:bg-[#2b2137] text-[#4a3550] dark:text-[#fdeeff] border-[#f0c7d8] dark:border-[#6b4a7a]'
+                              ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                              : 'bg-[#fffaf2] dark:bg-[#1a1f31] text-[var(--fg)] border-[#d6c299]/55 dark:border-[#3e4866]'
                           }`}
                         >
                           Classic
@@ -1169,7 +1374,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             key={c}
                             onClick={() => applyLook({ eyeCol: c })}
                             className={`w-5 h-5 rounded-full border-2 transition-transform cursor-pointer ${
-                              look.eyeCol === c ? 'scale-115 border-[#4a3550] dark:border-white shadow-sm' : 'border-[#ffd3e2]'
+                              look.eyeCol === c ? 'scale-115 border-[#14110a] dark:border-[#f0cf7b] shadow-sm' : 'border-[var(--bd)]'
                             }`}
                             style={{ backgroundColor: c }}
                             title={c}
@@ -1179,14 +1384,14 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           type="color"
                           value={look.eyeCol || '#3b2a45'}
                           onChange={(e) => applyLook({ eyeCol: e.target.value }, false)}
-                          className="w-5 h-5 rounded-full border border-[#ffd3e2] cursor-pointer bg-transparent"
+                          className="w-5 h-5 rounded-full border border-[var(--bd)] cursor-pointer bg-transparent"
                           title="Custom Eye Color"
                         />
                       </div>
                     </div>
 
                     <div className="storybook-card rounded-2xl p-3">
-                      <div className="text-[11px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0] mb-2">
+                      <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e] mb-2">
                         Nose / Boop Color
                       </div>
                       <div className="flex flex-wrap gap-1.5 items-center">
@@ -1194,8 +1399,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           onClick={() => applyLook({ noseCol: '' })}
                           className={`px-2 py-0.5 rounded-lg border text-[10px] font-black cursor-pointer ${
                             !look.noseCol
-                              ? 'bg-[#ff7aa8] text-white border-[#ff7aa8]'
-                              : 'bg-[#fffaf2] dark:bg-[#2b2137] text-[#4a3550] dark:text-[#fdeeff] border-[#f0c7d8] dark:border-[#6b4a7a]'
+                              ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                              : 'bg-[#fffaf2] dark:bg-[#1a1f31] text-[var(--fg)] border-[#d6c299]/55 dark:border-[#3e4866]'
                           }`}
                         >
                           Auto
@@ -1205,7 +1410,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             key={c}
                             onClick={() => applyLook({ noseCol: c })}
                             className={`w-5 h-5 rounded-full border-2 transition-transform cursor-pointer ${
-                              look.noseCol === c ? 'scale-115 border-[#4a3550] dark:border-white shadow-sm' : 'border-[#ffd3e2]'
+                              look.noseCol === c ? 'scale-115 border-[#14110a] dark:border-[#f0cf7b] shadow-sm' : 'border-[var(--bd)]'
                             }`}
                             style={{ backgroundColor: c }}
                             title={c}
@@ -1215,7 +1420,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           type="color"
                           value={look.noseCol || '#ff7aa8'}
                           onChange={(e) => applyLook({ noseCol: e.target.value }, false)}
-                          className="w-5 h-5 rounded-full border border-[#ffd3e2] cursor-pointer bg-transparent"
+                          className="w-5 h-5 rounded-full border border-[var(--bd)] cursor-pointer bg-transparent"
                           title="Custom Nose Color"
                         />
                       </div>
@@ -1224,7 +1429,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div className="storybook-card rounded-2xl p-3">
-                      <div className="text-[11px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0] mb-2">
+                      <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e] mb-2">
                         Global Accent Color
                       </div>
                       <div className="flex flex-wrap gap-1.5 items-center">
@@ -1233,7 +1438,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             key={c}
                             onClick={() => applyLook({ ac: c })}
                             className={`w-5 h-5 rounded-full border-2 transition-transform cursor-pointer ${
-                              look.ac === c ? 'scale-115 border-[#4a3550] dark:border-white shadow-sm' : 'border-[#ffd3e2]'
+                              look.ac === c ? 'scale-115 border-[#14110a] dark:border-[#f0cf7b] shadow-sm' : 'border-[var(--bd)]'
                             }`}
                             style={{ backgroundColor: c }}
                             title={c}
@@ -1243,14 +1448,14 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           type="color"
                           value={look.ac}
                           onChange={(e) => applyLook({ ac: e.target.value }, false)}
-                          className="w-5 h-5 rounded-full border border-[#ffd3e2] cursor-pointer bg-transparent"
+                          className="w-5 h-5 rounded-full border border-[var(--bd)] cursor-pointer bg-transparent"
                           title="Custom Accent Color"
                         />
                       </div>
                     </div>
 
                     <div className="storybook-card rounded-2xl p-3">
-                      <div className="text-[11px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0] mb-2">
+                      <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e] mb-2">
                         Independent Hat Dye
                       </div>
                       <div className="flex flex-wrap gap-1.5 items-center">
@@ -1258,8 +1463,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           onClick={() => applyLook({ hatCol: '' })}
                           className={`px-2 py-0.5 rounded-lg border text-[10px] font-black cursor-pointer ${
                             !look.hatCol
-                              ? 'bg-[#ff7aa8] text-white border-[#ff7aa8]'
-                              : 'bg-[#fffaf2] dark:bg-[#2b2137] text-[#4a3550] dark:text-[#fdeeff] border-[#f0c7d8] dark:border-[#6b4a7a]'
+                              ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                              : 'bg-[#fffaf2] dark:bg-[#1a1f31] text-[var(--fg)] border-[#d6c299]/55 dark:border-[#3e4866]'
                           }`}
                         >
                           Match Accent
@@ -1269,7 +1474,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             key={c}
                             onClick={() => applyLook({ hatCol: c })}
                             className={`w-5 h-5 rounded-full border-2 transition-transform cursor-pointer ${
-                              look.hatCol === c ? 'scale-115 border-[#4a3550] dark:border-white shadow-sm' : 'border-[#ffd3e2]'
+                              look.hatCol === c ? 'scale-115 border-[#14110a] dark:border-[#f0cf7b] shadow-sm' : 'border-[var(--bd)]'
                             }`}
                             style={{ backgroundColor: c }}
                             title={c}
@@ -1279,7 +1484,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           type="color"
                           value={look.hatCol || look.ac}
                           onChange={(e) => applyLook({ hatCol: e.target.value }, false)}
-                          className="w-5 h-5 rounded-full border border-[#ffd3e2] cursor-pointer bg-transparent"
+                          className="w-5 h-5 rounded-full border border-[var(--bd)] cursor-pointer bg-transparent"
                           title="Custom Hat Color"
                         />
                       </div>
@@ -1293,12 +1498,12 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                 <div className="space-y-2.5">
                   <div className="storybook-card rounded-2xl p-3 space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0]">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
                         Eye Expression ({EYE_OPTIONS.length})
                       </span>
                       <button
                         onClick={() => selectCamera('face')}
-                        className="px-2 py-0.5 rounded-lg bg-[#ffd3e2]/45 hover:bg-[#ff7aa8] hover:text-white text-[10px] font-black cursor-pointer"
+                        className="px-2.5 py-0.5 rounded-lg border border-[var(--bd)] bg-[#fffaf2] dark:bg-[#1a1f31] hover:border-[#e6c36e] text-[var(--fg)] text-[10px] font-black cursor-pointer"
                       >
                         🔍 Close-Up Camera
                       </button>
@@ -1310,15 +1515,15 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           onClick={() => applyLook({ eyes: id })}
                           className={`min-h-[36px] px-3 py-1 rounded-xl border text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
                             look.eyes === id
-                              ? 'bg-[#ff7aa8] text-white border-[#ff7aa8]'
-                              : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff]'
+                              ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                              : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                           }`}
                         >
                           {label}
                         </button>
                       ))}
                     </div>
-                    <div className="pt-2 border-t border-[#f0c7d8]/50 dark:border-[#5b3b6b]/50 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="pt-2 border-t border-[var(--bd)]/55 grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <div className="flex flex-wrap gap-1.5 items-center">
                         <span className="text-[10px] font-black uppercase text-[#7c6184] dark:text-[#c7b4d3] mr-1">
                           Left Iris:
@@ -1327,8 +1532,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           onClick={() => applyLook({ eyeCol: '' })}
                           className={`px-2 py-0.5 rounded-lg border text-[10px] font-black cursor-pointer ${
                             !look.eyeCol
-                              ? 'bg-[#ff7aa8] text-white border-[#ff7aa8]'
-                              : 'bg-[#fffaf2] dark:bg-[#2b2137] text-[#4a3550] dark:text-[#fdeeff] border-[#f0c7d8] dark:border-[#6b4a7a]'
+                              ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                              : 'bg-[#fffaf2] dark:bg-[#1a1f31] text-[var(--fg)] border-[#d6c299]/55 dark:border-[#3e4866]'
                           }`}
                         >
                           Auto
@@ -1338,7 +1543,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             key={c}
                             onClick={() => applyLook({ eyeCol: c })}
                             className={`w-5 h-5 rounded-full border-2 transition-transform cursor-pointer ${
-                              look.eyeCol === c ? 'scale-115 border-[#4a3550] dark:border-white' : 'border-[#ffd3e2]'
+                              look.eyeCol === c ? 'scale-115 border-[#14110a] dark:border-[#f0cf7b]' : 'border-[var(--bd)]'
                             }`}
                             style={{ backgroundColor: c }}
                             title={c}
@@ -1353,8 +1558,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           onClick={() => applyLook({ eyeCol2: '' })}
                           className={`px-2 py-0.5 rounded-lg border text-[10px] font-black cursor-pointer ${
                             !look.eyeCol2
-                              ? 'bg-[#ff7aa8] text-white border-[#ff7aa8]'
-                              : 'bg-[#fffaf2] dark:bg-[#2b2137] text-[#4a3550] dark:text-[#fdeeff] border-[#f0c7d8] dark:border-[#6b4a7a]'
+                              ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                              : 'bg-[#fffaf2] dark:bg-[#1a1f31] text-[var(--fg)] border-[#d6c299]/55 dark:border-[#3e4866]'
                           }`}
                         >
                           Match Left
@@ -1364,7 +1569,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             key={c}
                             onClick={() => applyLook({ eyeCol2: c })}
                             className={`w-5 h-5 rounded-full border-2 transition-transform cursor-pointer ${
-                              look.eyeCol2 === c ? 'scale-115 border-[#4a3550] dark:border-white' : 'border-[#ffd3e2]'
+                              look.eyeCol2 === c ? 'scale-115 border-[#14110a] dark:border-[#f0cf7b]' : 'border-[var(--bd)]'
                             }`}
                             style={{ backgroundColor: c }}
                             title={c}
@@ -1376,7 +1581,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
 
                   {/* Beauty Salon: Eyeshadow, Eyeliner, Brows */}
                   <div className="storybook-card rounded-2xl p-3 space-y-2.5">
-                    <div className="text-[11px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0]">
+                    <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
                       Beauty Salon · Eyeshadow, Eyeliner &amp; Brows
                     </div>
                     <div className="space-y-1.5">
@@ -1390,8 +1595,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             onClick={() => applyLook({ eyeshadow: id })}
                             className={`min-h-[34px] px-2.5 py-1 rounded-xl border text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
                               (look.eyeshadow || 'none') === id
-                                ? 'bg-[#ff7aa8] text-white border-[#ff7aa8]'
-                                : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff]'
+                                ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                                : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                             }`}
                           >
                             {label}
@@ -1404,7 +1609,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             key={c}
                             onClick={() => applyLook({ eyeshadowCol: c })}
                             className={`w-5 h-5 rounded-full border-2 transition-transform cursor-pointer ${
-                              look.eyeshadowCol === c ? 'scale-115 border-[#4a3550] dark:border-white' : 'border-[#ffd3e2]'
+                              look.eyeshadowCol === c ? 'scale-115 border-[#14110a] dark:border-[#f0cf7b]' : 'border-[var(--bd)]'
                             }`}
                             style={{ backgroundColor: c }}
                             title={c}
@@ -1413,7 +1618,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-[#f0c7d8]/50 dark:border-[#5b3b6b]/50">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-[var(--bd)]/55">
                       <div>
                         <div className="text-[10px] font-black uppercase text-[#7c6184] dark:text-[#c7b4d3] mb-1">
                           Eyeliner &amp; Lashes
@@ -1425,8 +1630,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                               onClick={() => applyLook({ eyeliner: id })}
                               className={`min-h-[34px] px-2.5 py-1 rounded-xl border text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
                                 (look.eyeliner || 'classic') === id
-                                  ? 'bg-[#ff7aa8] text-white border-[#ff7aa8]'
-                                  : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff]'
+                                  ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                                  : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                               }`}
                             >
                               {label}
@@ -1445,8 +1650,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                               onClick={() => applyLook({ browStyle: id })}
                               className={`min-h-[34px] px-2.5 py-1 rounded-xl border text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
                                 (look.browStyle || 'soft') === id
-                                  ? 'bg-[#ff7aa8] text-white border-[#ff7aa8]'
-                                  : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff]'
+                                  ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                                  : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                               }`}
                             >
                               {label}
@@ -1459,7 +1664,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
 
                   {/* Smile & Lipstick Gloss Studio */}
                   <div className="storybook-card rounded-2xl p-3 space-y-2.5">
-                    <div className="text-[11px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0]">
+                    <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
                       Smile ({MOUTH_OPTIONS.length}) &amp; Lipstick / Gloss
                     </div>
                     <div className="flex flex-wrap gap-1.5">
@@ -1469,15 +1674,15 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           onClick={() => applyLook({ mouth: id })}
                           className={`min-h-[36px] px-3 py-1 rounded-xl border text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
                             look.mouth === id
-                              ? 'bg-[#ff7aa8] text-white border-[#ff7aa8]'
-                              : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff]'
+                              ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                              : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                           }`}
                         >
                           {label}
                         </button>
                       ))}
                     </div>
-                    <div className="pt-2 border-t border-[#f0c7d8]/50 dark:border-[#5b3b6b]/50 space-y-1.5">
+                    <div className="pt-2 border-t border-[var(--bd)]/55 space-y-1.5">
                       <div className="flex flex-wrap gap-1.5">
                         {LIP_STYLE_OPTIONS.map(([id, label]) => (
                           <button
@@ -1485,8 +1690,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             onClick={() => applyLook({ lipStyle: id })}
                             className={`min-h-[34px] px-2.5 py-1 rounded-xl border text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
                               (look.lipStyle || 'none') === id
-                                ? 'bg-[#ff7aa8] text-white border-[#ff7aa8]'
-                                : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff]'
+                                ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                                : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                             }`}
                           >
                             {label}
@@ -1499,7 +1704,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             key={c}
                             onClick={() => applyLook({ lipCol: c })}
                             className={`w-5 h-5 rounded-full border-2 transition-transform cursor-pointer ${
-                              look.lipCol === c ? 'scale-115 border-[#4a3550] dark:border-white' : 'border-[#ffd3e2]'
+                              look.lipCol === c ? 'scale-115 border-[#14110a] dark:border-[#f0cf7b]' : 'border-[var(--bd)]'
                             }`}
                             style={{ backgroundColor: c }}
                             title={c}
@@ -1512,7 +1717,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                   {/* Cheek Blush & Face Gems / Decals */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div className="storybook-card rounded-2xl p-3">
-                      <div className="text-[11px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0] mb-2">
+                      <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e] mb-2">
                         Cheek Blush Style
                       </div>
                       <div className="flex flex-wrap gap-1.5">
@@ -1522,8 +1727,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             onClick={() => applyLook({ cheeks: id })}
                             className={`min-h-[34px] px-2.5 py-1 rounded-xl border text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
                               (look.cheeks ?? 0) === id
-                                ? 'bg-[#ff7aa8] text-white border-[#ff7aa8]'
-                                : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff]'
+                                ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                                : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                             }`}
                           >
                             {label}
@@ -1533,7 +1738,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                     </div>
 
                     <div className="storybook-card rounded-2xl p-3">
-                      <div className="text-[11px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0] mb-2">
+                      <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e] mb-2">
                         Face Gems, Freckles &amp; Decals
                       </div>
                       <div className="flex flex-wrap gap-1.5">
@@ -1543,8 +1748,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             onClick={() => applyLook({ faceDecal: id })}
                             className={`min-h-[34px] px-2.5 py-1 rounded-xl border text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
                               (look.faceDecal || 'none') === id
-                                ? 'bg-[#ff7aa8] text-white border-[#ff7aa8]'
-                                : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff]'
+                                ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                                : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                             }`}
                           >
                             {label}
@@ -1564,9 +1769,10 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                       {(
                         [
                           ['all', 'All Outfits'],
-                          ['male', '👔 Male'],
-                          ['female', '👗 Female'],
-                          ['classic', '✨ Classic'],
+                          ['floor', 'Floor-Length'],
+                          ['male', 'Male'],
+                          ['female', 'Female'],
+                          ['classic', 'Classic'],
                         ] as const
                       ).map(([filterKey, label]) => (
                         <button
@@ -1574,8 +1780,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           onClick={() => setOutfitFilter(filterKey)}
                           className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                             outfitFilter === filterKey
-                              ? 'bg-[#ff7aa8] text-white shadow-xs'
-                              : 'text-[#5a425f] dark:text-[#d4c3db] hover:text-[#ff7aa8]'
+                              ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] shadow-xs'
+                              : 'text-[var(--fg)]/75 hover:text-[#9c7830] dark:hover:text-[#e6c36e]'
                           }`}
                         >
                           {label}
@@ -1585,10 +1791,16 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
 
                     <div className="flex items-center gap-1.5">
                       <button
-                        onClick={handleRandomMixOutfit}
-                        className="px-2.5 py-1 rounded-xl border border-[#f0c7d8] dark:border-[#6b4a7a] bg-[#fffaf2] dark:bg-[#2b2137] hover:border-[#ff7aa8] text-[#4a3550] dark:text-[#fdeeff] text-[11px] font-black transition-colors cursor-pointer whitespace-nowrap"
+                        onClick={() => setActiveTab('studio')}
+                        className="px-2.5 py-1 rounded-lg bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] text-[11px] font-black transition-colors cursor-pointer whitespace-nowrap shadow-xs"
                       >
-                        🎲 Mix &amp; Match
+                        Design Your Own
+                      </button>
+                      <button
+                        onClick={handleRandomMixOutfit}
+                        className="px-2.5 py-1 rounded-lg border border-[var(--bd)] bg-[#fffaf2] dark:bg-[#1a1f31] hover:border-[#e6c36e] text-[var(--fg)] text-[11px] font-black transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        Mix &amp; Match
                       </button>
                       <button
                         onClick={() =>
@@ -1601,29 +1813,66 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             outCol1: '',
                             outCol2: '',
                             outCol3: '',
+                            outFabricFinish: 'auto',
+                            outHemScale: 1.0,
+                            outFlareScale: 1.0,
+                            outPatternScale: 1.0,
+                            outNeckline: 'auto',
+                            outSleeveCut: 'auto',
                           })
                         }
-                        className="px-2.5 py-1 rounded-xl border border-[#f0c7d8] dark:border-[#6b4a7a] bg-[#fffaf2] dark:bg-[#2b2137] hover:border-[#ff7aa8] text-[#4a3550] dark:text-[#fdeeff] text-[11px] font-black transition-colors cursor-pointer whitespace-nowrap"
+                        className="px-2.5 py-1 rounded-lg border border-[var(--bd)] bg-[#fffaf2] dark:bg-[#1a1f31] hover:border-[#e6c36e] text-[var(--fg)] text-[11px] font-black transition-colors cursor-pointer whitespace-nowrap"
                       >
-                        ↺ Clear
+                        Clear
                       </button>
                     </div>
                   </div>
 
+                  {customDesigns.length > 0 && (
+                    <div className="storybook-card rounded-2xl p-3">
+                      <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e] mb-2">
+                        My Custom Designs ({customDesigns.length})
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {customDesigns.map((d) => (
+                          <button
+                            key={d.id}
+                            onClick={() => handleEquipCustomDesign(d)}
+                            className={`px-2.5 py-1 rounded-xl border text-[11px] font-black transition-all cursor-pointer flex items-center gap-1.5 ${
+                              look.customGarmentId === d.id
+                                ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                                : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
+                            }`}
+                          >
+                            <span
+                              className="w-2.5 h-2.5 rounded-full border border-black/20 shrink-0"
+                              style={{ backgroundColor: d.col1 }}
+                            />
+                            <span className="truncate max-w-[140px]">{d.name}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Full Outfit Sets */}
                   <div className="storybook-card rounded-2xl p-3">
                     <div className="flex items-center justify-between mb-2">
-                      <span className="text-[11px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0]">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
                         Full Outfit Sets ({OUTFIT_PRESETS.length})
                       </span>
                       <span className="text-[10px] font-bold text-[#7c6184] dark:text-[#b8a5c4]">
-                        Pick any look, then mix &amp; match layers below
+                        Pick any look, then mix or customize in Designer
                       </span>
                     </div>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                      {OUTFIT_PRESETS.filter(
-                        (p) => outfitFilter === 'all' || p.category === outfitFilter
-                      ).map((preset) => {
+                      {OUTFIT_PRESETS.filter((p) => {
+                        if (outfitFilter === 'all') return true;
+                        if (outfitFilter === 'floor') {
+                          return FLOOR_LENGTH_BOTTOMS.has(p.bottom) || p.layer === 'royal_train';
+                        }
+                        return p.category === outfitFilter;
+                      }).map((preset) => {
                         const isSelected =
                           resolvedOutfit.top === preset.top &&
                           resolvedOutfit.bottom === preset.bottom &&
@@ -1647,8 +1896,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             }
                             className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-black transition-all cursor-pointer truncate text-left ${
                               isSelected
-                                ? 'bg-[#ff7aa8] text-white border-[#ff7aa8] shadow-xs'
-                                : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff] hover:border-[#ff7aa8]'
+                                ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b] shadow-xs'
+                                : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                             }`}
                             title={preset.label}
                           >
@@ -1661,7 +1910,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
 
                   {/* Mix & Match Layers */}
                   <div className="storybook-card rounded-2xl p-3 space-y-3">
-                    <div className="text-[11px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0]">
+                    <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
                       Mix &amp; Match Studio
                     </div>
 
@@ -1674,6 +1923,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           (item) =>
                             outfitFilter === 'all' ||
                             outfitFilter === 'classic' ||
+                            outfitFilter === 'floor' ||
                             item.style === 'unisex' ||
                             item.style === outfitFilter
                         ).map((item) => (
@@ -1682,8 +1932,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             onClick={() => updateMixPiece({ outTop: item.id })}
                             className={`px-2.5 py-1 rounded-xl border text-[11px] font-black transition-all cursor-pointer whitespace-nowrap ${
                               resolvedOutfit.top === item.id
-                                ? 'bg-[#ff7aa8] text-white border-[#ff7aa8] shadow-xs'
-                                : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff] hover:border-[#ff7aa8]'
+                                ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b] shadow-xs'
+                                : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                             }`}
                           >
                             {item.label}
@@ -1694,23 +1944,25 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
 
                     <div>
                       <div className="text-[10px] font-black uppercase text-[#7c6184] dark:text-[#c7b4d3] mb-1">
-                        Pants, Shorts &amp; Skirts
+                        Pants, Shorts, Skirts &amp; Floor-Length Gowns
                       </div>
                       <div className="flex flex-wrap gap-1.5">
-                        {OUTFIT_BOTTOM_OPTIONS.filter(
-                          (item) =>
+                        {OUTFIT_BOTTOM_OPTIONS.filter((item) => {
+                          if (outfitFilter === 'floor') return FLOOR_LENGTH_BOTTOMS.has(item.id) || item.id === 'none';
+                          return (
                             outfitFilter === 'all' ||
                             outfitFilter === 'classic' ||
                             item.style === 'unisex' ||
                             item.style === outfitFilter
-                        ).map((item) => (
+                          );
+                        }).map((item) => (
                           <button
                             key={item.id}
                             onClick={() => updateMixPiece({ outBottom: item.id })}
                             className={`px-2.5 py-1 rounded-xl border text-[11px] font-black transition-all cursor-pointer whitespace-nowrap ${
                               resolvedOutfit.bottom === item.id
-                                ? 'bg-[#ff7aa8] text-white border-[#ff7aa8] shadow-xs'
-                                : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff] hover:border-[#ff7aa8]'
+                                ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b] shadow-xs'
+                                : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                             }`}
                           >
                             {item.label}
@@ -1736,8 +1988,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             onClick={() => updateMixPiece({ outLayer: item.id })}
                             className={`px-2.5 py-1 rounded-xl border text-[11px] font-black transition-all cursor-pointer whitespace-nowrap ${
                               resolvedOutfit.layer === item.id
-                                ? 'bg-[#ff7aa8] text-white border-[#ff7aa8] shadow-xs'
-                                : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff] hover:border-[#ff7aa8]'
+                                ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b] shadow-xs'
+                                : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                             }`}
                           >
                             {item.label}
@@ -1763,8 +2015,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             onClick={() => updateMixPiece({ outShoes: item.id })}
                             className={`px-2.5 py-1 rounded-xl border text-[11px] font-black transition-all cursor-pointer whitespace-nowrap ${
                               resolvedOutfit.shoes === item.id
-                                ? 'bg-[#ff7aa8] text-white border-[#ff7aa8] shadow-xs'
-                                : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff] hover:border-[#ff7aa8]'
+                                ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b] shadow-xs'
+                                : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                             }`}
                           >
                             {item.label}
@@ -1785,8 +2037,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             onClick={() => applyLook({ outPattern: id })}
                             className={`min-h-[36px] px-2.5 py-1 rounded-xl border text-[11px] font-black transition-all cursor-pointer whitespace-nowrap ${
                               (look.outPattern || 'solid') === id
-                                ? 'bg-[#ff7aa8] text-white border-[#ff7aa8] shadow-xs'
-                                : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff] hover:border-[#ff7aa8]'
+                                ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b] shadow-xs'
+                                : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                             }`}
                           >
                             {label}
@@ -1796,7 +2048,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                     </div>
 
                     {/* 3-Channel Outfit Fabric Dye Swatches */}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-[#f0c7d8]/60 dark:border-[#5b3b6b]/60">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-[var(--bd)]/55">
                       <div>
                         <div className="text-[10px] font-black uppercase text-[#7c6184] dark:text-[#c7b4d3] mb-1">
                           Top &amp; Primary Fabric
@@ -1806,8 +2058,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             onClick={() => applyLook({ outCol1: '' })}
                             className={`px-2 py-0.5 rounded-lg border text-[10px] font-black cursor-pointer ${
                               !look.outCol1
-                                ? 'bg-[#ff7aa8] text-white border-[#ff7aa8]'
-                                : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff]'
+                                ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                                : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                             }`}
                           >
                             Auto
@@ -1817,7 +2069,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                               key={c}
                               onClick={() => applyLook({ outCol1: c })}
                               className={`w-5 h-5 rounded-full border-2 transition-transform cursor-pointer ${
-                                look.outCol1 === c ? 'scale-115 border-[#4a3550] dark:border-white' : 'border-[#ffd3e2]'
+                                look.outCol1 === c ? 'scale-115 border-[#14110a] dark:border-[#f0cf7b]' : 'border-[var(--bd)]'
                               }`}
                               style={{ backgroundColor: c }}
                               title={c}
@@ -1827,7 +2079,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             type="color"
                             value={resolvedOutfit.col1 || '#ff7aa8'}
                             onChange={(e) => applyLook({ outCol1: e.target.value }, false)}
-                            className="w-5 h-5 rounded-full border border-[#ffd3e2] cursor-pointer bg-transparent"
+                            className="w-5 h-5 rounded-full border border-[var(--bd)] cursor-pointer bg-transparent"
                             title="Custom Primary Fabric"
                           />
                         </div>
@@ -1842,8 +2094,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             onClick={() => applyLook({ outCol2: '' })}
                             className={`px-2 py-0.5 rounded-lg border text-[10px] font-black cursor-pointer ${
                               !look.outCol2
-                                ? 'bg-[#ff7aa8] text-white border-[#ff7aa8]'
-                                : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff]'
+                                ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                                : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                             }`}
                           >
                             Auto
@@ -1853,7 +2105,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                               key={c}
                               onClick={() => applyLook({ outCol2: c })}
                               className={`w-5 h-5 rounded-full border-2 transition-transform cursor-pointer ${
-                                look.outCol2 === c ? 'scale-115 border-[#4a3550] dark:border-white' : 'border-[#ffd3e2]'
+                                look.outCol2 === c ? 'scale-115 border-[#14110a] dark:border-[#f0cf7b]' : 'border-[var(--bd)]'
                               }`}
                               style={{ backgroundColor: c }}
                               title={c}
@@ -1863,7 +2115,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             type="color"
                             value={resolvedOutfit.col2 || '#ffffff'}
                             onChange={(e) => applyLook({ outCol2: e.target.value }, false)}
-                            className="w-5 h-5 rounded-full border border-[#ffd3e2] cursor-pointer bg-transparent"
+                            className="w-5 h-5 rounded-full border border-[var(--bd)] cursor-pointer bg-transparent"
                             title="Custom Trim Color"
                           />
                         </div>
@@ -1878,8 +2130,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             onClick={() => applyLook({ outCol3: '' })}
                             className={`px-2 py-0.5 rounded-lg border text-[10px] font-black cursor-pointer ${
                               !look.outCol3
-                                ? 'bg-[#ff7aa8] text-white border-[#ff7aa8]'
-                                : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff]'
+                                ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                                : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                             }`}
                           >
                             Auto
@@ -1889,7 +2141,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                               key={c}
                               onClick={() => applyLook({ outCol3: c })}
                               className={`w-5 h-5 rounded-full border-2 transition-transform cursor-pointer ${
-                                look.outCol3 === c ? 'scale-115 border-[#4a3550] dark:border-white' : 'border-[#ffd3e2]'
+                                look.outCol3 === c ? 'scale-115 border-[#14110a] dark:border-[#f0cf7b]' : 'border-[var(--bd)]'
                               }`}
                               style={{ backgroundColor: c }}
                               title={c}
@@ -1899,7 +2151,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             type="color"
                             value={resolvedOutfit.col3 || '#5c4338'}
                             onChange={(e) => applyLook({ outCol3: e.target.value }, false)}
-                            className="w-5 h-5 rounded-full border border-[#ffd3e2] cursor-pointer bg-transparent"
+                            className="w-5 h-5 rounded-full border border-[var(--bd)] cursor-pointer bg-transparent"
                             title="Custom Boots & Belt Color"
                           />
                         </div>
@@ -1909,12 +2161,384 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                 </div>
               )}
 
+              {/* 5b. Custom Clothes Creation & Design Studio Tab */}
+              {activeTab === 'studio' && (
+                <div className="space-y-3">
+                  {/* Save & Name Bar */}
+                  <div className="storybook-card rounded-2xl p-3 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
+                        Clothes Designer Studio
+                      </span>
+                      <span className="text-[10px] font-bold text-[#7c6184] dark:text-[#b8a5c4]">
+                        Live changes on the 3D preview
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        value={designName}
+                        onChange={(e) => setDesignName(e.target.value)}
+                        maxLength={32}
+                        placeholder="Name your creation (e.g. Moonlight Gala)..."
+                        className="flex-1 min-w-[180px] min-h-[38px] px-3 rounded-xl border border-[#d6c299]/70 dark:border-[#3e4866] bg-[#fffaf2] dark:bg-[#1a1f31] text-xs font-bold text-[var(--fg)] placeholder:text-[var(--fg)]/45 focus:outline-none focus:border-[#d9b35f]"
+                      />
+                      <button
+                        onClick={handleSaveCustomDesign}
+                        className="min-h-[38px] px-4 rounded-xl bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] text-xs font-black cursor-pointer whitespace-nowrap shadow-xs"
+                      >
+                        Save Design
+                      </button>
+                    </div>
+                    {designNotice && (
+                      <div className="text-[11px] font-bold text-[#2f5d42] dark:text-[#7bd8a4]">
+                        {designNotice}
+                      </div>
+                    )}
+                    <div>
+                      <div className="text-[10px] font-bold text-[#7c6184] dark:text-[#c7b4d3] mb-1.5">
+                        Start from a silhouette template
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {DESIGNER_BLUEPRINTS.map((bp) => (
+                          <button
+                            key={bp.label}
+                            onClick={() => applyLook(bp.patch)}
+                            className="px-2.5 py-1 rounded-lg border border-[#d6c299]/60 dark:border-[#3e4866] bg-[#fffaf2] dark:bg-[#1a1f31] hover:border-[#e6c36e] text-[11px] font-black text-[var(--fg)] cursor-pointer whitespace-nowrap"
+                          >
+                            {bp.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Silhouette Tailoring & Sliders */}
+                  <div className="storybook-card rounded-2xl p-3 space-y-3">
+                    <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
+                      Cut &amp; Silhouette
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <label className="block space-y-1">
+                        <span className="text-[10px] font-black uppercase text-[#7c6184] dark:text-[#c7b4d3]">
+                          Top / Bodice
+                        </span>
+                        <select
+                          value={resolvedOutfit.top}
+                          onChange={(e) => updateMixPiece({ outTop: e.target.value })}
+                          className="w-full min-h-[38px] px-2.5 rounded-xl border border-[#d6c299]/70 dark:border-[#3e4866] bg-[#fffaf2] dark:bg-[#1a1f31] text-xs font-bold text-[var(--fg)]"
+                        >
+                          {OUTFIT_TOP_OPTIONS.map((o) => (
+                            <option key={o.id} value={o.id}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <label className="block space-y-1">
+                        <span className="text-[10px] font-black uppercase text-[#7c6184] dark:text-[#c7b4d3]">
+                          Bottom / Skirt / Gown Length
+                        </span>
+                        <select
+                          value={resolvedOutfit.bottom}
+                          onChange={(e) => updateMixPiece({ outBottom: e.target.value })}
+                          className="w-full min-h-[38px] px-2.5 rounded-xl border border-[#d6c299]/70 dark:border-[#3e4866] bg-[#fffaf2] dark:bg-[#1a1f31] text-xs font-bold text-[var(--fg)]"
+                        >
+                          {OUTFIT_BOTTOM_OPTIONS.map((o) => (
+                            <option key={o.id} value={o.id}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <label className="block space-y-1">
+                        <span className="text-[10px] font-black uppercase text-[#7c6184] dark:text-[#c7b4d3]">
+                          Outer Layer / Train / Cape
+                        </span>
+                        <select
+                          value={resolvedOutfit.layer}
+                          onChange={(e) => updateMixPiece({ outLayer: e.target.value })}
+                          className="w-full min-h-[38px] px-2.5 rounded-xl border border-[#d6c299]/70 dark:border-[#3e4866] bg-[#fffaf2] dark:bg-[#1a1f31] text-xs font-bold text-[var(--fg)]"
+                        >
+                          {OUTFIT_LAYER_OPTIONS.map((o) => (
+                            <option key={o.id} value={o.id}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <label className="block space-y-1">
+                        <span className="text-[10px] font-black uppercase text-[#7c6184] dark:text-[#c7b4d3]">
+                          Footwear
+                        </span>
+                        <select
+                          value={resolvedOutfit.shoes}
+                          onChange={(e) => updateMixPiece({ outShoes: e.target.value })}
+                          className="w-full min-h-[38px] px-2.5 rounded-xl border border-[#d6c299]/70 dark:border-[#3e4866] bg-[#fffaf2] dark:bg-[#1a1f31] text-xs font-bold text-[var(--fg)]"
+                        >
+                          {OUTFIT_SHOE_OPTIONS.map((o) => (
+                            <option key={o.id} value={o.id}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+
+                    {/* Neckline & Sleeve Cut */}
+                    <div className="space-y-2 pt-1">
+                      <div>
+                        <div className="text-[10px] font-black uppercase text-[#7c6184] dark:text-[#c7b4d3] mb-1">
+                          Neckline &amp; Collar Trim
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {NECKLINE_OPTIONS.map((n) => (
+                            <button
+                              key={n.id}
+                              onClick={() => applyLook({ outNeckline: n.id })}
+                              className={`px-2.5 py-1 rounded-xl border text-[11px] font-black cursor-pointer ${
+                                (look.outNeckline || 'auto') === n.id
+                                  ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                                  : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
+                              }`}
+                            >
+                              {n.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="text-[10px] font-black uppercase text-[#7c6184] dark:text-[#c7b4d3] mb-1">
+                          Sleeve Cut
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {SLEEVE_CUT_OPTIONS.map((s) => (
+                            <button
+                              key={s.id}
+                              onClick={() => applyLook({ outSleeveCut: s.id })}
+                              className={`px-2.5 py-1 rounded-xl border text-[11px] font-black cursor-pointer ${
+                                (look.outSleeveCut || 'auto') === s.id
+                                  ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                                  : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
+                              }`}
+                            >
+                              {s.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Hem Length / Volume / Pattern Scale Sliders */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-[var(--bd)]/55">
+                      <label className="block space-y-1">
+                        <div className="flex justify-between text-[10px] font-black text-[#7c6184] dark:text-[#c7b4d3]">
+                          <span>Hem Length</span>
+                          <span className="tabular-nums">{Math.round((look.outHemScale ?? 1) * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.45}
+                          max={1.05}
+                          step={0.02}
+                          value={look.outHemScale ?? 1}
+                          onChange={(e) => applyLook({ outHemScale: parseFloat(e.target.value) }, false)}
+                          className="w-full accent-[#c9a24b]"
+                        />
+                        <div className="flex justify-between text-[9px] text-[var(--fg)]/55">
+                          <span>Mini</span>
+                          <span>Floor</span>
+                        </div>
+                      </label>
+
+                      <label className="block space-y-1">
+                        <div className="flex justify-between text-[10px] font-black text-[#7c6184] dark:text-[#c7b4d3]">
+                          <span>Skirt Fullness</span>
+                          <span className="tabular-nums">{Math.round((look.outFlareScale ?? 1) * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.72}
+                          max={1.45}
+                          step={0.02}
+                          value={look.outFlareScale ?? 1}
+                          onChange={(e) => applyLook({ outFlareScale: parseFloat(e.target.value) }, false)}
+                          className="w-full accent-[#c9a24b]"
+                        />
+                        <div className="flex justify-between text-[9px] text-[var(--fg)]/55">
+                          <span>Sleek</span>
+                          <span>Grand</span>
+                        </div>
+                      </label>
+
+                      <label className="block space-y-1">
+                        <div className="flex justify-between text-[10px] font-black text-[#7c6184] dark:text-[#c7b4d3]">
+                          <span>Print Scale</span>
+                          <span className="tabular-nums">{(look.outPatternScale ?? 1).toFixed(1)}x</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.5}
+                          max={2.0}
+                          step={0.1}
+                          value={look.outPatternScale ?? 1}
+                          onChange={(e) => applyLook({ outPatternScale: parseFloat(e.target.value) }, false)}
+                          className="w-full accent-[#c9a24b]"
+                        />
+                        <div className="flex justify-between text-[9px] text-[var(--fg)]/55">
+                          <span>Large</span>
+                          <span>Fine</span>
+                        </div>
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Fabric Finish, Print & Color Studio */}
+                  <div className="storybook-card rounded-2xl p-3 space-y-3">
+                    <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
+                      Fabric Material, Print &amp; Colors
+                    </div>
+
+                    <div>
+                      <div className="text-[10px] font-black uppercase text-[#7c6184] dark:text-[#c7b4d3] mb-1">
+                        Fabric Finish
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {FABRIC_FINISH_OPTIONS.map((f) => (
+                          <button
+                            key={f.id}
+                            onClick={() => applyLook({ outFabricFinish: f.id })}
+                            className={`px-2.5 py-1 rounded-xl border text-[11px] font-black cursor-pointer ${
+                              (look.outFabricFinish || 'auto') === f.id
+                                ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                                : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
+                            }`}
+                          >
+                            {f.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-[10px] font-black uppercase text-[#7c6184] dark:text-[#c7b4d3] mb-1">
+                        Print Pattern ({OUT_PATTERN_OPTIONS.length})
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {OUT_PATTERN_OPTIONS.map(([id, label]) => (
+                          <button
+                            key={id}
+                            onClick={() => applyLook({ outPattern: id })}
+                            className={`px-2.5 py-1 rounded-xl border text-[11px] font-black cursor-pointer ${
+                              (look.outPattern || 'solid') === id
+                                ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                                : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-[var(--bd)]/55">
+                      {(
+                        [
+                          ['Primary Fabric', 'outCol1', resolvedOutfit.col1 || '#ff7aa8'],
+                          ['Skirt / Secondary', 'outCol2', resolvedOutfit.col2 || '#ffffff'],
+                          ['Belt / Boots / Trim', 'outCol3', resolvedOutfit.col3 || '#5c4338'],
+                        ] as const
+                      ).map(([label, key, val]) => (
+                        <div key={key}>
+                          <div className="text-[10px] font-black uppercase text-[#7c6184] dark:text-[#c7b4d3] mb-1">
+                            {label}
+                          </div>
+                          <div className="flex flex-wrap gap-1 items-center">
+                            {OUTFIT_COLOR_PALETTE.map((c) => (
+                              <button
+                                key={c}
+                                onClick={() => applyLook({ [key]: c })}
+                                className={`w-5 h-5 rounded-full border-2 cursor-pointer ${
+                                  look[key] === c ? 'scale-110 border-[#14110a] dark:border-[#f0cf7b]' : 'border-[var(--bd)]'
+                                }`}
+                                style={{ backgroundColor: c }}
+                                title={c}
+                              />
+                            ))}
+                            <input
+                              type="color"
+                              value={val}
+                              onChange={(e) => applyLook({ [key]: e.target.value }, false)}
+                              className="w-6 h-6 rounded-full border border-[var(--bd)] cursor-pointer bg-transparent"
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Personal Saved Closet */}
+                  <div className="storybook-card rounded-2xl p-3 space-y-2">
+                    <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
+                      My Saved Designs ({customDesigns.length})
+                    </div>
+                    {customDesigns.length === 0 ? (
+                      <p className="text-xs text-[var(--fg)]/65">
+                        Create an outfit above and click Save Design to keep it in your closet.
+                      </p>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {customDesigns.map((d) => (
+                          <div
+                            key={d.id}
+                            className="flex items-center justify-between gap-2 p-2 rounded-xl border border-[#d6c299]/60 dark:border-[#3e4866] bg-[#fffaf2] dark:bg-[#1a1f31]"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <div className="flex -space-x-1 shrink-0">
+                                <span className="w-4 h-4 rounded-full border border-black/15" style={{ backgroundColor: d.col1 }} />
+                                <span className="w-4 h-4 rounded-full border border-black/15" style={{ backgroundColor: d.col2 }} />
+                              </div>
+                              <div className="min-w-0">
+                                <div className="text-xs font-black text-[var(--fg)] truncate">{d.name}</div>
+                                <div className="text-[10px] text-[var(--fg)]/60 truncate">
+                                  {d.fabricFinish !== 'auto' ? d.fabricFinish : 'cotton'} · {d.pattern}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                onClick={() => handleEquipCustomDesign(d)}
+                                className="px-2.5 py-1 rounded-lg bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] text-[10px] font-black cursor-pointer"
+                              >
+                                Wear
+                              </button>
+                              <button
+                                onClick={() => handleDeleteCustomDesign(d.id)}
+                                className="px-2 py-1 rounded-lg border border-[#d6c299]/60 dark:border-[#3e4866] text-[10px] font-black text-[var(--fg)]/75 hover:text-rose-500 cursor-pointer"
+                                title="Delete design"
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* 6. Eyewear, Jewelry, Hats, Magic Trails & Home Theme Tab */}
               {activeTab === 'style' && (
                 <div className="space-y-2.5">
                   {/* Dedicated Eyewear Slot */}
                   <div className="storybook-card rounded-2xl p-3 space-y-2">
-                    <div className="text-[11px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0]">
+                    <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
                       Eyewear &amp; Statement Shades ({EYEWEAR_OPTIONS.length})
                     </div>
                     <div className="flex flex-wrap gap-1.5">
@@ -1931,8 +2555,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             }
                             className={`min-h-[36px] px-2.5 py-1 rounded-xl border text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
                               activeEw
-                                ? 'bg-[#ff7aa8] text-white border-[#ff7aa8]'
-                                : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff]'
+                                ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                                : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                             }`}
                           >
                             {label}
@@ -1940,7 +2564,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                         );
                       })}
                     </div>
-                    <div className="pt-2 border-t border-[#f0c7d8]/50 dark:border-[#5b3b6b]/50 flex flex-wrap gap-1.5 items-center">
+                    <div className="pt-2 border-t border-[var(--bd)]/55 flex flex-wrap gap-1.5 items-center">
                       <span className="text-[10px] font-black uppercase text-[#7c6184] dark:text-[#c7b4d3] mr-1">
                         Frame / Lens Tint:
                       </span>
@@ -1948,8 +2572,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                         onClick={() => applyLook({ eyewearCol: '' })}
                         className={`px-2 py-0.5 rounded-lg border text-[10px] font-black cursor-pointer ${
                           !look.eyewearCol
-                            ? 'bg-[#ff7aa8] text-white border-[#ff7aa8]'
-                            : 'bg-[#fffaf2] dark:bg-[#2b2137] text-[#4a3550] dark:text-[#fdeeff] border-[#f0c7d8] dark:border-[#6b4a7a]'
+                            ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                            : 'bg-[#fffaf2] dark:bg-[#1a1f31] text-[var(--fg)] border-[#d6c299]/55 dark:border-[#3e4866]'
                         }`}
                       >
                         Default
@@ -1959,7 +2583,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           key={c}
                           onClick={() => applyLook({ eyewearCol: c })}
                           className={`w-5 h-5 rounded-full border-2 transition-transform cursor-pointer ${
-                            look.eyewearCol === c ? 'scale-115 border-[#4a3550] dark:border-white' : 'border-[#ffd3e2]'
+                            look.eyewearCol === c ? 'scale-115 border-[#14110a] dark:border-[#f0cf7b]' : 'border-[var(--bd)]'
                           }`}
                           style={{ backgroundColor: c }}
                           title={c}
@@ -1970,7 +2594,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
 
                   {/* Neck Jewelry & Chokers */}
                   <div className="storybook-card rounded-2xl p-3 space-y-2">
-                    <div className="text-[11px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0]">
+                    <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
                       Necklaces, Chokers &amp; Lockets ({NECK_ACC_OPTIONS.length})
                     </div>
                     <div className="flex flex-wrap gap-1.5">
@@ -1980,15 +2604,15 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           onClick={() => applyLook({ neckAcc: id })}
                           className={`min-h-[36px] px-2.5 py-1 rounded-xl border text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
                             (look.neckAcc || 'none') === id
-                              ? 'bg-[#ff7aa8] text-white border-[#ff7aa8]'
-                              : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff]'
+                              ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                              : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                           }`}
                         >
                           {label}
                         </button>
                       ))}
                     </div>
-                    <div className="pt-2 border-t border-[#f0c7d8]/50 dark:border-[#5b3b6b]/50 flex flex-wrap gap-1.5 items-center">
+                    <div className="pt-2 border-t border-[var(--bd)]/55 flex flex-wrap gap-1.5 items-center">
                       <span className="text-[10px] font-black uppercase text-[#7c6184] dark:text-[#c7b4d3] mr-1">
                         Gem &amp; Ribbon Color:
                       </span>
@@ -1996,8 +2620,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                         onClick={() => applyLook({ jewelryCol: '' })}
                         className={`px-2 py-0.5 rounded-lg border text-[10px] font-black cursor-pointer ${
                           !look.jewelryCol
-                            ? 'bg-[#ff7aa8] text-white border-[#ff7aa8]'
-                            : 'bg-[#fffaf2] dark:bg-[#2b2137] text-[#4a3550] dark:text-[#fdeeff] border-[#f0c7d8] dark:border-[#6b4a7a]'
+                            ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                            : 'bg-[#fffaf2] dark:bg-[#1a1f31] text-[var(--fg)] border-[#d6c299]/55 dark:border-[#3e4866]'
                         }`}
                       >
                         Classic Gold
@@ -2007,7 +2631,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           key={c}
                           onClick={() => applyLook({ jewelryCol: c })}
                           className={`w-5 h-5 rounded-full border-2 transition-transform cursor-pointer ${
-                            look.jewelryCol === c ? 'scale-115 border-[#4a3550] dark:border-white' : 'border-[#ffd3e2]'
+                            look.jewelryCol === c ? 'scale-115 border-[#14110a] dark:border-[#f0cf7b]' : 'border-[var(--bd)]'
                           }`}
                           style={{ backgroundColor: c }}
                           title={c}
@@ -2017,7 +2641,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                   </div>
 
                   <div className="storybook-card rounded-2xl p-3 space-y-2">
-                    <div className="text-[11px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0]">
+                    <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
                       Hats &amp; Headwear ({HAT_OPTIONS.length})
                     </div>
                     <div className="flex flex-wrap gap-1.5">
@@ -2027,15 +2651,15 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           onClick={() => applyLook({ hat: id })}
                           className={`min-h-[36px] px-2.5 py-1 rounded-xl border text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
                             look.hat === id
-                              ? 'bg-[#ff7aa8] text-white border-[#ff7aa8]'
-                              : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff]'
+                              ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                              : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                           }`}
                         >
                           {label}
                         </button>
                       ))}
                     </div>
-                    <div className="pt-2 border-t border-[#f0c7d8]/50 dark:border-[#5b3b6b]/50 flex flex-wrap gap-1.5 items-center">
+                    <div className="pt-2 border-t border-[var(--bd)]/55 flex flex-wrap gap-1.5 items-center">
                       <span className="text-[10px] font-black uppercase text-[#7c6184] dark:text-[#c7b4d3] mr-1">
                         Hat Dye:
                       </span>
@@ -2043,8 +2667,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                         onClick={() => applyLook({ hatCol: '' })}
                         className={`px-2 py-0.5 rounded-lg border text-[10px] font-black cursor-pointer ${
                           !look.hatCol
-                            ? 'bg-[#ff7aa8] text-white border-[#ff7aa8]'
-                            : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff]'
+                            ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                            : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                         }`}
                       >
                         Match Accent
@@ -2054,7 +2678,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           key={c}
                           onClick={() => applyLook({ hatCol: c })}
                           className={`w-5 h-5 rounded-full border-2 transition-transform cursor-pointer ${
-                            look.hatCol === c ? 'scale-115 border-[#4a3550] dark:border-white' : 'border-[#ffd3e2]'
+                            look.hatCol === c ? 'scale-115 border-[#14110a] dark:border-[#f0cf7b]' : 'border-[var(--bd)]'
                           }`}
                           style={{ backgroundColor: c }}
                           title={c}
@@ -2064,14 +2688,14 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                         type="color"
                         value={look.hatCol || look.ac}
                         onChange={(e) => applyLook({ hatCol: e.target.value }, false)}
-                        className="w-5 h-5 rounded-full border border-[#ffd3e2] cursor-pointer bg-transparent"
+                        className="w-5 h-5 rounded-full border border-[var(--bd)] cursor-pointer bg-transparent"
                         title="Custom Hat Dye"
                       />
                     </div>
                   </div>
 
                   <div className="storybook-card rounded-2xl p-3">
-                    <div className="text-[11px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0] mb-2">
+                    <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e] mb-2">
                       Magic Orbit Trails ({AURA_OPTIONS.length})
                     </div>
                     <div className="flex flex-wrap gap-1.5">
@@ -2081,8 +2705,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           onClick={() => applyLook({ aura: id })}
                           className={`min-h-[36px] px-2.5 py-1 rounded-xl border text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
                             look.aura === id
-                              ? 'bg-[#ff7aa8] text-white border-[#ff7aa8]'
-                              : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff]'
+                              ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                              : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                           }`}
                         >
                           {label}
@@ -2094,7 +2718,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                   {onChangeDecorTheme && (
                     <div className="storybook-card rounded-2xl p-3 space-y-2">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0]">
+                        <span className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
                           🏡 House Interior Theme
                         </span>
                         <span className="text-[10px] font-bold text-[#7c6184] dark:text-[#b8a5c4]">
@@ -2112,8 +2736,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             title={theme.desc}
                             className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-left flex items-center gap-1.5 text-[11px] font-black transition-all cursor-pointer ${
                               cottageDecorTheme === theme.id
-                                ? 'bg-[#ff7aa8] text-white border-[#ff7aa8] shadow-xs'
-                                : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff] hover:border-[#ff7aa8]'
+                                ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b] shadow-xs'
+                                : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                             }`}
                           >
                             <span
@@ -2137,13 +2761,13 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                     <div className="storybook-card rounded-2xl p-3.5 space-y-2.5">
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="text-[10px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0]">
+                          <div className="text-[10px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
                             Companion Field Guide · {activeCompanionDef.origin}
                           </div>
-                          <h3 className="text-base sm:text-lg font-black text-[#4a3550] dark:text-[#fdeeff] leading-tight mt-0.5">
+                          <h3 className="font-display text-base sm:text-lg font-bold text-[var(--fg)] leading-tight mt-0.5">
                             {activeCompanionDef.icon} {activeCompanionDef.name}
                           </h3>
-                          <div className="text-xs font-bold text-[#7c6184] dark:text-[#cbb7d9]">
+                          <div className="text-xs font-bold opacity-75">
                             Species: {activeCompanionDef.species}
                           </div>
                         </div>
@@ -2153,47 +2777,47 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             {activeCompanionDef.palette.map((hex) => (
                               <span
                                 key={hex}
-                                className="w-3.5 h-3.5 rounded-full border border-[#3b2a45]/35"
+                                className="w-3.5 h-3.5 rounded-full border border-black/25"
                                 style={{ backgroundColor: hex }}
                               />
                             ))}
                           </div>
                           <button
                             onClick={() => selectCamera('companion')}
-                            className="px-2.5 py-1 rounded-xl border border-[#f0c7d8] dark:border-[#6b4a7a] bg-[#fffaf2] dark:bg-[#2b2137] hover:border-[#ff7aa8] text-[10px] font-black text-[#4a3550] dark:text-[#fdeeff] cursor-pointer whitespace-nowrap"
+                            className="px-2.5 py-1 rounded-lg border border-[var(--bd)] bg-[#fffaf2] dark:bg-[#1a1f31] hover:border-[#e6c36e] text-[10px] font-black text-[var(--fg)] cursor-pointer whitespace-nowrap"
                           >
                             🔍 Focus 3D
                           </button>
                           <button
                             onClick={() => setLightingMood(lightingMood === 'starlight' ? 'day' : 'starlight')}
-                            className="px-2.5 py-1 rounded-xl border border-[#f0c7d8] dark:border-[#6b4a7a] bg-[#fffaf2] dark:bg-[#2b2137] hover:border-[#b48cff] text-[10px] font-black text-[#4a3550] dark:text-[#fdeeff] cursor-pointer whitespace-nowrap"
+                            className="px-2.5 py-1 rounded-lg border border-[var(--bd)] bg-[#fffaf2] dark:bg-[#1a1f31] hover:border-[#e6c36e] text-[10px] font-black text-[var(--fg)] cursor-pointer whitespace-nowrap"
                           >
                             {lightingMood === 'starlight' ? '☀️ Daylight' : '🌙 Starlight'}
                           </button>
                         </div>
                       </div>
 
-                      <p className="text-xs font-semibold leading-relaxed text-[#4a3550] dark:text-[#efe2f7]">
+                      <p className="text-xs font-semibold leading-relaxed text-[var(--fg)]/90">
                         {activeCompanionDef.desc}
                       </p>
 
-                      <div className="pt-2 border-t border-[#f0c7d8]/60 dark:border-[#5b3b6b]/60 space-y-1 text-[11px]">
-                        <div className="text-[#5a425f] dark:text-[#decde8]">
-                          <span className="font-black text-[#d85784] dark:text-[#ff9ec0]">Visual Details: </span>
+                      <div className="pt-2 border-t border-[var(--bd)]/55 space-y-1 text-[11px]">
+                        <div className="text-[var(--fg)]/80">
+                          <span className="font-black text-[#9c7830] dark:text-[#e6c36e]">Visual Details: </span>
                           <span className="font-semibold">{activeCompanionDef.anatomy}</span>
                         </div>
-                        <div className="text-[#5a425f] dark:text-[#decde8]">
-                          <span className="font-black text-[#4aa866] dark:text-[#8de4a5]">Meadow Perk: </span>
+                        <div className="text-[var(--fg)]/80">
+                          <span className="font-black text-[#2f8c56] dark:text-[#7be39f]">Meadow Perk: </span>
                           <span className="font-bold">{activeCompanionDef.perk}</span>
                         </div>
                       </div>
                     </div>
                   ) : (
                     <div className="storybook-card rounded-2xl p-3.5 space-y-1">
-                      <div className="text-sm font-black text-[#4a3550] dark:text-[#fdeeff]">
+                      <div className="text-sm font-black text-[var(--fg)]">
                         🚫 Exploring Solo
                       </div>
-                      <p className="text-xs font-semibold text-[#7c6184] dark:text-[#cbb7d9]">
+                      <p className="text-xs font-semibold opacity-75">
                         No companion is currently following you. Choose any buddy below to inspect their 3D model, species lore, and meadow perks.
                       </p>
                     </div>
@@ -2202,10 +2826,10 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                   {/* Companion Roster */}
                   <div className="storybook-card rounded-2xl p-3">
                     <div className="flex items-center justify-between mb-2">
-                      <span className="text-[11px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0]">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
                         Adoptable Companions ({COMPANIONS_LIST.length})
                       </span>
-                      <span className="text-[10px] font-bold text-[#7c6184] dark:text-[#b8a5c4]">
+                      <span className="text-[10px] font-bold opacity-70">
                         Drag 3D preview to spin your buddy 360°
                       </span>
                     </div>
@@ -2222,8 +2846,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             }}
                             className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer space-y-1 ${
                               isSelected
-                                ? 'bg-[#ff7aa8] text-white border-[#ff7aa8] shadow-xs'
-                                : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff] hover:border-[#ff7aa8]'
+                                ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b] shadow-xs'
+                                : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                             }`}
                           >
                             <div className="flex items-center justify-between gap-2">
@@ -2240,10 +2864,10 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                                 ))}
                               </span>
                             </div>
-                            <div className={`text-[10px] font-extrabold truncate ${isSelected ? 'text-white/90' : 'text-[#d85784] dark:text-[#ff9ec0]'}`}>
+                            <div className={`text-[10px] font-extrabold truncate ${isSelected ? 'text-[#14110a]/80' : 'text-[#9c7830] dark:text-[#e6c36e]'}`}>
                               {comp.species} · {comp.origin.split('·')[0].trim()}
                             </div>
-                            <div className={`text-[10px] font-semibold line-clamp-2 ${isSelected ? 'text-white/90' : 'text-[#6e5478] dark:text-[#ccb9d8]'}`}>
+                            <div className={`text-[10px] font-semibold line-clamp-2 ${isSelected ? 'text-[#14110a]/85' : 'text-[var(--fg)]/75'}`}>
                               {comp.perk}
                             </div>
                           </button>
@@ -2254,15 +2878,15 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                         onClick={() => applyLook({ companion: 'none' })}
                         className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer space-y-1 ${
                           activeCompanionId === 'none'
-                            ? 'bg-[#ff7aa8] text-white border-[#ff7aa8] shadow-xs'
-                            : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff] hover:border-[#ff7aa8]'
+                            ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b] shadow-xs'
+                            : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                         }`}
                       >
                         <div className="text-xs font-black">🚫 No Companion</div>
-                        <div className={`text-[10px] font-extrabold ${activeCompanionId === 'none' ? 'text-white/90' : 'text-[#7c6184] dark:text-[#b8a5c4]'}`}>
+                        <div className={`text-[10px] font-extrabold ${activeCompanionId === 'none' ? 'text-[#14110a]/80' : 'text-[var(--fg)]/65'}`}>
                           Solo Wanderer
                         </div>
-                        <div className={`text-[10px] font-semibold ${activeCompanionId === 'none' ? 'text-white/90' : 'text-[#6e5478] dark:text-[#ccb9d8]'}`}>
+                        <div className={`text-[10px] font-semibold ${activeCompanionId === 'none' ? 'text-[#14110a]/85' : 'text-[var(--fg)]/75'}`}>
                           Explore the meadows quietly on your own
                         </div>
                       </button>
@@ -2275,7 +2899,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
               {activeTab === 'music' && (
                 <div className="space-y-3">
                   <div className="storybook-card rounded-2xl p-3">
-                    <div className="text-[11px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0] mb-2">
+                    <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e] mb-2">
                       Background Music
                     </div>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-left">
@@ -2285,8 +2909,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           onClick={() => onSelectTrack(idx)}
                           className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-black transition-all cursor-pointer truncate ${
                             currentTrackIndex === idx
-                              ? 'bg-[#ff7aa8] text-white border-[#ff7aa8] shadow-xs'
-                              : 'bg-[#fffaf2] dark:bg-[#2b2137] border-[#f0c7d8] dark:border-[#6b4a7a] text-[#4a3550] dark:text-[#fdeeff] hover:border-[#ff7aa8]'
+                              ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b] shadow-xs'
+                              : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
                           }`}
                           title={name}
                         >
@@ -2299,7 +2923,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                     <div className="mt-3 p-3 rounded-2xl storybook-well space-y-2 text-left">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="text-[11px] font-black uppercase text-[#d85784] dark:text-[#ff9ec0]">
+                          <div className="text-[11px] font-black uppercase text-[#9c7830] dark:text-[#e6c36e]">
                             🎧 Download Official Soundtrack (.wav)
                           </div>
                           <div className="text-[10px] font-bold opacity-75">
@@ -2311,7 +2935,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             handleDownloadTrack(currentTrackIndex >= 1 && currentTrackIndex <= 14 ? currentTrackIndex : 1)
                           }
                           disabled={downloadingIdx !== null}
-                          className="px-3 py-1.5 rounded-xl bg-linear-to-r from-[#ff7aa8] to-[#b48cff] hover:brightness-105 text-white text-xs font-black shadow-sm transition-transform active:scale-95 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+                          className="px-3 py-1.5 rounded-lg bg-linear-to-b from-[#d9b35f] to-[#b58932] border border-[#f0cf7b] hover:brightness-105 text-[#14110a] text-xs font-black shadow-sm transition-transform active:scale-95 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
                         >
                           {downloadingIdx !== null ? '⏳ Rendering...' : '⬇️ Download Current Track'}
                         </button>
@@ -2335,8 +2959,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                               title={`Download ${name} (.wav)`}
                               className={`px-2 py-1.5 rounded-lg border text-[10px] font-black transition-all cursor-pointer truncate text-left disabled:opacity-50 ${
                                 downloadingIdx === trackNum
-                                  ? 'bg-[#7bd88f] text-white border-[#5ec474]'
-                                  : 'bg-white/85 dark:bg-black/25 border-[#f0c7d8] dark:border-[#6b4a7a] hover:border-[#ff7aa8] text-[#4a3550] dark:text-[#fdeeff]'
+                                  ? 'bg-[#2a7b4f] text-white border-[#46b077]'
+                                  : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[var(--bd)] hover:border-[#e6c36e] text-[var(--fg)]'
                               }`}
                             >
                               ⬇️ {icon} {shortName}
@@ -2350,7 +2974,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                     <div className="mt-2.5">
                       <button
                         onClick={() => fileInputRef.current?.click()}
-                        className="px-3.5 py-1.5 bg-[#ffd3e2]/55 hover:bg-[#ff7aa8] hover:text-white rounded-xl border border-[#f0c7d8] dark:border-[#6b4a7a] text-xs font-black transition-colors cursor-pointer"
+                        className="px-3.5 py-1.5 bg-[#fffaf2] dark:bg-[#1a1f31] hover:border-[#e6c36e] rounded-lg border border-[var(--bd)] text-[var(--fg)] text-xs font-black transition-colors cursor-pointer"
                       >
                         ➕ Upload Your Own Music (MP3, WAV, OGG)
                       </button>
@@ -2363,7 +2987,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                         className="hidden"
                       />
                       {audio.customTracks.length > 0 && (
-                        <div className="text-[11px] font-bold text-[#4a3550]/80 dark:text-[#fdeeff]/80 mt-1 truncate">
+                        <div className="text-[11px] font-bold text-[var(--fg)]/75 mt-1 truncate">
                           🎧 Playlist: {audio.customTracks.length} tracks loaded
                         </div>
                       )}
@@ -2372,19 +2996,19 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
 
                   {/* Save & Data Tools */}
                   <div className="storybook-card rounded-2xl p-3 space-y-2">
-                    <div className="text-[11px] font-black uppercase tracking-wider text-[#d85784] dark:text-[#ff9ec0]">
+                    <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
                       Game Save Data
                     </div>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                       <button
                         onClick={onSave}
-                        className="px-2.5 py-1.5 rounded-xl border border-[#f0c7d8] dark:border-[#6b4a7a] bg-[#fffaf2] dark:bg-[#2b2137] hover:bg-[#7bd88f] hover:text-white hover:border-[#7bd88f] text-xs font-black transition-colors whitespace-nowrap cursor-pointer"
+                        className="px-2.5 py-1.5 rounded-lg border border-[var(--bd)] bg-[#fffaf2] dark:bg-[#1a1f31] hover:bg-[#2a7b4f] hover:text-white hover:border-[#46b077] text-[var(--fg)] text-xs font-black transition-colors whitespace-nowrap cursor-pointer"
                       >
                         💾 Save Now
                       </button>
                       <button
                         onClick={onCopySaveCode}
-                        className="px-2.5 py-1.5 rounded-xl border border-[#f0c7d8] dark:border-[#6b4a7a] bg-[#fffaf2] dark:bg-[#2b2137] hover:bg-[#8ed0ff] hover:text-white hover:border-[#8ed0ff] text-xs font-black transition-colors whitespace-nowrap cursor-pointer"
+                        className="px-2.5 py-1.5 rounded-lg border border-[var(--bd)] bg-[#fffaf2] dark:bg-[#1a1f31] hover:bg-[#296394] hover:text-white hover:border-[#539bd6] text-[var(--fg)] text-xs font-black transition-colors whitespace-nowrap cursor-pointer"
                       >
                         📋 Copy Code
                       </button>
@@ -2393,7 +3017,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           setConfirmResetOpen(false);
                           setLoadCodeOpen((v) => !v);
                         }}
-                        className="px-2.5 py-1.5 rounded-xl border border-[#f0c7d8] dark:border-[#6b4a7a] bg-[#fffaf2] dark:bg-[#2b2137] hover:bg-[#ffd23f] hover:text-[#4a3550] hover:border-[#ffd23f] text-xs font-black transition-colors whitespace-nowrap cursor-pointer"
+                        className="px-2.5 py-1.5 rounded-lg border border-[var(--bd)] bg-[#fffaf2] dark:bg-[#1a1f31] hover:bg-[#d9b35f] hover:text-[#14110a] hover:border-[#f0cf7b] text-[var(--fg)] text-xs font-black transition-colors whitespace-nowrap cursor-pointer"
                       >
                         📥 Load Code
                       </button>
@@ -2402,7 +3026,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           setLoadCodeOpen(false);
                           setConfirmResetOpen((v) => !v);
                         }}
-                        className="px-2.5 py-1.5 rounded-xl border border-[#f0c7d8] dark:border-[#6b4a7a] bg-[#fffaf2] dark:bg-[#2b2137] hover:bg-[#ff6b6b] hover:text-white hover:border-[#ff6b6b] text-xs font-black transition-colors whitespace-nowrap cursor-pointer"
+                        className="px-2.5 py-1.5 rounded-lg border border-[var(--bd)] bg-[#fffaf2] dark:bg-[#1a1f31] hover:bg-[#a63434] hover:text-white hover:border-[#d65c5c] text-[var(--fg)] text-xs font-black transition-colors whitespace-nowrap cursor-pointer"
                       >
                         🗑 Reset Save
                       </button>
@@ -2414,7 +3038,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           value={loadCodeText}
                           onChange={(e) => setLoadCodeText(e.target.value)}
                           placeholder="Paste your save code here..."
-                          className="flex-1 px-2.5 py-1.5 text-xs font-bold rounded-xl border border-[#f0c7d8] dark:border-[#6b4a7a] bg-white dark:bg-[#1f1629] outline-none focus:border-[#ff7aa8]"
+                          className="flex-1 px-2.5 py-1.5 text-xs font-bold rounded-lg border border-[var(--bd)] bg-[var(--well)] text-[var(--fg)] outline-none focus:border-[#c89b3c]"
                         />
                         <button
                           onClick={() => {
@@ -2424,14 +3048,14 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                               setLoadCodeOpen(false);
                             }
                           }}
-                          className="px-3 py-1.5 rounded-xl bg-[#7bd88f] text-white text-xs font-black cursor-pointer hover:brightness-105"
+                          className="px-3 py-1.5 rounded-lg bg-[#2a7b4f] text-white text-xs font-black cursor-pointer hover:brightness-105"
                         >
                           Apply
                         </button>
                       </div>
                     )}
                     {confirmResetOpen && (
-                      <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-xl bg-[#ff6b6b]/15 border border-[#ff6b6b] text-xs font-bold">
+                      <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-[#a63434]/15 border border-[#d65c5c] text-xs font-bold">
                         <span>Erase current slot and start a brand-new journey?</span>
                         <div className="flex gap-1.5">
                           <button
@@ -2439,7 +3063,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                               setConfirmResetOpen(false);
                               onNewGame();
                             }}
-                            className="px-2.5 py-1 rounded-lg bg-[#ff5c7c] text-white text-xs font-black cursor-pointer hover:brightness-105"
+                            className="px-2.5 py-1 rounded-lg bg-[#a63434] text-white text-xs font-black cursor-pointer hover:brightness-105"
                           >
                             Yes, Start Fresh
                           </button>
@@ -2455,20 +3079,315 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                   </div>
                 </div>
               )}
+
+              {/* Wings Customization Tab */}
+              {activeTab === 'wings' && (() => {
+                const curStyleDef = getWingStyleDef(look.wingStyle);
+                const curShape = look.wingShape || 'classic';
+                const curCol1 = look.wingCol1 || curStyleDef.defaultCol1;
+                const curCol2 = look.wingCol2 || curStyleDef.defaultCol2;
+                const curGlow = look.wingGlowCol || curStyleDef.defaultGlow;
+                const curSize = look.wingSize ?? 1.0;
+                const curOpacity = look.wingOpacity ?? curStyleDef.defaultOpacity;
+                const curIridescent = look.wingIridescent ?? curStyleDef.defaultIridescent;
+                const curTransformOn = look.wingTransformOn !== false;
+
+                return (
+                  <div className="space-y-2.5">
+                    {/* Top Actions & Preview Banner */}
+                    <div className="storybook-card rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
+                          {curStyleDef.icon} {curStyleDef.label}
+                        </div>
+                        <p className="text-[11px] opacity-80 leading-snug">{curStyleDef.desc}</p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          onClick={() => {
+                            audio.noteSpeech?.(82);
+                            setShowWingsPreview((v) => !v);
+                          }}
+                          className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors ${
+                            showWingsPreview
+                              ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] border-[#f0cf7b] text-[#14110a]'
+                              : 'storybook-well text-[var(--fg)]'
+                          }`}
+                        >
+                          {showWingsPreview ? '👁 Wings Shown' : '👁 Show Wings'}
+                        </button>
+                        <button
+                          onClick={() => {
+                            audio.chime?.();
+                            setShowWingsPreview(true);
+                            setStudioEmote('twirl');
+                            setPreviewWingScale(0.05);
+                            setPreviewWinxActive(true);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-linear-to-b from-[#a855f7] to-[#6d28d9] border border-[#e9d5ff] text-white text-[11px] font-black shadow-sm cursor-pointer hover:brightness-110"
+                        >
+                          ✨ Replay Transform
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* 12 Wing Sets */}
+                    <div className="storybook-card rounded-2xl p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
+                          Wing Sets (12 Styles)
+                        </span>
+                        <button
+                          onClick={() => {
+                            audio.noteSpeech?.(78);
+                            applyLook({
+                              wingCol1: curStyleDef.defaultCol1,
+                              wingCol2: curStyleDef.defaultCol2,
+                              wingGlowCol: curStyleDef.defaultGlow,
+                              wingOpacity: curStyleDef.defaultOpacity,
+                              wingIridescent: curStyleDef.defaultIridescent,
+                            });
+                          }}
+                          className="px-2 py-0.5 rounded-md storybook-well hover:border-[#e6c36e] text-[10px] font-bold cursor-pointer"
+                        >
+                          Use Style Colors
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                        {WING_STYLE_OPTIONS.map((opt) => {
+                          const isSelected = curStyleDef.id === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              onClick={() => {
+                                audio.noteSpeech?.(84);
+                                setShowWingsPreview(true);
+                                applyLook({
+                                  wingStyle: opt.id,
+                                  wingCol1: opt.defaultCol1,
+                                  wingCol2: opt.defaultCol2,
+                                  wingGlowCol: opt.defaultGlow,
+                                  wingOpacity: opt.defaultOpacity,
+                                  wingIridescent: opt.defaultIridescent,
+                                });
+                              }}
+                              className={`flex items-center gap-2 p-2 rounded-xl border text-left transition-all cursor-pointer ${
+                                isSelected
+                                  ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] border-[#f0cf7b] text-[#14110a] shadow-xs'
+                                  : 'storybook-well hover:border-[#e6c36e] text-[var(--fg)]'
+                              }`}
+                            >
+                              <span className="text-lg shrink-0">{opt.icon}</span>
+                              <div className="min-w-0 flex-1">
+                                <div className="text-[11px] font-black truncate">{opt.label}</div>
+                                <div className="flex gap-1 mt-0.5">
+                                  <span
+                                    className="w-2.5 h-2.5 rounded-full border border-black/25"
+                                    style={{ backgroundColor: opt.defaultCol1 }}
+                                  />
+                                  <span
+                                    className="w-2.5 h-2.5 rounded-full border border-black/25"
+                                    style={{ backgroundColor: opt.defaultCol2 }}
+                                  />
+                                  <span
+                                    className="w-2.5 h-2.5 rounded-full border border-black/25"
+                                    style={{ backgroundColor: opt.defaultGlow }}
+                                  />
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* 6 Wing Shape Options */}
+                    <div className="storybook-card rounded-2xl p-3 space-y-2">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e] block">
+                        Wing Silhouette &amp; Shape
+                      </span>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                        {WING_SHAPE_OPTIONS.map((sh) => {
+                          const isSelected = curShape === sh.id;
+                          return (
+                            <button
+                              key={sh.id}
+                              onClick={() => {
+                                audio.noteSpeech?.(76);
+                                applyLook({ wingShape: sh.id });
+                              }}
+                              className={`p-2 rounded-xl border text-left transition-colors cursor-pointer ${
+                                isSelected
+                                  ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] border-[#f0cf7b] text-[#14110a]'
+                                  : 'storybook-well hover:border-[#e6c36e] text-[var(--fg)]'
+                              }`}
+                            >
+                              <div className="text-[11px] font-black">{sh.label}</div>
+                              <div className={`text-[10px] ${isSelected ? 'opacity-85' : 'opacity-65'}`}>
+                                {sh.desc}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* 3-Zone Color Studio (Full Custom Color Picker + Swatches) */}
+                    <div className="storybook-card rounded-2xl p-3 space-y-3">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e] block">
+                        Wing Colors (All Shades)
+                      </span>
+                      {(
+                        [
+                          { key: 'wingCol1', label: 'Primary Wing', value: curCol1 },
+                          { key: 'wingCol2', label: 'Trim, Bones & Tips', value: curCol2 },
+                          { key: 'wingGlowCol', label: 'Vein Glow & Aura', value: curGlow },
+                        ] as const
+                      ).map((zone) => (
+                        <div key={zone.key} className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold text-[var(--fg)]">{zone.label}</span>
+                            <label className="inline-flex items-center gap-1.5 cursor-pointer text-[10px] font-mono font-bold uppercase opacity-85">
+                              <span>{zone.value}</span>
+                              <input
+                                type="color"
+                                value={zone.value}
+                                onChange={(e) => applyLook({ [zone.key]: e.target.value }, false)}
+                                className="w-6 h-6 rounded border border-[var(--bd)] cursor-pointer bg-transparent p-0"
+                                title={`Pick any custom ${zone.label} color`}
+                              />
+                            </label>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {WING_COLOR_SWATCHES.map((hex) => {
+                              const active = zone.value.toLowerCase() === hex.toLowerCase();
+                              return (
+                                <button
+                                  key={hex}
+                                  onClick={() => {
+                                    audio.noteSpeech?.(72);
+                                    applyLook({ [zone.key]: hex });
+                                  }}
+                                  title={hex}
+                                  className={`w-6 h-6 rounded-full border-2 cursor-pointer transition-transform ${
+                                    active ? 'border-[#f0cf7b] scale-115 shadow-sm' : 'border-black/25 hover:scale-105'
+                                  }`}
+                                  style={{ backgroundColor: hex }}
+                                />
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Proportions, Sheerness & Magic Sequence Toggles */}
+                    <div className="storybook-card rounded-2xl p-3 space-y-3">
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-[11px] font-bold">
+                          <span>Wingspan Size</span>
+                          <span className="font-mono-num">{Math.round(curSize * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={72}
+                          max={142}
+                          value={Math.round(curSize * 100)}
+                          onChange={(e) => applyLook({ wingSize: Number(e.target.value) / 100 }, false)}
+                          className="w-full accent-[#c89b3c] cursor-pointer"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-[11px] font-bold">
+                          <span>Sheerness / Opacity</span>
+                          <span className="font-mono-num">{Math.round(curOpacity * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={42}
+                          max={98}
+                          value={Math.round(curOpacity * 100)}
+                          onChange={(e) => applyLook({ wingOpacity: Number(e.target.value) / 100 }, false)}
+                          className="w-full accent-[#c89b3c] cursor-pointer"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">
+                        <button
+                          onClick={() => {
+                            audio.noteSpeech?.(85);
+                            applyLook({ wingIridescent: !curIridescent });
+                          }}
+                          className={`flex items-center justify-between px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
+                            curIridescent
+                              ? 'bg-linear-to-r from-[#f472b6]/25 via-[#c084fc]/25 to-[#38bdf8]/25 border-[#e9d5ff] text-[var(--fg)]'
+                              : 'storybook-well text-[var(--fg)]/75'
+                          }`}
+                        >
+                          <span>🌈 Iridescent Shimmer</span>
+                          <span className="text-[10px] font-black uppercase">{curIridescent ? 'ON' : 'OFF'}</span>
+                        </button>
+                        <button
+                          onClick={() => {
+                            audio.noteSpeech?.(85);
+                            applyLook({ wingTransformOn: !curTransformOn });
+                          }}
+                          className={`flex items-center justify-between px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
+                            curTransformOn
+                              ? 'bg-linear-to-r from-[#a855f7]/25 to-[#f59e0b]/25 border-[#f0cf7b] text-[var(--fg)]'
+                              : 'storybook-well text-[var(--fg)]/75'
+                          }`}
+                        >
+                          <span>✨ Transform on Takeoff</span>
+                          <span className="text-[10px] font-black uppercase">{curTransformOn ? 'ON' : 'OFF'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           </div>
         </div>
 
         {/* Sticky Done Footer */}
-        <div className="pt-2 border-t border-[#f0c7d8]/80 dark:border-[#5b3b6b]/80 w-full flex justify-center shrink-0">
+        <div className="pt-2 border-t border-[var(--bd)]/55 w-full flex justify-center shrink-0">
           <button
             onClick={onClose}
-            className="w-full sm:w-64 bg-linear-to-r from-[#ff7aa8] to-[#f46496] hover:brightness-105 text-white font-black text-sm sm:text-base py-2 rounded-xl sm:rounded-2xl shadow-md transition-transform active:scale-95 cursor-pointer"
+            className="w-full sm:w-64 bg-linear-to-b from-[#d9b35f] to-[#b58932] hover:brightness-105 text-[#14110a] font-bold text-sm sm:text-base py-2 rounded-xl shadow-md transition-transform active:scale-95 cursor-pointer"
           >
             Done Customizing ✨
           </button>
         </div>
       </div>
+
+      {previewWinxActive && (
+        <WinxTransformOverlay
+          look={look}
+          destinationLabel="Studio Preview"
+          onPhaseChange={(phase, p) => {
+            if (phase === 'wings') {
+              const t = (p - 0.72) / 0.16;
+              setPreviewWingScale(t < 0.65 ? (t / 0.65) * 1.24 : 1.24 - ((t - 0.65) / 0.35) * 0.24);
+            } else if (phase === 'pose') {
+              setPreviewWingScale(1);
+            } else {
+              setPreviewWingScale(0.08);
+            }
+          }}
+          onComplete={() => {
+            setPreviewWinxActive(false);
+            setPreviewWingScale(undefined);
+            setStudioEmote('idle');
+          }}
+          onSkip={() => {
+            setPreviewWinxActive(false);
+            setPreviewWingScale(undefined);
+            setStudioEmote('idle');
+          }}
+        />
+      )}
     </div>
   );
 };
