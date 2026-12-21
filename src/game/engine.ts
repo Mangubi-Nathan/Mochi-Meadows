@@ -271,7 +271,11 @@ export type HouseRoomId =
   | 'bath'
   | 'observatory'
   | 'atelier'
-  | 'tea_loft';
+  | 'tea_loft'
+  | 'laundry'
+  | 'lounge'
+  | 'attic'
+  | 'patio';
 
 export type FurnitureAnimationKind =
   | 'steam'
@@ -350,6 +354,12 @@ export interface HouseLiveEffects {
   scrollCraftUntil?: number;
   matchaSipUntil?: number;
   easelStrokeCount?: number;
+  catPetUntil?: number;
+  laundryBubblesUntil?: number;
+  laundryFlutterUntil?: number;
+  trophySpinUntil?: number;
+  grillHotUntil?: number;
+  carryUseUntil?: number;
 }
 
 export interface HousePoseState {
@@ -387,6 +397,12 @@ export interface CottageState {
   lastInteractedFurnitureId?: string;
   furnitureInteractCount?: number;
   telescopeDiscoveries?: string[];
+  carriedItem?: string | null;
+  houseItemPositions?: Record<string, { x: number; y: number; z: number; floorY: number; rotY?: number }>;
+  vinylPlaying?: boolean;
+  atticChestOpen?: boolean;
+  lampsOff?: Record<string, boolean>;
+  fountainActive?: boolean;
 }
 
 export interface HamletResident {

@@ -94,7 +94,7 @@ export interface MochiActorOptions {
   comboAura?: number; // harmonic spell combo streak level
   isFlying?: boolean; // explicit sky/wing flight state
   forceShowWings?: boolean; // force wing visibility (e.g. Wardrobe Wings tab / transform)
-  wingRevealScale?: number; // 0..1.25 scale override during Winx transformation reveal
+  wingRevealScale?: number; // 0..1.25 scale override during wing transformation reveal
   lowDetail?: boolean; // light CPU mode for distant/ghost actors
 }
 
@@ -8692,7 +8692,7 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
       rig.flightWingAccentMat.opacity = Math.min(0.98, effectiveOpacity + 0.12);
       rig.flightWingGlowMat.opacity = Math.min(0.96, effectiveOpacity + 0.16);
 
-      // Apply wingspan + Winx transform reveal scale
+      // Apply wingspan + transformation reveal scale
       const revealMul = opts.wingRevealScale !== undefined ? THREE.MathUtils.clamp(opts.wingRevealScale, 0, 1.35) : 1;
       rig.flightWingsGroup.scale.setScalar(wingSize * revealMul);
 

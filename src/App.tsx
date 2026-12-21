@@ -60,6 +60,7 @@ import {
 import { DialogModal } from './components/DialogModal';
 import { JournalModal } from './components/JournalModal';
 import { WardrobeModal } from './components/WardrobeModal';
+import { CharacterCreatorModal } from './components/CharacterCreatorModal';
 import { PauseMenuModal } from './components/PauseMenuModal';
 import { BottleModal } from './components/BottleModal';
 import { GazetteModal } from './components/GazetteModal';
@@ -109,6 +110,8 @@ import { multiTouchTap } from './utils/touchTap';
 import { TeleportModal } from './components/TeleportModal';
 import { CottageState, HamletResident, HollowCreature, HouseLiveEffects, HousePoseState, HouseRoomId } from './game/engine';
 import { WORLD_ANCHORS } from './game/worldAnchors';
+import { stampGrandCirrusCastleLayout } from './game/skyCastle3D';
+import { SKY_CITIZENS_DATA } from './game/skyCitizensData';
 import { TelescopeSkyModal, CelestialTarget, getSkyTimeInfo } from './components/TelescopeSkyModal';
 import { MirrorModal, MirrorSurfaceKind } from './components/MirrorModal';
 import {
@@ -131,6 +134,19 @@ import {
   isHouseInteriorBlocked,
   resolveHouseElevation,
 } from './game/houseInterior3D';
+import {
+  HOUSE_CARRY_ITEMS,
+  HouseCarryItemDef,
+  computeHouseDropPlacement,
+  getNearestHouseCarryItem,
+  resolveHouseCarryPlacement,
+} from './game/houseCarry3D';
+import {
+  HouseInspectEntry,
+  getGalleryEntries,
+  getGalleryNeighbors,
+  getHouseInspectEntry,
+} from './game/houseInspect3D';
 import {
   GazetteLibraryItem,
   getCurrentEditionSlot,
@@ -430,7 +446,7 @@ export default function App() {
   const applySaveSnapshotRef = useRef<(data: any) => void>(() => {});
 
   // Game UI States
-  const [gameState, setGameState] = useState<'title' | 'playing'>('title');
+  const [gameState, setGameState] = useState<'title' | 'creating' | 'playing'>('title');
   const [activeModal, setActiveModal] = useState<
     'none' | 'dialog' | 'journal' | 'wardrobe' | 'pause' | 'bottles' | 'gazette' | 'fishing' | 'map' | 'songweaver' | 'cottage' | 'teleport' | 'market' | 'telescope' | 'mirror'
   >('none');
@@ -477,6 +493,7 @@ export default function App() {
   const portalInteractFnRef = useRef<() => void>(() => {});
   const finishCutsceneFnRef = useRef<() => void>(() => {});
   const cutsceneQueueRef = useRef<string[]>([]);
+  const pendingCharCreatorAfterIntroRef = useRef<boolean>(false);
   const moveTargetStallRef = useRef<{ timer: number; lastX: number; lastY: number }>({
     timer: 0,
     lastX: 0,
@@ -530,6 +547,9 @@ export default function App() {
   });
   const [activeHouseInteractable, setActiveHouseInteractable] = useState<HouseInteractable | null>(null);
   const [houseNearbyItems, setHouseNearbyItems] = useState<HouseInteractable[]>([]);
+  const [nearbyCarryItem, setNearbyCarryItem] = useState<HouseCarryItemDef | null>(null);
+  const [activeHouseInspect, setActiveHouseInspect] = useState<HouseInspectEntry | null>(null);
+  const activeHouseInspectRef = useRef<HouseInspectEntry | null>(null);
   const [housePose, setHousePose] = useState<HousePoseState | null>(null);
   const [housePanelMode, setHousePanelMode] = useState<'none' | 'telescope' | 'kitchen' | 'bookshelf'>('none');
   const [housePanelIndex, setHousePanelIndex] = useState<number>(0);
@@ -632,6 +652,13 @@ export default function App() {
   const checkAchFnRef = useRef<() => void>(() => {});
   const houseActionFnRef = useRef<(action: HouseInteractionAction) => void>(() => {});
   const standUpHouseFnRef = useRef<() => void>(() => {});
+  const pickUpCarryFnRef = useRef<(id: string) => void>(() => {});
+  const placeCarryFnRef = useRef<() => void>(() => {});
+  const useCarryFnRef = useRef<() => void>(() => {});
+  const returnCarryFnRef = useRef<() => void>(() => {});
+  const openHouseInspectFnRef = useRef<(id: string) => void>(() => {});
+  const closeHouseInspectFnRef = useRef<() => void>(() => {});
+  const stepHouseInspectFnRef = useRef<(dir: -1 | 1) => void>(() => {});
   const hudSyncRef = useRef({
     st: 100,
     o2: 100,
@@ -640,6 +667,7 @@ export default function App() {
     npc: null as NPC | null,
     houseItemId: null as string | null,
     houseNearbyKey: '',
+    houseCarryId: null as string | null,
     townActionKey: '',
     pxQuant: -999,
     pyQuant: -999,
@@ -1006,6 +1034,20 @@ export default function App() {
     keys: new Set(),
     touchJoystick: { active: false, startX: 0, startY: 0, curX: 0, curY: 0, smoothX: 0, smoothY: 0 },
   });
+
+  const skyPatrolsRef = useRef<
+    Map<
+      string,
+      {
+        anchorTx: number;
+        anchorTy: number;
+        points: [number, number][];
+        speed: number;
+        idx: number;
+        wait: number;
+      }
+    >
+  >(new Map());
 
   const showToast = useCallback((msg: string) => {
     if (toastTimerRef.current !== null) {
@@ -1949,9 +1991,10 @@ export default function App() {
       const x = 16 + hash(k, 1, 40) * (N - 32);
       const y = 16 + hash(k, 2, 40) * (N - 32);
       if (
-        Math.hypot(x - KX, y - KY) > 34 &&
-        Math.hypot(x - AS.sunriseUpdraftSpire.tx, y - AS.sunriseUpdraftSpire.ty) > 18 &&
-        Math.hypot(x - AS.aetherGarden.tx, y - AS.aetherGarden.ty) > 18
+        Math.hypot(x - KX, y - KY) > 58 &&
+        Math.hypot(x - AS.nimbusMarket.tx, y - AS.nimbusMarket.ty) > 22 &&
+        Math.hypot(x - AS.sunriseUpdraftSpire.tx, y - AS.sunriseUpdraftSpire.ty) > 20 &&
+        Math.hypot(x - AS.aetherGarden.tx, y - AS.aetherGarden.ty) > 20
       ) {
         skyIslands.push({ x, y, r: 5 + hash(k, 3, 40) * 7.5 });
       }
@@ -1960,11 +2003,12 @@ export default function App() {
     for (let y = 1; y < N - 1; y++) {
       for (let x = 1; x < N - 1; x++) {
         const i = y * N + x;
-        const d = Math.hypot(x - KX, y - KY);
-        const noise = vn(x * 0.2, y * 0.2, 32);
+        // Colossal royal Cirrus Sky Continent (wide elliptical plateau encompassing castle + 4 districts)
+        const dRoyal = Math.hypot((x - KX) / 1.08, (y - KY) / 0.96);
+        const noise = vn(x * 0.16, y * 0.16, 32);
         let t = 0;
-        if (d < 20 * (0.8 + 0.4 * noise)) {
-          t = d < 12 ? 2 : 1;
+        if (dRoyal < 46 * (0.86 + 0.22 * noise)) {
+          t = dRoyal < 36 ? 2 : 1;
         } else {
           for (const s of skyIslands) {
             const ds = Math.hypot(x - s.x, y - s.y);
@@ -1979,8 +2023,8 @@ export default function App() {
         }
         W.SB[i] = t;
         const h = hash(x, y, 34);
-        if (t === 1) W.SD[i] = h < 0.07 ? 1 : h < 0.12 ? 3 : 0;
-        if (t === 4) W.SD[i] = h < 0.1 ? 2 : 0;
+        if (t === 1) W.SD[i] = h < 0.055 ? 1 : h < 0.10 ? 3 : 0;
+        if (t === 4) W.SD[i] = h < 0.08 ? 2 : 0;
 
         if ((t && !W.SD[i] && hash(x, y, 35) < 0.008) || (!t && hash(x, y, 36) < 0.00055)) {
           W.feathers.push({ x: x * T + T / 2, y: y * T + T / 2, got: 0 });
@@ -1988,12 +2032,15 @@ export default function App() {
       }
     }
 
-    // Clear central Sky plazas for Cirrus Castle, Nimbus Market, Sunrise Updraft Spire, and Aether Sky Garden
+    // Clear central Sky plazas for outer Sky settlements & royal districts
     for (const [cx, cy, rad] of [
-      [KX, KY, 3],
-      [AS.nimbusMarket.tx, AS.nimbusMarket.ty, 3],
-      [AS.sunriseUpdraftSpire.tx, AS.sunriseUpdraftSpire.ty, 3],
-      [AS.aetherGarden.tx, AS.aetherGarden.ty, 3],
+      [AS.nimbusMarket.tx, AS.nimbusMarket.ty, 5],
+      [AS.sunriseUpdraftSpire.tx, AS.sunriseUpdraftSpire.ty, 4],
+      [AS.aetherGarden.tx, AS.aetherGarden.ty, 5],
+      [AS.sunbellPlaza.tx, AS.sunbellPlaza.ty, 10],
+      [AS.cloudhavenQuarter.tx, AS.cloudhavenQuarter.ty, 10],
+      [AS.starwingGarrison.tx, AS.starwingGarrison.ty, 10],
+      [AS.celestialGardens.tx, AS.celestialGardens.ty, 10],
     ]) {
       for (let py = cy - rad; py <= cy + rad; py++) {
         for (let px = cx - rad; px <= cx + rad; px++) {
@@ -2003,14 +2050,14 @@ export default function App() {
         }
       }
     }
-    for (let y = KY - 4; y <= KY - 3; y++) {
-      for (let x = KX - 2; x <= KX + 2; x++) {
-        W.SB[y * N + x] = 2;
-        W.SD[y * N + x] = 9;
-      }
-    }
+    // Stamp colossal explorable Grand Cirrus Castle, royal avenues, district plazas & marble sky-bridges
+    stampGrandCirrusCastleLayout(W.SB, W.SD, N);
     W.towns.push({ n: 'Nimbus Market', x: AS.nimbusMarket.tx, y: AS.nimbusMarket.ty, w: 2, vis: 0, island: 'Sky' });
     W.towns.push({ n: 'Cirrus Castle', x: KX, y: KY, w: 2, vis: 0, island: 'Sky' });
+    W.towns.push({ n: 'Sunbell Plaza', x: AS.sunbellPlaza.tx, y: AS.sunbellPlaza.ty, w: 2, vis: 0, island: 'Sky' });
+    W.towns.push({ n: 'Cloudhaven Quarter', x: AS.cloudhavenQuarter.tx, y: AS.cloudhavenQuarter.ty, w: 2, vis: 0, island: 'Sky' });
+    W.towns.push({ n: 'Starwing Garrison', x: AS.starwingGarrison.tx, y: AS.starwingGarrison.ty, w: 2, vis: 0, island: 'Sky' });
+    W.towns.push({ n: 'Celestial Gardens', x: AS.celestialGardens.tx, y: AS.celestialGardens.ty, w: 2, vis: 0, island: 'Sky' });
     W.towns.push({ n: 'Aether Sky Garden', x: AS.aetherGarden.tx, y: AS.aetherGarden.ty, w: 2, vis: 0, island: 'Sky' });
     const AG = WORLD_ANCHORS.glowdeep;
     W.towns.push({ n: 'Rooted Rest', x: AG.rootedRest.tx, y: AG.rootedRest.ty, w: 3, vis: 0, island: 'Glowdeep' });
@@ -2379,13 +2426,14 @@ export default function App() {
       W.moonGatePortal = { x: mx * T + T / 2, y: my * T + T / 2, open: false };
     }
 
-    // Sky Court NPCs (Layer 2)
+    // Sky Court NPCs (Layer 2) — Queen Nimbus seated/standing before her Sun-Gold Throne inside the Great Hall
+    skyPatrolsRef.current.clear();
     SKY_COURT.forEach((d, k) => {
       if (npcsList.some((n) => n.n === d.n)) return;
       const town = d.at ? W.towns.find((z) => z.n === d.at && z.w === 2) : undefined;
       const baseX = town ? town.x : KX;
       const baseY = town ? town.y : KY;
-      const o = d.o || [k === 0 ? 0 : 2, 2];
+      const o = d.n === 'Queen Nimbus' ? [0, -8] : d.o || [k === 0 ? 0 : 2, 2];
       const x = (baseX + o[0]) * T + T / 2;
       const y = (baseY + o[1]) * T + T / 2;
       npcsList.push({
@@ -2408,6 +2456,44 @@ export default function App() {
         go: 0,
         hist: [],
       });
+    });
+
+    // 42 Living Sky Kingdom Citizens, Royal Guards, Nobles, Scholars & Merchants
+    SKY_CITIZENS_DATA.forEach((cit, idx) => {
+      const d = cit.template;
+      if (npcsList.some((n) => n.n === d.n)) return;
+      const x = cit.anchorTx * T + T / 2;
+      const y = cit.anchorTy * T + T / 2;
+      npcsList.push({
+        ...d,
+        sky: true,
+        x,
+        y,
+        hx: x,
+        hy: y,
+        tx: x,
+        ty: y,
+        f: idx % 2 === 0 ? 1 : -1,
+        ph: idx * 0.91 + 2,
+        h: d.t.map(() => 0),
+        wt: Math.random() * 3,
+        cool: Math.random() * 5,
+        sayT: 0,
+        wave: 0,
+        mv: 0,
+        go: 0,
+        hist: [],
+      });
+      if (cit.patrolPoints && cit.patrolPoints.length > 0) {
+        skyPatrolsRef.current.set(d.n, {
+          anchorTx: cit.anchorTx,
+          anchorTy: cit.anchorTy,
+          points: cit.patrolPoints,
+          speed: cit.patrolSpeed ?? 1.25,
+          idx: idx % cit.patrolPoints.length,
+          wait: Math.random() * 2.0,
+        });
+      }
     });
 
     // Undersea Reef NPCs (Layer 1 — anchored to walkable water tiles)
@@ -2980,12 +3066,32 @@ export default function App() {
             e.preventDefault();
             audio.init();
             standUpHouseFnRef.current();
+          } else if (cottageStateRef.current.carriedItem) {
+            e.preventDefault();
+            audio.init();
+            placeCarryFnRef.current();
           } else {
-            const nearItem = getNearestHouseInteractable(W.player.x, W.player.y, W.player.houseFloorY || 0);
-            if (nearItem) {
+            const lx = W.player.x / T - HOUSE_ORIGIN_TX;
+            const lz = W.player.y / T - HOUSE_ORIGIN_TZ;
+            const nearCarry = getNearestHouseCarryItem(
+              lx,
+              lz,
+              W.player.houseFloorY || 0,
+              cottageStateRef.current.houseItemPositions,
+              cottageStateRef.current.carriedItem,
+              1.65
+            );
+            if (nearCarry) {
               e.preventDefault();
               audio.init();
-              houseActionFnRef.current(nearItem.id);
+              pickUpCarryFnRef.current(nearCarry.id);
+            } else {
+              const nearItem = getNearestHouseInteractable(W.player.x, W.player.y, W.player.houseFloorY || 0);
+              if (nearItem) {
+                e.preventDefault();
+                audio.init();
+                houseActionFnRef.current(nearItem.id);
+              }
             }
           }
         } else if (nearbyTownActionRef.current) {
@@ -2993,9 +3099,15 @@ export default function App() {
           townInteractFnRef.current();
         }
       } else if (k === 'r' && !cutscene && modal === 'none') {
-        if (canFishFnRef.current()) {
+        if (W.player.house && cottageStateRef.current.carriedItem) {
+          e.preventDefault();
+          useCarryFnRef.current();
+        } else if (canFishFnRef.current()) {
           startFishingFnRef.current();
         }
+      } else if (k === 'q' && !cutscene && modal === 'none' && W.player.house && cottageStateRef.current.carriedItem) {
+        e.preventDefault();
+        returnCarryFnRef.current();
       } else if (k === 'j' && !cutscene) {
         setActiveModal((prev) => (prev === 'journal' ? 'none' : 'journal'));
       } else if (k === 'c' && !cutscene) {
@@ -3016,12 +3128,19 @@ export default function App() {
       } else if (k === 'n') {
         cycleMusicFnRef.current();
       } else if (k === 'escape') {
-        if (cutscene) finishCutsceneFnRef.current();
+        if (activeHouseInspectRef.current) closeHouseInspectFnRef.current();
+        else if (cutscene) finishCutsceneFnRef.current();
         else if (modal !== 'none') setActiveModal('none');
         else {
           setPauseInitialTab('menu');
           setActiveModal('pause');
         }
+      } else if (k === 'arrowleft' && activeHouseInspectRef.current && !cutscene && modal === 'none') {
+        e.preventDefault();
+        stepHouseInspectFnRef.current(-1);
+      } else if (k === 'arrowright' && activeHouseInspectRef.current && !cutscene && modal === 'none') {
+        e.preventDefault();
+        stepHouseInspectFnRef.current(1);
       } else if (k >= '1' && k <= '9' && !cutscene && modal === 'none') {
         const spellNum = Number(k) - 1;
         setSelectedSpellIdx(spellNum);
@@ -3311,7 +3430,7 @@ export default function App() {
     const isSkyIslandTile = (tx: number, ty: number) => {
       if (tx < 2 || ty < 2 || tx >= N - 2 || ty >= N - 2) return false;
       const idx = ty * N + tx;
-      return W.SB[idx] > 0 && W.SD[idx] !== 1 && W.SD[idx] !== 9;
+      return W.SB[idx] > 0 && W.SD[idx] !== 1 && W.SD[idx] !== 9 && W.SD[idx] !== 10;
     };
     if (isSkyIslandTile(baseTx, baseTy)) {
       return findNearestSafeWorldPoint(2, worldX, worldY, false);
@@ -3347,7 +3466,12 @@ export default function App() {
   const startSkyAscendTransition = (onLandTrigger?: () => void) => {
     const W = worldRef.current;
     if (W.player.realmTransition) return;
-    const target = findNearestSafeSkyPoint(W.player.x, W.player.y);
+    const AS = WORLD_ANCHORS.sky;
+    const rawTarget = findNearestSafeSkyPoint(W.player.x, W.player.y);
+    const farFromCapital = Math.hypot(rawTarget.x / T - AS.cirrusCastle.tx, rawTarget.y / T - AS.cirrusCastle.ty) > 52;
+    const target = farFromCapital
+      ? findNearestSafeSkyPoint(AS.cirrusCastle.tx * T + T / 2, (AS.cirrusCastle.ty + 16) * T + T / 2)
+      : rawTarget;
     const dir = getNormalizedLaunchDir();
     W.player.vx = 0;
     W.player.vy = 0;
@@ -3885,6 +4009,9 @@ export default function App() {
     W.player.vy = 0;
     W.player.moveTarget = null;
     pendingHouseTargetRef.current = null;
+    activeHouseInspectRef.current = null;
+    setActiveHouseInspect(null);
+    renderer3DRef.current?.clearHouseInspect();
     houseWaypointsRef.current = [];
     W.player.isWingFlapping = false;
     W.player.isDivingPose = false;
@@ -4180,6 +4307,146 @@ export default function App() {
         const liveW = weatherRef.current.currentWeather;
         audio.chime();
         showToast(`🕰️ Mantel Clock chimes ${skyClock.icon} ${skyClock.label} · ${liveW.icon} ${liveW.name}!`);
+        return;
+      }
+      case 'pet_hearth_cat': {
+        if (!activeHouseInspectRef.current) openHouseInspectFnRef.current('hearth_cat');
+        enterActionPose({ durationMs: 1800 });
+        W.houseLiveEffects.catPetUntil = nowMs + 4200;
+        W.player.st = Math.min(100, W.player.st + 8);
+        setStamina(Math.round(W.player.st));
+        audio.chime();
+        const nm = playerLookRef.current.name || 'Mochi';
+        const lines = [
+          `🐱 Miso stretches beside the fire and purrs warmly at ${nm} (+8% ⚡)!`,
+          `🐱 Miso curls around your slippers — she always waits by the hearth for you to come home!`,
+          `🐱 Soft purrs rumble through the living room. Miso seems extra happy today!`,
+        ];
+        showToast(lines[Math.floor(Math.random() * lines.length)]);
+        return;
+      }
+      case 'admire_portrait': {
+        if (!activeHouseInspectRef.current) {
+          const curRoom = getHouseRoomAt(W.player.x, W.player.y, W.player.houseFloorY || 0);
+          openHouseInspectFnRef.current(
+            curRoom === 'bedroom' ? 'portrait_keepsake' : curRoom === 'atelier' ? 'portrait_atelier' : 'portrait_royal'
+          );
+        }
+        enterActionPose({ durationMs: 1800 });
+        const lk = playerLookRef.current;
+        const nm = lk.name || 'Mochi';
+        const wingNote = lk.wingStyle && lk.wingStyle !== 'none' ? ' wearing your shimmering wings' : '';
+        audio.chime();
+        showToast(`🖼️ Painted by the lanternkeepers: "${nm}, the ${lk.sp} who carried morning back home"${wingNote}!`);
+        return;
+      }
+      case 'read_memory_board': {
+        if (!activeHouseInspectRef.current) openHouseInspectFnRef.current('memory_board');
+        enterActionPose({ durationMs: 2000 });
+        const starsGot = W.stars.filter((s) => s.got).length;
+        const pearlsGot = W.pearls.filter((p) => p.got).length;
+        const feathersGot = W.feathers.filter((f) => f.got).length;
+        const doneQ = W.quests.filter((q) => q.st === 2).length;
+        audio.pop();
+        showToast(
+          `📌 Memory Board: ⭐ ${starsGot} stars · 🫧 ${pearlsGot} pearls · 🪶 ${feathersGot} feathers · 📜 ${doneQ} deeds pinned with love!`
+        );
+        return;
+      }
+      case 'inspect_keepsakes': {
+        if (!activeHouseInspectRef.current) openHouseInspectFnRef.current('keepsake_shelf');
+        enterActionPose({ durationMs: 2000 });
+        audio.chime();
+        const nm = playerLookRef.current.name || 'Mochi';
+        const trinkets = [
+          `🔮 Snow Globe: Shaken gently, tiny sparkles drift over Lantern Isle’s lighthouse.`,
+          `⛵ Sky-Galleon in a Bottle: A miniature ship gifted to ${nm} from Cirrus Harbor!`,
+          `🪶 First Golden Feather: Found on your very first gust of wind across the meadow.`,
+          `🎀 Ribbon Tin: Holds every festival ribbon and pressed daisy saved from home.`,
+          `🍵 Painted Teacup: Chipped on the rim, still ${nm}’s favorite for rainy evenings.`,
+        ];
+        const idx = (cottageStateRef.current.furnitureInteractCount || 0) % trinkets.length;
+        setCottageState((prev) => {
+          const next = { ...prev, furnitureInteractCount: (prev.furnitureInteractCount || 0) + 1 };
+          cottageStateRef.current = next;
+          return next;
+        });
+        showToast(trinkets[idx]);
+        return;
+      }
+      case 'read_adventure_map': {
+        if (!activeHouseInspectRef.current) openHouseInspectFnRef.current('adventure_map');
+        enterActionPose({ durationMs: 2000 });
+        audio.pop();
+        const echoes = W.discoveredEchoIds.size;
+        const pages = W.discoveredDiaryPages.size;
+        const nm = playerLookRef.current.name || 'Mochi';
+        showToast(
+          `🗺️ ${nm}’s Atlas: Red wax pins mark every journey — ${echoes} echoes heard & ${pages} diary pages gathered!`
+        );
+        return;
+      }
+      case 'inspect_entry_mail': {
+        if (!activeHouseInspectRef.current) openHouseInspectFnRef.current('entry_mail_console');
+        enterActionPose({ durationMs: 1900 });
+        audio.pop();
+        const nm = playerLookRef.current.name || 'Mochi';
+        const letters = [
+          `💌 Postcard from Pip: "Saved you a warm cloud muffin whenever you drop by! — Pip"`,
+          `💌 Note from Queen Nimbus: "The Cirrus bells rang brighter on your last visit, ${nm}!"`,
+          `💌 Card from Fennel: "Drew you a new treasure map! Only 60% wrong this time! — Fennel"`,
+          `💌 Slip from The Moon: "Come share chamomile tea on the Moon Road soon. ♡"`,
+        ];
+        const idx = Math.floor(Date.now() / 1000) % letters.length;
+        showToast(letters[idx]);
+        return;
+      }
+      case 'scrub_laundry': {
+        enterActionPose({ durationMs: 2200 });
+        W.houseLiveEffects.laundryBubblesUntil = nowMs + 5200;
+        audio.pop();
+        showToast('🫧 Scrubbing linens in the copper wash basin — fresh soap bubbles rising!');
+        return;
+      }
+      case 'toggle_vinyl': {
+        enterActionPose({ durationMs: 1400 });
+        const nextPlaying = !curCottage.vinylPlaying;
+        setCottageState((prev) => {
+          const next = { ...prev, vinylPlaying: nextPlaying };
+          cottageStateRef.current = next;
+          return next;
+        });
+        audio.chime();
+        showToast(nextPlaying ? '💿 Dropped the needle on the vinyl player — warm lo-fi notes fill the den!' : '💿 Lifted the tonearm from the record.');
+        return;
+      }
+      case 'toggle_chest': {
+        enterActionPose({ durationMs: 1600 });
+        const nextOpen = !curCottage.atticChestOpen;
+        setCottageState((prev) => {
+          const next = { ...prev, atticChestOpen: nextOpen };
+          cottageStateRef.current = next;
+          return next;
+        });
+        audio.chime();
+        showToast(nextOpen ? '🗝️ Swung open the Heirloom Chest — golden keepsakes shimmer inside!' : '🗝️ Closed the Heirloom Chest gently.');
+        return;
+      }
+      case 'sit_patio': {
+        enterActionPose();
+        W.player.st = Math.min(100, W.player.st + 16);
+        setStamina(Math.round(W.player.st));
+        audio.pop();
+        showToast('⛱️ Relaxing beneath the wisteria pergola on the Sunlit Patio (+16% ⚡)!');
+        return;
+      }
+      case 'grill_patio': {
+        enterActionPose({ durationMs: 2100 });
+        W.houseLiveEffects.grillHotUntil = nowMs + 6500;
+        W.player.st = Math.min(100, W.player.st + 12);
+        setStamina(Math.round(W.player.st));
+        audio.pop();
+        showToast('🔥 Sizzling fresh honey-glazed skewers on the patio grill (+12% ⚡)!');
         return;
       }
       case 'play_piano': {
@@ -4654,6 +4921,211 @@ export default function App() {
     }
   };
   houseActionFnRef.current = handleHouseAction;
+
+  const pickUpHouseCarryItem = (itemId: string) => {
+    const def = HOUSE_CARRY_ITEMS.find((i) => i.id === itemId);
+    if (!def) return;
+    setCottageState((prev) => {
+      const next = { ...prev, carriedItem: itemId };
+      cottageStateRef.current = next;
+      return next;
+    });
+    audio.pop();
+    showToast(`${def.icon} Picked up ${def.name} — [E] Place down · [R] ${def.useLabel} · [Q] Return`);
+  };
+  const placeDownHouseCarryItem = () => {
+    const W = worldRef.current;
+    const carriedId = cottageStateRef.current.carriedItem;
+    if (!carriedId) return;
+    const def = HOUSE_CARRY_ITEMS.find((i) => i.id === carriedId);
+    const lx = W.player.x / T - HOUSE_ORIGIN_TX;
+    const lz = W.player.y / T - HOUSE_ORIGIN_TZ;
+    const yaw = renderer3DRef.current
+      ? renderer3DRef.current.getPlayerFacingYaw()
+      : Math.hypot(W.player.dx || 0, W.player.dy || 0) > 0.01
+        ? Math.atan2(W.player.dx, W.player.dy)
+        : 0;
+    const dropPos = computeHouseDropPlacement(lx, lz, W.player.houseFloorY || 0, yaw);
+    setCottageState((prev) => {
+      const next = {
+        ...prev,
+        carriedItem: null,
+        houseItemPositions: { ...(prev.houseItemPositions || {}), [carriedId]: dropPos },
+      };
+      cottageStateRef.current = next;
+      return next;
+    });
+    audio.pop();
+    showToast(def ? `${def.icon} Placed ${def.name} right there!` : 'Placed item down!');
+  };
+  const useCarriedHouseItem = () => {
+    const W = worldRef.current;
+    const carriedId = cottageStateRef.current.carriedItem;
+    if (!carriedId) return;
+    const def = HOUSE_CARRY_ITEMS.find((i) => i.id === carriedId);
+    if (!def) return;
+    W.houseLiveEffects.carryUseUntil = Date.now() + 1400;
+    if (def.useVerb === 'steam') {
+      W.player.st = Math.min(100, W.player.st + 8);
+      setStamina(Math.round(W.player.st));
+    }
+    audio.chime();
+    showToast(`${def.icon} ${def.useMessage}`);
+  };
+  const returnCarriedHouseItem = () => {
+    const carriedId = cottageStateRef.current.carriedItem;
+    if (!carriedId) return;
+    const def = HOUSE_CARRY_ITEMS.find((i) => i.id === carriedId);
+    setCottageState((prev) => {
+      const nextPos = { ...(prev.houseItemPositions || {}) };
+      delete nextPos[carriedId];
+      const next = { ...prev, carriedItem: null, houseItemPositions: nextPos };
+      cottageStateRef.current = next;
+      return next;
+    });
+    audio.pop();
+    showToast(def ? `${def.icon} Returned ${def.name} to its spot!` : 'Returned item!');
+  };
+  const openHouseInspect = (entryOrId: HouseInspectEntry | string) => {
+    const entry = typeof entryOrId === 'string' ? getHouseInspectEntry(entryOrId) : entryOrId;
+    if (!entry) return;
+    activeHouseInspectRef.current = entry;
+    setActiveHouseInspect(entry);
+    renderer3DRef.current?.setHouseInspectTarget({
+      localX: entry.localX,
+      localY: entry.localY,
+      localZ: entry.localZ,
+      floorY: entry.floorY,
+      normalX: entry.normalX,
+      normalZ: entry.normalZ,
+      dist: entry.dist,
+      minDist: entry.minDist,
+      maxDist: entry.maxDist,
+      orbit: entry.orbit,
+      elevOffset: entry.elevOffset,
+    });
+    audio.pop();
+  };
+  const closeHouseInspect = () => {
+    activeHouseInspectRef.current = null;
+    setActiveHouseInspect(null);
+    renderer3DRef.current?.clearHouseInspect();
+  };
+  const stepHouseInspect = (dir: -1 | 1) => {
+    const cur = activeHouseInspectRef.current;
+    if (!cur) return;
+    const { prev, next } = getGalleryNeighbors(cur.id);
+    const target = dir < 0 ? prev : next;
+    if (target) openHouseInspect(target);
+  };
+  const openCarryItemInspect = (def: HouseCarryItemDef) => {
+    const W = worldRef.current;
+    const isHeld = cottageStateRef.current.carriedItem === def.id;
+    let lx: number;
+    let ly: number;
+    let lz: number;
+    let floorY: number;
+    if (isHeld) {
+      const yaw = renderer3DRef.current
+        ? renderer3DRef.current.getPlayerFacingYaw()
+        : Math.hypot(W.player.dx || 0, W.player.dy || 0) > 0.01
+          ? Math.atan2(W.player.dx, W.player.dy)
+          : 0;
+      lx = W.player.x / T - HOUSE_ORIGIN_TX + Math.sin(yaw) * 0.62;
+      lz = W.player.y / T - HOUSE_ORIGIN_TZ + Math.cos(yaw) * 0.62;
+      floorY = W.player.houseFloorY || 0;
+      ly = floorY + 0.72;
+    } else {
+      const p = resolveHouseCarryPlacement(def.id, cottageStateRef.current.houseItemPositions);
+      lx = p.x;
+      ly = p.y + 0.18;
+      lz = p.z;
+      floorY = p.floorY;
+    }
+    openHouseInspect({
+      id: `carry_${def.id}`,
+      title: def.name,
+      subtitle: isHeld ? 'In Your Hands · 3D View' : 'Household Object · 3D View',
+      room: getHouseRoomAt((HOUSE_ORIGIN_TX + lx) * T, (HOUSE_ORIGIN_TZ + lz) * T, floorY),
+      category: 'object',
+      icon: def.icon,
+      localX: lx,
+      localY: ly,
+      localZ: lz,
+      floorY,
+      normalX: 0,
+      normalZ: 1,
+      dist: 1.05,
+      minDist: 0.55,
+      maxDist: 2.4,
+      orbit: true,
+      elevOffset: 0.22,
+      carryId: def.id,
+      actionLabel: isHeld ? def.useLabel : `Pick up ${def.name}`,
+      actionIcon: def.icon,
+      story: def.useMessage,
+    });
+  };
+  const triggerInspectPropAction = (entry: HouseInspectEntry) => {
+    const W = worldRef.current;
+    if (entry.carryId) {
+      if (cottageStateRef.current.carriedItem === entry.carryId) {
+        useCarriedHouseItem();
+      } else {
+        pickUpHouseCarryItem(entry.carryId);
+      }
+      return;
+    }
+    if (entry.propEffect === 'flutter_laundry') {
+      W.houseLiveEffects.laundryFlutterUntil = Date.now() + 4200;
+      audio.pop();
+      showToast('💨 You shake the sun-warmed linens — fresh breeze flutters across the laundry room!');
+      return;
+    }
+    if (entry.propEffect === 'spin_trophy') {
+      W.houseLiveEffects.trophySpinUntil = Date.now() + 4500;
+      audio.chime();
+      showToast(`✨ ${entry.title} gleams and spins in the attic light!`);
+      return;
+    }
+    if (entry.propEffect === 'toggle_fountain') {
+      let nextOn = true;
+      setCottageState((prev) => {
+        nextOn = prev.fountainActive === false;
+        const next = { ...prev, fountainActive: nextOn };
+        cottageStateRef.current = next;
+        return next;
+      });
+      audio.pop();
+      showToast(nextOn ? '💧 Garden fountain turned ON — sparkling water fills the terrace!' : '⛲ Garden fountain paused softly.');
+      return;
+    }
+    if (entry.propEffect === 'toggle_lamp' && entry.lightKey) {
+      const lk = entry.lightKey;
+      let nowOn = true;
+      setCottageState((prev) => {
+        const curOff = Boolean(prev.lampsOff?.[lk]);
+        nowOn = curOff;
+        const nextLamps = { ...(prev.lampsOff || {}), [lk]: !curOff };
+        const next = { ...prev, lampsOff: nextLamps };
+        cottageStateRef.current = next;
+        return next;
+      });
+      audio.pop();
+      showToast(nowOn ? '💡 Switched the brass floor lamp ON!' : '🌙 Switched the brass floor lamp OFF.');
+      return;
+    }
+    if (entry.action) {
+      handleHouseAction(entry.action);
+    }
+  };
+  pickUpCarryFnRef.current = pickUpHouseCarryItem;
+  placeCarryFnRef.current = placeDownHouseCarryItem;
+  useCarryFnRef.current = useCarriedHouseItem;
+  returnCarryFnRef.current = returnCarriedHouseItem;
+  openHouseInspectFnRef.current = (id: string) => openHouseInspect(id);
+  closeHouseInspectFnRef.current = closeHouseInspect;
+  stepHouseInspectFnRef.current = stepHouseInspect;
 
   const isSurfaceSolidDk = (dk: number) =>
     dk === 2 ||
@@ -5454,7 +5926,7 @@ export default function App() {
         if (W.player.glowdeep) return !isGlowdeepWalkable(tx, ty);
         if (W.player.moonroad) return !isMoonRoadWalkable(tx, ty);
         const idx = ty * N + tx;
-        if (W.player.sky) return W.SD[idx] === 1 || W.SD[idx] === 9;
+        if (W.player.sky) return W.SD[idx] === 1 || W.SD[idx] === 9 || W.SD[idx] === 10;
         if (W.player.dive) return W.UD[idx] === 5 || W.UD[idx] === 6;
         const dk = W.DK[idx];
         return (
@@ -6791,6 +7263,16 @@ export default function App() {
 
   const finishActiveCutscene = useCallback(() => {
     const finishedKey = activeCutsceneKeyRef.current;
+    if (finishedKey === 'intro' && pendingCharCreatorAfterIntroRef.current) {
+      pendingCharCreatorAfterIntroRef.current = false;
+      cutsceneQueueRef.current = [];
+      activeCutsceneKeyRef.current = null;
+      setActiveCutsceneKey(null);
+      activeCutsceneRef.current = null;
+      setActiveCutscene(null);
+      setGameState('creating');
+      return;
+    }
     if (
       finishedKey === 'intro' &&
       currentChapterRef.current === 1 &&
@@ -7469,7 +7951,7 @@ export default function App() {
     [resetGameStateToFresh, showToast]
   );
 
-  // Start a fresh adventure in the active slot
+  // Start a fresh adventure in the active slot (opening cutscene -> character creation -> gameplay)
   const handleStartNewGame = useCallback(
     (preserveEmptySlotLook: boolean = false) => {
       const slot = currentSlotRef.current;
@@ -7477,18 +7959,50 @@ export default function App() {
         eraseSlotSave(slot);
       } catch {}
       resetGameStateToFresh({ resetAppearance: !preserveEmptySlotLook });
-      try {
-        writeSlotSaveRaw(slot, JSON.stringify(serializeSaveSnapshot()));
-      } catch {}
+      pendingCharCreatorAfterIntroRef.current = true;
       setSaveSlotRevision((r) => r + 1);
       audio.init();
       snapCamera();
       setActiveModal('none');
-      setGameState('playing');
+      setGameState('creating');
       triggerCutscene('intro');
     },
-    [resetGameStateToFresh, serializeSaveSnapshot, snapCamera, triggerCutscene]
+    [resetGameStateToFresh, snapCamera, triggerCutscene]
   );
+
+  // Finalize character creation and begin gameplay in Mochi Hamlet
+  const handleCompleteCharacterCreator = useCallback(
+    (finalName: string) => {
+      const cleanedName = finalName.trim().slice(0, 20) || 'Mochi';
+      const nextLook = { ...playerLookRef.current, name: cleanedName };
+      playerLookRef.current = nextLook;
+      setPlayerLook(nextLook);
+
+      if (currentChapterRef.current === 1 && !unlockedCutscenesRef.current.includes('wake')) {
+        const nextUnlocked = [...unlockedCutscenesRef.current, 'wake'];
+        unlockedCutscenesRef.current = nextUnlocked;
+        setUnlockedCutscenes(nextUnlocked);
+      }
+
+      try {
+        writeSlotSaveRaw(currentSlotRef.current, JSON.stringify(serializeSaveSnapshot()));
+      } catch {}
+      setSaveSlotRevision((r) => r + 1);
+      snapCamera();
+      setActiveModal('none');
+      setGameState('playing');
+      showToast('🌟 Chapter 1: Morning After — Talk to Pip near the Lantern Tree!');
+      evalStoryFnRef.current();
+      checkAchFnRef.current();
+    },
+    [serializeSaveSnapshot, showToast, snapCamera]
+  );
+
+  const handleCancelCharacterCreator = useCallback(() => {
+    pendingCharCreatorAfterIntroRef.current = false;
+    setActiveModal('none');
+    setGameState('title');
+  }, []);
 
   // Carry Over from Mochi Meadows 1 into a fresh active slot
   const handleCarryOverMM1 = (code?: string) => {
@@ -8139,6 +8653,58 @@ export default function App() {
       };
       updateNPCWeatherBehavior(W.npcs, weatherRef.current.currentWeather.id, W.time, dt, activeWorldLayer, W.towns, canNpcWalk);
 
+      // Tick living patrol routes for Sky Kingdom guards, nobles, scholars & civilians
+      if (activeWorldLayer === 2 && skyPatrolsRef.current.size > 0) {
+        const patrols = skyPatrolsRef.current;
+        for (let i = 0; i < W.npcs.length; i++) {
+          const n = W.npcs[i];
+          if (!n.sky) continue;
+          const p = patrols.get(n.n);
+          if (!p || p.points.length === 0) continue;
+          // Pause gracefully if the player is right beside them to chat
+          if (Math.hypot(W.player.x - n.x, W.player.y - n.y) < 76) {
+            n.mv = 0;
+            continue;
+          }
+          if (p.wait > 0) {
+            p.wait -= dt;
+            n.mv = 0;
+            continue;
+          }
+          const wp = p.points[p.idx];
+          const wx = (p.anchorTx + wp[0]) * T + T / 2;
+          const wy = (p.anchorTy + wp[1]) * T + T / 2;
+          const dx = wx - n.x;
+          const dy = wy - n.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 6) {
+            p.idx = (p.idx + 1) % p.points.length;
+            p.wait = 1.4 + (i % 4) * 0.55;
+            n.mv = 0;
+          } else {
+            const step = Math.min(dist, p.speed * T * dt);
+            const nx = n.x + (dx / dist) * step;
+            const ny = n.y + (dy / dist) * step;
+            const ntx = Math.floor(nx / T);
+            const nty = Math.floor(ny / T);
+            const idxTile = nty * N + ntx;
+            if (ntx > 1 && nty > 1 && ntx < N - 2 && nty < N - 2 && W.SB[idxTile] > 0 && W.SD[idxTile] !== 1 && W.SD[idxTile] !== 9 && W.SD[idxTile] !== 10) {
+              n.x = nx;
+              n.y = ny;
+              n.tx = wx;
+              n.ty = wy;
+              n.f = dx >= 0 ? 1 : -1;
+              n.mv = 1;
+            } else {
+              // Gently hop to the next waypoint if an edge tile is solid
+              p.idx = (p.idx + 1) % p.points.length;
+              p.wait = 0.6;
+              n.mv = 0;
+            }
+          }
+        }
+      }
+
       // Update audio biome, weather/season crossfade & HUD realm location (diff-guarded)
       const tileX = (W.player.x / T) | 0;
       const tileY = (W.player.y / T) | 0;
@@ -8167,6 +8733,14 @@ export default function App() {
             ? '🍵 2F · Moonlight Tea Loft'
             : roomId === 'conservatory'
             ? '🌿 Botanical Sunroom'
+            : roomId === 'laundry'
+            ? '🧺 Mudroom & Laundry'
+            : roomId === 'lounge'
+            ? '🎵 Game & Vinyl Lounge'
+            : roomId === 'attic'
+            ? '🗝️ 2F · Collector’s Attic'
+            : roomId === 'patio'
+            ? '⛱️ Sunlit Patio Terrace'
             : '🛁 Bath & Reef Spa';
         if (hudSyncRef.current.biome !== roomLabel) {
           hudSyncRef.current.biome = roomLabel;
@@ -9254,7 +9828,7 @@ export default function App() {
         if (W.player.sky) {
           if (W.player.z >= 64) return false;
           const sd = W.SD[idx];
-          return sd === 1 || sd === 9;
+          return sd === 1 || sd === 9 || sd === 10;
         }
         if (W.player.dive) {
           return W.UD[idx] === 5 || W.UD[idx] === 6;
@@ -10156,6 +10730,21 @@ export default function App() {
       if (nearbyHouseKey !== hudSyncRef.current.houseNearbyKey) {
         hudSyncRef.current.houseNearbyKey = nearbyHouseKey;
         setHouseNearbyItems(nearbyHouseList);
+      }
+      const nearCarry = W.player.house
+        ? getNearestHouseCarryItem(
+            px0 / T - HOUSE_ORIGIN_TX,
+            py0 / T - HOUSE_ORIGIN_TZ,
+            W.player.houseFloorY || 0,
+            cottageStateRef.current.houseItemPositions,
+            cottageStateRef.current.carriedItem,
+            1.65
+          )
+        : null;
+      const nextCarryId = nearCarry?.id ?? null;
+      if (nextCarryId !== hudSyncRef.current.houseCarryId) {
+        hudSyncRef.current.houseCarryId = nextCarryId;
+        setNearbyCarryItem(nearCarry);
       }
 
       // Check nearby interactive Outdoor 3D Props (Stalls, Boards, Benches, Bistro Tables, Wells, Fountains, Signposts, Carts, Street Lanterns)
@@ -13192,6 +13781,7 @@ export default function App() {
   const activeCamPresetLabel = CAMERA_PRESET_LABELS[settings.camPreset ?? 0] ?? 'Adventure 3rd';
   const is3DOccluded =
     activeCutscene !== null ||
+    gameState === 'creating' ||
     (gameState !== 'playing' && activeModal !== 'none') ||
     (gameState === 'playing' &&
       activeModal !== 'none' &&
@@ -13276,6 +13866,10 @@ export default function App() {
       className="fixed inset-0 w-full h-full overflow-hidden select-none bg-[#181028]"
       onWheel={(e) => {
         if (!is3DActive || gameState !== 'playing' || (activeModal !== 'none' && activeModal !== 'fishing') || activeCutscene) return;
+        if (activeHouseInspectRef.current && renderer3DRef.current) {
+          renderer3DRef.current.zoomHouseInspect(Math.sign(e.deltaY) * 0.22);
+          return;
+        }
         const delta = Math.sign(e.deltaY) * 0.08;
         camera3DStateRef.current.zoom = Math.max(0.65, Math.min(1.55, camera3DStateRef.current.zoom + delta));
       }}
@@ -13319,6 +13913,10 @@ export default function App() {
           }
           if (!cam.dragging) return;
           cam.didDrag = true;
+          if (activeHouseInspectRef.current && renderer3DRef.current) {
+            renderer3DRef.current.nudgeHouseInspectOrbit(-dx * 0.009, dy * 0.007);
+            return;
+          }
           cam.yaw -= dx * 0.008;
           cam.pitch = Math.max(-0.38, Math.min(0.72, cam.pitch - dy * 0.0055));
           cam.lastManualYawMs = performance.now();
@@ -13387,6 +13985,10 @@ export default function App() {
           }
           if (!cam.dragging) return;
           cam.didDrag = true;
+          if (activeHouseInspectRef.current && renderer3DRef.current) {
+            renderer3DRef.current.nudgeHouseInspectOrbit(-dx * 0.01, dy * 0.0075);
+            return;
+          }
           cam.yaw -= dx * 0.009;
           cam.pitch = Math.max(-0.38, Math.min(0.72, cam.pitch - dy * 0.006));
           cam.lastManualYawMs = performance.now();
@@ -13454,6 +14056,14 @@ export default function App() {
                       endedTouch.clientY,
                       rect
                     );
+                    if (hitObj?.carryId) {
+                      pickUpHouseCarryItem(hitObj.carryId);
+                      return;
+                    }
+                    if (hitObj?.inspectId) {
+                      openHouseInspect(hitObj.inspectId);
+                      return;
+                    }
                     if (hitObj?.decoId) {
                       handleHouseDecoClick(hitObj.decoId);
                       return;
@@ -13565,6 +14175,14 @@ export default function App() {
               : 'surface';
             if (W.player.house) {
               const hitObj = renderer3DRef.current.raycastHouseInteractable(e.clientX, e.clientY, rect);
+              if (hitObj?.carryId) {
+                pickUpHouseCarryItem(hitObj.carryId);
+                return;
+              }
+              if (hitObj?.inspectId) {
+                openHouseInspect(hitObj.inspectId);
+                return;
+              }
               if (hitObj?.decoId) {
                 handleHouseDecoClick(hitObj.decoId);
                 return;
@@ -13666,6 +14284,22 @@ export default function App() {
           onOpenCredits={() => triggerCutscene('credits')}
           onOpenGazette={() => setActiveModal('gazette')}
           onCarryOverMM1={handleCarryOverMM1}
+        />
+      )}
+
+      {/* Post-Intro Character Creation Screen */}
+      {gameState === 'creating' && !activeCutscene && (
+        <CharacterCreatorModal
+          look={playerLook}
+          onUpdateLook={(up) =>
+            setPlayerLook((prev) => {
+              const next = { ...prev, ...up };
+              playerLookRef.current = next;
+              return next;
+            })
+          }
+          onComplete={handleCompleteCharacterCreator}
+          onBackToTitle={handleCancelCharacterCreator}
         />
       )}
 
@@ -14234,17 +14868,147 @@ export default function App() {
               )
             )}
 
+            {cottageState.carriedItem ? (() => {
+              const cDef = HOUSE_CARRY_ITEMS.find((i) => i.id === cottageState.carriedItem);
+              if (!cDef) return null;
+              return (
+                <div className="flex flex-wrap items-center justify-center gap-1.5 mb-1">
+                  <div className="px-3 py-1.5 rounded-2xl storybook-modal text-[#4a3550] dark:text-[#fdeeff] font-black text-xs shadow-lg border border-[#ffd3e2] flex items-center gap-1.5">
+                    <span>{cDef.icon}</span>
+                    <span>Holding {cDef.name}</span>
+                  </div>
+                  <button
+                    type="button"
+                    {...multiTouchTap(() => placeDownHouseCarryItem())}
+                    className="px-3 py-1.5 rounded-2xl touch-none bg-[#ff7aa8] text-white font-black text-xs shadow-md cursor-pointer active:scale-95"
+                  >
+                    Place Down [E]
+                  </button>
+                  <button
+                    type="button"
+                    {...multiTouchTap(() => useCarriedHouseItem())}
+                    className="px-2.5 py-1.5 rounded-2xl touch-none storybook-modal text-[#4a3550] dark:text-[#fdeeff] font-black text-xs shadow-md border border-[#ffd3e2] cursor-pointer active:scale-95"
+                  >
+                    {cDef.useLabel} [R]
+                  </button>
+                  <button
+                    type="button"
+                    {...multiTouchTap(() => openCarryItemInspect(cDef))}
+                    className="px-2.5 py-1.5 rounded-2xl touch-none storybook-modal text-[#4a3550] dark:text-[#fdeeff] font-black text-xs shadow-md border border-[#ffd3e2] cursor-pointer active:scale-95"
+                  >
+                    🔍 Inspect 3D
+                  </button>
+                  <button
+                    type="button"
+                    {...multiTouchTap(() => returnCarriedHouseItem())}
+                    className="px-2.5 py-1.5 rounded-2xl touch-none storybook-modal text-[#4a3550] dark:text-[#fdeeff] font-black text-xs shadow-md border border-[#ffd3e2] cursor-pointer active:scale-95"
+                  >
+                    Return [Q]
+                  </button>
+                </div>
+              );
+            })() : nearbyCarryItem && !activeHouseInspect ? (
+              <div className="flex items-center justify-center gap-1.5 mb-1">
+                <button
+                  type="button"
+                  {...multiTouchTap(() => pickUpHouseCarryItem(nearbyCarryItem.id))}
+                  className="px-3 py-1.5 rounded-2xl touch-none bg-[#ff9ec0] text-white font-black text-xs shadow-md cursor-pointer active:scale-95 flex items-center gap-1.5"
+                >
+                  <span>{nearbyCarryItem.icon}</span>
+                  <span>Pick up {nearbyCarryItem.name} [E]</span>
+                </button>
+                <button
+                  type="button"
+                  {...multiTouchTap(() => openCarryItemInspect(nearbyCarryItem))}
+                  className="px-2.5 py-1.5 rounded-2xl touch-none storybook-modal text-[#4a3550] dark:text-[#fdeeff] font-black text-xs shadow-md border border-[#ffd3e2] cursor-pointer active:scale-95"
+                >
+                  🔍 Inspect 3D
+                </button>
+              </div>
+            ) : null}
+
+            {activeHouseInspect ? (() => {
+              const nav = getGalleryNeighbors(activeHouseInspect.id);
+              return (
+                <div className="storybook-modal border border-[#ffd3e2] dark:border-[#6b4a7a] rounded-2xl p-2.5 shadow-xl max-w-[min(92vw,620px)] w-full flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-xl shrink-0">{activeHouseInspect.icon}</span>
+                      <div className="min-w-0">
+                        <div className="text-sm font-black text-[#4a3550] dark:text-[#fdeeff] truncate">
+                          {activeHouseInspect.title}
+                        </div>
+                        <div className="text-[10px] font-bold text-[#8a6a92] dark:text-[#cbb0d8] truncate">
+                          {activeHouseInspect.subtitle}
+                          {nav.index >= 0 ? ` · ${nav.index + 1}/${nav.total}` : ''}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      {...multiTouchTap(closeHouseInspect)}
+                      className="px-2.5 py-1 rounded-xl touch-none bg-[#ff7aa8] text-white text-xs font-black shrink-0 cursor-pointer active:scale-95"
+                    >
+                      ✕ Close
+                    </button>
+                  </div>
+                  <p className="text-[11px] font-semibold text-[#5e4466] dark:text-[#e9d8f2] leading-snug">
+                    {activeHouseInspect.story}
+                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 pt-0.5">
+                    <div className="flex items-center gap-1.5">
+                      {nav.prev && nav.next && (
+                        <>
+                          <button
+                            type="button"
+                            {...multiTouchTap(() => stepHouseInspect(-1))}
+                            className="px-2.5 py-1 rounded-xl touch-none storybook-well text-[#4a3550] dark:text-[#fdeeff] text-[11px] font-black cursor-pointer hover:brightness-105 active:scale-95"
+                          >
+                            ← Prev Art
+                          </button>
+                          <button
+                            type="button"
+                            {...multiTouchTap(() => stepHouseInspect(1))}
+                            className="px-2.5 py-1 rounded-xl touch-none storybook-well text-[#4a3550] dark:text-[#fdeeff] text-[11px] font-black cursor-pointer hover:brightness-105 active:scale-95"
+                          >
+                            Next Art →
+                          </button>
+                        </>
+                      )}
+                      {(activeHouseInspect.action || activeHouseInspect.propEffect || activeHouseInspect.carryId) && (
+                        <button
+                          type="button"
+                          {...multiTouchTap(() => triggerInspectPropAction(activeHouseInspect))}
+                          className="px-3 py-1 rounded-xl touch-none bg-[#ffd23f] hover:brightness-105 text-[#4a3550] text-[11px] font-black cursor-pointer active:scale-95 flex items-center gap-1"
+                        >
+                          <span>{activeHouseInspect.actionIcon || '✨'}</span>
+                          <span>{activeHouseInspect.actionLabel || 'Interact'}</span>
+                        </button>
+                      )}
+                    </div>
+                    <span className="text-[10px] font-bold text-[#9978a1] dark:text-[#baa0c9]">
+                      Drag to look · Scroll to zoom
+                    </span>
+                  </div>
+                </div>
+              );
+            })() : null}
+
             <div className="storybook-panel border border-[#ffd3e2] dark:border-[#6b4a7a] rounded-2xl p-1 flex items-center gap-1 overflow-x-auto touch-pan-x scrollbar-none shadow-lg max-w-full">
               {(
                 [
                   { id: 'living', icon: '🛋️', label: 'Living' },
                   { id: 'kitchen', icon: '🍳', label: 'Kitchen' },
+                  { id: 'laundry', icon: '🧺', label: 'Laundry' },
                   { id: 'dining', icon: '🍽️', label: 'Dining' },
                   { id: 'bedroom', icon: '🛏️', label: 'Bedroom' },
+                  { id: 'lounge', icon: '🎵', label: 'Lounge' },
                   { id: 'study', icon: '📚', label: 'Study' },
                   { id: 'bath', icon: '🛁', label: 'Bath' },
                   { id: 'conservatory', icon: '🌿', label: 'Sunroom' },
+                  { id: 'patio', icon: '⛱️', label: 'Patio' },
                   { id: 'atelier', icon: '🎨', label: '2F · Atelier' },
+                  { id: 'attic', icon: '🗝️', label: '2F · Attic' },
                   { id: 'observatory', icon: '🔭', label: '2F · Loft' },
                   { id: 'tea_loft', icon: '🍵', label: '2F · Tea' },
                 ] as { id: HouseRoomId; icon: string; label: string }[]
@@ -14268,6 +15032,18 @@ export default function App() {
                 );
               })}
               <span className="w-px h-5 bg-[#e4b8ca] dark:bg-[#5f4070] shrink-0 mx-0.5" />
+              <button
+                type="button"
+                {...multiTouchTap(() => {
+                  const first = getGalleryEntries()[0];
+                  if (first) openHouseInspect(first);
+                })}
+                className="min-h-[32px] px-2.5 py-1 rounded-xl touch-none bg-[#ff9ec0] hover:brightness-105 text-white text-[11px] font-black whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer"
+                title="Browse all portraits, paintings, maps & keepsakes in close-up 3D"
+              >
+                <span>🖼️</span>
+                <span className={device.isLandscapePhone ? 'hidden sm:inline' : ''}>Gallery</span>
+              </button>
               <button
                 type="button"
                 {...multiTouchTap(() => setActiveModal('cottage'))}
@@ -14722,7 +15498,7 @@ export default function App() {
         />
       )}
 
-      {/* Winx-Style Wing Transformation Sequence */}
+      {/* Wing Transformation Sequence */}
       {activeWinxTransform && (
         <WinxTransformOverlay
           look={playerLook}

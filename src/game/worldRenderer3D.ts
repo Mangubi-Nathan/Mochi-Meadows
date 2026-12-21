@@ -1163,6 +1163,21 @@ export class WorldRenderer3D {
   private activeCamFov = 54;
   private activeCamNear = 0.45;
   private camLandDip = 0;
+  private houseInspect: {
+    localX: number;
+    localY: number;
+    localZ: number;
+    floorY: number;
+    normalX: number;
+    normalZ: number;
+    dist: number;
+    minDist: number;
+    maxDist: number;
+    orbit: boolean;
+    elevOffset: number;
+    yawOffset: number;
+    pitchOffset: number;
+  } | null = null;
   private wasAirborneCam = false;
   private playerSmoothYaw = 0;
   private playerHeadTurn = 0;
@@ -1770,7 +1785,7 @@ export class WorldRenderer3D {
     this.companionRig = createCompanionRig();
     this.scene.add(this.companionRig.root);
 
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < 64; i++) {
       const rig = createMochiRig();
       rig.root.visible = false;
       this.scene.add(rig.root);
@@ -5600,7 +5615,19 @@ export class WorldRenderer3D {
           const baseH = getBathymetryRelief(tw.x + 0.5, tw.y + 0.5, false);
           nextDive.push({ tx: tw.x + 0.5, tz: tw.y + 0.5, baseH, innerR: 6.2, outerR: 10.5 });
         } else if (tw.w === 2) {
-          nextSky.push({ tx: tw.x + 0.5, tz: tw.y + 0.5, baseH: tw.n === 'Cirrus Castle' ? 1.05 : 0.72, innerR: 4.5, outerR: 9.5 });
+          const isCastle = tw.n === 'Cirrus Castle';
+          const isDistrict =
+            tw.n === 'Sunbell Plaza' ||
+            tw.n === 'Cloudhaven Quarter' ||
+            tw.n === 'Starwing Garrison' ||
+            tw.n === 'Celestial Gardens';
+          nextSky.push({
+            tx: tw.x + 0.5,
+            tz: tw.y + 0.5,
+            baseH: isCastle || isDistrict ? 1.05 : 0.72,
+            innerR: isCastle ? 20.0 : isDistrict ? 12.0 : 7.5,
+            outerR: isCastle ? 32.0 : isDistrict ? 18.0 : 12.5,
+          });
         }
       }
 
@@ -5664,7 +5691,19 @@ export class WorldRenderer3D {
           const baseH = getBathymetryRelief(lx, lz, false);
           nextDive.push({ tx: lx, tz: lz, baseH, innerR: 2.8, outerR: 6.2 });
         } else if (lm.layer === 'sky') {
-          nextSky.push({ tx: lx, tz: lz, baseH: lm.id === 'sunrise_updraft_spire' ? 1.52 : 0.85, innerR: 3.2, outerR: 7.0 });
+          const isCastle = lm.id === 'cirrus_citadel';
+          const isDistrict =
+            lm.id === 'sunbell_plaza' ||
+            lm.id === 'cloudhaven_quarter' ||
+            lm.id === 'starwing_garrison' ||
+            lm.id === 'celestial_gardens';
+          nextSky.push({
+            tx: lx,
+            tz: lz,
+            baseH: isCastle || isDistrict ? 1.05 : lm.id === 'sunrise_updraft_spire' ? 1.52 : 0.85,
+            innerR: isCastle ? 20.0 : isDistrict ? 12.0 : 3.2,
+            outerR: isCastle ? 32.0 : isDistrict ? 18.0 : 7.0,
+          });
         } else if (lm.layer === 'glowdeep') {
           nextGlow.push({ tx: lx, tz: lz, baseH: 0.14, innerR: 2.8, outerR: 6.2 });
         } else if (lm.layer === 'moonroad') {
@@ -5703,7 +5742,13 @@ export class WorldRenderer3D {
       this.houseInterior.group.visible = isHouse;
       if (isHouse) {
         this.syncDayNightScratch(t, W.nightCycleEnabled, layer);
-        this.houseInterior.setCutaway(camPresetActive !== 'first_person', focusZ - HOUSE_ORIGIN_TZ, houseFloorY);
+        const inspectFloorY = this.houseInspect ? this.houseInspect.floorY : houseFloorY;
+        const inspectZ = this.houseInspect ? this.houseInspect.localZ : focusZ - HOUSE_ORIGIN_TZ;
+        this.houseInterior.setCutaway(
+          this.houseInspect ? inspectFloorY < 1.5 : camPresetActive !== 'first_person',
+          inspectZ,
+          inspectFloorY
+        );
         this.houseInterior.update(
           t,
           W.cottage,
@@ -5711,7 +5756,15 @@ export class WorldRenderer3D {
           W.aquariumFishList || [],
           W.player.housePose,
           W.houseLiveEffects,
-          this.houseDaylightScratch
+          this.houseDaylightScratch,
+          {
+            playerLook: W.playerLook,
+            catPetUntil: W.houseLiveEffects?.catPetUntil,
+            playerLocalX: W.player.x / T - HOUSE_ORIGIN_TX,
+            playerLocalZ: W.player.y / T - HOUSE_ORIGIN_TZ,
+            playerFloorY: houseFloorY,
+            playerYaw: this.playerRig.root.rotation.y,
+          }
         );
       }
     }
@@ -5922,7 +5975,8 @@ export class WorldRenderer3D {
       const pos = this.resolvedLandmarkCoords[i];
       const lx = pos ? pos.tx : lm.tx;
       const lz = pos ? pos.tz : lm.tz;
-      const vis = Math.abs(lx + 0.5 - focusX) < 42 && Math.abs(lz + 0.5 - focusZ) < 42;
+      const lmCullRange = layer === 'sky' ? 84 : 42;
+      const vis = Math.abs(lx + 0.5 - focusX) < lmCullRange && Math.abs(lz + 0.5 - focusZ) < lmCullRange;
       lm.group.visible = vis;
       if (vis) {
         const gy = getTerrainHeight3D(lx + 0.5, lz + 0.5, layer, W.B, W.SB, W.iceMap);
@@ -6782,7 +6836,8 @@ export class WorldRenderer3D {
 
         const nx = n.x / T;
         const nz = n.y / T;
-        if (Math.abs(nx - focusX) > propRadius || Math.abs(nz - focusZ) > propRadius) continue;
+        const npcCullR = layer === 'sky' && !lowActorDetail ? Math.max(propRadius, 36) : propRadius;
+        if (Math.abs(nx - focusX) > npcCullR || Math.abs(nz - focusZ) > npcCullR) continue;
 
         const look = this.npcLookPool[npcIdx];
         look.sp = n.sp;
@@ -6992,7 +7047,7 @@ export class WorldRenderer3D {
       dampPosLambda = 6;
       dampTargetLambda = 6;
     } else if (wt) {
-      // Winx-inspired cinematic 6-beat transformation orbit framing!
+      // Cinematic 6-beat wing transformation orbit framing!
       const p = wt.progress;
       const baseFrontYaw = this.playerSmoothYaw;
       let camOrbitYaw = baseFrontYaw;
@@ -7048,6 +7103,22 @@ export class WorldRenderer3D {
       targetNear = 0.18;
       dampPosLambda = 11;
       dampTargetLambda = 14;
+    } else if (isHouse && this.houseInspect) {
+      const hi = this.houseInspect;
+      const baseYaw = Math.atan2(hi.normalX, hi.normalZ);
+      const yawAbs = baseYaw + hi.yawOffset;
+      const elevAbs = THREE.MathUtils.clamp(hi.pitchOffset, -0.45, 0.72);
+      const hDist = Math.cos(elevAbs) * hi.dist;
+      desiredTargetX = HOUSE_ORIGIN_TX + hi.localX;
+      desiredTargetY = hi.localY;
+      desiredTargetZ = HOUSE_ORIGIN_TZ + hi.localZ;
+      desiredCamX = desiredTargetX + Math.sin(yawAbs) * hDist;
+      desiredCamY = Math.max(hi.floorY + 0.22, desiredTargetY + Math.sin(elevAbs) * hi.dist + hi.elevOffset);
+      desiredCamZ = desiredTargetZ + Math.cos(yawAbs) * hDist;
+      targetFov = 46;
+      targetNear = 0.08;
+      dampPosLambda = 9.5;
+      dampTargetLambda = 11.0;
     } else if (fishingActive && W.fishing) {
       const fs = W.fishing;
       const ledgeGroundY = getTerrainHeight3D(fs.ledgeTx, fs.ledgeTz, layer, W.B, W.SB, W.iceMap, W.lilyMap);
@@ -7482,39 +7553,139 @@ export class WorldRenderer3D {
     return true;
   }
 
+  public setHouseInspectTarget(target: {
+    localX: number;
+    localY: number;
+    localZ: number;
+    floorY: number;
+    normalX: number;
+    normalZ: number;
+    dist: number;
+    minDist: number;
+    maxDist: number;
+    orbit: boolean;
+    elevOffset?: number;
+  } | null): void {
+    if (!target) {
+      this.houseInspect = null;
+      return;
+    }
+    const nLen = Math.hypot(target.normalX, target.normalZ) || 1;
+    this.houseInspect = {
+      localX: target.localX,
+      localY: target.localY,
+      localZ: target.localZ,
+      floorY: target.floorY,
+      normalX: target.normalX / nLen,
+      normalZ: target.normalZ / nLen,
+      dist: target.dist,
+      minDist: target.minDist,
+      maxDist: target.maxDist,
+      orbit: target.orbit,
+      elevOffset: target.elevOffset ?? 0,
+      yawOffset: 0,
+      pitchOffset: target.orbit ? 0.14 : 0.0,
+    };
+  }
+
+  public nudgeHouseInspectOrbit(deltaYaw: number, deltaPitch: number): void {
+    const hi = this.houseInspect;
+    if (!hi) return;
+    if (hi.orbit) {
+      hi.yawOffset += deltaYaw;
+    } else {
+      hi.yawOffset = THREE.MathUtils.clamp(hi.yawOffset + deltaYaw, -0.68, 0.68);
+    }
+    hi.pitchOffset = THREE.MathUtils.clamp(hi.pitchOffset + deltaPitch, hi.orbit ? -0.35 : -0.38, 0.68);
+  }
+
+  public zoomHouseInspect(delta: number): void {
+    const hi = this.houseInspect;
+    if (!hi) return;
+    hi.dist = THREE.MathUtils.clamp(hi.dist + delta, hi.minDist, hi.maxDist);
+  }
+
+  public clearHouseInspect(): void {
+    this.houseInspect = null;
+  }
+
+  public isHouseInspectActive(): boolean {
+    return this.houseInspect !== null;
+  }
+
+  public getPlayerFacingYaw(): number {
+    return this.playerRig.root.rotation.y;
+  }
+
   public raycastHouseInteractable(
     clientX: number,
     clientY: number,
     rect: DOMRect
-  ): { action?: HouseInteractionAction; decoId?: string } | null {
+  ): {
+    action?: HouseInteractionAction;
+    decoId?: string;
+    carryId?: string;
+    inspectId?: string;
+  } | null {
     if (!this.houseInterior || !this.houseInterior.group.visible || rect.width <= 0 || rect.height <= 0) {
       return null;
     }
     const targets = this.houseInterior.getRaycastTargets();
-    if (!targets || targets.length === 0) return null;
     _ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     _ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     _raycaster.setFromCamera(_ndc, this.camera);
-    const hits = _raycaster.intersectObjects(targets, true);
-    for (let i = 0; i < hits.length; i++) {
-      let cur: THREE.Object3D | null = hits[i].object;
+    if (targets && targets.length > 0) {
+      const hits = _raycaster.intersectObjects(targets, true);
+      for (let i = 0; i < hits.length; i++) {
+        let cur: THREE.Object3D | null = hits[i].object;
+        let vis = true;
+        let action: HouseInteractionAction | undefined;
+        let decoId: string | undefined;
+        let carryId: string | undefined;
+        let inspectId: string | undefined;
+        while (cur && cur !== this.houseInterior.group) {
+          if (!cur.visible) {
+            vis = false;
+            break;
+          }
+          if (!carryId && cur.userData?.houseCarryId) carryId = String(cur.userData.houseCarryId);
+          if (!inspectId && cur.userData?.houseInspectId) inspectId = String(cur.userData.houseInspectId);
+          if (!decoId && cur.userData?.houseDecoId) decoId = String(cur.userData.houseDecoId);
+          if (!action && cur.userData?.houseAction) action = cur.userData.houseAction as HouseInteractionAction;
+          cur = cur.parent;
+        }
+        if (vis && (carryId || inspectId || decoId || action)) {
+          return { action, decoId, carryId, inspectId };
+        }
+      }
+    }
+
+    // Secondary pass over full house root so tagged artworks, props, and carryables outside the fast target list remain clickable.
+    const rootObj = this.houseInterior.getRaycastRoot();
+    const allHits = _raycaster.intersectObject(rootObj, true);
+    for (let i = 0; i < allHits.length; i++) {
+      const h = allHits[i];
+      let cur: THREE.Object3D | null = h.object;
       let vis = true;
-      let matched: { action?: HouseInteractionAction; decoId?: string } | null = null;
-      while (cur && cur !== this.houseInterior.group) {
+      let inspectId: string | undefined;
+      let action: HouseInteractionAction | undefined;
+      let carryId: string | undefined;
+      let decoId: string | undefined;
+      while (cur && cur !== rootObj) {
         if (!cur.visible) {
           vis = false;
           break;
         }
-        if (!matched) {
-          if (cur.userData?.houseDecoId) {
-            matched = { decoId: String(cur.userData.houseDecoId) };
-          } else if (cur.userData?.houseAction) {
-            matched = { action: cur.userData.houseAction as HouseInteractionAction };
-          }
-        }
+        if (!carryId && cur.userData?.houseCarryId) carryId = String(cur.userData.houseCarryId);
+        if (!inspectId && cur.userData?.houseInspectId) inspectId = String(cur.userData.houseInspectId);
+        if (!decoId && cur.userData?.houseDecoId) decoId = String(cur.userData.houseDecoId);
+        if (!action && cur.userData?.houseAction) action = cur.userData.houseAction as HouseInteractionAction;
         cur = cur.parent;
       }
-      if (vis && matched) return matched;
+      if (!vis) continue;
+      if (carryId || inspectId || decoId || action) {
+        return { carryId, inspectId, decoId, action };
+      }
     }
     return null;
   }

@@ -73,6 +73,10 @@ export const WORLD_ANCHORS = {
     nimbusMarket: { tx: 142, ty: 142 },
     sunriseUpdraftSpire: { tx: 346, ty: 194 },
     aetherGarden: { tx: 102, ty: 248 },
+    cloudhavenQuarter: { tx: 186, ty: 112 },
+    starwingGarrison: { tx: 250, ty: 112 },
+    sunbellPlaza: { tx: 218, ty: 140 },
+    celestialGardens: { tx: 218, ty: 78 },
   },
   glowdeep: {
     rootedRest: { tx: 210, ty: 210 },

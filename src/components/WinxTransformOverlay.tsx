@@ -32,7 +32,7 @@ function getPhaseFromProgress(p: number): WinxPhase {
   return 'pose';
 }
 
-/** Play shimmering ascending Winx-inspired transformation chimes */
+/** Play shimmering ascending transformation chimes */
 function playWinxBeatSound(phase: WinxPhase) {
   try {
     if (phase === 'spark') {
@@ -192,7 +192,7 @@ export const WinxTransformOverlay: React.FC<WinxTransformOverlayProps> = ({
         </div>
       )}
 
-      {/* Beat 3: Flowing Winx Double-Helix Transformation Ribbons */}
+      {/* Beat 3: Flowing Double-Helix Transformation Ribbons */}
       {ribbonOpacity > 0.01 && (
         <svg
           className="absolute inset-0 w-full h-full"
@@ -201,12 +201,12 @@ export const WinxTransformOverlay: React.FC<WinxTransformOverlayProps> = ({
           style={{ opacity: ribbonOpacity }}
         >
           <defs>
-            <linearGradient id="winxRibA" x1="0%" y1="100%" x2="100%" y2="0%">
+            <linearGradient id="wingRibA" x1="0%" y1="100%" x2="100%" y2="0%">
               <stop offset="0%" stopColor={col1} stopOpacity="0.1" />
               <stop offset="45%" stopColor={col1} stopOpacity="0.95" />
               <stop offset="100%" stopColor={glow} stopOpacity="0.2" />
             </linearGradient>
-            <linearGradient id="winxRibB" x1="100%" y1="100%" x2="0%" y2="0%">
+            <linearGradient id="wingRibB" x1="100%" y1="100%" x2="0%" y2="0%">
               <stop offset="0%" stopColor={col2} stopOpacity="0.1" />
               <stop offset="50%" stopColor={glow} stopOpacity="0.95" />
               <stop offset="100%" stopColor={col2} stopOpacity="0.2" />
@@ -215,7 +215,7 @@ export const WinxTransformOverlay: React.FC<WinxTransformOverlayProps> = ({
           <path
             d={`M 180 620 C ${320 + Math.sin(progress * 26) * 90} 470, ${680 - Math.sin(progress * 24) * 90} 360, ${500 + Math.cos(progress * 20) * 140} 180 C ${350 + Math.sin(progress * 22) * 80} 80, 620 40, 520 -40`}
             fill="none"
-            stroke="url(#winxRibA)"
+            stroke="url(#wingRibA)"
             strokeWidth="22"
             strokeLinecap="round"
             strokeDasharray="1100"
@@ -224,7 +224,7 @@ export const WinxTransformOverlay: React.FC<WinxTransformOverlayProps> = ({
           <path
             d={`M 820 620 C ${680 - Math.sin(progress * 24) * 90} 460, ${320 + Math.cos(progress * 24) * 90} 340, ${500 - Math.cos(progress * 22) * 140} 170 C ${650 - Math.sin(progress * 20) * 80} 70, 380 30, 480 -40`}
             fill="none"
-            stroke="url(#winxRibB)"
+            stroke="url(#wingRibB)"
             strokeWidth="16"
             strokeLinecap="round"
             strokeDasharray="1100"

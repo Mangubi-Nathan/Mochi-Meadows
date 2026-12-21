@@ -3,6 +3,7 @@ import { createArchMaterialPack } from './architecturePack3D';
 import { SharedWorldShaderUniforms, applyArchitectureShader } from './worldShaders3D';
 import { WORLD_ANCHORS } from './worldAnchors';
 import { getWorldTextureSet } from './worldTextures3D';
+import { buildGrandCirrusCastle3D, buildSkyDistrictLandmark3D } from './skyCastle3D';
 
 export interface WorldLandmark3D {
   id: string;
@@ -734,53 +735,38 @@ export function buildAllLandmarks3D(
 
   // ==================== CIRRUS SKY KINGDOM LANDMARKS (LAYER 2) ====================
 
-  // 12. Cirrus Castle Central Citadel (136, 70) — Grand tiered pearl-marble sky citadel, 4 turret spires & golden sun-dome
+  // 12. Grand Cirrus Castle (colossal explorable royal citadel, courtyard, Great Hall, Conservatory, Treasury & circling airships)
   {
-    const g = new THREE.Group();
-    const skyBlueMat = pack.shingleTeal;
-    const roseRoofMat = pack.shingleCoral;
-
-    const plinth = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(2.05, 2.3, 0.38, 12)), stoneMat);
-    plinth.position.y = 0.19;
-    const terrace = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(1.68, 1.82, 0.24, 12)), marbleMat);
-    terrace.position.y = 0.48;
-    const keep = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(1.18, 1.32, 1.54, 12)), marbleMat);
-    keep.position.y = 1.26;
-    keep.castShadow = true;
-    const gateArch = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.62, 0.85, 0.35)), darkSlateMat);
-    gateArch.position.set(0, 0.88, 1.22);
-    const mainDome = new THREE.Mesh(
-      trackGeo(new THREE.SphereGeometry(1.26, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.52)),
-      skyBlueMat
-    );
-    mainDome.position.y = 2.02;
-    const crown = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.32, 0.88, 8)), goldMat);
-    crown.position.y = 3.48;
-
-    const turretGeo = trackGeo(new THREE.CylinderGeometry(0.28, 0.32, 1.72, 8));
-    const capGeo = trackGeo(new THREE.ConeGeometry(0.4, 0.68, 8));
-    for (let k = 0; k < 4; k++) {
-      const a = (k / 4) * Math.PI * 2 + Math.PI / 4;
-      const tx = Math.cos(a) * 1.54;
-      const tz = Math.sin(a) * 1.54;
-      const tur = new THREE.Mesh(turretGeo, marbleMat);
-      tur.position.set(tx, 1.18, tz);
-      const cap = new THREE.Mesh(capGeo, k % 2 === 0 ? roseRoofMat : skyBlueMat);
-      cap.position.set(tx, 2.34, tz);
-      g.add(tur, cap);
-    }
-
-    g.add(plinth, terrace, keep, gateArch, mainDome, crown);
+    const castle = buildGrandCirrusCastle3D(pack, trackGeo, trackMat, mkArchMat);
     add({
       id: 'cirrus_citadel',
       layer: 'sky',
       tx: WORLD_ANCHORS.sky.cirrusCastle.tx,
       tz: WORLD_ANCHORS.sky.cirrusCastle.ty,
-      group: g,
-      update: (t) => {
-        crown.rotation.y = t * 0.9;
-      },
+      group: castle.group,
+      update: castle.update,
     });
+  }
+
+  // 12b. Sky Kingdom Royal Districts (Sunbell Plaza, Cloudhaven Quarter, Starwing Garrison & Celestial Gardens)
+  {
+    const districts: Array<{ id: string; kind: 'sunbell' | 'cloudhaven' | 'starwing' | 'celestial'; tx: number; tz: number }> = [
+      { id: 'sunbell_plaza', kind: 'sunbell', tx: WORLD_ANCHORS.sky.sunbellPlaza.tx, tz: WORLD_ANCHORS.sky.sunbellPlaza.ty },
+      { id: 'cloudhaven_quarter', kind: 'cloudhaven', tx: WORLD_ANCHORS.sky.cloudhavenQuarter.tx, tz: WORLD_ANCHORS.sky.cloudhavenQuarter.ty },
+      { id: 'starwing_garrison', kind: 'starwing', tx: WORLD_ANCHORS.sky.starwingGarrison.tx, tz: WORLD_ANCHORS.sky.starwingGarrison.ty },
+      { id: 'celestial_gardens', kind: 'celestial', tx: WORLD_ANCHORS.sky.celestialGardens.tx, tz: WORLD_ANCHORS.sky.celestialGardens.ty },
+    ];
+    for (const d of districts) {
+      const built = buildSkyDistrictLandmark3D(d.kind, pack, trackGeo, trackMat, mkArchMat);
+      add({
+        id: d.id,
+        layer: 'sky',
+        tx: d.tx,
+        tz: d.tz,
+        group: built.group,
+        update: built.update,
+      });
+    }
   }
 
   // 13. Nimbus Market Bazaar (88, 88) — Multi-tiered Cloudstone Bazaar, 5 striped canvas stalls, woven rug, overhead lantern garlands & floating finial

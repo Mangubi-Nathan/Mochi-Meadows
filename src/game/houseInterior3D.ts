@@ -20,11 +20,15 @@ import { T, WeatherId, HOUSE_DECOR_THEMES } from './constants';
 import { CottageDecoration, CottageState, HouseLiveEffects, HousePoseMode, HousePoseState, HouseRoomId } from './engine';
 import { ArchMaterialPack, TrackGeoFn, TrackMatFn } from './architecturePack3D';
 import { getWorldCausticTexture, getWorldTextureSet } from './worldTextures3D';
+import { attachHouseHomeLife3D, HouseLoreContext } from './houseHomeLife3D';
+import { buildHouseCarrySystem3D } from './houseCarry3D';
+import { buildHouseExpansion3D } from './houseExpansion3D';
+import { paintGalleryArtworkCanvas } from './houseInspect3D';
 
 export const HOUSE_ORIGIN_TX = 130;
 export const HOUSE_ORIGIN_TZ = 130;
-export const HOUSE_MIN_X = -19.0;
-export const HOUSE_MAX_X = 28.0;
+export const HOUSE_MIN_X = -28.0;
+export const HOUSE_MAX_X = 36.0;
 export const HOUSE_HALF_W = 23.5;
 export const HOUSE_HALF_D = 13.0;
 export const HOUSE_LOFT_ELEVATION = 3.55;
@@ -72,6 +76,10 @@ const ROOM_LOCAL_BOUNDS: Record<
   atelier: { minX: -19.0, maxX: -7.0, minZ: -13.0, maxZ: -0.2, floorPadX: 1.2, floorPadZ: 1.1, elevY: HOUSE_LOFT_ELEVATION },
   observatory: { minX: -7.0, maxX: 7.0, minZ: -13.0, maxZ: -4.6, floorPadX: 1.1, floorPadZ: 1.0, elevY: HOUSE_LOFT_ELEVATION },
   tea_loft: { minX: 7.0, maxX: 19.0, minZ: -13.0, maxZ: -0.2, floorPadX: 1.2, floorPadZ: 1.1, elevY: HOUSE_LOFT_ELEVATION },
+  laundry: { minX: -28.0, maxX: -19.0, minZ: 0, maxZ: 13.0, floorPadX: 1.0, floorPadZ: 1.2, elevY: 0 },
+  lounge: { minX: -28.0, maxX: -19.0, minZ: -13.0, maxZ: 0, floorPadX: 1.0, floorPadZ: 1.2, elevY: 0 },
+  attic: { minX: -28.0, maxX: -19.0, minZ: -13.0, maxZ: -0.2, floorPadX: 1.0, floorPadZ: 1.1, elevY: HOUSE_LOFT_ELEVATION },
+  patio: { minX: 28.0, maxX: 36.0, minZ: -10.5, maxZ: 10.5, floorPadX: 1.0, floorPadZ: 1.2, elevY: 0 },
 };
 
 // Partition walls with grand 3.6–4.4 unit timber colonnade archways + cohesive furniture footprints.
@@ -117,8 +125,8 @@ const INTERIOR_COLLIDERS: LocalBoxCollider[] = [
 
   // === 1F FURNITURE: L-SHAPED KITCHEN & BREAKFAST NOOK (x: -19..-7, z: 0..+13) ===
   { minX: -18.6, maxX: -8.5, minZ: 0.55, maxZ: 2.05, maxFloor: 2.0 }, // North Counter, Oven, Kettle, Spice Rack
-  { minX: -18.8, maxX: -17.3, minZ: 2.1, maxZ: 5.9, maxFloor: 2.0 }, // L-Return Pantry & Herb Counter
-  { minX: -18.7, maxX: -16.9, minZ: 6.2, maxZ: 8.2, maxFloor: 2.0 }, // Cold-Mist Icebox
+  { minX: -18.8, maxX: -17.3, minZ: 1.9, maxZ: 4.1, maxFloor: 2.0 }, // L-Return Pantry & Herb Counter (clear of Laundry arch)
+  { minX: -18.7, maxX: -16.9, minZ: 9.6, maxZ: 11.6, maxFloor: 2.0 }, // Cold-Mist Icebox (SW corner, clear of Laundry arch)
   { minX: -13.8, maxX: -11.0, minZ: 7.3, maxZ: 9.1, maxFloor: 2.0 }, // Baking Island & Breakfast Nook Table
   { minX: -14.1, maxX: -10.9, minZ: 11.75, maxZ: 12.85, maxFloor: 2.0 }, // South Kitchen Window Seat
 
@@ -131,7 +139,7 @@ const INTERIOR_COLLIDERS: LocalBoxCollider[] = [
   { minX: -14.75, maxX: -11.25, minZ: -11.6, maxZ: -8.0, maxFloor: 2.0 }, // Canopy Four-Poster Bed
   { minX: -10.1, maxX: -8.7, minZ: -11.0, maxZ: -9.6, maxFloor: 2.0 }, // East Nightstand Lamp & Firefly Jar
   { minX: -17.3, maxX: -15.9, minZ: -11.0, maxZ: -9.6, maxFloor: 2.0 }, // West Matching Book Nightstand
-  { minX: -18.8, maxX: -17.5, minZ: -7.5, maxZ: -4.9, maxFloor: 2.0 }, // West Cushioned Bay Window Seat
+  // West archway at z = -8.5..-4.5 kept wide open into Game & Vinyl Lounge
   { minX: -18.6, maxX: -16.4, minZ: -3.8, maxZ: -1.2, maxFloor: 2.0 }, // Carved Wardrobe (SW dressing nook)
   { minX: -9.0, maxX: -7.6, minZ: -3.6, maxZ: -1.4, maxFloor: 2.0 }, // Pearl Vanity Mirror Dresser (SE dressing wall)
   { minX: -11.4, maxX: -10.2, minZ: -4.2, maxZ: -3.0, maxFloor: 2.0 }, // Moon Pouf
@@ -184,7 +192,7 @@ const INTERIOR_COLLIDERS: LocalBoxCollider[] = [
   { minX: -2.4, maxX: -1.1, minZ: -8.5, maxZ: -7.2, minFloor: 2.0 }, // Stargaze Velvet Pouf
 
   // 2F Atelier & Full-Length Mirror Props (x: -19..-7, z: -13..-0.2)
-  { minX: -17.9, maxX: -16.2, minZ: -8.2, maxZ: -6.2, minFloor: 2.0 }, // Full-Length Dressing Mirror
+  { minX: -17.9, maxX: -16.1, minZ: -11.8, maxZ: -9.8, minFloor: 2.0 }, // Full-Length Dressing Mirror (NW corner, clear of Attic arch)
   { minX: -13.6, maxX: -11.6, minZ: -10.8, maxZ: -9.0, minFloor: 2.0 }, // Painter's Easel
   { minX: -16.8, maxX: -14.2, minZ: -3.6, maxZ: -2.0, minFloor: 2.0 }, // Velvet Fainting Sofa
   { minX: -10.5, maxX: -8.5, minZ: -11.6, maxZ: -10.2, minFloor: 2.0 }, // Supply & Curio Table
@@ -193,6 +201,32 @@ const INTERIOR_COLLIDERS: LocalBoxCollider[] = [
   { minX: 11.4, maxX: 14.2, minZ: -7.8, maxZ: -5.4, minFloor: 2.0 }, // Matcha Ceremony Low Table
   { minX: 15.8, maxX: 17.6, minZ: -10.4, maxZ: -8.6, minFloor: 2.0 }, // Celestial Concert Harp
   { minX: 9.0, maxX: 10.6, minZ: -4.0, maxZ: -2.4, minFloor: 2.0 }, // Crescent Daybed
+
+  // === NEW EXPANSION WING COLLIDERS (clean wide archways!) ===
+  // West Partition x = -19.0: archways at z = -6.5 (-8.5..-4.5) and z = +6.5 (+4.5..+8.5)
+  { minX: -19.24, maxX: -18.76, minZ: -13.0, maxZ: -8.5 },
+  { minX: -19.24, maxX: -18.76, minZ: -4.5, maxZ: 4.5 },
+  { minX: -19.24, maxX: -18.76, minZ: 8.5, maxZ: 13.0 },
+  // West Wing Laundry <-> Lounge divider z = 0 (open doorway x = -25.1..-21.9)
+  { minX: -28.0, maxX: -25.1, minZ: -0.24, maxZ: 0.24, maxFloor: 2.0 },
+  { minX: -21.9, maxX: -19.0, minZ: -0.24, maxZ: 0.24, maxFloor: 2.0 },
+  // West 2F Attic south rail (keep inside z < -0.5)
+  { minX: -28.0, maxX: -19.0, minZ: -0.45, maxZ: 0.05, minFloor: 2.0 },
+  // East Conservatory <-> Patio French Doors x = +28.0 (open doorway z = -2.8..+2.8)
+  { minX: 27.76, maxX: 28.24, minZ: -13.0, maxZ: -2.8 },
+  { minX: 27.76, maxX: 28.24, minZ: 2.8, maxZ: 13.0 },
+  // Laundry Props
+  { minX: -25.6, maxX: -22.8, minZ: 1.4, maxZ: 2.6, maxFloor: 2.0 }, // Copper Wash Basin Counter
+  { minX: -26.5, maxX: -25.7, minZ: 8.5, maxZ: 10.5, maxFloor: 2.0 }, // Drying Rack
+  // Lounge Props
+  { minX: -24.9, maxX: -22.3, minZ: -12.2, maxZ: -11.2, maxFloor: 2.0 }, // Vinyl Cabinet
+  { minX: -24.8, maxX: -22.4, minZ: -7.4, maxZ: -5.8, maxFloor: 2.0 }, // Board-Game Table
+  // 2F Attic Props
+  { minX: -25.1, maxX: -23.3, minZ: -10.3, maxZ: -9.3, minFloor: 2.0 }, // Treasure Chest
+  // Outdoor Patio Props
+  { minX: 30.9, maxX: 33.3, minZ: -1.5, maxZ: 0.9, maxFloor: 2.0 }, // Umbrella Table
+  { minX: 32.8, maxX: 34.8, minZ: -7.8, maxZ: -6.6, maxFloor: 2.0 }, // Brick Grill
+  { minX: 32.5, maxX: 34.7, minZ: 6.5, maxZ: 8.7, maxFloor: 2.0 }, // Corner Fountain
 ];
 
 export type HouseInteractionAction =
@@ -243,7 +277,18 @@ export type HouseInteractionAction =
   | 'sit_bath'
   | 'freshen_mirror'
   | 'toggle_incense'
-  | 'open_aquarium';
+  | 'open_aquarium'
+  | 'admire_portrait'
+  | 'read_memory_board'
+  | 'inspect_keepsakes'
+  | 'pet_hearth_cat'
+  | 'read_adventure_map'
+  | 'inspect_entry_mail'
+  | 'toggle_vinyl'
+  | 'scrub_laundry'
+  | 'toggle_chest'
+  | 'sit_patio'
+  | 'grill_patio';
 
 export interface HousePoseSpot {
   mode: HousePoseMode;
@@ -290,6 +335,109 @@ export const HOUSE_INTERACTABLES: HouseInteractable[] = [
     localZ: 5.1,
     radius: 1.75,
     poseSpot: { mode: 'clock', localX: -4.55, localZ: 4.4, elevationY: 0, facingYaw: -Math.PI / 2, exitLocalX: -4.48, exitLocalZ: 5.55 },
+  },
+  // === PERSONAL HOME LORE, PORTRAITS, KEEPSAKES & HEARTH CAT ===
+  {
+    id: 'pet_hearth_cat',
+    label: 'Pet Miso',
+    icon: '🐱',
+    room: 'living',
+    localX: -5.35,
+    localZ: 2.15,
+    radius: 1.9,
+  },
+  {
+    id: 'admire_portrait',
+    label: 'My Portrait',
+    icon: '🖼️',
+    room: 'living',
+    localX: -5.2,
+    localZ: 3.9,
+    radius: 2.2,
+  },
+  {
+    id: 'read_memory_board',
+    label: 'Memory Corkboard',
+    icon: '📌',
+    room: 'living',
+    localX: -5.4,
+    localZ: 1.45,
+    radius: 2.1,
+  },
+  {
+    id: 'inspect_entry_mail',
+    label: 'Letters & Keys',
+    icon: '💌',
+    room: 'living',
+    localX: 3.7,
+    localZ: 11.4,
+    radius: 1.95,
+  },
+  {
+    id: 'inspect_keepsakes',
+    label: 'Trinket Shelf',
+    icon: '🔮',
+    room: 'bedroom',
+    localX: -8.3,
+    localZ: -2.55,
+    radius: 2.15,
+  },
+  {
+    id: 'read_adventure_map',
+    label: 'Archipelago Map',
+    icon: '🗺️',
+    room: 'study',
+    localX: -5.5,
+    localZ: -2.55,
+    radius: 2.2,
+  },
+  // === EXPANSION WING INTERACTABLES (Mudroom, Lounge, 2F Attic & Outdoor Patio) ===
+  {
+    id: 'scrub_laundry',
+    label: 'Wash & Scrub Laundry',
+    icon: '🫧',
+    room: 'laundry',
+    localX: -24.2,
+    localZ: 3.1,
+    radius: 2.15,
+  },
+  {
+    id: 'toggle_vinyl',
+    label: 'Play Vinyl Record',
+    icon: '💿',
+    room: 'lounge',
+    localX: -23.6,
+    localZ: -10.6,
+    radius: 2.15,
+  },
+  {
+    id: 'toggle_chest',
+    label: 'Open Treasure Chest',
+    icon: '🗝️',
+    room: 'attic',
+    localX: -24.2,
+    localZ: -8.6,
+    floorY: HOUSE_LOFT_ELEVATION,
+    radius: 2.15,
+  },
+  {
+    id: 'sit_patio',
+    label: 'Relax at Patio Table',
+    icon: '⛱️',
+    room: 'patio',
+    localX: 30.2,
+    localZ: -0.3,
+    radius: 2.2,
+    poseSpot: { mode: 'sit', localX: 30.55, localZ: -0.3, elevationY: 0.44, facingYaw: Math.PI / 2, exitLocalX: 29.8, exitLocalZ: -0.3 },
+  },
+  {
+    id: 'grill_patio',
+    label: 'Sizzle Garden Grill',
+    icon: '🔥',
+    room: 'patio',
+    localX: 32.3,
+    localZ: -7.2,
+    radius: 2.15,
   },
   {
     id: 'lounge_sofa',
@@ -379,9 +527,9 @@ export const HOUSE_INTERACTABLES: HouseInteractable[] = [
     icon: '🍓',
     room: 'kitchen',
     localX: -16.4,
-    localZ: 7.2,
+    localZ: 10.6,
     radius: 2.0,
-    poseSpot: { mode: 'icebox', localX: -16.4, localZ: 7.2, elevationY: 0, facingYaw: -Math.PI / 2, exitLocalX: -16.25, exitLocalZ: 7.2 },
+    poseSpot: { mode: 'icebox', localX: -16.4, localZ: 10.6, elevationY: 0, facingYaw: -Math.PI / 2, exitLocalX: -16.25, exitLocalZ: 10.6 },
   },
   {
     id: 'sit_kitchen',
@@ -713,17 +861,17 @@ export const HOUSE_INTERACTABLES: HouseInteractable[] = [
     icon: '🪞',
     room: 'atelier',
     localX: -15.6,
-    localZ: -6.6,
+    localZ: -10.0,
     floorY: HOUSE_LOFT_ELEVATION,
     radius: 2.35,
     poseSpot: {
       mode: 'mirror',
       localX: -15.75,
-      localZ: -6.48,
+      localZ: -9.7,
       elevationY: HOUSE_LOFT_ELEVATION,
-      facingYaw: -2.094,
-      exitLocalX: -15.35,
-      exitLocalZ: -6.05,
+      facingYaw: -2.356,
+      exitLocalX: -15.25,
+      exitLocalZ: -9.2,
       exitFloorY: HOUSE_LOFT_ELEVATION,
     },
   },
@@ -847,8 +995,8 @@ export function resolveHouseElevation(worldX: number, worldY: number, currentFlo
     const t = Math.max(0, Math.min(1, (5.8 - lz) / 6.0));
     return t * HOUSE_LOFT_ELEVATION;
   }
-  // Full 2nd-story floor footprint across West Atelier, Center Gallery/Observatory, East Tea Loft
-  if (currentFloorY >= 1.95 && lx >= -19.0 && lx <= 19.0 && lz >= -13.0 && lz <= -0.1) {
+  // Full 2nd-story floor footprint across West Attic, West Atelier, Center Gallery/Observatory, East Tea Loft
+  if (currentFloorY >= 1.95 && lx >= -28.0 && lx <= 19.0 && lz >= -13.0 && lz <= -0.1) {
     return HOUSE_LOFT_ELEVATION;
   }
   return 0;
@@ -858,11 +1006,14 @@ export function getHouseRoomAt(worldX: number, worldY: number, floorY = 0): Hous
   const lx = worldX / T - HOUSE_ORIGIN_TX;
   const lz = worldY / T - HOUSE_ORIGIN_TZ;
   if (floorY >= 2.0) {
+    if (lx < -19.0) return 'attic';
     if (lx < -7.0) return 'atelier';
     if (lx > 7.0) return 'tea_loft';
     return 'observatory';
   }
+  if (lx > 28.0) return 'patio';
   if (lx > 19.0) return 'conservatory';
+  if (lx < -19.0) return lz < 0 ? 'lounge' : 'laundry';
   if (lz < 0) {
     if (lx < -7.0) return 'bedroom';
     if (lx > 7.0) return 'bath';
@@ -885,6 +1036,10 @@ export function getHouseRoomCenterWorld(room: HouseRoomId): { x: number; y: numb
     observatory: [0.0, -6.5, HOUSE_LOFT_ELEVATION],
     atelier: [-13.0, -6.4, HOUSE_LOFT_ELEVATION],
     tea_loft: [12.8, -4.4, HOUSE_LOFT_ELEVATION],
+    laundry: [-23.5, 6.2, 0],
+    lounge: [-23.5, -4.0, 0],
+    attic: [-23.5, -6.0, HOUSE_LOFT_ELEVATION],
+    patio: [30.2, 2.2, 0],
   };
   const [lx, lz, fy] = centers[room] || centers.living;
   return {
@@ -931,12 +1086,13 @@ export function isHouseInteriorBlocked(worldX: number, worldY: number, floorY = 
   const lx = worldX / T - HOUSE_ORIGIN_TX;
   const lz = worldY / T - HOUSE_ORIGIN_TZ;
   const pad = 0.28;
-  // Asymmetric outer mansion shell (-19..+28 x -13..+13)
+  // Expanded outer mansion shell (-28..+28 main house, +28..+36 patio terrace with z:-10.5..+10.5)
   if (
     lx < HOUSE_MIN_X + 0.45 ||
     lx > HOUSE_MAX_X - 0.45 ||
     lz < -HOUSE_HALF_D + 0.45 ||
-    lz > HOUSE_HALF_D - 0.45
+    lz > HOUSE_HALF_D - 0.45 ||
+    (lx > 28.0 && (lz < -10.0 || lz > 10.0))
   ) {
     return true;
   }
@@ -971,6 +1127,10 @@ export const HOUSE_ROOM_LOCAL_CENTERS: Record<HouseRoomId, { x: number; y: numbe
   observatory: { x: 0, y: HOUSE_LOFT_ELEVATION, z: -8.8 },
   atelier: { x: -13.0, y: HOUSE_LOFT_ELEVATION, z: -6.5 },
   tea_loft: { x: 13.0, y: HOUSE_LOFT_ELEVATION, z: -6.5 },
+  laundry: { x: -23.5, y: 0, z: 6.5 },
+  lounge: { x: -23.5, y: 0, z: -6.5 },
+  attic: { x: -23.5, y: HOUSE_LOFT_ELEVATION, z: -6.5 },
+  patio: { x: 32.0, y: 0, z: 0 },
 };
 
 export function unmapHouseWorldToRoomPercent(
@@ -993,6 +1153,7 @@ export interface HouseInteriorHandle {
   group: THREE.Group;
   setCutaway: (cutaway: boolean, playerLocalZ?: number, playerFloorY?: number) => void;
   getRaycastTargets: () => THREE.Object3D[];
+  getRaycastRoot: () => THREE.Object3D;
   getWalkableTargets: () => THREE.Object3D[];
   update: (
     time: number,
@@ -1001,7 +1162,8 @@ export interface HouseInteriorHandle {
     aquariumFishList: string[],
     poseState?: HousePoseState | null,
     liveEffects?: HouseLiveEffects | null,
-    daylightInfo?: { sunsetFactor: number; nightFactor: number } | null
+    daylightInfo?: { sunsetFactor: number; nightFactor: number } | null,
+    loreCtx?: HouseLoreContext | null
   ) => void;
   dispose: () => void;
 }
@@ -1150,7 +1312,10 @@ export function buildHouseInterior3D(
     return m;
   };
 
-  // Helper: Framed Layered Artwork on interior walls
+  const artLocalTextures: THREE.CanvasTexture[] = [];
+  let artVariantCounter = 0;
+
+  // Helper: Framed High-Resolution Hand-Painted Artwork on interior walls (every canvas is 3D inspectable!)
   const addWallPainting = (
     parent: THREE.Object3D,
     x: number,
@@ -1159,26 +1324,31 @@ export function buildHouseInterior3D(
     rotY: number,
     w: number,
     h: number,
-    accentMat: THREE.Material,
-    motif: 'sun' | 'moon' | 'blossom'
+    _accentMat: THREE.Material,
+    motif: 'sun' | 'moon' | 'blossom',
+    inspectId?: string
   ) => {
     const g = new THREE.Group();
+    if (inspectId) {
+      g.userData.houseInspectId = inspectId;
+      staticRaycastTargets.push(g);
+    }
     g.position.set(x, y, z);
     g.rotation.y = rotY;
     addBox(g, w, h, 0.06, 0, 0, 0, pack.timber);
-    addBox(g, w - 0.12, h - 0.12, 0.065, 0, 0, 0.008, pack.gold);
-    addBox(g, w - 0.2, h - 0.2, 0.07, 0, 0, 0.015, accentMat);
-    const orb = new THREE.Mesh(
-      trackGeo(new THREE.CircleGeometry(Math.min(w, h) * 0.17, 14)),
-      motif === 'blossom' ? cherryPetalMat : pack.gold
-    );
-    orb.position.set(-w * 0.16, h * 0.15, 0.056);
-    const hill = new THREE.Mesh(
-      trackGeo(new THREE.CircleGeometry(w * 0.26, 14, 0, Math.PI)),
-      motif === 'moon' ? softPlumMat : leafMat
-    );
-    hill.position.set(w * 0.1, -h * 0.22, 0.058);
-    g.add(orb, hill);
+    addBox(g, w - 0.1, h - 0.1, 0.066, 0, 0, 0.008, pack.gold);
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = Math.max(256, Math.round(512 * (h / Math.max(0.2, w))));
+    paintGalleryArtworkCanvas(canvas, motif, artVariantCounter++);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    artLocalTextures.push(tex);
+    const artMat = trackMat(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.64, metalness: 0.04 }));
+    const artPlane = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(w - 0.18, h - 0.18)), artMat);
+    artPlane.position.set(0, 0, 0.048);
+    g.add(artPlane);
     parent.add(g);
     return g;
   };
@@ -1325,16 +1495,17 @@ export function buildHouseInterior3D(
   }
 
   const flowerBedGeo = trackGeo(new THREE.SphereGeometry(0.24, 7, 5));
-  for (let i = 0; i < 28; i++) {
-    const fx = 28.8 + (i % 2) * 0.72;
-    const fz = -12.2 + i * 0.9;
+  for (let i = 0; i < 24; i++) {
+    const fx = 36.65 + (i % 2) * 0.65;
+    const fz = -10.2 + i * 0.88;
     const bush = new THREE.Mesh(flowerBedGeo, leafMat);
     bush.position.set(fx, 0.1, fz);
     const bloom = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.095, 6, 5)), i % 2 === 0 ? cherryPetalMat : pack.gold);
     bloom.position.set(fx, 0.27, fz);
     root.add(bush, bloom);
   }
-  addBox(root, HOUSE_HALF_W * 2 + 1.0, 0.15, HOUSE_HALF_D * 2 + 1.0, 4.5, -0.105, 0, pack.masonry, false, true);
+  // Foundation slab covering entire expanded estate footprint (x: -28.5..+36.5, z: -13.5..+13.5)
+  addBox(root, 65.0, 0.15, HOUSE_HALF_D * 2 + 1.0, 4.0, -0.105, 0, pack.masonry, false, true);
 
   // === 1. EXPANSIVE GROUND FLOOR SURFACES (all tagged walkable at y=0) ===
   tagWalkable(addBox(root, 13.96, 0.03, 12.96, 0, -0.015, 6.5, oakFloorMat, false, true), 0); // Living
@@ -1434,15 +1605,24 @@ export function buildHouseInterior3D(
   }
   addBox(root, 9.1, 0.14, 0.22, 23.5, 3.52, -13.0, ironMat, true, false);
 
-  // West Outer Wall (x = -19.0): 1F + 2F Atelier West
-  addWallSegment(root, 13.0, 0.3, -19.0, -6.5, Math.PI / 2, bedroomWallMat, wallH, 0);
-  addWallSegment(secondFloorGroup, 12.8, 0.3, -19.0, -6.6, Math.PI / 2, atelierWallMat, upperStoryH, 0);
-  addWallSegment(root, 13.0, 0.3, -19.0, 6.5, Math.PI / 2, kitchenWallMat, wallH, 0);
+  // West Partition Wall (x = -19.0): Wide open archways into Game Lounge (-6.5), Mudroom/Laundry (+6.5) & 2F Attic (-6.5)!
+  addWallSegment(root, 4.5, 0.3, -19.0, -10.75, Math.PI / 2, bedroomWallMat, wallH, 0);
+  addWallSegment(root, 9.0, 0.3, -19.0, 0.0, Math.PI / 2, warmWallMat, wallH, 0);
+  addWallSegment(root, 4.5, 0.3, -19.0, 10.75, Math.PI / 2, kitchenWallMat, wallH, 0);
+  addDoorwayFrame(root, -19.0, -6.5, Math.PI / 2, 4.0, 0);
+  addDoorwayFrame(root, -19.0, 6.5, Math.PI / 2, 4.0, 0);
 
-  // Far East Crystal Conservatory Outer Wall (x = +28.0, z: -13..+13)
-  addBox(root, 0.3, 0.72, 26.0, 28.0, 0.36, 0, pack.masonry, true, true);
-  addBox(root, 0.06, 2.75, 26.0, 28.0, 2.1, 0, glassMat, false, false);
-  for (let mz = -12.8; mz <= 12.81; mz += 3.2) {
+  addWallSegment(secondFloorGroup, 4.5, 0.3, -19.0, -10.75, Math.PI / 2, atelierWallMat, upperStoryH, 0);
+  addWallSegment(secondFloorGroup, 4.3, 0.3, -19.0, -2.35, Math.PI / 2, atelierWallMat, upperStoryH, 0);
+  addDoorwayFrame(secondFloorGroup, -19.0, -6.5, Math.PI / 2, 4.0, 0);
+
+  // Far East Crystal Conservatory Glass Wall (x = +28.0) with WIDE French Patio Doors at z = 0 (-2.8..+2.8)!
+  addBox(root, 0.3, 0.72, 10.2, 28.0, 0.36, -7.9, pack.masonry, true, true);
+  addBox(root, 0.06, 2.75, 10.2, 28.0, 2.1, -7.9, glassMat, false, false);
+  addBox(root, 0.3, 0.72, 10.2, 28.0, 0.36, 7.9, pack.masonry, true, true);
+  addBox(root, 0.06, 2.75, 10.2, 28.0, 2.1, 7.9, glassMat, false, false);
+  addDoorwayFrame(root, 28.0, 0, Math.PI / 2, 5.4, 0);
+  for (const mz of [-12.8, -9.4, -6.0, -2.8, 2.8, 6.0, 9.4, 12.8]) {
     addBox(root, 0.16, 2.82, 0.12, 28.0, 2.12, mz, ironMat, true, false);
   }
   addBox(root, 0.22, 0.14, 26.1, 28.0, 3.52, 0, ironMat, true, false);
@@ -1547,22 +1727,25 @@ export function buildHouseInterior3D(
   addDoorwayFrame(root, -1.5, 0, 0, 3.8, 0);
   addDoorwayFrame(root, 13.0, 0, 0, 3.8, 0);
 
-  // Full-house Roof Beams, Sunroom Sky-Glass & Grand Atrium Chandeliers (visible when not cutaway)
+  // Full-house Roof Beams, Sunroom Sky-Glass & Grand Atrium Chandeliers (visible in 1st-person; tucked away in diorama cutaway)
   for (const bz of [-9.5, -3.5, 3.5, 9.5]) {
-    addBox(ceilingGroup, 37.8, 0.18, 0.26, 0, 3.6, bz, pack.timber, false, false);
+    addBox(ceilingGroup, 47.0, 0.18, 0.26, -4.5, 3.6, bz, pack.timber, false, false);
   }
-  addBox(ceilingGroup, 38.0, 0.14, 13.2, 0, 3.74, 6.5, warmWallMat, false, true);
+  addBox(ceilingGroup, 47.2, 0.14, 13.2, -4.5, 3.74, 6.5, warmWallMat, false, true);
   addBox(ceilingGroup, 9.0, 0.08, 26.0, 23.5, 3.58, 0, glassMat, false, false);
-  // 2F Skylight Glass Roof over Observatory & Full 2nd Story Ceiling Beams
-  addBox(ceilingGroup, 38.2, 0.14, 13.2, 0, totalNorthH + 0.06, -6.5, glassMat, false, false);
+  // 2F Skylight Glass Roof over Observatory, Attic & Full 2nd Story Ceiling Beams
+  addBox(ceilingGroup, 47.2, 0.14, 13.2, -4.5, totalNorthH + 0.06, -6.5, glassMat, false, false);
   const ceilLanternGeo = trackGeo(new THREE.SphereGeometry(0.3, 10, 8));
   for (const [lx, ly, lz] of [
     [-1.0, 3.45, 7.2],
     [-13.0, 3.45, 6.5],
+    [-23.5, 3.45, 6.5],
     [13.0, 3.45, 6.5],
+    [-23.5, 3.45, -6.5],
     [-13.0, 3.45, -6.5],
     [0, 3.45, -6.5],
     [13.0, 3.45, -6.5],
+    [-23.5, totalNorthH - 0.15, -6.5],
     [0, totalNorthH - 0.15, -8.6],
     [-13.0, totalNorthH - 0.15, -6.5],
     [13.0, totalNorthH - 0.15, -6.5],
@@ -1592,7 +1775,7 @@ export function buildHouseInterior3D(
   root.add(braidedRug, rugBorder, foyerRunner);
 
   // Ambient Wall Sconces & Framed Gallery Art in Atrium (clean separation, zero overlapping frames!)
-  addWallPainting(root, -4.6, 2.0, 0.18, 0, 1.75, 1.15, mintFridgeMat, 'sun');
+  addWallPainting(root, -4.6, 2.0, 0.18, 0, 1.75, 1.15, mintFridgeMat, 'sun', 'painting_living_sun');
   addWallSconce(root, -5.8, 2.1, 0.16, 0);
   addWallSconce(root, 0.95, 2.1, 0.16, 0);
   addWallSconce(root, 3.25, 2.1, 0.16, 0);
@@ -1828,26 +2011,8 @@ export function buildHouseInterior3D(
   ctVase.position.set(0.06, 0.56, -0.06);
   const ctBloom = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.11, 8, 6)), cherryPetalMat);
   ctBloom.position.set(0.06, 0.71, -0.06);
-  // Open Storybook with warm parchment pages
-  const openBookCover = addBox(coffeeTable, 0.42, 0.026, 0.3, -0.44, 0.48, 0.06, velvetCrimsonMat);
-  openBookCover.rotation.y = 0.18;
-  const openBookPage = addBox(coffeeTable, 0.38, 0.03, 0.26, -0.44, 0.495, 0.06, parchmentMat);
-  openBookPage.rotation.y = 0.18;
-  // Warm Steaming Cocoa Mug
-  const cocoaMug = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.065, 0.055, 0.12, 10)), pastelPinkMat);
-  cocoaMug.position.set(0.46, 0.53, 0.12);
-  const cocoaTop = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.055, 10)), walnutFloorMat);
-  cocoaTop.rotation.x = -Math.PI / 2;
-  cocoaTop.position.set(0.46, 0.592, 0.12);
-  const mugSteamGeo = trackGeo(new THREE.SphereGeometry(0.042, 6, 5));
-  const mugSteamMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.38 }));
-  const mugSteams: THREE.Mesh[] = [];
-  for (let ms = 0; ms < 3; ms++) {
-    const msm = new THREE.Mesh(mugSteamGeo, mugSteamMat);
-    coffeeTable.add(msm);
-    mugSteams.push(msm);
-  }
-  coffeeTable.add(ctVase, ctBloom, cocoaMug, cocoaTop);
+  // Flower vase stays on the table; interactive cocoa_mug & storybook live in houseCarry3D (zero duplicate ghosts!)
+  coffeeTable.add(ctVase, ctBloom);
   root.add(coffeeTable);
 
   // Carousel Music Box Table (x = +2.35, z = 9.6) beside East Foyer & Stair approach
@@ -2058,11 +2223,10 @@ export function buildHouseInterior3D(
   addBox(kitchenCounter, 0.42, 0.52, 0.02, 2.1, 1.56, -0.92, parchmentMat, false, true);
   root.add(kitchenCounter);
 
-  // L-Shaped West Butcher-Block Return Counter + Draped Kitchen Window + Herb Pots
-  addBox(root, 1.25, 0.92, 3.8, -18.05, 0.46, 4.0, creamCabinetMat);
-  addBox(root, 1.32, 0.1, 3.9, -18.05, 0.97, 4.0, pack.timber);
-  addDrapedWindow(root, -18.82, 2.08, 4.0, Math.PI / 2, 1.55, 1.15, pastelPinkMat);
-  for (const hz of [3.2, 4.8]) {
+  // L-Shaped West Butcher-Block Return Counter + Herb Pots (clear of Laundry archway at z = +4.5..+8.5)
+  addBox(root, 1.25, 0.92, 2.0, -18.05, 0.46, 3.0, creamCabinetMat);
+  addBox(root, 1.32, 0.1, 2.1, -18.05, 0.97, 3.0, pack.timber);
+  for (const hz of [2.45, 3.55]) {
     const hPot = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.14, 0.1, 0.18, 8)), pack.copper);
     hPot.position.set(-18.05, 1.11, hz);
     const hBush = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.18, 8, 6)), leafMat);
@@ -2071,7 +2235,7 @@ export function buildHouseInterior3D(
   }
 
   const fridgeGroup = tagInteractable(new THREE.Group(), 'icebox_snack');
-  fridgeGroup.position.set(-17.8, 0, 7.2);
+  fridgeGroup.position.set(-17.8, 0, 10.6);
   addBox(fridgeGroup, 0.24, 2.3, 1.44, -0.48, 1.15, 0, mintFridgeMat);
   addBox(fridgeGroup, 1.08, 2.3, 0.12, -0.04, 1.15, -0.65, mintFridgeMat);
   addBox(fridgeGroup, 1.08, 2.3, 0.12, -0.04, 1.15, 0.65, mintFridgeMat);
@@ -2146,7 +2310,7 @@ export function buildHouseInterior3D(
   diningRugRim.position.set(13.0, 0.03, 6.8);
   root.add(diningRug, diningRugRim);
 
-  addWallPainting(root, 9.6, 2.0, 0.22, 0, 1.5, 1.0, pastelPinkMat, 'blossom');
+  addWallPainting(root, 9.6, 2.0, 0.22, 0, 1.5, 1.0, pastelPinkMat, 'blossom', 'painting_dining_blossom');
   addWallSconce(root, 15.2, 2.1, 0.2, 0);
 
   // Grand Oak Banquet Table & Candelabra ('dining_feast')
@@ -2260,12 +2424,9 @@ export function buildHouseInterior3D(
   bedRug.scale.set(1.28, 1, 0.9);
   root.add(bedRug);
 
-  addWallPainting(root, -16.6, 2.05, -12.76, 0, 1.45, 0.98, pastelPinkMat, 'blossom');
-  addWallPainting(root, -9.4, 2.05, -12.76, 0, 1.45, 0.98, mintFridgeMat, 'moon');
-  addDrapedWindow(root, -18.82, 2.0, -6.2, Math.PI / 2, 1.65, 1.25, softPlumMat);
-  // Cushioned West Bay Window Seat right beneath the draped bedroom window
-  addBox(root, 0.96, 0.42, 2.4, -18.15, 0.21, -6.2, walnutFloorMat);
-  addBox(root, 0.84, 0.12, 2.26, -18.15, 0.48, -6.2, pastelPinkMat);
+  addWallPainting(root, -16.6, 2.05, -12.76, 0, 1.45, 0.98, pastelPinkMat, 'blossom', 'painting_bedroom_blossom');
+  addWallPainting(root, -9.4, 2.05, -12.76, 0, 1.45, 0.98, mintFridgeMat, 'moon', 'painting_bedroom_moon');
+  // Open archway on West Wall (z = -8.5..-4.5) leads cleanly into the Game & Vinyl Lounge
 
   // Carved Wardrobe tucked cleanly in the South-West Dressing Corner (-17.4, 0, -2.5)
   const wardrobeGroup = tagInteractable(new THREE.Group(), 'open_wardrobe');
@@ -3167,13 +3328,13 @@ export function buildHouseInterior3D(
   atelierRug.scale.set(1.25, 1, 0.9);
   atelierRug.position.set(-13.0, 0.02, -6.6);
   secondFloorGroup.add(atelierRug);
-  addWallPainting(secondFloorGroup, -18.78, 2.0, -9.2, Math.PI / 2, 1.6, 1.05, emeraldVelvetMat, 'sun');
+  addWallPainting(secondFloorGroup, -18.78, 2.0, -9.2, Math.PI / 2, 1.6, 1.05, emeraldVelvetMat, 'sun', 'painting_atelier_sun');
   addWallSconce(secondFloorGroup, -13.0, 2.15, -12.78, 0);
 
   // Grand Full-Length Ornate Cheval Mirror ('admire_full_mirror' — opens interactive 3D Reflection!)
   const fullMirrorGroup = tagInteractable(new THREE.Group(), 'admire_full_mirror');
-  fullMirrorGroup.position.set(-17.0, 0, -7.2);
-  fullMirrorGroup.rotation.y = Math.PI / 3;
+  fullMirrorGroup.position.set(-17.0, 0, -10.8);
+  fullMirrorGroup.rotation.y = Math.PI / 4;
   // Base feet & upright posts
   addBox(fullMirrorGroup, 1.56, 0.14, 0.62, 0, 0.07, 0, walnutFloorMat);
   addBox(fullMirrorGroup, 0.1, 2.38, 0.12, -0.68, 1.24, 0, pack.gold);
@@ -3267,7 +3428,7 @@ export function buildHouseInterior3D(
   teaLoftRug.scale.set(1.25, 1, 0.92);
   teaLoftRug.position.set(12.8, 0.02, -6.6);
   secondFloorGroup.add(teaLoftRug);
-  addWallPainting(secondFloorGroup, 13.0, 2.1, -12.78, 0, 1.65, 1.05, softPlumMat, 'moon');
+  addWallPainting(secondFloorGroup, 13.0, 2.1, -12.78, 0, 1.65, 1.05, softPlumMat, 'moon', 'painting_tealoft_moon');
   // Hinged 3-Panel Shoji Lattice Screen & 2 Hanging Chochin Paper Lanterns
   const shojiScreenG = new THREE.Group();
   shojiScreenG.position.set(11.6, 0, -10.55);
@@ -3468,11 +3629,41 @@ export function buildHouseInterior3D(
   let chinaDoorAngle = 0;
   let lastDecorThemeId = 'storybook';
   const activeKeys = new Set<string>();
+  const homeLife = attachHouseHomeLife3D(root, secondFloorGroup, pack, trackGeo, trackMat, tagInteractable);
+  const expansion = buildHouseExpansion3D(
+    root,
+    secondFloorGroup,
+    cutawayWallGroup,
+    pack,
+    trackGeo,
+    trackMat,
+    tagInteractable,
+    tagWalkable,
+    addWallSegment,
+    addDoorwayFrame,
+    {
+      oakFloor: oakFloorMat,
+      walnutFloor: walnutFloorMat,
+      spaTile: spaTileMat,
+      flagstone: flagstoneMat,
+      warmWall: warmWallMat,
+      kitchenWall: kitchenWallMat,
+      atelierWall: atelierWallMat,
+      pastelPink: pastelPinkMat,
+      emeraldVelvet: emeraldVelvetMat,
+      creamCabinet: creamCabinetMat,
+      leaf: leafMat,
+      cherryPetal: cherryPetalMat,
+      iron: ironMat,
+    }
+  );
+  const carrySystem = buildHouseCarrySystem3D(root, pack, trackGeo, trackMat);
 
   return {
     group: root,
     setCutaway: (cutaway: boolean, playerLocalZ = 6.0, playerFloorY = 0) => {
-      cutawayWallGroup.visible = cutaway;
+      // Hide upper south enclosure walls & roof in 3rd-person diorama cutaway so camera sees right inside; show full front wall & door in 1st-person!
+      cutawayWallGroup.visible = !cutaway;
       ceilingGroup.visible = !cutaway;
       // Show 2nd story in full splendor in 1st-person, when upstairs/climbing stairs, OR when standing in front Atrium / South Wing!
       // Only tuck away the north upper deck in diorama mode when Mochi walks directly underneath it (Bedroom / Study / Bath)!
@@ -3482,6 +3673,10 @@ export function buildHouseInterior3D(
     },
     getRaycastTargets: () => {
       allRaycastTargets.length = 0;
+      const carryTargets = carrySystem.getRaycastTargets();
+      for (let i = 0; i < carryTargets.length; i++) {
+        allRaycastTargets.push(carryTargets[i]);
+      }
       for (let i = 0; i < staticRaycastTargets.length; i++) {
         allRaycastTargets.push(staticRaycastTargets[i]);
       }
@@ -3490,8 +3685,9 @@ export function buildHouseInterior3D(
       }
       return allRaycastTargets;
     },
+    getRaycastRoot: () => root,
     getWalkableTargets: () => walkableTargets,
-    update: (time, cottage, weatherId, aquariumFishList, poseState, liveEffects, daylightInfo) => {
+    update: (time, cottage, weatherId, aquariumFishList, poseState, liveEffects, daylightInfo, loreCtx) => {
       const nowMs = Date.now();
       const nextThemeId = cottage?.decorTheme || 'storybook';
       if (nextThemeId !== lastDecorThemeId) {
@@ -3602,12 +3798,7 @@ export function buildHouseInterior3D(
         );
         m.scale.setScalar(0.75 + Math.sin(time * 2.2 + dm) * 0.25);
       }
-      for (let ms = 0; ms < mugSteams.length; ms++) {
-        const msm = mugSteams[ms];
-        const ph = (time * 0.45 + ms * 0.33) % 1;
-        msm.position.set(0.46 + Math.sin(time * 2.4 + ms) * 0.035, 0.63 + ph * 0.34, 0.12 + Math.cos(time * 2.1 + ms) * 0.02);
-        msm.scale.setScalar(0.38 + Math.sin(ph * Math.PI) * 0.55);
-      }
+      // Cocoa steam is animated by the grabbable cocoa_mug inside houseCarry3D
       for (let pk = 0; pk < hangingPans.length; pk++) {
         hangingPans[pk].rotation.z = Math.sin(time * 1.4 + pk * 2.1) * 0.035;
       }
@@ -4063,10 +4254,38 @@ export function buildHouseInterior3D(
           placedMap.delete(k);
         }
       }
+      homeLife.update(time, nowMs, eveningGlow, loreCtx);
+      expansion.update(
+        time,
+        nowMs,
+        Boolean(cottage?.vinylPlaying),
+        liveEffects?.laundryBubblesUntil || 0,
+        Boolean(cottage?.atticChestOpen),
+        liveEffects?.grillHotUntil || 0,
+        liveEffects?.laundryFlutterUntil || 0,
+        liveEffects?.trophySpinUntil || 0,
+        !cottage?.lampsOff?.lounge_lamp,
+        cottage?.fountainActive !== false
+      );
+      carrySystem.update(
+        time,
+        nowMs,
+        cottage?.houseItemPositions,
+        cottage?.carriedItem,
+        loreCtx?.playerLocalX ?? 0,
+        loreCtx?.playerLocalZ ?? 6,
+        loreCtx?.playerFloorY ?? 0,
+        loreCtx?.playerYaw ?? 0,
+        liveEffects?.carryUseUntil || 0
+      );
     },
     dispose: () => {
+      homeLife.dispose();
+      expansion.dispose();
+      carrySystem.dispose();
       for (const g of decoLocalGeos) g.dispose();
       for (const m of decoLocalMats) m.dispose();
+      for (const t of artLocalTextures) t.dispose();
       placedMap.clear();
     },
   };
