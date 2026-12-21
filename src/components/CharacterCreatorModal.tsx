@@ -36,6 +36,7 @@ import {
 } from '../game/constants';
 import { audio } from '../game/audio';
 import {
+  MerfolkPreviewPose,
   MochiStudioPreview3D,
   StudioCameraPreset,
   StudioEmote,
@@ -120,6 +121,7 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
   const [presetTrigger, setPresetTrigger] = useState(0);
   const [showWings, setShowWings] = useState(false);
   const [showMerfolk, setShowMerfolk] = useState(false);
+  const [merfolkPose, setMerfolkPose] = useState<MerfolkPreviewPose>('float');
 
   const applyPatch = (patch: Partial<PlayerLook>) => {
     audio.noteSpeech?.(70);
@@ -263,6 +265,7 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
             presetTrigger={presetTrigger}
             forceShowWings={showWings}
             forceShowMerfolk={showMerfolk}
+            merfolkPose={showMerfolk ? merfolkPose : 'auto'}
             className="w-full h-full"
           />
 
@@ -338,23 +341,60 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
               </button>
             </div>
 
-            <div className="pointer-events-auto hidden sm:flex items-center gap-1 p-1 rounded-xl bg-black/45 border border-white/12">
-              {EMOTE_OPTIONS.map((em) => (
-                <button
-                  key={em.id}
-                  type="button"
-                  onClick={() => {
-                    audio.noteSpeech?.(70);
-                    setStudioEmote(em.id);
-                  }}
-                  className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                    studioEmote === em.id ? 'bg-white/22 text-white' : 'text-white/70 hover:text-white'
-                  }`}
-                >
-                  {em.label}
-                </button>
-              ))}
-            </div>
+            {showMerfolk ? (
+              <div
+                className="pointer-events-auto flex items-center gap-1 p-1 rounded-xl bg-cyan-950/75 border border-cyan-300/35"
+                role="group"
+                aria-label="Underwater animation poses"
+              >
+                {(
+                  [
+                    ['float', 'Float'],
+                    ['swim', 'Swim'],
+                    ['glide', 'Glide'],
+                    ['twirl', 'Spin'],
+                    ['wave', 'Wave'],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={merfolkPose === id}
+                    onClick={() => {
+                      audio.noteSpeech?.(id === 'swim' ? 76 : id === 'float' ? 69 : 72);
+                      setMerfolkPose(id);
+                      if (id === 'swim') focusCamera('side');
+                      else if (id === 'glide') focusCamera('three_quarter');
+                    }}
+                    className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      merfolkPose === id
+                        ? 'bg-cyan-400 text-slate-950'
+                        : 'text-cyan-50/85 hover:text-white'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="pointer-events-auto hidden sm:flex items-center gap-1 p-1 rounded-xl bg-black/45 border border-white/12">
+                {EMOTE_OPTIONS.map((em) => (
+                  <button
+                    key={em.id}
+                    type="button"
+                    onClick={() => {
+                      audio.noteSpeech?.(70);
+                      setStudioEmote(em.id);
+                    }}
+                    className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      studioEmote === em.id ? 'bg-white/22 text-white' : 'text-white/70 hover:text-white'
+                    }`}
+                  >
+                    {em.label}
+                  </button>
+                ))}
+              </div>
+            )}
 
             <div className="pointer-events-auto hidden md:flex items-center gap-1 p-1 rounded-xl bg-black/45 border border-white/12">
               {LIGHTING_OPTIONS.map((m) => (

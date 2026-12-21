@@ -976,6 +976,8 @@ function rebuildMerfolkGeometry(
   }
 }
 
+export type MerfolkPreviewPose = 'auto' | 'float' | 'swim' | 'glide' | 'twirl' | 'wave';
+
 export interface UpdateMerfolkOpts {
   visible: boolean;
   styleId?: string;
@@ -1000,6 +1002,7 @@ export interface UpdateMerfolkOpts {
   time: number;
   isMoving: boolean;
   studioPreview?: boolean;
+  studioPose?: MerfolkPreviewPose;
   revealScale?: number;
 }
 
@@ -1080,8 +1083,41 @@ export function updateMerfolkRigParts(parts: MerfolkRigParts, opts: UpdateMerfol
   const rxScale = THREE.MathUtils.lerp(0.25, 1.0, Math.min(1, reveal)) * (reveal > 1 ? 1 + (reveal - 1) * 0.2 : 1);
   parts.tailRoot.scale.set(rxScale * bx, reveal, rxScale * bz);
 
-  // Graceful traveling-wave dolphin kick (horizontal undulation when swimming, elegant S-curve in studio preview)
+  // Graceful traveling-wave dolphin kick tailored to active preview pose or live swimming
   if (opts.studioPreview) {
+    const sp = opts.studioPose || 'auto';
+    if (sp === 'swim') {
+      const ph = opts.time * 5.8;
+      parts.hipPivot.rotation.set(Math.sin(ph) * 0.18, 0, Math.sin(ph * 0.5) * 0.05);
+      parts.midPivot.rotation.set(Math.sin(ph - 0.65) * 0.27, 0, 0);
+      parts.lowerPivot.rotation.set(Math.sin(ph - 1.3) * 0.35, 0, 0);
+      parts.flukePivot.rotation.set(Math.sin(ph - 1.95) * 0.42, 0, Math.cos(ph * 0.5) * 0.06);
+      return 0.72;
+    }
+    if (sp === 'glide') {
+      const ph = opts.time * 3.1;
+      parts.hipPivot.rotation.set(0.06 + Math.sin(ph) * 0.09, 0, Math.sin(ph * 0.6) * 0.05);
+      parts.midPivot.rotation.set(0.1 + Math.sin(ph - 0.7) * 0.14, 0, Math.sin(ph * 0.6 - 0.5) * 0.06);
+      parts.lowerPivot.rotation.set(0.12 + Math.sin(ph - 1.4) * 0.2, 0, 0);
+      parts.flukePivot.rotation.set(0.16 + Math.sin(ph - 2.0) * 0.26, 0, Math.cos(ph * 0.5) * 0.05);
+      return 0.58;
+    }
+    if (sp === 'float') {
+      const ph = opts.time * 1.85;
+      parts.hipPivot.rotation.set(0.12 + Math.sin(ph) * 0.05, Math.sin(ph * 0.5) * 0.04, Math.sin(ph * 0.7) * 0.1);
+      parts.midPivot.rotation.set(0.24 + Math.sin(ph - 0.6) * 0.09, 0, Math.sin(ph * 0.7 - 0.55) * 0.12);
+      parts.lowerPivot.rotation.set(0.32 + Math.sin(ph - 1.2) * 0.13, 0, Math.sin(ph * 0.7 - 1.05) * 0.14);
+      parts.flukePivot.rotation.set(0.26 + Math.sin(ph - 1.85) * 0.18, Math.sin(ph * 0.6) * 0.1, 0);
+      return 0.46;
+    }
+    if (sp === 'twirl') {
+      const ph = opts.time * 4.2;
+      parts.hipPivot.rotation.set(0.24 + Math.sin(ph) * 0.08, 0, Math.sin(ph * 0.5) * 0.12);
+      parts.midPivot.rotation.set(0.34 + Math.sin(ph - 0.6) * 0.11, 0, Math.sin(ph * 0.5 - 0.5) * 0.14);
+      parts.lowerPivot.rotation.set(0.36 + Math.sin(ph - 1.2) * 0.14, 0, Math.sin(ph * 0.5 - 1.0) * 0.14);
+      parts.flukePivot.rotation.set(0.28 + Math.sin(ph - 1.8) * 0.18, Math.sin(ph * 0.6) * 0.1, 0);
+      return 0.4;
+    }
     const ph = opts.time * 2.1;
     parts.hipPivot.rotation.set(0.18 + Math.sin(ph) * 0.04, 0, Math.sin(ph * 0.7) * 0.08);
     parts.midPivot.rotation.set(0.32 + Math.sin(ph - 0.65) * 0.08, 0, Math.sin(ph * 0.7 - 0.6) * 0.1);

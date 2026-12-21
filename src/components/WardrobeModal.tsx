@@ -62,6 +62,7 @@ import {
 } from '../game/constants';
 import { audio } from '../game/audio';
 import {
+  MerfolkPreviewPose,
   MochiStudioPreview3D,
   StudioCameraPreset,
   StudioEmote,
@@ -178,6 +179,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
   const [showMerfolkPreview, setShowMerfolkPreview] = useState(false);
   const [previewMerfolkActive, setPreviewMerfolkActive] = useState(false);
   const [previewMerfolkScale, setPreviewMerfolkScale] = useState<number | undefined>(undefined);
+  const [merfolkPose, setMerfolkPose] = useState<MerfolkPreviewPose>('float');
   const [hairFilter, setHairFilter] = useState<'all' | PieceStyle>('all');
   const [outfitFilter, setOutfitFilter] = useState<'all' | OutfitCategory | 'floor'>('all');
   const [studioEmote, setStudioEmote] = useState<StudioEmote>('idle');
@@ -584,6 +586,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                 wingRevealScale={previewWingScale}
                 forceShowMerfolk={showMerfolkPreview || activeTab === 'merfolk' || previewMerfolkActive}
                 merfolkRevealScale={previewMerfolkScale}
+                merfolkPose={showMerfolkPreview || activeTab === 'merfolk' || previewMerfolkActive ? merfolkPose : 'auto'}
                 className={`rounded-xl border border-[var(--bd)]/75 shadow-inner shrink-0 ${
                   useSidePreview
                     ? isCompact
@@ -622,31 +625,62 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                   ))}
                 </div>
 
-                {/* Emote & Pose Switcher */}
-                <div className="grid grid-cols-5 gap-1">
-                  {(
-                    [
-                      ['idle', 'Idle'],
-                      ['walk', 'Walk'],
-                      ['wave', 'Wave'],
-                      ['twirl', 'Spin'],
-                      ['dance', 'Dance'],
-                    ] as const
-                  ).map(([key, label]) => (
-                    <button
-                      key={key}
-                      onClick={() => setStudioEmote(key)}
-                      title={`Preview ${key}`}
-                      className={`py-1 px-0.5 rounded-md border text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap truncate ${
-                        studioEmote === key
-                          ? 'bg-linear-to-b from-[#7a54cf] to-[#5837a6] border-[#a084ee] text-white'
-                          : 'storybook-card hover:border-[#e6c36e] text-[var(--fg)]'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
+                {/* Emote & Pose Switcher (automatically swaps to Underwater Poses when Merfolk view is active) */}
+                {showMerfolkPreview || activeTab === 'merfolk' || previewMerfolkActive ? (
+                  <div className="grid grid-cols-5 gap-1" role="group" aria-label="Underwater preview pose">
+                    {(
+                      [
+                        ['float', 'Float'],
+                        ['swim', 'Swim'],
+                        ['glide', 'Glide'],
+                        ['twirl', 'Spin'],
+                        ['wave', 'Wave'],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        aria-pressed={merfolkPose === key}
+                        onClick={() => {
+                          audio.noteSpeech?.(key === 'swim' ? 76 : key === 'float' ? 69 : 72);
+                          setMerfolkPose(key);
+                        }}
+                        className={`py-1 px-0.5 rounded-md border text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap truncate ${
+                          merfolkPose === key
+                            ? 'bg-linear-to-b from-[#0891b2] to-[#0369a1] border-[#67e8f9] text-white'
+                            : 'storybook-card hover:border-[#38bdf8] text-[var(--fg)]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-5 gap-1">
+                    {(
+                      [
+                        ['idle', 'Idle'],
+                        ['walk', 'Walk'],
+                        ['wave', 'Wave'],
+                        ['twirl', 'Spin'],
+                        ['dance', 'Dance'],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <button
+                        key={key}
+                        onClick={() => setStudioEmote(key)}
+                        title={`Preview ${key}`}
+                        className={`py-1 px-0.5 rounded-md border text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap truncate ${
+                          studioEmote === key
+                            ? 'bg-linear-to-b from-[#7a54cf] to-[#5837a6] border-[#a084ee] text-white'
+                            : 'storybook-card hover:border-[#e6c36e] text-[var(--fg)]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
                 {/* Studio Stage Lighting + Randomize + Reset */}
                 <div className="flex flex-wrap gap-1">
@@ -3141,6 +3175,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           onClick={() => {
                             audio.chime?.();
                             setShowMerfolkPreview(true);
+                            setMerfolkPose('twirl');
                             setStudioEmote('twirl');
                             setPreviewMerfolkScale(0.05);
                             setPreviewMerfolkActive(true);
@@ -3149,6 +3184,53 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                         >
                           Replay Transform
                         </button>
+                      </div>
+                    </div>
+
+                    {/* Underwater Pose Selection Toolbar */}
+                    <div className="storybook-card rounded-2xl p-3 space-y-2">
+                      <div className="text-[11px] font-black uppercase tracking-wider text-[#0284c7] dark:text-[#67e8f9]">
+                        Animation Preview Pose
+                      </div>
+                      <div className="grid grid-cols-5 gap-1.5" role="group" aria-label="Underwater animation poses">
+                        {(
+                          [
+                            ['float', 'Float', '🫧'],
+                            ['swim', 'Swim', '🌊'],
+                            ['glide', 'Glide', '〰️'],
+                            ['twirl', 'Spin', '🌀'],
+                            ['wave', 'Wave', '👋'],
+                          ] as const
+                        ).map(([id, label, icon]) => {
+                          const active = merfolkPose === id;
+                          return (
+                            <button
+                              key={id}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => {
+                                audio.noteSpeech?.(id === 'swim' ? 76 : id === 'float' ? 69 : 72);
+                                setShowMerfolkPreview(true);
+                                setMerfolkPose(id);
+                                if (id === 'swim') {
+                                  selectCamera('side');
+                                } else if (id === 'glide') {
+                                  selectCamera('three_quarter');
+                                } else if (id === 'float' || id === 'wave') {
+                                  selectCamera('front');
+                                }
+                              }}
+                              className={`py-2 px-1 rounded-xl border text-[11px] font-bold flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors ${
+                                active
+                                  ? 'bg-linear-to-b from-[#0891b2] to-[#0369a1] border-[#67e8f9] text-white shadow-sm'
+                                  : 'storybook-well hover:border-[#38bdf8] text-[var(--fg)]'
+                              }`}
+                            >
+                              <span aria-hidden="true" className="text-sm leading-none">{icon}</span>
+                              <span>{label}</span>
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
 

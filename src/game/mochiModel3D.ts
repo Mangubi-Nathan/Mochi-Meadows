@@ -20,6 +20,7 @@ import {
   resolveMerfolkForm,
 } from './constants';
 import {
+  MerfolkPreviewPose,
   MerfolkRigParts,
   createMerfolkRigParts,
   disposeMerfolkRigParts,
@@ -105,6 +106,7 @@ export interface MochiActorOptions {
   forceShowMerfolk?: boolean; // force merfolk tail/outfit preview (Wardrobe / Creator)
   merfolkRevealScale?: number; // 0..1.25 scale override during dive transformation
   merfolkStudioPreview?: boolean; // graceful upright S-curve resting above studio plinth
+  merfolkPose?: MerfolkPreviewPose; // pose selection for underwater preview toolbar
   lowDetail?: boolean; // light CPU mode for distant/ghost actors
 }
 
@@ -7832,9 +7834,13 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     const walkLean = (0.055 + sb * 0.11) * wb;
 
     // Subtle grounded weight drop during stride extension so soles remain anchored on terrain (no moon-bounce hop!)
+    const isMerfolkGlide = Boolean(opts.merfolkStudioPreview) && opts.merfolkPose === 'glide';
+    const isMerfolkFloat = Boolean(opts.merfolkStudioPreview) && opts.merfolkPose === 'float';
     const walkVertical = (-Math.abs(stride) * (0.036 + sb * 0.038) + Math.abs(Math.cos(phase)) * 0.014) * wb;
-    const idleVertical = isFloating
-      ? 0.18 + Math.sin(time * 2.6 + bobOffset) * 0.07
+    const idleVertical = isMerfolkGlide
+      ? 0.14 + Math.sin(time * 2.2 + bobOffset) * 0.06
+      : isMerfolkFloat || isFloating
+      ? 0.18 + Math.sin(time * 2.0 + bobOffset) * 0.08
       : isSleeping
       ? -0.02 + Math.sin(time * 1.5 + bobOffset) * 0.012
       : isDancing || isCheering
@@ -7848,10 +7854,18 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
       : Math.max(0, Math.sin(time * 2.8 + bobOffset)) * 0.018;
     tHipLiftY = THREE.MathUtils.lerp(idleVertical, walkVertical, wb);
 
-    tSpineYaw = wb * -stride * (0.14 + sb * 0.12);
-    tSpinePitch = wb * (0.035 + sb * 0.06);
+    tSpineYaw = isMerfolkFloat
+      ? Math.sin(time * 1.3 + bobOffset) * 0.08
+      : isMerfolkGlide
+      ? Math.sin(time * 1.9 + bobOffset) * 0.06
+      : wb * -stride * (0.14 + sb * 0.12);
+    tSpinePitch = isMerfolkGlide ? -0.14 : isMerfolkFloat ? -0.08 : wb * (0.035 + sb * 0.06);
 
-    tBodyPitch = isBowing
+    tBodyPitch = isMerfolkGlide
+      ? 0.68 + Math.sin(time * 1.9 + bobOffset) * 0.05
+      : isMerfolkFloat
+      ? -0.1 + Math.sin(time * 1.5 + bobOffset) * 0.06
+      : isBowing
       ? 0.34 * (0.5 + 0.5 * Math.sin(time * 2.4 + bobOffset))
       : isSleeping
       ? 0.12
@@ -7861,7 +7875,11 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
       ? -0.08
       : walkLean;
     tBodyRoll =
-      (wb > 0.04
+      (isMerfolkFloat
+        ? Math.sin(time * 1.15 + bobOffset) * 0.08
+        : isMerfolkGlide
+        ? Math.sin(time * 1.45 + bobOffset) * 0.07
+        : wb > 0.04
         ? Math.sin(phase) * 0.035 * wb
         : isDancing
         ? Math.sin(time * 3.4 + bobOffset) * 0.14
@@ -7914,7 +7932,19 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     tFootL = THREE.MathUtils.clamp(-tLegLX - tKneeL * 0.48 + swingClearL * 0.22, -0.45, 0.42);
     tFootR = THREE.MathUtils.clamp(-tLegRX - tKneeR * 0.48 + swingClearR * 0.22, -0.45, 0.42);
 
-    if (isWaving && !isMoving) {
+    if (opts.merfolkStudioPreview && opts.merfolkPose === 'glide') {
+      const sway = Math.sin(time * 2.1 + bobOffset) * 0.09;
+      tHeadPitch = -0.46 + Math.sin(time * 1.8 + bobOffset) * 0.04;
+      tArmLX = 0.36; tArmLZ = -0.78 - sway;
+      tArmRX = 0.36; tArmRZ = 0.78 + sway;
+      tElbowL = -0.22; tElbowR = -0.22;
+    } else if (opts.merfolkStudioPreview && opts.merfolkPose === 'float') {
+      const drift = Math.sin(time * 1.7 + bobOffset) * 0.16;
+      tHeadPitch = -0.06 + Math.sin(time * 1.4 + bobOffset) * 0.04;
+      tArmLX = -0.26 + drift * 0.5; tArmLZ = -0.92 - drift * 0.45;
+      tArmRX = -0.26 - drift * 0.5; tArmRZ = 0.92 + drift * 0.45;
+      tElbowL = -0.34 - Math.abs(drift) * 0.35; tElbowR = -0.34 - Math.abs(drift) * 0.35;
+    } else if (isWaving && !isMoving) {
       tArmLX = -0.12; tArmLZ = -0.26;
       tArmRX = -0.42; tArmRZ = 2.15 + Math.sin(time * 10 + bobOffset) * 0.32;
       tElbowL = -0.24; tElbowR = -0.48 + Math.sin(time * 10 + bobOffset) * 0.18;
@@ -8817,6 +8847,7 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
       time,
       isMoving: isMoving || emoteAnim === 'walk',
       studioPreview: Boolean(opts.merfolkStudioPreview),
+      studioPose: opts.merfolkPose,
       revealScale: opts.merfolkRevealScale,
     });
     if (showMerfolk && liftOffset > 0 && !isHousePoseMode) {

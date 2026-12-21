@@ -11,7 +11,9 @@ import {
 } from '../game/mochiModel3D';
 import { MOCHI_GEO } from '../game/mochiGeometries3D';
 import { createOutdoorEnvScene } from '../game/worldShaders3D';
+import type { MerfolkPreviewPose } from '../game/merfolkModel3D';
 
+export type { MerfolkPreviewPose };
 export type StudioEmote = 'idle' | 'walk' | 'wave' | 'twirl' | 'dance';
 export type StudioLightingMood = 'day' | 'dawn' | 'starlight' | 'boutique' | 'sakura';
 export type StudioCameraPreset = 'front' | 'three_quarter' | 'side' | 'back' | 'face' | 'companion';
@@ -26,6 +28,7 @@ interface MochiStudioPreview3DProps {
   wingRevealScale?: number;
   forceShowMerfolk?: boolean;
   merfolkRevealScale?: number;
+  merfolkPose?: MerfolkPreviewPose;
   className?: string;
 }
 
@@ -184,6 +187,7 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
   wingRevealScale,
   forceShowMerfolk = false,
   merfolkRevealScale,
+  merfolkPose = 'auto',
   className = '',
 }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -194,6 +198,7 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
   const wingRevealRef = useRef<number | undefined>(wingRevealScale);
   const forceMerfolkRef = useRef(forceShowMerfolk);
   const merfolkRevealRef = useRef<number | undefined>(merfolkRevealScale);
+  const merfolkPoseRef = useRef<MerfolkPreviewPose>(merfolkPose);
   const camTargetRef = useRef({ ...PRESET_ANGLES[cameraPreset] });
   const isDraggingRef = useRef(false);
 
@@ -204,6 +209,7 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
   wingRevealRef.current = wingRevealScale;
   forceMerfolkRef.current = forceShowMerfolk;
   merfolkRevealRef.current = merfolkRevealScale;
+  merfolkPoseRef.current = merfolkPose;
 
   useEffect(() => {
     camTargetRef.current = { ...PRESET_ANGLES[cameraPreset] };
@@ -630,24 +636,40 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
       // Update 3D Mochi + Companion
       const curEmote = emoteRef.current;
       const curLook = lookRef.current;
+      const curMerfolk = forceMerfolkRef.current;
+      const curMerPose = curMerfolk ? merfolkPoseRef.current : 'auto';
       const isBlinking = t % 4.1 < 0.13;
-      const isWalk = curEmote === 'walk';
+      const isMerSwim = curMerPose === 'swim';
+      const isWalk = curMerPose === 'auto' ? curEmote === 'walk' : isMerSwim;
+      const effectiveEmote =
+        curMerPose === 'float'
+          ? 'float'
+          : curMerPose === 'twirl'
+          ? 'twirl'
+          : curMerPose === 'wave'
+          ? 'wave'
+          : curMerPose === 'swim' || curMerPose === 'glide'
+          ? 'idle'
+          : curEmote;
 
       updateMochiRig(rig, {
         look: curLook,
         time: t,
         dt,
         isMoving: isWalk,
-        moveSpeed: isWalk ? 1.0 : curEmote === 'twirl' ? 0.65 : 0,
+        moveSpeed: isMerSwim ? 1.0 : isWalk ? 1.0 : effectiveEmote === 'twirl' ? 0.65 : 0,
         isBlinking,
         facingYaw: 0,
         scale: 1,
-        emoteAnim: curEmote,
+        isSwimming: isMerSwim,
+        isDiving: isMerSwim,
+        emoteAnim: effectiveEmote,
         forceShowWings: forceWingsRef.current,
         wingRevealScale: wingRevealRef.current,
-        forceShowMerfolk: forceMerfolkRef.current,
+        forceShowMerfolk: curMerfolk,
         merfolkRevealScale: merfolkRevealRef.current,
-        merfolkStudioPreview: forceMerfolkRef.current,
+        merfolkStudioPreview: curMerfolk,
+        merfolkPose: curMerPose,
       });
 
       const compId = curLook.companion ?? 'gloom';
