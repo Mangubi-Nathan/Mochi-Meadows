@@ -72,6 +72,17 @@ export interface PlayerLook {
   wingOpacity?: number;
   wingIridescent?: boolean;
   wingTransformOn?: boolean;
+  merfolkGender?: 'auto' | 'female' | 'male';
+  merfolkTailStyle?: string;
+  merfolkTailShape?: string;
+  merfolkTailCol1?: string;
+  merfolkTailCol2?: string;
+  merfolkGlowCol?: string;
+  merfolkIridescent?: boolean;
+  merfolkOutfit?: string;
+  merfolkOutfitCol1?: string;
+  merfolkOutfitCol2?: string;
+  merfolkTransformOn?: boolean;
   hair?: string;
   hairCol?: string;
   hairTipCol?: string;

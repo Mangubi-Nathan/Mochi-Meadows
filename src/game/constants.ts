@@ -677,6 +677,224 @@ export function getWingStyleDef(wingStyle?: string): WingStyleOption {
   return WING_STYLE_OPTIONS.find((w) => w.id === wingStyle) || WING_STYLE_OPTIONS[11]; // default 'cloud'
 }
 
+export type MerfolkForm = 'female' | 'male';
+
+export interface MerfolkTailStyleOption {
+  id: string;
+  label: string;
+  icon: string;
+  motif: string;
+  defaultCol1: string;
+  defaultCol2: string;
+  defaultGlow: string;
+  defaultIridescent: boolean;
+  desc: string;
+}
+
+export const MERFOLK_TAIL_STYLES: MerfolkTailStyleOption[] = [
+  {
+    id: 'pearl',
+    label: 'Royal Pearl',
+    icon: '🐚',
+    motif: '🫧',
+    defaultCol1: '#38bdf8',
+    defaultCol2: '#c084fc',
+    defaultGlow: '#bae6fd',
+    defaultIridescent: true,
+    desc: 'Iridescent nacre scales with luminous opal shimmer and pearled waist trim.',
+  },
+  {
+    id: 'coral',
+    label: 'Coral Reef',
+    icon: '🪸',
+    motif: '🪸',
+    defaultCol1: '#fb7185',
+    defaultCol2: '#fdba74',
+    defaultGlow: '#ffe4e6',
+    defaultIridescent: true,
+    desc: 'Vibrant reef-coral scales crowned with scalloped dorsal ridges and hip fins.',
+  },
+  {
+    id: 'abyssal',
+    label: 'Abyssal Glow',
+    icon: '🌌',
+    motif: '✨',
+    defaultCol1: '#1e3a8a',
+    defaultCol2: '#06b6d4',
+    defaultGlow: '#67e8f9',
+    defaultIridescent: true,
+    desc: 'Midnight deep-sea scales lit by bioluminescent fin ribs and pulsing glow beads.',
+  },
+  {
+    id: 'kelp',
+    label: 'Emerald Tide',
+    icon: '🌿',
+    motif: '🍃',
+    defaultCol1: '#0d9488',
+    defaultCol2: '#4ade80',
+    defaultGlow: '#99f6e4',
+    defaultIridescent: false,
+    desc: 'Sleek jade-emerald ocean scales edged with flowing sea-leaf fins.',
+  },
+  {
+    id: 'shark',
+    label: 'Tide Guardian',
+    icon: '🦈',
+    motif: '🌊',
+    defaultCol1: '#334155',
+    defaultCol2: '#94a3b8',
+    defaultGlow: '#7dd3fc',
+    defaultIridescent: false,
+    desc: 'Streamlined athletic scales with bold dorsal spine and sweeping ocean fluke.',
+  },
+  {
+    id: 'golden',
+    label: 'Sunlit Royal',
+    icon: '👑',
+    motif: '⭐',
+    defaultCol1: '#0284c7',
+    defaultCol2: '#facc15',
+    defaultGlow: '#fef08a',
+    defaultIridescent: true,
+    desc: 'Cerulean royal scales filigreed with antique sunken gold fins and crown trim.',
+  },
+];
+
+export const MERFOLK_TAIL_SHAPES = [
+  { id: 'classic', label: 'Classic Fluke', desc: 'Balanced twin ocean tailfin' },
+  { id: 'veil', label: 'Flowing Veil', desc: 'Long silky ribbon fins' },
+  { id: 'crescent', label: 'Crescent', desc: 'Swept moon-blade fluke' },
+  { id: 'fan', label: 'Royal Fan', desc: 'Broad scalloped fan fin' },
+  { id: 'dragon_fin', label: 'Trident Spine', desc: 'Sharp pointed drake fins' },
+] as const;
+
+export interface MerfolkOutfitOption {
+  id: string;
+  label: string;
+  recommended: 'both' | MerfolkForm;
+  defaultCol1: string;
+  defaultCol2: string;
+  desc: string;
+}
+
+export const MERFOLK_OUTFIT_OPTIONS: MerfolkOutfitOption[] = [
+  {
+    id: 'pearl_shell',
+    label: '🐚 Pearl Shell',
+    recommended: 'female',
+    defaultCol1: '#f8e1f4',
+    defaultCol2: '#f5d47a',
+    desc: 'Sculpted twin scallop shells strung with shimmering pearls and a sea-star clasp.',
+  },
+  {
+    id: 'triton_harness',
+    label: '🔱 Triton Harness',
+    recommended: 'male',
+    defaultCol1: '#0ea5e9',
+    defaultCol2: '#e6c36e',
+    desc: 'Crossed ocean-guardian chest sash, sculpted shoulder fin guard, and brass bracers.',
+  },
+  {
+    id: 'coral_wrap',
+    label: '🪸 Coral Wrap',
+    recommended: 'both',
+    defaultCol1: '#fb7185',
+    defaultCol2: '#fde68a',
+    desc: 'Woven reef-silk band trimmed with sculpted pink coral and tide beads.',
+  },
+  {
+    id: 'kelp_tunic',
+    label: '🌿 Kelp Silk',
+    recommended: 'both',
+    defaultCol1: '#0f766e',
+    defaultCol2: '#a7f3d0',
+    desc: 'Draped sea-emerald wrap accented with glowing tide-leaf epaulettes.',
+  },
+  {
+    id: 'golden_regalia',
+    label: '👑 Royal Gold',
+    recommended: 'both',
+    defaultCol1: '#d9a441',
+    defaultCol2: '#fef3c7',
+    desc: 'Ornate sunken-kingdom breastplate trim, gemstone collar, and armlets.',
+  },
+  {
+    id: 'abyssal_armor',
+    label: '🌌 Abyssal Plate',
+    recommended: 'male',
+    defaultCol1: '#1e293b',
+    defaultCol2: '#22d3ee',
+    desc: 'Sleek deep-sea cuirass glowing with bioluminescent cyan wave lines.',
+  },
+  {
+    id: 'bubble_silk',
+    label: '🫧 Seafoam Veil',
+    recommended: 'female',
+    defaultCol1: '#bae6fd',
+    defaultCol2: '#e0e7ff',
+    desc: 'Airy pearlescent seafoam bodice with floating bubble-pearl shoulder drapes.',
+  },
+  {
+    id: 'minimal',
+    label: '🌊 Natural Scales',
+    recommended: 'male',
+    defaultCol1: '#67e8f9',
+    defaultCol2: '#facc15',
+    desc: 'Bare-shoulder swimmer look with a simple carved shell pendant & armlets.',
+  },
+];
+
+export const MERFOLK_COLOR_SWATCHES = [
+  '#38bdf8',
+  '#0284c7',
+  '#0d9488',
+  '#14b8a6',
+  '#4ade80',
+  '#1e3a8a',
+  '#312e81',
+  '#7c3aed',
+  '#c084fc',
+  '#f472b6',
+  '#fb7185',
+  '#fb923c',
+  '#facc15',
+  '#fef3c7',
+  '#334155',
+  '#94a3b8',
+] as const;
+
+export function getMerfolkTailStyleDef(styleId?: string): MerfolkTailStyleOption {
+  return MERFOLK_TAIL_STYLES.find((s) => s.id === styleId) || MERFOLK_TAIL_STYLES[0];
+}
+
+export function getMerfolkOutfitDef(outfitId: string | undefined, form: MerfolkForm): MerfolkOutfitOption {
+  if (outfitId) {
+    const found = MERFOLK_OUTFIT_OPTIONS.find((o) => o.id === outfitId);
+    if (found) return found;
+  }
+  return form === 'male' ? MERFOLK_OUTFIT_OPTIONS[1] : MERFOLK_OUTFIT_OPTIONS[0];
+}
+
+export function resolveMerfolkForm(look: {
+  merfolkGender?: 'auto' | 'female' | 'male';
+  sp?: string;
+  out?: number;
+  hair?: string;
+}): MerfolkForm {
+  if (look.merfolkGender === 'female' || look.merfolkGender === 'male') {
+    return look.merfolkGender;
+  }
+  if (look.sp === 'human_m') return 'male';
+  if (look.sp === 'human_f') return 'female';
+  const preset = OUTFIT_PRESETS.find((o) => o.id === look.out);
+  if (preset?.category === 'male') return 'male';
+  if (preset?.category === 'female') return 'female';
+  const hairOpt = HAIR_OPTIONS.find((h) => h.id === look.hair);
+  if (hairOpt?.style === 'male') return 'male';
+  if (hairOpt?.style === 'female') return 'female';
+  return 'female';
+}
+
 
 export interface CustomGarmentDesign {
   id: string;

@@ -265,6 +265,10 @@ export interface World3DSyncState {
     phase: 'spark' | 'closeup' | 'ribbons' | 'spin' | 'wings' | 'pose';
     progress: number;
   };
+  merfolkTransform?: {
+    phase: 'bubbles' | 'closeup' | 'currents' | 'spin' | 'tail' | 'pose';
+    progress: number;
+  };
   fishing?: {
     active: boolean;
     mode: 'idle' | 'reeling' | 'celebrate';
@@ -6139,10 +6143,12 @@ export class WorldRenderer3D {
     const dreamOpacity = W.activeSpellTimers.dreamwalkTimer > 0 ? 0.68 + Math.sin(t * 7) * 0.12 : 1.0;
 
     const wt = W.winxTransform && !W.isTitleMode && !isHouse ? W.winxTransform : null;
-    const isFirstPerson = !W.isTitleMode && camPresetActive === 'first_person' && !wt;
-    const fishingActive = Boolean(W.fishing?.active && !W.isTitleMode && !isHouse && !wt);
-    this.playerRig.root.visible = !isFirstPerson || fishingActive || Boolean(wt);
-    this.playerRig.headGroup.visible = !(fishingActive && isFirstPerson) || Boolean(wt);
+    const mt = !wt && W.merfolkTransform && !W.isTitleMode && !isHouse ? W.merfolkTransform : null;
+    const activeTransform = Boolean(wt || mt);
+    const isFirstPerson = !W.isTitleMode && camPresetActive === 'first_person' && !activeTransform;
+    const fishingActive = Boolean(W.fishing?.active && !W.isTitleMode && !isHouse && !activeTransform);
+    this.playerRig.root.visible = !isFirstPerson || fishingActive || activeTransform;
+    this.playerRig.headGroup.visible = !(fishingActive && isFirstPerson) || activeTransform;
     this.fishingStageGroup.visible = fishingActive;
 
     if (W.isTitleMode && lanternTree) {
@@ -6375,31 +6381,62 @@ export class WorldRenderer3D {
               ? 'cheer'
               : 'float'
             : undefined;
-          const wtLift = wt ? Math.sin(Math.min(1, wt.progress) * Math.PI * 0.78) * 0.42 : 0;
-          if (wt) {
+          const mtSpin =
+            mt && mt.phase === 'spin'
+              ? ((mt.progress - 0.56) / 0.16) * Math.PI * 4
+              : mt && mt.phase === 'currents'
+              ? ((mt.progress - 0.34) / 0.22) * Math.PI * 1.2
+              : 0;
+          const mtTailReveal = mt
+            ? mt.phase === 'tail'
+              ? (() => {
+                  const u = (mt.progress - 0.72) / 0.16;
+                  return u < 0.62 ? (u / 0.62) * 1.22 : 1.22 - ((u - 0.62) / 0.38) * 0.22;
+                })()
+              : mt.phase === 'pose'
+              ? 1.0
+              : 0.0
+            : undefined;
+          const mtEmote = mt
+            ? mt.phase === 'closeup'
+              ? 'wink'
+              : mt.phase === 'currents' || mt.phase === 'spin'
+              ? 'twirl'
+              : mt.phase === 'tail' || mt.phase === 'pose'
+              ? 'cheer'
+              : 'float'
+            : undefined;
+          const wtLift = wt
+            ? Math.sin(Math.min(1, wt.progress) * Math.PI * 0.78) * 0.42
+            : mt
+            ? Math.sin(Math.min(1, mt.progress) * Math.PI * 0.78) * 0.36
+            : 0;
+          if (wt || mt) {
             this.playerRig.root.position.y = pY + wtLift;
           }
+          const anyTx = Boolean(wt || mt);
+          const showMerfolkPreview = Boolean(mt && mt.progress >= 0.7);
           updateMochiRig(this.playerRig, {
             look: W.playerLook,
             time: t,
-            isMoving: wt ? false : W.player.isMoving,
-            isBlinking: wt ? false : t % 4 < 0.12,
-            facingYaw: this.playerSmoothYaw + wtSpin,
-            headYaw: wt ? 0 : this.playerHeadTurn,
+            isMoving: anyTx ? false : W.player.isMoving,
+            isBlinking: anyTx ? false : t % 4 < 0.12,
+            facingYaw: this.playerSmoothYaw + wtSpin + mtSpin,
+            headYaw: anyTx ? 0 : this.playerHeadTurn,
             scale: 0.92,
             opacity: dreamOpacity,
-            isSwimming: wt ? false : Boolean(W.player.swim),
-            isDiving: wt ? false : Boolean(W.player.dive) || Boolean(W.player.isDivingPose),
-            isGliding: wt ? false : Boolean(W.player.isGliding),
-            isWingFlapping: wt ? wt.phase === 'wings' || wt.phase === 'pose' : Boolean(W.player.isWingFlapping),
-            isFlying: wt ? wt.phase === 'wings' || wt.phase === 'pose' : Boolean(W.player.isFlying),
-            isSprinting: wt ? false : Boolean(W.player.isSprinting),
-            turnRate: wt ? 0 : this.playerTurnRate,
+            isSwimming: anyTx ? false : Boolean(W.player.swim),
+            isDiving: anyTx ? false : Boolean(W.player.dive) || Boolean(W.player.isDivingPose),
+            isGliding: anyTx ? false : Boolean(W.player.isGliding),
+            isWingFlapping: wt ? wt.phase === 'wings' || wt.phase === 'pose' : mt ? false : Boolean(W.player.isWingFlapping),
+            isFlying: wt ? wt.phase === 'wings' || wt.phase === 'pose' : mt ? false : Boolean(W.player.isFlying),
+            isSprinting: anyTx ? false : Boolean(W.player.isSprinting),
+            turnRate: anyTx ? 0 : this.playerTurnRate,
             jumpZ: (W.player.z || 0) / T + wtLift,
             jumpVy: (W.player.vz || 0) / T,
             dt,
-            moveSpeed: wt ? 0 : playerMoveSpeed,
-            emoteAnim: wtEmote,
+            moveSpeed: anyTx ? 0 : playerMoveSpeed,
+            emoteAnim: wtEmote || mtEmote,
             cloudWings:
               Boolean(W.player.sky) ||
               Boolean(W.player.isFlying) ||
@@ -6408,6 +6445,9 @@ export class WorldRenderer3D {
               (W.activeSpellTimers.thermalGlideTimer ?? 0) > 0,
             forceShowWings: wt ? wt.progress >= 0.7 : undefined,
             wingRevealScale: wtWingReveal,
+            forceShowMerfolk: showMerfolkPreview || undefined,
+            merfolkRevealScale: mtTailReveal,
+            merfolkStudioPreview: showMerfolkPreview || undefined,
             thermalWings: (W.activeSpellTimers.thermalGlideTimer ?? 0) > 0,
             spellCastAge: W.spellCastTime !== undefined ? t - W.spellCastTime : 99,
             comboAura: W.comboStreak ?? 0,

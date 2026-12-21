@@ -70,6 +70,8 @@ import { FishingMinigame, FishingLiveState } from './components/FishingMinigame'
 import { SongWeaverModal } from './components/SongWeaverModal';
 import { CottageModal } from './components/CottageModal';
 import { WinxTransformOverlay, WinxPhase } from './components/WinxTransformOverlay';
+import { MerfolkTransformOverlay, MerfolkPhase } from './components/MerfolkTransformOverlay';
+import { resolveMerfolkForm } from './game/constants';
 import { CutsceneSlide } from './game/cutscenes';
 import { WeatherSystem, getWeatherForecast } from './game/weather';
 import {
@@ -580,6 +582,8 @@ export default function App() {
   } | null>(null);
   const winxTransformStateRef = useRef<{ phase: WinxPhase; progress: number } | null>(null);
   const winxSpellFinishRef = useRef<(() => void) | null>(null);
+  const [activeMerfolkTransform, setActiveMerfolkTransform] = useState<boolean>(false);
+  const merfolkTransformStateRef = useRef<{ phase: MerfolkPhase; progress: number } | null>(null);
   const coinsRef = useRef(coins);
   coinsRef.current = coins;
   const totalCoinsRef = useRef(totalCoins);
@@ -3715,9 +3719,25 @@ export default function App() {
   };
 
   // Dive / Surface (real animated plunge to the sea floor & breach back to the surface)
+  const executeDiveDownNow = () => {
+    const W = worldRef.current;
+    const formLabel = resolveMerfolkForm(playerLookRef.current) === 'male' ? 'Merman' : 'Mermaid';
+    showToast(`Diving deep as a ${formLabel}...`);
+    startDiveTransition('down', () => {
+      spawnWorldPopup(W.player.x, W.player.y - 22, `🌊 ${formLabel} Form`, '#8cebff');
+      showToast(`Reached the coral sea floor in ${formLabel} form!`);
+    });
+  };
+
+  const completeActiveMerfolkTransform = () => {
+    merfolkTransformStateRef.current = null;
+    setActiveMerfolkTransform(false);
+    executeDiveDownNow();
+  };
+
   const handleDiveToggle = () => {
     const W = worldRef.current;
-    if (W.player.realmTransition) return;
+    if (W.player.realmTransition || merfolkTransformStateRef.current) return;
     if (W.player.house) {
       showToast('Step outside to Lantern Isle first to swim or dive');
       return;
@@ -3735,20 +3755,23 @@ export default function App() {
     const b = W.B[tileY * N + tileX];
 
     if (W.player.dive) {
+      merfolkTransformStateRef.current = null;
+      setActiveMerfolkTransform(false);
       startDiveTransition('up', () => {
         spawnWorldPopup(W.player.x, W.player.y - 22, '🌊 Surfaced!', '#b8f2ff');
-        showToast('Surfaced to the air! 🌊');
+        showToast('Surfaced to the air — back on your feet! 🌊');
       });
     } else if (b < 2) {
       if (W.player.o2 < 15) {
         showToast('Catch your breath first!');
         return;
       }
-      showToast('Diving deep toward the sea floor... 🤿');
-      startDiveTransition('down', () => {
-        spawnWorldPopup(W.player.x, W.player.y - 22, '🤿 Coral Reef', '#8cebff');
-        showToast('Reached the coral sea floor! 🤿');
-      });
+      if (playerLookRef.current.merfolkTransformOn !== false) {
+        merfolkTransformStateRef.current = { phase: 'bubbles', progress: 0 };
+        setActiveMerfolkTransform(true);
+      } else {
+        executeDiveDownNow();
+      }
     } else {
       showToast('Swim into water to dive');
     }
@@ -11292,6 +11315,7 @@ export default function App() {
                 cameraPreset: livePreset,
                 cameraShake: { x: W.screenShake.offsetX, y: W.screenShake.offsetY },
                 winxTransform: winxTransformStateRef.current ?? undefined,
+                merfolkTransform: merfolkTransformStateRef.current ?? undefined,
               };
               syncState3DRef.current = sync;
             } else {
@@ -11370,6 +11394,7 @@ export default function App() {
                 sync.cameraShake.y = W.screenShake.offsetY;
               }
               sync.winxTransform = winxTransformStateRef.current ?? undefined;
+              sync.merfolkTransform = merfolkTransformStateRef.current ?? undefined;
               const fSpot = activeModalRef.current === 'fishing' ? activeFishingSpotRef.current : null;
               if (fSpot) {
                 const fls = fishingLiveStateRef.current;
@@ -15508,6 +15533,18 @@ export default function App() {
           }}
           onComplete={completeActiveWinxTransform}
           onSkip={completeActiveWinxTransform}
+        />
+      )}
+
+      {/* Mermaid / Merman Underwater Dive Transformation Sequence */}
+      {activeMerfolkTransform && (
+        <MerfolkTransformOverlay
+          look={playerLook}
+          onPhaseChange={(phase, progress) => {
+            merfolkTransformStateRef.current = { phase, progress };
+          }}
+          onComplete={completeActiveMerfolkTransform}
+          onSkip={completeActiveMerfolkTransform}
         />
       )}
 

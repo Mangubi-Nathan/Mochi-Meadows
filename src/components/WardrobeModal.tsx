@@ -52,6 +52,13 @@ import {
   WING_SHAPE_OPTIONS,
   WING_COLOR_SWATCHES,
   getWingStyleDef,
+  MERFOLK_TAIL_STYLES,
+  MERFOLK_TAIL_SHAPES,
+  MERFOLK_OUTFIT_OPTIONS,
+  MERFOLK_COLOR_SWATCHES,
+  getMerfolkTailStyleDef,
+  getMerfolkOutfitDef,
+  resolveMerfolkForm,
 } from '../game/constants';
 import { audio } from '../game/audio';
 import {
@@ -61,6 +68,7 @@ import {
   StudioLightingMood,
 } from './MochiStudioPreview3D';
 import { WinxTransformOverlay } from './WinxTransformOverlay';
+import { MerfolkTransformOverlay } from './MerfolkTransformOverlay';
 import { useDeviceProfile } from '../game/useDeviceProfile';
 
 interface SavedLookSlot {
@@ -162,11 +170,14 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
   const useSidePreview = isCompact ? device.width >= 540 : device.width >= 768;
 
   const [activeTab, setActiveTab] = useState<
-    'body' | 'hair' | 'colors' | 'face' | 'outfits' | 'studio' | 'wings' | 'style' | 'companions' | 'music'
+    'body' | 'hair' | 'colors' | 'face' | 'outfits' | 'studio' | 'wings' | 'merfolk' | 'style' | 'companions' | 'music'
   >('body');
   const [showWingsPreview, setShowWingsPreview] = useState(false);
   const [previewWinxActive, setPreviewWinxActive] = useState(false);
   const [previewWingScale, setPreviewWingScale] = useState<number | undefined>(undefined);
+  const [showMerfolkPreview, setShowMerfolkPreview] = useState(false);
+  const [previewMerfolkActive, setPreviewMerfolkActive] = useState(false);
+  const [previewMerfolkScale, setPreviewMerfolkScale] = useState<number | undefined>(undefined);
   const [hairFilter, setHairFilter] = useState<'all' | PieceStyle>('all');
   const [outfitFilter, setOutfitFilter] = useState<'all' | OutfitCategory | 'floor'>('all');
   const [studioEmote, setStudioEmote] = useState<StudioEmote>('idle');
@@ -571,6 +582,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                 presetTrigger={presetTrigger}
                 forceShowWings={showWingsPreview || activeTab === 'wings' || previewWinxActive}
                 wingRevealScale={previewWingScale}
+                forceShowMerfolk={showMerfolkPreview || activeTab === 'merfolk' || previewMerfolkActive}
+                merfolkRevealScale={previewMerfolkScale}
                 className={`rounded-xl border border-[var(--bd)]/75 shadow-inner shrink-0 ${
                   useSidePreview
                     ? isCompact
@@ -764,6 +777,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                 ['outfits', 'Couture'],
                 ['studio', 'Designer'],
                 ['wings', 'Wings'],
+                ['merfolk', 'Merfolk'],
                 ['style', 'Glam & Gear'],
                 ['companions', 'Buddies'],
                 ['music', 'Music'],
@@ -783,6 +797,9 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                       } else if (nextTab === 'wings') {
                         setShowWingsPreview(true);
                         selectCamera('back');
+                      } else if (nextTab === 'merfolk') {
+                        setShowMerfolkPreview(true);
+                        selectCamera('three_quarter');
                       } else if (cameraPreset === 'companion') {
                         selectCamera('three_quarter');
                       }
@@ -3080,6 +3097,312 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                 </div>
               )}
 
+              {/* Merfolk Underwater Form Customization Tab */}
+              {activeTab === 'merfolk' && (() => {
+                const curForm = resolveMerfolkForm(look);
+                const curStyle = getMerfolkTailStyleDef(look.merfolkTailStyle);
+                const curShape = look.merfolkTailShape || 'classic';
+                const curOutfit = getMerfolkOutfitDef(look.merfolkOutfit, curForm);
+                const curCol1 = look.merfolkTailCol1 || curStyle.defaultCol1;
+                const curCol2 = look.merfolkTailCol2 || curStyle.defaultCol2;
+                const curGlow = look.merfolkGlowCol || curStyle.defaultGlow;
+                const curIrid = look.merfolkIridescent ?? curStyle.defaultIridescent;
+                const curOutCol1 = look.merfolkOutfitCol1 || curOutfit.defaultCol1;
+                const curOutCol2 = look.merfolkOutfitCol2 || curOutfit.defaultCol2;
+                const curTxOn = look.merfolkTransformOn !== false;
+
+                return (
+                  <div className="space-y-2.5">
+                    {/* Preview Banner & Transform Replay */}
+                    <div className="storybook-card rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-black uppercase tracking-wider text-[#0284c7] dark:text-[#67e8f9]">
+                          {curStyle.icon} {curForm === 'male' ? 'Merman' : 'Mermaid'} · {curStyle.label}
+                        </div>
+                        <p className="text-[11px] opacity-80 leading-snug">{curStyle.desc}</p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            audio.noteSpeech?.(78);
+                            setShowMerfolkPreview((v) => !v);
+                          }}
+                          className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors ${
+                            showMerfolkPreview
+                              ? 'bg-linear-to-b from-[#38bdf8] to-[#0284c7] border-[#bae6fd] text-white'
+                              : 'storybook-well text-[var(--fg)]'
+                          }`}
+                        >
+                          {showMerfolkPreview ? 'Tail Shown' : 'Show Tail'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            audio.chime?.();
+                            setShowMerfolkPreview(true);
+                            setStudioEmote('twirl');
+                            setPreviewMerfolkScale(0.05);
+                            setPreviewMerfolkActive(true);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-linear-to-b from-[#0891b2] to-[#1e3a8a] border border-[#67e8f9] text-white text-[11px] font-black shadow-sm cursor-pointer hover:brightness-110"
+                        >
+                          Replay Transform
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Form Selector: Auto / Mermaid / Merman */}
+                    <div className="storybook-card rounded-2xl p-3 space-y-2">
+                      <div className="text-[11px] font-black uppercase tracking-wider text-[#0284c7] dark:text-[#67e8f9]">
+                        Underwater Form
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(
+                          [
+                            ['auto', `Auto (${curForm === 'male' ? 'Merman' : 'Mermaid'})`],
+                            ['female', 'Mermaid'],
+                            ['male', 'Merman'],
+                          ] as const
+                        ).map(([id, label]) => {
+                          const active = (look.merfolkGender || 'auto') === id;
+                          return (
+                            <button
+                              key={id}
+                              type="button"
+                              onClick={() => {
+                                setShowMerfolkPreview(true);
+                                applyLook({ merfolkGender: id });
+                              }}
+                              className={`py-2 px-2 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap truncate ${
+                                active
+                                  ? 'bg-[#0284c7] border-[#7dd3fc] text-white'
+                                  : 'storybook-well text-[var(--fg)] hover:border-[#38bdf8]'
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Tail Styles & Fin Shapes */}
+                    <div className="storybook-card rounded-2xl p-3 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-black uppercase tracking-wider text-[#0284c7] dark:text-[#67e8f9]">
+                          Tail Styles
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            applyLook({
+                              merfolkTailCol1: curStyle.defaultCol1,
+                              merfolkTailCol2: curStyle.defaultCol2,
+                              merfolkGlowCol: curStyle.defaultGlow,
+                              merfolkIridescent: curStyle.defaultIridescent,
+                            })
+                          }
+                          className="px-2 py-0.5 rounded-md storybook-well hover:border-[#38bdf8] text-[10px] font-bold cursor-pointer"
+                        >
+                          Use Style Colors
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                        {MERFOLK_TAIL_STYLES.map((st) => {
+                          const active = curStyle.id === st.id;
+                          return (
+                            <button
+                              key={st.id}
+                              type="button"
+                              onClick={() => {
+                                setShowMerfolkPreview(true);
+                                applyLook({
+                                  merfolkTailStyle: st.id,
+                                  merfolkTailCol1: st.defaultCol1,
+                                  merfolkTailCol2: st.defaultCol2,
+                                  merfolkGlowCol: st.defaultGlow,
+                                  merfolkIridescent: st.defaultIridescent,
+                                });
+                              }}
+                              className={`px-2.5 py-2 rounded-lg border text-left text-[11px] font-bold cursor-pointer transition-colors truncate ${
+                                active
+                                  ? 'bg-[#0284c7]/20 border-[#38bdf8] text-[var(--fg)]'
+                                  : 'storybook-well text-[var(--fg)] hover:border-[#38bdf8]/60'
+                              }`}
+                            >
+                              {st.icon} {st.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="pt-1">
+                        <div className="text-[10.5px] font-bold opacity-80 mb-1.5">Fluke Fin Shape</div>
+                        <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                          {MERFOLK_TAIL_SHAPES.map((sh) => {
+                            const active = curShape === sh.id;
+                            return (
+                              <button
+                                key={sh.id}
+                                type="button"
+                                onClick={() => {
+                                  setShowMerfolkPreview(true);
+                                  applyLook({ merfolkTailShape: sh.id });
+                                }}
+                                className={`px-2 py-1.5 rounded-lg border text-[10.5px] font-bold cursor-pointer transition-colors truncate ${
+                                  active
+                                    ? 'bg-[#0284c7] border-[#7dd3fc] text-white'
+                                    : 'storybook-well text-[var(--fg)]'
+                                }`}
+                              >
+                                {sh.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Tail Colors & Shimmer */}
+                    <div className="storybook-card rounded-2xl p-3 space-y-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        {(
+                          [
+                            ['Scale Color', curCol1, 'merfolkTailCol1'],
+                            ['Fin Tip Color', curCol2, 'merfolkTailCol2'],
+                            ['Shimmer Glow', curGlow, 'merfolkGlowCol'],
+                          ] as const
+                        ).map(([label, val, field]) => (
+                          <div key={field}>
+                            <div className="flex items-center justify-between mb-1">
+                              <span className="text-[10.5px] font-bold">{label}</span>
+                              <input
+                                type="color"
+                                value={val}
+                                onChange={(e) => {
+                                  setShowMerfolkPreview(true);
+                                  applyLook({ [field]: e.target.value }, false);
+                                }}
+                                className="w-5 h-5 rounded border border-[var(--bd)] bg-transparent cursor-pointer"
+                              />
+                            </div>
+                            <div className="flex flex-wrap gap-1">
+                              {MERFOLK_COLOR_SWATCHES.slice(0, 12).map((hex) => (
+                                <button
+                                  key={hex}
+                                  type="button"
+                                  aria-label={`${label} ${hex}`}
+                                  onClick={() => {
+                                    setShowMerfolkPreview(true);
+                                    applyLook({ [field]: hex });
+                                  }}
+                                  className={`w-5 h-5 rounded-md border transition-transform cursor-pointer ${
+                                    val.toLowerCase() === hex.toLowerCase()
+                                      ? 'border-white scale-110 ring-1 ring-[#38bdf8]'
+                                      : 'border-black/20 hover:scale-105'
+                                  }`}
+                                  style={{ backgroundColor: hex }}
+                                />
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3 pt-1">
+                        <label className="flex items-center gap-2 text-[11px] font-bold cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={curIrid}
+                            onChange={(e) => applyLook({ merfolkIridescent: e.target.checked })}
+                            className="accent-[#0284c7]"
+                          />
+                          Iridescent Scale Sheen
+                        </label>
+                        <label className="flex items-center gap-2 text-[11px] font-bold cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={curTxOn}
+                            onChange={(e) => applyLook({ merfolkTransformOn: e.target.checked })}
+                            className="accent-[#0284c7]"
+                          />
+                          Play Dive Transformation Sequence
+                        </label>
+                      </div>
+                    </div>
+
+                    {/* Underwater Outfits */}
+                    <div className="storybook-card rounded-2xl p-3 space-y-2.5">
+                      <div className="text-[11px] font-black uppercase tracking-wider text-[#0284c7] dark:text-[#67e8f9]">
+                        Underwater Outfits
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                        {MERFOLK_OUTFIT_OPTIONS.map((o) => {
+                          const active = curOutfit.id === o.id;
+                          return (
+                            <button
+                              key={o.id}
+                              type="button"
+                              onClick={() => {
+                                setShowMerfolkPreview(true);
+                                applyLook({
+                                  merfolkOutfit: o.id,
+                                  merfolkOutfitCol1: o.defaultCol1,
+                                  merfolkOutfitCol2: o.defaultCol2,
+                                });
+                              }}
+                              className={`px-2.5 py-2 rounded-lg border text-left text-[11px] font-bold cursor-pointer transition-colors truncate ${
+                                active
+                                  ? 'bg-[#0284c7]/20 border-[#38bdf8] text-[var(--fg)]'
+                                  : 'storybook-well text-[var(--fg)] hover:border-[#38bdf8]/60'
+                              }`}
+                            >
+                              {o.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                        {(
+                          [
+                            ['Outfit Main Color', curOutCol1, 'merfolkOutfitCol1'],
+                            ['Outfit Trim Color', curOutCol2, 'merfolkOutfitCol2'],
+                          ] as const
+                        ).map(([label, val, field]) => (
+                          <div key={field}>
+                            <div className="flex items-center justify-between mb-1">
+                              <span className="text-[10.5px] font-bold">{label}</span>
+                              <input
+                                type="color"
+                                value={val}
+                                onChange={(e) => applyLook({ [field]: e.target.value }, false)}
+                                className="w-5 h-5 rounded border border-[var(--bd)] bg-transparent cursor-pointer"
+                              />
+                            </div>
+                            <div className="flex flex-wrap gap-1">
+                              {MERFOLK_COLOR_SWATCHES.slice(0, 12).map((hex) => (
+                                <button
+                                  key={hex}
+                                  type="button"
+                                  aria-label={`${label} ${hex}`}
+                                  onClick={() => applyLook({ [field]: hex })}
+                                  className={`w-5 h-5 rounded-md border transition-transform cursor-pointer ${
+                                    val.toLowerCase() === hex.toLowerCase()
+                                      ? 'border-white scale-110 ring-1 ring-[#38bdf8]'
+                                      : 'border-black/20 hover:scale-105'
+                                  }`}
+                                  style={{ backgroundColor: hex }}
+                                />
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* Wings Customization Tab */}
               {activeTab === 'wings' && (() => {
                 const curStyleDef = getWingStyleDef(look.wingStyle);
@@ -3384,6 +3707,32 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
           onSkip={() => {
             setPreviewWinxActive(false);
             setPreviewWingScale(undefined);
+            setStudioEmote('idle');
+          }}
+        />
+      )}
+
+      {previewMerfolkActive && (
+        <MerfolkTransformOverlay
+          look={look}
+          onPhaseChange={(phase, p) => {
+            if (phase === 'tail') {
+              const t = (p - 0.72) / 0.16;
+              setPreviewMerfolkScale(t < 0.65 ? (t / 0.65) * 1.22 : 1.22 - ((t - 0.65) / 0.35) * 0.22);
+            } else if (phase === 'pose') {
+              setPreviewMerfolkScale(1);
+            } else {
+              setPreviewMerfolkScale(0.08);
+            }
+          }}
+          onComplete={() => {
+            setPreviewMerfolkActive(false);
+            setPreviewMerfolkScale(undefined);
+            setStudioEmote('idle');
+          }}
+          onSkip={() => {
+            setPreviewMerfolkActive(false);
+            setPreviewMerfolkScale(undefined);
             setStudioEmote('idle');
           }}
         />

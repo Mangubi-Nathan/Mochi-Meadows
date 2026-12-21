@@ -24,6 +24,8 @@ interface MochiStudioPreview3DProps {
   presetTrigger: number;
   forceShowWings?: boolean;
   wingRevealScale?: number;
+  forceShowMerfolk?: boolean;
+  merfolkRevealScale?: number;
   className?: string;
 }
 
@@ -180,6 +182,8 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
   presetTrigger,
   forceShowWings = false,
   wingRevealScale,
+  forceShowMerfolk = false,
+  merfolkRevealScale,
   className = '',
 }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -188,6 +192,8 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
   const moodRef = useRef(lightingMood);
   const forceWingsRef = useRef(forceShowWings);
   const wingRevealRef = useRef<number | undefined>(wingRevealScale);
+  const forceMerfolkRef = useRef(forceShowMerfolk);
+  const merfolkRevealRef = useRef<number | undefined>(merfolkRevealScale);
   const camTargetRef = useRef({ ...PRESET_ANGLES[cameraPreset] });
   const isDraggingRef = useRef(false);
 
@@ -196,6 +202,8 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
   moodRef.current = lightingMood;
   forceWingsRef.current = forceShowWings;
   wingRevealRef.current = wingRevealScale;
+  forceMerfolkRef.current = forceShowMerfolk;
+  merfolkRevealRef.current = merfolkRevealScale;
 
   useEffect(() => {
     camTargetRef.current = { ...PRESET_ANGLES[cameraPreset] };
@@ -637,6 +645,9 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
         emoteAnim: curEmote,
         forceShowWings: forceWingsRef.current,
         wingRevealScale: wingRevealRef.current,
+        forceShowMerfolk: forceMerfolkRef.current,
+        merfolkRevealScale: merfolkRevealRef.current,
+        merfolkStudioPreview: forceMerfolkRef.current,
       });
 
       const compId = curLook.companion ?? 'gloom';

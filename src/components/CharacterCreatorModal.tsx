@@ -24,6 +24,13 @@ import {
   WING_SHAPE_OPTIONS,
   WING_COLOR_SWATCHES,
   getWingStyleDef,
+  MERFOLK_TAIL_STYLES,
+  MERFOLK_TAIL_SHAPES,
+  MERFOLK_OUTFIT_OPTIONS,
+  MERFOLK_COLOR_SWATCHES,
+  getMerfolkTailStyleDef,
+  getMerfolkOutfitDef,
+  resolveMerfolkForm,
   OutfitCategory,
   PieceStyle,
 } from '../game/constants';
@@ -43,7 +50,7 @@ interface CharacterCreatorModalProps {
   onBackToTitle: () => void;
 }
 
-type CreatorTab = 'identity' | 'face_hair' | 'outfit' | 'wings_pet';
+type CreatorTab = 'identity' | 'face_hair' | 'outfit' | 'wings_pet' | 'sea';
 
 const STARTER_NAMES = [
   'Mochi',
@@ -112,6 +119,7 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
   const [cameraPreset, setCameraPreset] = useState<StudioCameraPreset>('three_quarter');
   const [presetTrigger, setPresetTrigger] = useState(0);
   const [showWings, setShowWings] = useState(false);
+  const [showMerfolk, setShowMerfolk] = useState(false);
 
   const applyPatch = (patch: Partial<PlayerLook>) => {
     audio.noteSpeech?.(70);
@@ -129,14 +137,18 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
     if (tab === 'face_hair') {
       focusCamera('face');
       setShowWings(false);
+      setShowMerfolk(false);
     } else if (tab === 'wings_pet') {
       setShowWings(true);
+      setShowMerfolk(false);
       focusCamera('back');
-    } else if (tab === 'outfit') {
+    } else if (tab === 'sea') {
       setShowWings(false);
+      setShowMerfolk(true);
       focusCamera('three_quarter');
     } else {
       setShowWings(false);
+      setShowMerfolk(false);
       focusCamera('three_quarter');
     }
   };
@@ -250,6 +262,7 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
             cameraPreset={cameraPreset}
             presetTrigger={presetTrigger}
             forceShowWings={showWings}
+            forceShowMerfolk={showMerfolk}
             className="w-full h-full"
           />
 
@@ -419,7 +432,7 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
 
             {/* Category Tabs */}
             <div
-              className="mt-3 grid grid-cols-4 gap-1 p-1 rounded-xl border border-[var(--bd)]/55"
+              className="mt-3 grid grid-cols-5 gap-1 p-1 rounded-xl border border-[var(--bd)]/55"
               style={{ background: 'var(--season-well-bg)' }}
               role="tablist"
               aria-label="Character customization categories"
@@ -427,9 +440,10 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
               {(
                 [
                   ['identity', 'Identity'],
-                  ['face_hair', 'Face & Hair'],
+                  ['face_hair', 'Face'],
                   ['outfit', 'Outfit'],
-                  ['wings_pet', 'Wings & Pet'],
+                  ['wings_pet', 'Wings'],
+                  ['sea', 'Sea'],
                 ] as [CreatorTab, string][]
               ).map(([tabId, label]) => (
                 <button
@@ -1079,8 +1093,166 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
               </>
             )}
 
+            {activeTab === 'sea' && (() => {
+              const curForm = resolveMerfolkForm(look);
+              const curStyle = getMerfolkTailStyleDef(look.merfolkTailStyle);
+              const curOutfit = getMerfolkOutfitDef(look.merfolkOutfit, curForm);
+              return (
+                <>
+                  <section>
+                    <h2 className="text-sm font-semibold mb-2">Underwater Form</h2>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          ['auto', `Auto (${curForm === 'male' ? 'Merman' : 'Mermaid'})`],
+                          ['female', 'Mermaid'],
+                          ['male', 'Merman'],
+                        ] as const
+                      ).map(([id, label]) => {
+                        const active = (look.merfolkGender || 'auto') === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => applyPatch({ merfolkGender: id })}
+                            className={`px-2.5 py-2 min-h-[40px] rounded-lg text-xs font-semibold border transition-colors cursor-pointer truncate ${
+                              active ? 'border-[#38bdf8] bg-[#0284c7]/20' : 'border-[var(--bd)]/65 hover:border-[var(--bd)]'
+                            }`}
+                            style={active ? { color: 'var(--fg)' } : { background: 'var(--season-card-bg)', color: 'var(--fg)' }}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+
+                  <section className="pt-4 border-t border-[var(--bd)]/45">
+                    <h2 className="text-sm font-semibold mb-2">Tail Style</h2>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                      {MERFOLK_TAIL_STYLES.map((st) => {
+                        const active = curStyle.id === st.id;
+                        return (
+                          <button
+                            key={st.id}
+                            type="button"
+                            onClick={() =>
+                              applyPatch({
+                                merfolkTailStyle: st.id,
+                                merfolkTailCol1: st.defaultCol1,
+                                merfolkTailCol2: st.defaultCol2,
+                                merfolkGlowCol: st.defaultGlow,
+                                merfolkIridescent: st.defaultIridescent,
+                              })
+                            }
+                            className={`px-2.5 py-2 min-h-[40px] rounded-lg text-left text-xs font-semibold border transition-colors cursor-pointer truncate ${
+                              active ? 'border-[#38bdf8] bg-[#0284c7]/20' : 'border-[var(--bd)]/65 hover:border-[var(--bd)]'
+                            }`}
+                            style={active ? { color: 'var(--fg)' } : { background: 'var(--season-card-bg)', color: 'var(--fg)' }}
+                          >
+                            {st.icon} {st.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+
+                  <section className="pt-4 border-t border-[var(--bd)]/45">
+                    <h2 className="text-sm font-semibold mb-2">Fin Shape</h2>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                      {MERFOLK_TAIL_SHAPES.map((sh) => {
+                        const active = (look.merfolkTailShape || 'classic') === sh.id;
+                        return (
+                          <button
+                            key={sh.id}
+                            type="button"
+                            onClick={() => applyPatch({ merfolkTailShape: sh.id })}
+                            className={`px-2.5 py-2 min-h-[40px] rounded-lg text-xs font-semibold border transition-colors cursor-pointer truncate ${
+                              active ? 'border-[#38bdf8] bg-[#0284c7]/20' : 'border-[var(--bd)]/65 hover:border-[var(--bd)]'
+                            }`}
+                            style={active ? { color: 'var(--fg)' } : { background: 'var(--season-card-bg)', color: 'var(--fg)' }}
+                          >
+                            {sh.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+
+                  <section className="pt-4 border-t border-[var(--bd)]/45 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <h2 className="text-sm font-semibold mb-2">Scale Color</h2>
+                      <div className="flex flex-wrap gap-1.5">
+                        {MERFOLK_COLOR_SWATCHES.slice(0, 12).map((hex) => (
+                          <button
+                            key={hex}
+                            type="button"
+                            aria-label={`Tail color ${hex}`}
+                            onClick={() => applyPatch({ merfolkTailCol1: hex })}
+                            className={`w-7 h-7 rounded-lg border-2 transition-transform cursor-pointer ${
+                              (look.merfolkTailCol1 || curStyle.defaultCol1).toLowerCase() === hex.toLowerCase()
+                                ? 'border-[#38bdf8] scale-110'
+                                : 'border-black/15 hover:scale-105'
+                            }`}
+                            style={{ backgroundColor: hex }}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <h2 className="text-sm font-semibold mb-2">Fin Tip Color</h2>
+                      <div className="flex flex-wrap gap-1.5">
+                        {MERFOLK_COLOR_SWATCHES.slice(0, 12).map((hex) => (
+                          <button
+                            key={hex}
+                            type="button"
+                            aria-label={`Fin tip ${hex}`}
+                            onClick={() => applyPatch({ merfolkTailCol2: hex })}
+                            className={`w-7 h-7 rounded-lg border-2 transition-transform cursor-pointer ${
+                              (look.merfolkTailCol2 || curStyle.defaultCol2).toLowerCase() === hex.toLowerCase()
+                                ? 'border-[#38bdf8] scale-110'
+                                : 'border-black/15 hover:scale-105'
+                            }`}
+                            style={{ backgroundColor: hex }}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  </section>
+
+                  <section className="pt-4 border-t border-[var(--bd)]/45">
+                    <h2 className="text-sm font-semibold mb-2">Underwater Outfit</h2>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                      {MERFOLK_OUTFIT_OPTIONS.map((o) => {
+                        const active = curOutfit.id === o.id;
+                        return (
+                          <button
+                            key={o.id}
+                            type="button"
+                            onClick={() =>
+                              applyPatch({
+                                merfolkOutfit: o.id,
+                                merfolkOutfitCol1: o.defaultCol1,
+                                merfolkOutfitCol2: o.defaultCol2,
+                              })
+                            }
+                            className={`px-2.5 py-2 min-h-[40px] rounded-lg text-left text-xs font-semibold border transition-colors cursor-pointer truncate ${
+                              active ? 'border-[#38bdf8] bg-[#0284c7]/20' : 'border-[var(--bd)]/65 hover:border-[var(--bd)]'
+                            }`}
+                            style={active ? { color: 'var(--fg)' } : { background: 'var(--season-card-bg)', color: 'var(--fg)' }}
+                          >
+                            {o.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                </>
+              );
+            })()}
+
             <p className="pt-2 text-[11.5px]" style={{ color: 'var(--fg-muted)' }}>
-              You can change outfits, makeup, accessories, wings, and companions anytime later from your Wardrobe.
+              You can change outfits, makeup, accessories, wings, tails, and companions anytime later from your Wardrobe.
             </p>
           </div>
 

@@ -17,7 +17,14 @@ import {
   isMaleHumanSpecies,
   isFemaleHumanSpecies,
   getWingStyleDef,
+  resolveMerfolkForm,
 } from './constants';
+import {
+  MerfolkRigParts,
+  createMerfolkRigParts,
+  disposeMerfolkRigParts,
+  updateMerfolkRigParts,
+} from './merfolkModel3D';
 import {
   CoatFinishKind,
   CompanionTexKind,
@@ -95,6 +102,9 @@ export interface MochiActorOptions {
   isFlying?: boolean; // explicit sky/wing flight state
   forceShowWings?: boolean; // force wing visibility (e.g. Wardrobe Wings tab / transform)
   wingRevealScale?: number; // 0..1.25 scale override during wing transformation reveal
+  forceShowMerfolk?: boolean; // force merfolk tail/outfit preview (Wardrobe / Creator)
+  merfolkRevealScale?: number; // 0..1.25 scale override during dive transformation
+  merfolkStudioPreview?: boolean; // graceful upright S-curve resting above studio plinth
   lowDetail?: boolean; // light CPU mode for distant/ghost actors
 }
 
@@ -711,6 +721,7 @@ export interface MochiRig {
   flightWingAccentMat?: THREE.MeshStandardMaterial;
   flightWingGlowMat?: THREE.MeshStandardMaterial;
   lastWingKey?: string;
+  merfolk?: MerfolkRigParts;
   fishingRodGroup?: THREE.Group;
   fishingRodBasePivot?: THREE.Group;
   fishingRodMidPivot?: THREE.Group;
@@ -809,6 +820,7 @@ export function disposeMochiRig(rig: MochiRig): void {
     ...rig.auraOrbs.map((o) => o.material as THREE.Material),
   ];
   for (const m of mats) m?.dispose();
+  disposeMerfolkRigParts(rig.merfolk);
 }
 
 export function createMochiRig(): MochiRig {
@@ -1491,6 +1503,13 @@ export function createMochiRig(): MochiRig {
   flightWingsGroup.add(flightWingR);
   spinePivot.add(flightWingsGroup);
 
+  // Articulated 3D Mermaid / Merman Tail & Underwater Outfits (shown when diving or previewing)
+  const merfolk = createMerfolkRigParts();
+  bodyPivot.add(merfolk.tailRoot);
+  spinePivot.add(merfolk.outfitGroup);
+  leftElbowPivot.add(merfolk.bracerL);
+  rightElbowPivot.add(merfolk.bracerR);
+
   // Segmented 3D Fishing Rod (hidden unless fishing pose active)
   const fishingRodGroup = new THREE.Group();
   fishingRodGroup.position.set(0.11, -0.24, 0.26);
@@ -1712,6 +1731,7 @@ export function createMochiRig(): MochiRig {
     earGroup,
     outfitGroup,
     outfitLowerGroup,
+    merfolk,
     hairGroup,
     hairAccGroup,
     eyewearGroup,
@@ -8717,6 +8737,44 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
 
       rig.flightWingL.rotation.set(0.12 + swoopFold * 0.28, wingSweepY, wingDihedralZ);
       rig.flightWingR.rotation.set(0.12 + swoopFold * 0.28, -wingSweepY, -wingDihedralZ);
+    }
+  }
+
+  // Articulated 3D Mermaid / Merman transformation swap (hides legs & land outfits cleanly)
+  if (rig.merfolk) {
+    const showMerfolk =
+      Boolean(opts.forceShowMerfolk) ||
+      (isDiving && !isHousePoseMode) ||
+      (opts.merfolkRevealScale !== undefined && opts.merfolkRevealScale > 0.02);
+    rig.leftLegPivot.visible = !showMerfolk;
+    rig.rightLegPivot.visible = !showMerfolk;
+    rig.leftShoeGroup.visible = !showMerfolk;
+    rig.rightShoeGroup.visible = !showMerfolk;
+    rig.tailGroup.visible = !showMerfolk;
+    rig.outfitLowerGroup.visible = !showMerfolk;
+    rig.outfitGroup.visible = !showMerfolk;
+
+    const liftOffset = updateMerfolkRigParts(rig.merfolk, {
+      visible: showMerfolk,
+      styleId: look.merfolkTailStyle,
+      shapeId: look.merfolkTailShape,
+      outfitId: look.merfolkOutfit,
+      form: resolveMerfolkForm(look),
+      tailCol1: look.merfolkTailCol1,
+      tailCol2: look.merfolkTailCol2,
+      glowCol: look.merfolkGlowCol,
+      iridescent: look.merfolkIridescent,
+      outfitCol1: look.merfolkOutfitCol1,
+      outfitCol2: look.merfolkOutfitCol2,
+      hipBaseY: rig.hipBaseY,
+      hipWidthScale: rig.hipWidthScale,
+      time,
+      isMoving: isMoving || emoteAnim === 'walk',
+      studioPreview: Boolean(opts.merfolkStudioPreview),
+      revealScale: opts.merfolkRevealScale,
+    });
+    if (showMerfolk && liftOffset > 0 && !isHousePoseMode) {
+      rig.bodyPivot.position.y += liftOffset;
     }
   }
 
