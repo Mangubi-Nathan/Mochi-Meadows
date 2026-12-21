@@ -314,6 +314,7 @@ class AudioManager {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private warmthFilter: BiquadFilterNode | null = null;
+  private underwaterFilter: BiquadFilterNode | null = null;
   private fxGain: GainNode | null = null;
   private dryBus: GainNode | null = null;
   private delayGain: GainNode | null = null;
@@ -321,6 +322,7 @@ class AudioManager {
   private delayL: DelayNode | null = null;
   private delayR: DelayNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private isUnderwaterAudio: boolean = false;
   private livePanL: StereoPannerNode | undefined;
   private livePanR: StereoPannerNode | undefined;
   private livePanWideL: StereoPannerNode | undefined;
@@ -577,10 +579,17 @@ class AudioManager {
     airFilter.frequency.value = 6400;
     airFilter.gain.value = compactLiveMode ? 0.9 : 1.9;
 
+    // Smooth submerged underwater low-pass filter (transparent at 20 kHz when on land)
+    const underwaterFilter = ctx.createBiquadFilter();
+    underwaterFilter.type = 'lowpass';
+    underwaterFilter.frequency.value = 20000;
+    underwaterFilter.Q.value = 0.72;
+
     if (compactLiveMode) {
       // Lightweight high-headroom chain for phones & tablets (avoids saturator/convolver CPU spikes)
       warmthFilter.connect(airFilter);
-      airFilter.connect(compressor);
+      airFilter.connect(underwaterFilter);
+      underwaterFilter.connect(compressor);
       compressor.connect(safetyLimiter);
       safetyLimiter.connect(masterGain);
       masterGain.connect(destination);
@@ -597,7 +606,8 @@ class AudioManager {
 
       warmthFilter.connect(midBodyFilter);
       midBodyFilter.connect(airFilter);
-      airFilter.connect(saturator);
+      airFilter.connect(underwaterFilter);
+      underwaterFilter.connect(saturator);
       saturator.connect(compressor);
       compressor.connect(safetyLimiter);
       safetyLimiter.connect(masterGain);
@@ -669,6 +679,7 @@ class AudioManager {
     return {
       masterGain,
       warmthFilter,
+      underwaterFilter,
       fxGain,
       dryBus,
       delayGain,
@@ -791,6 +802,7 @@ class AudioManager {
     );
     this.masterGain = chain.masterGain;
     this.warmthFilter = chain.warmthFilter;
+    this.underwaterFilter = chain.underwaterFilter;
     this.fxGain = chain.fxGain;
     this.dryBus = chain.dryBus;
     this.delayGain = chain.delayGain;
@@ -3304,6 +3316,232 @@ class AudioManager {
     if (!nodes) return;
     this.lastSpeechAtMs = nowMs;
     this.feltPianoWith(nodes, midi, nodes.ctx.currentTime + 0.006, 0.14, 0.04);
+  }
+
+  /**
+   * Smoothly sweeps master audio between open air (20 kHz) and warm submerged acoustics (~1.05 kHz).
+   */
+  public setUnderwaterAudio(submerged: boolean, rampSec: number = 0.7) {
+    if (this.isUnderwaterAudio === submerged && this.underwaterFilter) return;
+    this.isUnderwaterAudio = submerged;
+    if (!this.ctx || !this.underwaterFilter || (this.ctx.state as string) === 'closed') return;
+    const now = this.ctx.currentTime;
+    const tau = Math.max(0.08, rampSec * 0.34);
+    try {
+      this.underwaterFilter.frequency.cancelScheduledValues(now);
+      this.underwaterFilter.frequency.setTargetAtTime(submerged ? 1050 : 20000, now, tau);
+      this.underwaterFilter.Q.cancelScheduledValues(now);
+      this.underwaterFilter.Q.setTargetAtTime(submerged ? 1.15 : 0.72, now, tau);
+      if (this.reverbGain) {
+        const baseRev = this.isCompactDevice ? 0.32 : 0.44;
+        this.reverbGain.gain.setTargetAtTime(submerged ? baseRev * 1.4 : baseRev, now, tau * 1.1);
+      }
+    } catch {
+      // ignore closed context scheduling
+    }
+  }
+
+  private playBubblePop(
+    ctx: BaseAudioContext,
+    dest: AudioNode,
+    startTime: number,
+    startHz: number,
+    endHz: number,
+    dur: number,
+    gainPeak: number
+  ) {
+    try {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(Math.max(80, startHz), startTime);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(120, endHz), startTime + dur);
+      g.gain.setValueAtTime(0.0001, startTime);
+      g.gain.linearRampToValueAtTime(gainPeak, startTime + dur * 0.22);
+      g.gain.exponentialRampToValueAtTime(0.0001, startTime + dur);
+      osc.connect(g);
+      g.connect(dest);
+      osc.start(startTime);
+      osc.stop(startTime + dur + 0.02);
+    } catch {
+      // ignore
+    }
+  }
+
+  /**
+   * Shimmering oceanic harp/bell + buoyant bubble tones synchronized to merfolk transformation phases.
+   */
+  public playMerfolkBeat(phase: 'bubbles' | 'closeup' | 'currents' | 'spin' | 'tail' | 'pose') {
+    this.init();
+    const nodes = this.getRunningLiveNodes();
+    if (!nodes) return;
+    const { ctx, dryBus, fxGain } = nodes;
+    const now = ctx.currentTime + 0.008;
+
+    if (phase === 'bubbles') {
+      // Gentle underwater surge whoosh + soft rising bubbles
+      this.playBubblePop(ctx, dryBus, now, 280, 740, 0.12, 0.055);
+      this.playBubblePop(ctx, dryBus, now + 0.09, 360, 920, 0.11, 0.048);
+      this.playBubblePop(ctx, dryBus, now + 0.19, 440, 1080, 0.1, 0.04);
+      this.harpWith(nodes, 64, now, 0.9, 0.06);
+      this.harpWith(nodes, 68, now + 0.09, 0.9, 0.055);
+    } else if (phase === 'closeup') {
+      this.bellWith(nodes, 76, now, 0.95, 0.065);
+      this.harpWith(nodes, 71, now + 0.05, 0.9, 0.055);
+      this.playBubblePop(ctx, dryBus, now + 0.14, 520, 1220, 0.1, 0.036);
+    } else if (phase === 'currents') {
+      // Flowing ascending Lydian water arpeggio
+      [68, 71, 75, 78, 83].forEach((m, i) => {
+        this.harpWith(nodes, m, now + i * 0.075, 1.05, 0.062);
+      });
+      this.playBubblePop(ctx, dryBus, now + 0.08, 340, 860, 0.13, 0.04);
+      this.playBubblePop(ctx, dryBus, now + 0.24, 480, 1180, 0.11, 0.038);
+      // Soft swirling water ribbon noise sweep
+      if (this.noiseBuffer) {
+        const src = ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.Q.value = 1.6;
+        bp.frequency.setValueAtTime(420, now);
+        bp.frequency.exponentialRampToValueAtTime(1650, now + 0.55);
+        const ng = ctx.createGain();
+        ng.gain.setValueAtTime(0.0001, now);
+        ng.gain.linearRampToValueAtTime(0.055, now + 0.24);
+        ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.62);
+        src.connect(bp);
+        bp.connect(ng);
+        ng.connect(fxGain);
+        src.start(now);
+        src.stop(now + 0.65);
+      }
+    } else if (phase === 'spin') {
+      [75, 78, 80, 83, 87].forEach((m, i) => {
+        this.bellWith(nodes, m, now + i * 0.058, 0.88, 0.052);
+      });
+      this.playBubblePop(ctx, dryBus, now + 0.04, 420, 1080, 0.1, 0.042);
+      this.playBubblePop(ctx, dryBus, now + 0.16, 560, 1340, 0.09, 0.038);
+    } else if (phase === 'tail') {
+      // Luminous tail-reveal chord burst
+      [64, 71, 76, 80, 83, 88].forEach((m, i) => {
+        this.bellWith(nodes, m, now + i * 0.042, 1.45, 0.075);
+        this.harpWith(nodes, m - 12, now + i * 0.042, 1.2, 0.055);
+      });
+      [0.02, 0.1, 0.17, 0.25].forEach((dt, i) => {
+        this.playBubblePop(ctx, dryBus, now + dt, 340 + i * 110, 920 + i * 180, 0.12, 0.045);
+      });
+    } else if (phase === 'pose') {
+      this.bellWith(nodes, 88, now, 1.35, 0.075);
+      this.harpWith(nodes, 76, now + 0.04, 1.15, 0.06);
+      this.playBubblePop(ctx, dryBus, now + 0.08, 480, 1180, 0.12, 0.04);
+    }
+  }
+
+  /**
+   * Deep watery plunge transition when diving beneath the ocean surface.
+   */
+  public playMerfolkPlunge() {
+    this.init();
+    const nodes = this.getRunningLiveNodes();
+    if (!nodes) return;
+    const { ctx, dryBus, fxGain } = nodes;
+    const now = ctx.currentTime + 0.008;
+
+    // 1. Sub-bass plunge drop
+    try {
+      const sub = ctx.createOscillator();
+      const sg = ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(145, now);
+      sub.frequency.exponentialRampToValueAtTime(52, now + 0.72);
+      sg.gain.setValueAtTime(0.0001, now);
+      sg.gain.linearRampToValueAtTime(0.16, now + 0.05);
+      sg.gain.exponentialRampToValueAtTime(0.0001, now + 0.8);
+      sub.connect(sg);
+      sg.connect(dryBus);
+      sub.start(now);
+      sub.stop(now + 0.84);
+    } catch {
+      // ignore
+    }
+
+    // 2. Filtered water splash plunging downward
+    if (this.noiseBuffer) {
+      try {
+        const src = ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.Q.value = 1.4;
+        lp.frequency.setValueAtTime(2100, now);
+        lp.frequency.exponentialRampToValueAtTime(260, now + 0.92);
+        const ng = ctx.createGain();
+        ng.gain.setValueAtTime(0.0001, now);
+        ng.gain.linearRampToValueAtTime(0.14, now + 0.04);
+        ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.98);
+        src.connect(lp);
+        lp.connect(ng);
+        ng.connect(fxGain);
+        src.start(now);
+        src.stop(now + 1.02);
+      } catch {
+        // ignore
+      }
+    }
+
+    // 3. Buoyant trailing bubble cascade
+    const offsets = [0.06, 0.14, 0.23, 0.34, 0.46, 0.59];
+    offsets.forEach((dt, i) => {
+      const f0 = 240 + (i % 3) * 95 + i * 28;
+      this.playBubblePop(ctx, dryBus, now + dt, f0, f0 * 2.55, 0.11 + (i % 2) * 0.03, 0.046 - i * 0.004);
+    });
+
+    // 4. Dreamy ocean shimmer chord
+    [64, 68, 71, 76].forEach((m, i) => {
+      this.harpWith(nodes, m, now + 0.12 + i * 0.075, 1.35, 0.058);
+    });
+  }
+
+  /**
+   * Airy upward water breach transition when surfacing back into open sky.
+   */
+  public playMerfolkSurfaceBreach() {
+    this.init();
+    const nodes = this.getRunningLiveNodes();
+    if (!nodes) return;
+    const { ctx, dryBus, fxGain } = nodes;
+    const now = ctx.currentTime + 0.008;
+
+    if (this.noiseBuffer) {
+      try {
+        const src = ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.Q.value = 1.0;
+        lp.frequency.setValueAtTime(320, now);
+        lp.frequency.exponentialRampToValueAtTime(3800, now + 0.58);
+        const ng = ctx.createGain();
+        ng.gain.setValueAtTime(0.0001, now);
+        ng.gain.linearRampToValueAtTime(0.11, now + 0.22);
+        ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.72);
+        src.connect(lp);
+        lp.connect(ng);
+        ng.connect(fxGain);
+        src.start(now);
+        src.stop(now + 0.76);
+      } catch {
+        // ignore
+      }
+    }
+
+    [0.05, 0.16, 0.29].forEach((dt, i) => {
+      this.playBubblePop(ctx, dryBus, now + dt, 420 + i * 140, 1100 + i * 240, 0.1, 0.042);
+    });
+
+    [71, 76, 80, 83].forEach((m, i) => {
+      this.bellWith(nodes, m, now + 0.18 + i * 0.06, 1.0, 0.055);
+    });
   }
 
   public castSpell(spellId: string) {

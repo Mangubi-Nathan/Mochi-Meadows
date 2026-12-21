@@ -3687,7 +3687,8 @@ export default function App() {
         trailTick: 0,
         onLandTrigger,
       };
-      audio.pop();
+      audio.playMerfolkPlunge();
+      audio.setUnderwaterAudio(true, 0.9);
       spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y + 4, m: 0.65, r: 64, c: '#8cebff' });
     } else {
       const target = findNearestSafeWorldPoint(0, W.player.x, W.player.y, false);
@@ -3713,7 +3714,8 @@ export default function App() {
         trailTick: 0,
         onLandTrigger,
       };
-      audio.pop();
+      audio.playMerfolkSurfaceBreach();
+      audio.setUnderwaterAudio(false, 0.85);
       spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y + 4, m: 0.55, r: 58, c: '#a8f0ff' });
     }
   };
@@ -8812,6 +8814,13 @@ export default function App() {
           biomeId: audioBiome,
           seasonId: liveSeason,
         });
+        const shouldSubmerge =
+          Boolean(W.player.dive) ||
+          W.player.realmTransition?.kind === 'dive_down' ||
+          Boolean(merfolkTransformStateRef.current);
+        if (!W.player.realmTransition || W.player.realmTransition.kind === 'dive_down') {
+          audio.setUnderwaterAudio(shouldSubmerge, shouldSubmerge ? 0.85 : 0.75);
+        }
       }
 
       // 1. Player Movement & Input handling (freeze cleanly when modal or cutscene is open)

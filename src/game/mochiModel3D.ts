@@ -1505,7 +1505,8 @@ export function createMochiRig(): MochiRig {
 
   // Articulated 3D Mermaid / Merman Tail & Underwater Outfits (shown when diving or previewing)
   const merfolk = createMerfolkRigParts();
-  bodyPivot.add(merfolk.tailRoot);
+  // Parent tailRoot directly to spinePivot so waist belt & upper tail stay seamlessly locked on swim pitch/yaw
+  spinePivot.add(merfolk.tailRoot);
   spinePivot.add(merfolk.outfitGroup);
   leftElbowPivot.add(merfolk.bracerL);
   rightElbowPivot.add(merfolk.bracerR);
@@ -4838,7 +4839,8 @@ function rebuildNeckAccParts(
   neckAccId: string,
   sp: string,
   torsoLenScale = 1,
-  limbThickScale = 1
+  limbThickScale = 1,
+  torsoScale: [number, number, number] = [0.8, 1.02, 0.75]
 ): void {
   clearGroup(rig.neckAccGroup);
   if (!neckAccId || neckAccId === 'none') return;
@@ -4846,25 +4848,36 @@ function rebuildNeckAccParts(
   const isSlime = sp === 'slime';
   const isHuman = isHumanSpecies(sp);
   const isFemaleHuman = isFemaleHumanSpecies(sp);
-  const yNeck = isSlime
-    ? 0.445
-    : (isHuman ? (isFemaleHuman ? 0.43 : 0.45) : 0.375) * torsoLenScale;
-  const rScale = isSlime
-    ? 1.15
-    : (isHuman ? (isFemaleHuman ? 0.52 : 0.6) : 0.62) * (0.9 + limbThickScale * 0.1);
+  const [tsx, tsy, tsz] = torsoScale;
+  const torsoCenterY = isSlime ? 0.38 : 0.16 * torsoLenScale;
+  // Exact sculpted neck base (y_local = 0.258 human / 0.242 animal) and upper sternum (y_local = 0.195)
+  const neckYLocal = isSlime ? 0.18 : isHuman ? 0.254 : 0.238;
+  const neckBaseR = isSlime
+    ? 0.195
+    : isHuman
+    ? isFemaleHuman
+      ? 0.112
+      : 0.142
+    : 0.165;
+  const yNeck = torsoCenterY + neckYLocal * tsy;
+  const neckRX = neckBaseR * tsx + (isSlime ? 0.01 : 0.008);
+  const neckRZ = neckBaseR * tsz + (isSlime ? 0.01 : 0.008);
+  const scaleX = neckRX / 0.215;
+  const scaleZ = neckRZ / 0.215;
   const matJ = rig.jewelryMat;
+  void limbThickScale;
 
   if (neckAccId === 'pearl_necklace') {
-    const count = 11;
+    const count = 13;
     for (let i = 0; i < count; i++) {
-      const a = -1.25 + (i / (count - 1)) * 2.5;
+      const a = -1.75 + (i / (count - 1)) * 3.5;
       const bead = new THREE.Mesh(GEO.pearlBead, STATIC_MAT.white);
       bead.position.set(
-        Math.sin(a) * (isSlime ? 0.24 : 0.145 * (rScale / 0.62)),
-        yNeck - Math.cos(a) * (isSlime ? 0.03 : 0.02),
-        Math.cos(a) * (isSlime ? 0.23 : 0.14 * (rScale / 0.62)) + 0.025
+        Math.sin(a) * (neckRX + 0.005),
+        yNeck - Math.cos(a) * (isSlime ? 0.022 : 0.018),
+        Math.cos(a) * (neckRZ + 0.006)
       );
-      bead.scale.setScalar(isSlime ? 0.88 : 0.65);
+      bead.scale.setScalar(isSlime ? 0.72 : 0.44);
       rig.neckAccGroup.add(bead);
     }
   } else if (neckAccId === 'ribbon_choker' || neckAccId === 'gold_chain') {
@@ -4872,31 +4885,39 @@ function rebuildNeckAccParts(
       GEO.chokerBand,
       neckAccId === 'gold_chain' ? STATIC_MAT.frameGold : matJ
     );
-    band.position.set(0, yNeck, 0.012);
-    band.rotation.x = Math.PI / 2 + 0.1;
-    band.scale.set(rScale, rScale, (neckAccId === 'gold_chain' ? 1.25 : 0.9) * (isSlime ? 1 : 0.72));
+    band.position.set(0, yNeck, 0.003);
+    band.rotation.x = Math.PI / 2 + 0.08;
+    band.scale.set(scaleX, scaleZ, neckAccId === 'gold_chain' ? 0.56 : 0.72);
     rig.neckAccGroup.add(band);
 
     const clasp = new THREE.Mesh(
       neckAccId === 'gold_chain' ? GEO.pearlBead : GEO.gemFacet,
       neckAccId === 'gold_chain' ? STATIC_MAT.frameGold : STATIC_MAT.white
     );
-    clasp.position.set(0, yNeck - 0.032, isSlime ? 0.255 : 0.155 * (rScale / 0.62));
-    clasp.scale.setScalar(isSlime ? 0.62 : 0.48);
+    clasp.position.set(0, yNeck - 0.016, neckRZ + 0.012);
+    clasp.scale.setScalar(isSlime ? 0.56 : 0.36);
     rig.neckAccGroup.add(clasp);
   } else if (neckAccId === 'gem_pendant' || neckAccId === 'heart_locket') {
     const chain = new THREE.Mesh(GEO.chokerBand, STATIC_MAT.frameGold);
-    chain.position.set(0, yNeck + 0.004, 0.012);
+    chain.position.set(0, yNeck + 0.002, 0.003);
     chain.rotation.x = Math.PI / 2 + 0.14;
-    chain.scale.set(rScale, rScale, 0.52);
+    chain.scale.set(scaleX, scaleZ, 0.44);
     rig.neckAccGroup.add(chain);
 
+    const charmYLocal = isSlime ? 0.12 : 0.192;
+    const charmR = isSlime
+      ? 0.21
+      : isHuman
+      ? isFemaleHuman
+        ? 0.206
+        : 0.248
+      : 0.228;
     const charm = new THREE.Mesh(
       neckAccId === 'heart_locket' ? GEO.heartLens : GEO.gemFacet,
       matJ
     );
-    charm.position.set(0, yNeck - 0.054, isSlime ? 0.285 : 0.17 * (rScale / 0.62));
-    charm.scale.setScalar((neckAccId === 'heart_locket' ? 0.52 : 0.72) * (isSlime ? 1 : 0.76));
+    charm.position.set(0, torsoCenterY + charmYLocal * tsy, charmR * tsz + 0.016);
+    charm.scale.setScalar((neckAccId === 'heart_locket' ? 0.42 : 0.5) * (isSlime ? 1 : 0.78));
     rig.neckAccGroup.add(charm);
   }
 }
@@ -6681,10 +6702,10 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     rebuildHairAccParts(rig, hairAccId, sp, hatKey);
   }
 
-  const neckAccKey = `${neckAccId}|${sp}|${bodyType}`;
+  const neckAccKey = `${neckAccId}|${sp}|${bodyType}|${rig.torsoBaseScale[0].toFixed(2)}_${rig.torsoBaseScale[1].toFixed(2)}_${rig.torsoBaseScale[2].toFixed(2)}`;
   if (rig.lastNeckAccKey !== neckAccKey) {
     rig.lastNeckAccKey = neckAccKey;
-    rebuildNeckAccParts(rig, neckAccId, sp, rig.torsoLenScale, rig.limbThickScale);
+    rebuildNeckAccParts(rig, neckAccId, sp, rig.torsoLenScale, rig.limbThickScale, rig.torsoBaseScale);
   }
 
   const hairKey = `${hairId}|${sp}|${hatKey}`;
@@ -8753,6 +8774,24 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     rig.tailGroup.visible = !showMerfolk;
     rig.outfitLowerGroup.visible = !showMerfolk;
     rig.outfitGroup.visible = !showMerfolk;
+    rig.leftSleeveGroup.visible = !showMerfolk;
+    rig.rightSleeveGroup.visible = !showMerfolk;
+    rig.leftForearmSleeveGroup.visible = !showMerfolk;
+    rig.rightForearmSleeveGroup.visible = !showMerfolk;
+    // Sync neckAccGroup breathing/chonk with torso so collars & necklaces never clip underwater or on land
+    rig.neckAccGroup.scale.set(chonk * (1 + breath), 1, chonk * (1 + breath * 1.15));
+    // Hide animal belly tuft when wearing full-bodice underwater outfits
+    const merfolkOutfitId = look.merfolkOutfit || 'auto';
+    const hidesBellyUnderwater =
+      showMerfolk &&
+      (merfolkOutfitId === 'coral_wrap' ||
+        merfolkOutfitId === 'kelp_tunic' ||
+        merfolkOutfitId === 'bubble_silk' ||
+        merfolkOutfitId === 'golden_regalia' ||
+        merfolkOutfitId === 'abyssal_armor');
+    if (hidesBellyUnderwater) {
+      rig.bellyMesh.visible = false;
+    }
 
     const liftOffset = updateMerfolkRigParts(rig.merfolk, {
       visible: showMerfolk,
@@ -8768,6 +8807,13 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
       outfitCol2: look.merfolkOutfitCol2,
       hipBaseY: rig.hipBaseY,
       hipWidthScale: rig.hipWidthScale,
+      torsoCenterY: rig.torsoMesh.position.y,
+      torsoScale: rig.torsoBaseScale,
+      armScale: rig.armBaseScale,
+      breathX: chonk * (1 + breath),
+      breathZ: chonk * (1 + breath * 1.15),
+      isHuman,
+      isSlime,
       time,
       isMoving: isMoving || emoteAnim === 'walk',
       studioPreview: Boolean(opts.merfolkStudioPreview),

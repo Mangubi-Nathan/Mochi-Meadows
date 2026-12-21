@@ -31,31 +31,48 @@ function getPhaseFromProgress(p: number): MerfolkPhase {
   return 'pose';
 }
 
-function playMerfolkBeatSound(phase: MerfolkPhase) {
-  try {
-    if (phase === 'bubbles') {
-      audio.pop?.();
-      audio.noteSpeech?.(64);
-    } else if (phase === 'closeup') {
-      audio.noteSpeech?.(69);
-    } else if (phase === 'currents') {
-      audio.noteSpeech?.(74);
-      setTimeout(() => audio.noteSpeech?.(78), 85);
-      setTimeout(() => audio.noteSpeech?.(81), 170);
-    } else if (phase === 'spin') {
-      audio.noteSpeech?.(83);
-      setTimeout(() => audio.noteSpeech?.(86), 80);
-    } else if (phase === 'tail') {
-      audio.chime?.();
-      setTimeout(() => audio.noteSpeech?.(90), 65);
-      setTimeout(() => audio.noteSpeech?.(95), 140);
-    } else if (phase === 'pose') {
-      audio.pop?.();
-      audio.noteSpeech?.(98);
-    }
-  } catch {
-    // ignore audio unavailability
+interface BubbleParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  r: number;
+  baseR: number;
+  buoyancy: number;
+  wobblePhase: number;
+  wobbleFreq: number;
+  wobbleAmp: number;
+  orbitBias: number;
+  alpha: number;
+  tint: 'glow' | 'col1' | 'col2' | 'white';
+  isMote: boolean;
+  depth: number;
+  life: number;
+}
+
+interface RippleRing {
+  radius: number;
+  maxRadius: number;
+  alpha: number;
+  lineWidth: number;
+  color: string;
+}
+
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '');
+  if (clean.length === 3) {
+    const r = parseInt(clean[0] + clean[0], 16);
+    const g = parseInt(clean[1] + clean[1], 16);
+    const b = parseInt(clean[2] + clean[2], 16);
+    return `rgba(${r},${g},${b},${alpha})`;
   }
+  if (clean.length >= 6) {
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    return `rgba(${r},${g},${b},${alpha})`;
+  }
+  return `rgba(180,240,255,${alpha})`;
 }
 
 export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = ({
@@ -75,6 +92,7 @@ export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = (
   const [progress, setProgress] = useState(0);
   const [phase, setPhase] = useState<MerfolkPhase>('bubbles');
 
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const finishedRef = useRef(false);
   const lastPhaseRef = useRef<MerfolkPhase | null>(null);
   const onPhaseRef = useRef(onPhaseChange);
@@ -83,20 +101,305 @@ export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = (
   onCompleteRef.current = onComplete;
 
   useEffect(() => {
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext('2d') ?? null;
+
+    let width = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    let height = typeof window !== 'undefined' ? window.innerHeight : 720;
+    const dpr = Math.min(2, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
+
+    const resize = () => {
+      if (!canvas || !ctx) return;
+      width = window.innerWidth;
+      height = window.innerHeight;
+      canvas.width = Math.max(1, Math.round(width * dpr));
+      canvas.height = Math.max(1, Math.round(height * dpr));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    resize();
+    window.addEventListener('resize', resize);
+
+    const cx = () => width * 0.5;
+    const cy = () => height * 0.48;
+    const minDim = () => Math.min(width, height);
+
+    // Seed physically rich swirling bubbles + shimmering caustic motes
+    const particles: BubbleParticle[] = [];
+    const tintOrder: BubbleParticle['tint'][] = ['glow', 'col1', 'col2', 'white'];
+    const bubbleCount = width < 640 ? 78 : 118;
+    const moteCount = width < 640 ? 24 : 38;
+
+    const spawnParticle = (isMote: boolean, initial: boolean, index: number): BubbleParticle => {
+      const depth = 0.45 + Math.random() * 0.85;
+      const baseR = isMote ? 1.6 + Math.random() * 2.8 : (4 + Math.random() * 14) * depth;
+      const angle = Math.random() * Math.PI * 2;
+      const spread = initial ? (0.14 + Math.random() * 0.56) * Math.max(width, height) : 0;
+      return {
+        x: initial ? cx() + Math.cos(angle) * spread : Math.random() * width,
+        y: initial ? cy() + Math.sin(angle) * spread * 0.78 : height + 20 + Math.random() * 80,
+        vx: (Math.random() - 0.5) * 40,
+        vy: initial ? -(30 + Math.random() * 90) * depth : -(85 + Math.random() * 150) * depth,
+        r: baseR,
+        baseR,
+        buoyancy: (isMote ? 35 : 95 + Math.random() * 125) * depth,
+        wobblePhase: Math.random() * Math.PI * 2,
+        wobbleFreq: 2.0 + Math.random() * 3.4,
+        wobbleAmp: 22 + Math.random() * 58,
+        orbitBias: 0.72 + Math.random() * 0.65,
+        alpha: isMote ? 0.55 + Math.random() * 0.4 : 0.45 + Math.random() * 0.48,
+        tint: tintOrder[index % tintOrder.length],
+        isMote,
+        depth,
+        life: 0,
+      };
+    };
+
+    for (let i = 0; i < bubbleCount; i++) particles.push(spawnParticle(false, true, i));
+    for (let i = 0; i < moteCount; i++) particles.push(spawnParticle(true, true, i + 1));
+
+    const ripples: RippleRing[] = [];
+    let tailBurstFired = false;
+
+    const pushRipple = (maxR: number, color: string, lineWidth: number, alpha = 0.72) => {
+      ripples.push({ radius: 18, maxRadius: maxR, alpha, lineWidth, color });
+    };
+
     const start = performance.now();
+    let prevTime = start;
     let raf = 0;
+
+    // Gentle audio submerge begins smoothly as the transformation overlay opens
+    try {
+      audio.setUnderwaterAudio(true, Math.max(1.2, durationMs / 1000 * 0.72));
+    } catch {
+      // ignore audio unavailability
+    }
+
+    const colorForTint = (tint: BubbleParticle['tint'], a: number) => {
+      if (tint === 'glow') return hexToRgba(glow, a);
+      if (tint === 'col1') return hexToRgba(col1, a);
+      if (tint === 'col2') return hexToRgba(col2, a);
+      return `rgba(255,255,255,${a})`;
+    };
 
     const tick = (now: number) => {
       if (finishedRef.current) return;
+      const dt = Math.min(0.05, Math.max(0.001, (now - prevTime) / 1000));
+      prevTime = now;
+      const elapsedSec = (now - start) / 1000;
       const p = Math.min(1, Math.max(0, (now - start) / durationMs));
       const nextPhase = getPhaseFromProgress(p);
+
       setProgress(p);
       if (nextPhase !== lastPhaseRef.current) {
         lastPhaseRef.current = nextPhase;
         setPhase(nextPhase);
-        playMerfolkBeatSound(nextPhase);
+        try {
+          audio.playMerfolkBeat(nextPhase);
+        } catch {
+          // ignore
+        }
+        if (nextPhase === 'bubbles') {
+          pushRipple(minDim() * 0.56, glow, 3.2, 0.65);
+        } else if (nextPhase === 'closeup') {
+          pushRipple(minDim() * 0.44, col1, 2.8, 0.6);
+        } else if (nextPhase === 'currents') {
+          pushRipple(minDim() * 0.62, glow, 3.4, 0.72);
+          pushRipple(minDim() * 0.42, col2, 2.2, 0.58);
+        } else if (nextPhase === 'spin') {
+          pushRipple(minDim() * 0.54, glow, 3.6, 0.76);
+        } else if (nextPhase === 'tail') {
+          pushRipple(minDim() * 0.92, '#ffffff', 5.2, 0.9);
+          pushRipple(minDim() * 0.74, glow, 4.0, 0.85);
+          pushRipple(minDim() * 0.56, col1, 3.2, 0.76);
+        }
       }
       onPhaseRef.current?.(nextPhase, p);
+
+      // Update swirling vortex particle physics
+      const centerX = cx();
+      const centerY = cy();
+      const targetRingR = minDim() * (nextPhase === 'spin' ? 0.21 : nextPhase === 'currents' ? 0.28 : 0.34);
+
+      const swirlStrength =
+        nextPhase === 'bubbles'
+          ? 240
+          : nextPhase === 'closeup'
+          ? 420
+          : nextPhase === 'currents'
+          ? 880
+          : nextPhase === 'spin'
+          ? 1420
+          : nextPhase === 'tail'
+          ? 640
+          : 260;
+
+      const radialPull =
+        nextPhase === 'bubbles'
+          ? 0.4
+          : nextPhase === 'closeup'
+          ? 1.5
+          : nextPhase === 'currents'
+          ? 2.8
+          : nextPhase === 'spin'
+          ? 4.6
+          : nextPhase === 'tail'
+          ? -1.2
+          : -0.3;
+
+      if (nextPhase === 'tail' && !tailBurstFired) {
+        tailBurstFired = true;
+        for (const pt of particles) {
+          const dx = pt.x - centerX;
+          const dy = pt.y - centerY;
+          const dist = Math.max(12, Math.hypot(dx, dy));
+          const nx = dx / dist;
+          const ny = dy / dist;
+          const impulse = (pt.isMote ? 560 : 420 + Math.random() * 260) * pt.depth;
+          pt.vx += nx * impulse - ny * 180;
+          pt.vy += ny * impulse + nx * 180;
+          if (!pt.isMote) {
+            pt.r = pt.baseR * 1.38;
+          }
+        }
+      }
+
+      const drag = Math.exp(-(nextPhase === 'spin' ? 2.1 : 1.55) * dt);
+
+      if (ctx) {
+        ctx.clearRect(0, 0, width, height);
+
+        // Soft caustic glow halo orbiting center
+        const haloR = minDim() * (0.28 + Math.sin(elapsedSec * 2.8) * 0.03 + (nextPhase === 'tail' ? 0.14 : 0));
+        const haloGrad = ctx.createRadialGradient(centerX, centerY, haloR * 0.08, centerX, centerY, haloR);
+        haloGrad.addColorStop(0, hexToRgba(glow, nextPhase === 'spin' || nextPhase === 'tail' ? 0.28 : 0.14));
+        haloGrad.addColorStop(0.55, hexToRgba(col1, 0.12));
+        haloGrad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = haloGrad;
+        ctx.beginPath();
+        ctx.arc(centerX, centerY, haloR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Expanding caustic ripple rings
+        for (let i = ripples.length - 1; i >= 0; i--) {
+          const rp = ripples[i];
+          rp.radius += (rp.maxRadius - rp.radius) * Math.min(1, dt * 4.4) + 85 * dt;
+          const norm = rp.radius / rp.maxRadius;
+          const a = rp.alpha * Math.max(0, 1 - norm);
+          if (a <= 0.015 || norm >= 1.05) {
+            ripples.splice(i, 1);
+            continue;
+          }
+          ctx.save();
+          ctx.strokeStyle = rp.color === '#ffffff' ? `rgba(255,255,255,${a})` : hexToRgba(rp.color, a);
+          ctx.lineWidth = rp.lineWidth * (1 - norm * 0.55);
+          ctx.beginPath();
+          ctx.arc(centerX, centerY, rp.radius, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Integrate & draw bubbles + caustic stardust motes
+        const fadeOut = p > 0.9 ? Math.max(0, (1 - p) / 0.1) : 1;
+        const fadeIn = p < 0.06 ? p / 0.06 : 1;
+        const globalAlpha = fadeIn * (0.28 + 0.72 * fadeOut);
+
+        for (let i = 0; i < particles.length; i++) {
+          const pt = particles[i];
+          pt.life += dt;
+          const dx = pt.x - centerX;
+          const dy = pt.y - centerY;
+          const dist = Math.max(24, Math.hypot(dx, dy));
+          const rx = dx / dist;
+          const ry = dy / dist;
+          // Tangential swirl unit vector (counter-clockwise whirlpool)
+          const tx = -ry;
+          const ty = rx;
+
+          const falloff = Math.min(1.5, 220 / (dist + 60));
+          const swirlForce = swirlStrength * falloff * pt.orbitBias;
+          pt.vx += tx * swirlForce * dt;
+          pt.vy += ty * swirlForce * dt;
+
+          // Pull smoothly toward orbiting ring during currents/spin, let expand on tail reveal
+          const desiredR = targetRingR * pt.orbitBias;
+          const radialDelta = dist - desiredR;
+          pt.vx -= rx * radialDelta * radialPull * dt;
+          pt.vy -= ry * radialDelta * radialPull * dt;
+
+          // Upward buoyancy & organic sinusoidal side wobble
+          pt.vy -= pt.buoyancy * dt;
+          pt.vx += Math.sin(elapsedSec * pt.wobbleFreq + pt.wobblePhase) * pt.wobbleAmp * dt;
+
+          pt.vx *= drag;
+          pt.vy *= drag;
+          pt.x += pt.vx * dt;
+          pt.y += pt.vy * dt;
+
+          // Relax post-burst bubble puff back toward base radius
+          pt.r += (pt.baseR - pt.r) * Math.min(1, dt * 4.5);
+
+          // Wrap stray bubbles gently back in from bottom/edges when not bursting out
+          if (p < 0.78) {
+            if (pt.y < -40) {
+              pt.y = height + 24;
+              pt.x = Math.random() * width;
+            }
+            if (pt.x < -50) pt.x = width + 36;
+            if (pt.x > width + 50) pt.x = -36;
+          }
+
+          const a = pt.alpha * globalAlpha;
+          if (a <= 0.02) continue;
+
+          if (pt.isMote) {
+            ctx.fillStyle = colorForTint(pt.tint, a * 0.92);
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2);
+            ctx.fill();
+            continue;
+          }
+
+          // Velocity-aligned subtle squash/stretch for fast-swirling bubbles
+          const speed = Math.hypot(pt.vx, pt.vy);
+          const stretch = Math.min(1.28, 1 + speed / 1450);
+          const squash = 1 / Math.sqrt(stretch);
+          const moveAng = Math.atan2(pt.vy, pt.vx);
+
+          ctx.save();
+          ctx.translate(pt.x, pt.y);
+          ctx.rotate(moveAng);
+          ctx.scale(stretch, squash);
+
+          // Glossy translucent iridescent bubble fill
+          const bGrad = ctx.createRadialGradient(-pt.r * 0.32, -pt.r * 0.34, pt.r * 0.08, 0, 0, pt.r);
+          bGrad.addColorStop(0, `rgba(255,255,255,${Math.min(0.9, a * 0.95)})`);
+          bGrad.addColorStop(0.28, colorForTint(pt.tint, a * 0.34));
+          bGrad.addColorStop(0.76, colorForTint(pt.tint === 'white' ? 'glow' : pt.tint, a * 0.16));
+          bGrad.addColorStop(1, colorForTint('glow', a * 0.42));
+          ctx.fillStyle = bGrad;
+          ctx.beginPath();
+          ctx.arc(0, 0, pt.r, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Crisp rim
+          ctx.strokeStyle = `rgba(255,255,255,${a * 0.62})`;
+          ctx.lineWidth = Math.max(0.85, pt.r * 0.085);
+          ctx.stroke();
+
+          // Specular crescent highlight + secondary micro reflection dot
+          ctx.fillStyle = `rgba(255,255,255,${Math.min(0.95, a * 0.95)})`;
+          ctx.beginPath();
+          ctx.ellipse(-pt.r * 0.33, -pt.r * 0.33, pt.r * 0.24, pt.r * 0.13, -0.65, 0, Math.PI * 2);
+          ctx.fill();
+          if (pt.r >= 7) {
+            ctx.beginPath();
+            ctx.arc(pt.r * 0.3, pt.r * 0.34, pt.r * 0.09, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+      }
 
       if (p >= 1) {
         finishedRef.current = true;
@@ -107,8 +410,11 @@ export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = (
     };
 
     raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [durationMs]);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', resize);
+    };
+  }, [col1, col2, durationMs, glow]);
 
   const handleSkip = () => {
     if (finishedRef.current) return;
@@ -116,12 +422,12 @@ export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = (
     onSkip();
   };
 
-  const curtainAlpha = phase === 'bubbles' ? Math.sin((progress / 0.16) * Math.PI) * 0.78 : 0;
+  const curtainAlpha = phase === 'bubbles' ? Math.sin((progress / 0.16) * Math.PI) * 0.72 : 0;
   const flashAlpha =
     phase === 'tail'
-      ? Math.max(0, 1 - ((progress - 0.72) / 0.16) * 1.45) * 0.72
+      ? Math.max(0, 1 - ((progress - 0.72) / 0.16) * 1.45) * 0.68
       : phase === 'pose'
-      ? Math.max(0, (1 - (progress - 0.88) / 0.12) * 0.2)
+      ? Math.max(0, (1 - (progress - 0.88) / 0.12) * 0.18)
       : 0;
   const currentOpacity =
     phase === 'currents'
@@ -130,60 +436,24 @@ export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = (
       ? Math.max(0.28, 1 - (progress - 0.56) / 0.16)
       : 0;
   const sigilOpacity =
-    phase === 'spin' ? Math.sin(((progress - 0.56) / 0.16) * Math.PI) : phase === 'tail' ? 0.48 : 0;
-  const burstProgress = phase === 'tail' ? (progress - 0.72) / 0.16 : phase === 'pose' ? 1 : 0;
+    phase === 'spin' ? Math.sin(((progress - 0.56) / 0.16) * Math.PI) : phase === 'tail' ? 0.44 : 0;
   const titleVisible = progress >= 0.14 && progress <= 0.96;
-
-  // Deterministic rising bubble stream
-  const risingBubbles = Array.from({ length: 18 }, (_, i) => {
-    const left = ((i * 53 + 11) % 94) + 3;
-    const speed = 0.85 + (i % 4) * 0.28;
-    const bottom = ((progress * 115 * speed + i * 19) % 118) - 10;
-    const size = 10 + (i % 5) * 6;
-    return { i, left, bottom, size };
-  });
-
-  // Radial pearl burst when the tail appears
-  const burstParticles = Array.from({ length: 16 }, (_, i) => {
-    const angle = (i / 16) * Math.PI * 2;
-    const radius = 12 + burstProgress * (34 + (i % 3) * 12);
-    const x = 50 + Math.cos(angle) * radius;
-    const y = 50 + Math.sin(angle) * radius * 0.82;
-    const scale = 0.65 + Math.sin(Math.min(1, burstProgress) * Math.PI) * 0.7;
-    return { i, x, y, scale };
-  });
 
   return (
     <div
       className="fixed inset-0 z-[120] pointer-events-none overflow-hidden select-none"
       aria-live="polite"
       style={{
-        background: `radial-gradient(circle at 50% 48%, transparent 28%, ${col1}48 72%, #07213e99 100%)`,
+        background: `radial-gradient(circle at 50% 48%, transparent 26%, ${col1}4d 72%, #07213ea6 100%)`,
       }}
     >
-      {/* Rising translucent ocean bubbles */}
-      {risingBubbles.map((b) => (
-        <div
-          key={b.i}
-          className="absolute rounded-full border border-white/60"
-          style={{
-            left: `${b.left}%`,
-            bottom: `${b.bottom}%`,
-            width: `${b.size}px`,
-            height: `${b.size}px`,
-            background: `radial-gradient(circle at 32% 30%, rgba(255,255,255,0.75), ${glow}30 58%, transparent)`,
-            opacity: 0.45 + Math.sin(progress * Math.PI) * 0.45,
-          }}
-        />
-      ))}
-
       {/* Beat 1: Tidal Curtain Sweep */}
       {curtainAlpha > 0.01 && (
         <div
           className="absolute inset-0"
           style={{
             opacity: curtainAlpha,
-            background: `linear-gradient(180deg, transparent 0%, ${col1}aa 48%, ${col2}cc 100%)`,
+            background: `linear-gradient(180deg, transparent 0%, ${col1}9e 48%, ${col2}bf 100%)`,
           }}
         />
       )}
@@ -192,7 +462,7 @@ export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = (
       {phase === 'closeup' && (
         <div className="absolute inset-0 flex items-center justify-center">
           <div
-            className="w-[68vmin] h-[68vmin] rounded-full border-4"
+            className="w-[66vmin] h-[66vmin] rounded-full border-4"
             style={{
               borderColor: glow,
               boxShadow: `0 0 46px ${glow}, inset 0 0 38px ${col1}80`,
@@ -225,13 +495,13 @@ export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = (
           <defs>
             <linearGradient id="merRibA" x1="0%" y1="100%" x2="100%" y2="0%">
               <stop offset="0%" stopColor={col1} stopOpacity="0.1" />
-              <stop offset="48%" stopColor={col1} stopOpacity="0.95" />
-              <stop offset="100%" stopColor={glow} stopOpacity="0.25" />
+              <stop offset="48%" stopColor={col1} stopOpacity="0.92" />
+              <stop offset="100%" stopColor={glow} stopOpacity="0.24" />
             </linearGradient>
             <linearGradient id="merRibB" x1="100%" y1="100%" x2="0%" y2="0%">
               <stop offset="0%" stopColor={col2} stopOpacity="0.1" />
-              <stop offset="50%" stopColor={glow} stopOpacity="0.95" />
-              <stop offset="100%" stopColor={col2} stopOpacity="0.25" />
+              <stop offset="50%" stopColor={glow} stopOpacity="0.92" />
+              <stop offset="100%" stopColor={col2} stopOpacity="0.24" />
             </linearGradient>
           </defs>
           <path
@@ -261,7 +531,7 @@ export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = (
           <svg
             viewBox="0 0 320 320"
             className="w-[74vmin] h-[74vmin]"
-            style={{ transform: `rotate(${progress * 320}deg) scale(${0.86 + sigilOpacity * 0.2})` }}
+            style={{ transform: `rotate(${progress * 340}deg) scale(${0.86 + sigilOpacity * 0.2})` }}
           >
             <circle cx="160" cy="160" r="138" fill="none" stroke={glow} strokeWidth="3" strokeDasharray="14 10" />
             <circle cx="160" cy="160" r="108" fill="none" stroke={col1} strokeWidth="2.5" opacity="0.88" />
@@ -285,26 +555,8 @@ export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = (
         </div>
       )}
 
-      {/* Beat 5: Tail Bloom Pearl Burst */}
-      {burstProgress > 0 && (
-        <div className="absolute inset-0">
-          {burstParticles.map((p) => (
-            <div
-              key={p.i}
-              className="absolute text-2xl sm:text-3xl -translate-x-1/2 -translate-y-1/2"
-              style={{
-                left: `${p.x}%`,
-                top: `${p.y}%`,
-                opacity: Math.max(0, 1 - burstProgress * 0.85),
-                transform: `translate(-50%, -50%) scale(${p.scale})`,
-                filter: `drop-shadow(0 0 12px ${glow})`,
-              }}
-            >
-              {p.i % 3 === 0 ? styleDef.motif : p.i % 2 === 0 ? '🫧' : '✨'}
-            </div>
-          ))}
-        </div>
-      )}
+      {/* Full-viewport Canvas 2D Swirling Bubble Physics & Caustic Ripples */}
+      <canvas ref={canvasRef} className="absolute inset-0 w-full h-full pointer-events-none" />
 
       {/* Aqua flash on tail reveal */}
       {flashAlpha > 0.01 && (
