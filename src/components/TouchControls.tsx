@@ -8,6 +8,7 @@ interface TouchControlsProps {
   isPhone: boolean;
   isTablet: boolean;
   isLandscapePhone?: boolean;
+  isPortraitPhone?: boolean;
   isCompactPhone?: boolean;
   currentChapter?: number;
   season?: SeasonId;
@@ -51,6 +52,7 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
   isPhone,
   isTablet,
   isLandscapePhone = false,
+  isPortraitPhone = false,
   isCompactPhone = false,
   currentChapter = 1,
   season = 'spring',
@@ -100,9 +102,19 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
   const [spellDrawerOpen, setSpellDrawerOpen] = useState(false);
   const [spellDrawerPinned, setSpellDrawerPinned] = useState(false);
 
-  const baseSize = isCompactPhone || isLandscapePhone ? 88 : isPhone ? 96 : isTablet ? 116 : 128;
-  const knobSize = isCompactPhone || isLandscapePhone ? 38 : isPhone ? 42 : 48;
-  const maxRadius = (baseSize - knobSize) / 2 + 6;
+  const baseSize = isCompactPhone
+    ? 82
+    : isLandscapePhone
+    ? 86
+    : isPortraitPhone
+    ? 90
+    : isPhone
+    ? 94
+    : isTablet
+    ? 112
+    : 124;
+  const knobSize = isCompactPhone || isLandscapePhone || isPortraitPhone ? 38 : isPhone ? 40 : 46;
+  const maxRadius = (baseSize - knobSize) / 2 + 4;
 
   const triggerHaptic = useCallback(() => {
     if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
@@ -249,30 +261,30 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
   const hasEnoughMana = spellUnlocked && mana >= spell.cost;
 
   const btnSizeClass =
-    isCompactPhone || isLandscapePhone
+    isCompactPhone || isLandscapePhone || isPortraitPhone
       ? 'w-11 h-11 text-lg'
       : isPhone
       ? 'w-11 h-11 text-xl'
       : 'w-12 h-12 sm:w-13 sm:h-13 text-xl';
 
   const dashSizeClass =
-    isCompactPhone || isLandscapePhone
-      ? 'w-[52px] h-[52px] text-xl'
+    isCompactPhone || isLandscapePhone || isPortraitPhone
+      ? 'w-[50px] h-[50px] text-xl'
       : isPhone
-      ? 'w-[56px] h-[56px] text-2xl'
+      ? 'w-[54px] h-[54px] text-2xl'
       : 'w-15 h-15 sm:w-16 sm:h-16 text-2xl';
 
   return (
     <div className="fixed inset-0 pointer-events-none select-none z-20 overflow-hidden">
-      {/* Low-Profile Architectural Analog Stick */}
+      {/* Low-Profile Architectural Analog Stick — strictly inside safe-area bounds */}
       <div
         onPointerDown={handleJoystickPointerDown}
-        className={`absolute pointer-events-auto touch-none p-4 -ml-3 -mb-3 sm:p-5 sm:-ml-4 sm:-mb-4 pl-safe pb-safe ${
+        className={`absolute pointer-events-auto touch-none ${
           isLandscapePhone
-            ? 'left-2 bottom-1.5'
+            ? 'left-[max(0.5rem,env(safe-area-inset-left,0px))] bottom-[max(0.45rem,env(safe-area-inset-bottom,0px))]'
             : isPhone
-            ? 'left-2 bottom-2.5'
-            : 'left-5 bottom-5'
+            ? 'left-[max(0.5rem,env(safe-area-inset-left,0px))] bottom-[max(0.65rem,env(safe-area-inset-bottom,0px))]'
+            : 'left-[max(1.25rem,env(safe-area-inset-left,0px))] bottom-[max(1.25rem,env(safe-area-inset-bottom,0px))]'
         }`}
       >
         <div
@@ -314,7 +326,7 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
                 ? 'Motion Smoothing & Damping: ON (tap for raw instant stick)'
                 : 'Motion Smoothing & Damping: OFF (tap for smooth jitter-free steering)'
             }
-            className={`absolute top-1 right-0 z-10 pointer-events-auto touch-none px-1.5 py-0.5 rounded-lg border text-[9px] font-bold tracking-tight flex items-center gap-1 shadow-md transition-colors cursor-pointer ${
+            className={`absolute -top-6 left-0 z-10 pointer-events-auto touch-none px-1.5 py-0.5 rounded-lg border text-[9px] font-bold tracking-tight flex items-center gap-1 shadow-md transition-colors cursor-pointer whitespace-nowrap ${
               touchSmoothing
                 ? 'bg-[#171b2e]/85 border-[#e6c36e]/75 text-[#f7dca0]'
                 : 'bg-[#101320]/75 border-white/20 text-[#9aa3b8]'
@@ -328,18 +340,20 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
         )}
       </div>
 
-      {/* Tactical Action Cluster */}
+      {/* Tactical Action Cluster — strictly inside safe-area bounds */}
       <div
-        className={`absolute pointer-events-auto flex flex-col items-end pr-safe pb-safe max-w-[56vw] ${
-          isLandscapePhone
-            ? 'right-2.5 bottom-2 gap-1.5'
+        className={`absolute pointer-events-auto flex flex-col items-end ${
+          isPortraitPhone
+            ? 'right-[max(0.5rem,env(safe-area-inset-right,0px))] bottom-[max(0.65rem,env(safe-area-inset-bottom,0px))] gap-1.5 max-w-[calc(100vw-6.5rem)]'
+            : isLandscapePhone
+            ? 'right-[max(0.6rem,env(safe-area-inset-right,0px))] bottom-[max(0.45rem,env(safe-area-inset-bottom,0px))] gap-1.5 max-w-[60vw]'
             : isPhone
-            ? 'right-3 bottom-3 gap-2'
-            : 'right-6 bottom-5 gap-2.5'
+            ? 'right-[max(0.6rem,env(safe-area-inset-right,0px))] bottom-[max(0.65rem,env(safe-area-inset-bottom,0px))] gap-2 max-w-[60vw]'
+            : 'right-[max(1.25rem,env(safe-area-inset-right,0px))] bottom-[max(1.25rem,env(safe-area-inset-bottom,0px))] gap-2.5 max-w-[44vw]'
         }`}
       >
         {spellDrawerOpen && (
-          <div className="storybook-panel rounded-xl p-2 flex flex-col gap-1.5 shadow-2xl touch-none">
+          <div className="storybook-panel rounded-xl p-2 flex flex-col gap-1.5 shadow-2xl touch-none max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-9rem)] overflow-y-auto overscroll-contain">
             <div className="flex items-center justify-between gap-2 px-0.5 text-[10px] font-bold text-[var(--fg)]">
               <span className="truncate font-mono-num">
                 {activeVariant ? activeVariant.variantName : spell.name} · {spell.cost} MP
@@ -608,11 +622,28 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
               </button>
             </div>
           )}
+          {isPhone && isPortraitPhone && (
+            <button
+              type="button"
+              {...multiTouchTap(() => {
+                triggerHaptic();
+                setSpellDrawerOpen((v) => !v);
+              })}
+              title={spellDrawerOpen ? 'Close spell tray' : 'Choose Spell'}
+              className={`w-11 h-11 touch-none rounded-full border shadow-lg flex items-center justify-center text-sm font-bold transition-transform active:scale-90 cursor-pointer shrink-0 ${
+                spellDrawerOpen
+                  ? 'bg-[#d9b35f] border-[#fff3ce] text-[#14110a]'
+                  : 'bg-[#121421]/82 border-white/25 text-white'
+              }`}
+            >
+              <span className="pointer-events-none">{spellDrawerOpen ? '✕' : '✨'}</span>
+            </button>
+          )}
         </div>
 
         {/* Primary Action Row */}
         <div className="flex items-center gap-1.5 sm:gap-2">
-          {isPhone && (
+          {isPhone && !isPortraitPhone && (
             <button
               type="button"
               {...multiTouchTap(() => {

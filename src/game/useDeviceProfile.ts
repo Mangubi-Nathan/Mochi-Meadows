@@ -9,6 +9,7 @@ export interface DeviceProfile {
   isTablet: boolean;
   isDesktop: boolean;
   isLandscapePhone: boolean;
+  isPortraitPhone: boolean;
   isCompactPhone: boolean;
   isShortHeight: boolean;
   isPortraitViewport: boolean;
@@ -20,7 +21,7 @@ export interface DeviceProfile {
   showKeyboardHints: boolean;
   isIOS: boolean;
   isAndroid: boolean;
-  orientation: 'landscape';
+  orientation: 'landscape' | 'portrait';
   width: number;
   height: number;
   pixelRatio: number;
@@ -30,11 +31,19 @@ export interface DeviceProfile {
 const PHYSICAL_KEY_RE = /^([a-zA-Z0-9\-= ]|Escape|Enter|Tab|Shift|ArrowUp|ArrowDown|ArrowLeft|ArrowRight)$/;
 let detectedHardwareKeyboard = false;
 
+function syncViewportCssVars(width: number, height: number): void {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  root.style.setProperty('--vvw', `${Math.max(1, Math.round(width))}px`);
+  root.style.setProperty('--vvh', `${Math.max(1, Math.round(height))}px`);
+}
+
 function computeProfile(): DeviceProfile {
   const isClient = typeof window !== 'undefined';
   const vv = isClient ? window.visualViewport : null;
   const width = isClient ? Math.round(vv?.width || window.innerWidth) : 1280;
   const height = isClient ? Math.round(vv?.height || window.innerHeight) : 800;
+  if (isClient) syncViewportCssVars(width, height);
   const rawDpr = isClient ? window.devicePixelRatio || 1 : 1;
   const ua = isClient ? navigator.userAgent || '' : '';
 
@@ -57,24 +66,24 @@ function computeProfile(): DeviceProfile {
   );
   const isTouchPrimary = isTouch && (coarsePointer || !finePointer || !canHover);
 
-  // Game runs exclusively in landscape; track vertical viewports only so the Rotate-to-Landscape guard can pause & gate gameplay cleanly.
   const isPortraitViewport = width < height;
+  const orientation: 'landscape' | 'portrait' = isPortraitViewport ? 'portrait' : 'landscape';
   const effW = Math.max(width, height);
   const effH = Math.min(width, height);
-  const orientation = 'landscape' as const;
-  const isLandscapePhone = effH <= 540 && (isTouch || effW < 1050);
-  const isShortHeight = effH <= 620;
+  const isLandscapePhone = !isPortraitViewport && effH <= 540 && (isTouch || effW < 1050);
+  const isPortraitPhone = isPortraitViewport && width < 640;
+  const isShortHeight = height <= 620;
 
   let screenType: ScreenType = 'desktop';
-  if (effW < 640 || isLandscapePhone) {
+  if (width < 640 || isLandscapePhone) {
     screenType = 'phone';
-  } else if (effW <= 1080 || (isTouchPrimary && effW <= 1520) || (isTouch && effW <= 1280)) {
+  } else if (width <= 1080 || (isTouchPrimary && effW <= 1520) || (isTouch && effW <= 1280)) {
     screenType = 'tablet';
   } else {
     screenType = 'desktop';
   }
 
-  const isCompactPhone = isLandscapePhone && effH <= 430;
+  const isCompactPhone = (isLandscapePhone && effH <= 430) || (isPortraitPhone && width <= 400);
   const hardwareCores = isClient && typeof navigator.hardwareConcurrency === 'number' ? navigator.hardwareConcurrency : 8;
   const deviceMemGb = isClient && typeof (navigator as any).deviceMemory === 'number' ? (navigator as any).deviceMemory : 8;
   const isLowEnd =
@@ -92,16 +101,18 @@ function computeProfile(): DeviceProfile {
       : Math.min(rawDpr, isLowEnd ? 1.35 : 1.65)
     : 1;
 
-  // Proportional landscape camera zoom across phones, tablets, laptops & 4K monitors
+  // Proportional camera zoom across portrait/landscape phones, tablets, laptops & 4K monitors
   let viewScale = 1.0;
-  if (isLandscapePhone || screenType === 'phone') {
-    viewScale = Math.max(0.76, Math.min(0.92, effH / 465));
+  if (isPortraitPhone) {
+    viewScale = Math.max(0.7, Math.min(0.86, width / 460));
+  } else if (isLandscapePhone || screenType === 'phone') {
+    viewScale = Math.max(0.76, Math.min(0.92, height / 465));
   } else if (screenType === 'tablet') {
-    viewScale = effH < 660 ? Math.max(0.88, effH / 680) : 1.0;
-  } else if (effW >= 1560 && effH >= 840) {
-    viewScale = Math.min(1.24, Math.max(1.0, effW / 1460));
-  } else if (effH < 650) {
-    viewScale = Math.max(0.86, effH / 680);
+    viewScale = height < 660 ? Math.max(0.88, height / 680) : 1.0;
+  } else if (width >= 1560 && height >= 840) {
+    viewScale = Math.min(1.24, Math.max(1.0, width / 1460));
+  } else if (height < 650) {
+    viewScale = Math.max(0.86, height / 680);
   }
 
   const hasHardwareKeyboard =
@@ -117,6 +128,7 @@ function computeProfile(): DeviceProfile {
     isTablet: screenType === 'tablet',
     isDesktop: screenType === 'desktop',
     isLandscapePhone,
+    isPortraitPhone,
     isCompactPhone,
     isShortHeight,
     isPortraitViewport,
@@ -148,16 +160,18 @@ export function useDeviceProfile(): DeviceProfile {
         const sameViewportOrientation = prev.isPortraitViewport === next.isPortraitViewport;
         const dw = Math.abs(prev.width - next.width);
         const dh = Math.abs(prev.height - next.height);
-        // Ignore tiny iOS/Android URL bar hide-show vertical jitter when width & landscape state are unchanged
+        // Ignore tiny iOS/Android URL bar hide-show vertical jitter when width & orientation are unchanged
         if (
           !isOrientation &&
           sameViewportOrientation &&
           prev.screenType === next.screenType &&
+          prev.isPortraitPhone === next.isPortraitPhone &&
+          prev.isLandscapePhone === next.isLandscapePhone &&
           prev.hasHardwareKeyboard === next.hasHardwareKeyboard &&
           prev.useTouchUI === next.useTouchUI &&
           (prev.isTouch || next.isTouch) &&
           dw <= 2 &&
-          dh < 64 &&
+          dh < 40 &&
           prev.pixelRatio === next.pixelRatio
         ) {
           return prev;
@@ -167,6 +181,8 @@ export function useDeviceProfile(): DeviceProfile {
           prev.height === next.height &&
           prev.isPortraitViewport === next.isPortraitViewport &&
           prev.screenType === next.screenType &&
+          prev.isPortraitPhone === next.isPortraitPhone &&
+          prev.isLandscapePhone === next.isLandscapePhone &&
           prev.isLowEnd === next.isLowEnd &&
           prev.isTouch === next.isTouch &&
           prev.isTouchPrimary === next.isTouchPrimary &&

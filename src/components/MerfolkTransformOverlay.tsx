@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { PlayerLook } from '../game/engine';
 import { getMerfolkTailStyleDef, resolveMerfolkForm } from '../game/constants';
 import { audio } from '../game/audio';
+import { getMerfolkPhaseFromProgress } from '../game/transformSequence';
 
 export type MerfolkPhase = 'bubbles' | 'closeup' | 'currents' | 'spin' | 'tail' | 'pose';
 
@@ -16,20 +17,11 @@ interface MerfolkTransformOverlayProps {
 const PHASE_SUBTITLES: Record<MerfolkPhase, string> = {
   bubbles: 'Tidal Surge',
   closeup: 'Pearl Focus',
-  currents: 'Ocean Currents',
-  spin: 'Whirlpool Spin',
-  tail: 'Tail Awakens',
+  currents: 'Tail Forging',
+  spin: 'Whirlpool & Armor',
+  tail: 'Fluke Awakens!',
   pose: 'Dive Deep',
 };
-
-function getPhaseFromProgress(p: number): MerfolkPhase {
-  if (p < 0.16) return 'bubbles';
-  if (p < 0.34) return 'closeup';
-  if (p < 0.56) return 'currents';
-  if (p < 0.72) return 'spin';
-  if (p < 0.88) return 'tail';
-  return 'pose';
-}
 
 interface BubbleParticle {
   x: number;
@@ -77,7 +69,7 @@ function hexToRgba(hex: string, alpha: number): string {
 
 export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = ({
   look,
-  durationMs = 2850,
+  durationMs = 3450,
   onPhaseChange,
   onComplete,
   onSkip,
@@ -188,7 +180,7 @@ export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = (
       prevTime = now;
       const elapsedSec = (now - start) / 1000;
       const p = Math.min(1, Math.max(0, (now - start) / durationMs));
-      const nextPhase = getPhaseFromProgress(p);
+      const nextPhase = getMerfolkPhaseFromProgress(p);
 
       setProgress(p);
       if (nextPhase !== lastPhaseRef.current) {
@@ -422,29 +414,29 @@ export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = (
     onSkip();
   };
 
-  const curtainAlpha = phase === 'bubbles' ? Math.sin((progress / 0.16) * Math.PI) * 0.72 : 0;
+  const curtainAlpha = phase === 'bubbles' ? Math.sin((progress / 0.14) * Math.PI) * 0.44 : 0;
   const flashAlpha =
     phase === 'tail'
-      ? Math.max(0, 1 - ((progress - 0.72) / 0.16) * 1.45) * 0.68
+      ? Math.max(0, 1 - ((progress - 0.72) / 0.17) * 1.65) * 0.42
       : phase === 'pose'
-      ? Math.max(0, (1 - (progress - 0.88) / 0.12) * 0.18)
+      ? Math.max(0, (1 - (progress - 0.89) / 0.11) * 0.12)
       : 0;
   const currentOpacity =
     phase === 'currents'
-      ? Math.min(1, (progress - 0.34) / 0.06)
+      ? Math.min(0.62, (progress - 0.3) / 0.08)
       : phase === 'spin'
-      ? Math.max(0.28, 1 - (progress - 0.56) / 0.16)
+      ? Math.max(0.18, 0.62 - ((progress - 0.56) / 0.16) * 0.44)
       : 0;
   const sigilOpacity =
-    phase === 'spin' ? Math.sin(((progress - 0.56) / 0.16) * Math.PI) : phase === 'tail' ? 0.44 : 0;
-  const titleVisible = progress >= 0.14 && progress <= 0.96;
+    phase === 'spin' ? Math.sin(((progress - 0.56) / 0.16) * Math.PI) * 0.46 : phase === 'tail' ? 0.26 : 0;
+  const titleVisible = progress >= 0.12 && progress <= 0.96;
 
   return (
     <div
       className="fixed inset-0 z-[120] pointer-events-none overflow-hidden select-none"
       aria-live="polite"
       style={{
-        background: `radial-gradient(circle at 50% 48%, transparent 26%, ${col1}4d 72%, #07213ea6 100%)`,
+        background: `radial-gradient(circle at 50% 48%, transparent 38%, ${col1}3c 78%, #07213e8c 100%)`,
       }}
     >
       {/* Beat 1: Tidal Curtain Sweep */}
@@ -453,34 +445,23 @@ export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = (
           className="absolute inset-0"
           style={{
             opacity: curtainAlpha,
-            background: `linear-gradient(180deg, transparent 0%, ${col1}9e 48%, ${col2}bf 100%)`,
+            background: `linear-gradient(180deg, transparent 0%, ${col1}85 52%, ${col2}a8 100%)`,
           }}
         />
       )}
 
-      {/* Beat 2: Pearl Iris Focus */}
+      {/* Beat 2: Unobstructed Pearl Iris Focus Ring */}
       {phase === 'closeup' && (
         <div className="absolute inset-0 flex items-center justify-center">
           <div
-            className="w-[66vmin] h-[66vmin] rounded-full border-4"
+            className="w-[70vmin] h-[70vmin] rounded-full border-2"
             style={{
               borderColor: glow,
-              boxShadow: `0 0 46px ${glow}, inset 0 0 38px ${col1}80`,
-              transform: `scale(${1.18 - ((progress - 0.16) / 0.18) * 0.24})`,
-              opacity: Math.sin(((progress - 0.16) / 0.18) * Math.PI),
+              boxShadow: `0 0 38px ${glow}99, inset 0 0 28px ${col1}55`,
+              transform: `scale(${1.18 - ((progress - 0.14) / 0.16) * 0.2})`,
+              opacity: Math.sin(((progress - 0.14) / 0.16) * Math.PI) * 0.72,
             }}
           />
-          <div
-            className="absolute text-5xl sm:text-6xl"
-            style={{
-              top: '30%',
-              left: '58%',
-              filter: `drop-shadow(0 0 20px ${glow})`,
-              transform: `rotate(${(progress - 0.16) * 200}deg) scale(${0.75 + Math.sin(((progress - 0.16) / 0.18) * Math.PI) * 0.65})`,
-            }}
-          >
-            {form === 'male' ? '🔱' : '🐚'}
-          </div>
         </div>
       )}
 
@@ -569,40 +550,62 @@ export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = (
         />
       )}
 
-      {/* Title & Phase label */}
+      {/* Top Title & Phase label (keeps lower-center tail reveal clear) */}
       {titleVisible && (
-        <div className="absolute inset-x-0 bottom-10 sm:bottom-14 flex flex-col items-center justify-center text-center px-4">
+        <div className="absolute top-[max(1rem,env(safe-area-inset-top))] sm:top-8 left-1/2 -translate-x-1/2 flex flex-col items-center justify-center text-center px-4 w-full max-w-lg gap-1">
           <div
-            className="text-xs font-bold uppercase tracking-[0.22em] text-white/85 mb-1.5"
-            style={{ textShadow: `0 2px 10px rgba(4, 24, 48, 0.85)` }}
+            className="text-[10px] sm:text-xs font-black uppercase tracking-[0.24em] px-3 py-0.5 rounded-lg border text-white"
+            style={{
+              backgroundColor: 'rgba(6, 26, 48, 0.72)',
+              borderColor: glow,
+              boxShadow: `0 0 14px ${glow}55`,
+            }}
           >
-            {PHASE_SUBTITLES[phase]} · {styleDef.label}
+            {PHASE_SUBTITLES[phase]}
           </div>
           <div
-            className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-white"
+            className="font-display text-xl sm:text-3xl md:text-4xl font-extrabold tracking-tight text-white"
             style={{
-              textShadow: `0 0 24px ${glow}, 0 4px 18px rgba(4, 24, 48, 0.88)`,
-              transform: `scale(${phase === 'tail' ? 1.06 : 1})`,
+              textShadow: `0 0 22px ${glow}, 0 4px 16px rgba(4, 24, 48, 0.9)`,
+              transform: `scale(${phase === 'tail' || phase === 'pose' ? 1.05 : 1})`,
               transition: 'transform 160ms cubic-bezier(0.16, 1, 0.3, 1)',
             }}
           >
             {titleLabel}
           </div>
+          <div
+            className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-cyan-100/95"
+            style={{ textShadow: '0 2px 8px rgba(4, 24, 48, 0.9)' }}
+          >
+            {styleDef.label}
+          </div>
         </div>
       )}
 
-      {/* Skip control */}
-      <button
-        type="button"
-        onClick={handleSkip}
-        className="pointer-events-auto absolute top-4 right-4 px-4 py-2 min-h-[40px] rounded-xl text-xs font-semibold text-white/95 hover:text-white cursor-pointer transition-colors"
-        style={{
-          background: 'rgba(6, 26, 48, 0.62)',
-          border: '1px solid rgba(255, 255, 255, 0.25)',
-        }}
-      >
-        Skip
-      </button>
+      {/* Bottom Progress Bar & Skip Button */}
+      <div className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] sm:bottom-7 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 w-[min(320px,84vw)]">
+        <div className="w-full h-1.5 rounded-full bg-black/45 overflow-hidden border border-white/25">
+          <div
+            className="h-full rounded-full"
+            style={{
+              width: `${Math.round(progress * 100)}%`,
+              background: `linear-gradient(90deg, ${col1}, ${glow}, ${col2})`,
+              boxShadow: `0 0 10px ${glow}`,
+            }}
+          />
+        </div>
+        <button
+          type="button"
+          onClick={handleSkip}
+          className="pointer-events-auto px-4 py-1.5 rounded-lg text-xs font-bold text-white/95 hover:text-white cursor-pointer transition-colors"
+          style={{
+            background: 'rgba(6, 26, 48, 0.65)',
+            border: '1px solid rgba(255, 255, 255, 0.3)',
+          }}
+        >
+          Skip Transformation
+        </button>
+      </div>
     </div>
   );
 };

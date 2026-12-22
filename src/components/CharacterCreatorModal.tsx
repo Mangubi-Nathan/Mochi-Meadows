@@ -22,8 +22,11 @@ import {
   COMPANIONS_LIST,
   WING_STYLE_OPTIONS,
   WING_SHAPE_OPTIONS,
+  WING_OUTFIT_OPTIONS,
   WING_COLOR_SWATCHES,
   getWingStyleDef,
+  getWingOutfitDef,
+  resolveWingForm,
   MERFOLK_TAIL_STYLES,
   MERFOLK_TAIL_SHAPES,
   MERFOLK_OUTFIT_OPTIONS,
@@ -41,6 +44,7 @@ import {
   StudioCameraPreset,
   StudioEmote,
   StudioLightingMood,
+  WingPreviewPose,
 } from './MochiStudioPreview3D';
 import { useDeviceProfile } from '../game/useDeviceProfile';
 
@@ -120,6 +124,7 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
   const [cameraPreset, setCameraPreset] = useState<StudioCameraPreset>('three_quarter');
   const [presetTrigger, setPresetTrigger] = useState(0);
   const [showWings, setShowWings] = useState(false);
+  const [wingPose, setWingPose] = useState<WingPreviewPose>('hover');
   const [showMerfolk, setShowMerfolk] = useState(false);
   const [merfolkPose, setMerfolkPose] = useState<MerfolkPreviewPose>('float');
 
@@ -264,6 +269,7 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
             cameraPreset={cameraPreset}
             presetTrigger={presetTrigger}
             forceShowWings={showWings}
+            wingPose={showWings && !showMerfolk ? wingPose : 'auto'}
             forceShowMerfolk={showMerfolk}
             merfolkPose={showMerfolk ? merfolkPose : 'auto'}
             className="w-full h-full"
@@ -370,6 +376,42 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
                       merfolkPose === id
                         ? 'bg-cyan-400 text-slate-950'
                         : 'text-cyan-50/85 hover:text-white'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            ) : showWings ? (
+              <div
+                className="pointer-events-auto flex items-center gap-1 p-1 rounded-xl bg-amber-950/75 border border-amber-300/35"
+                role="group"
+                aria-label="Flight animation poses"
+              >
+                {(
+                  [
+                    ['hover', 'Hover'],
+                    ['fly', 'Fly'],
+                    ['glide', 'Glide'],
+                    ['twirl', 'Spin'],
+                    ['wave', 'Wave'],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={wingPose === id}
+                    onClick={() => {
+                      audio.noteSpeech?.(id === 'fly' ? 80 : id === 'glide' ? 76 : id === 'hover' ? 72 : 74);
+                      setWingPose(id);
+                      if (id === 'fly') focusCamera('side');
+                      else if (id === 'glide') focusCamera('three_quarter');
+                      else if (id === 'hover' || id === 'wave') focusCamera('front');
+                    }}
+                    className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      wingPose === id
+                        ? 'bg-[#e6c36e] text-[#17120a]'
+                        : 'text-amber-50/85 hover:text-white'
                     }`}
                   >
                     {label}
@@ -1013,6 +1055,9 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
                               wingGlowCol: w.defaultGlow,
                               wingOpacity: w.defaultOpacity,
                               wingIridescent: w.defaultIridescent,
+                              ...(!look.wingOutfit || look.wingOutfit === 'auto'
+                                ? { wingOutfitCol1: undefined, wingOutfitCol2: undefined }
+                                : {}),
                             });
                           }}
                           className={`px-2.5 py-2 min-h-[40px] rounded-lg text-left text-xs font-semibold border transition-colors cursor-pointer truncate ${
@@ -1099,6 +1144,132 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
                       })}
                     </div>
                   </div>
+                </section>
+
+                <section className="pt-4 border-t border-[var(--bd)]/45 space-y-2.5">
+                  {(() => {
+                    const curWingOut = getWingOutfitDef(look.wingOutfit, look.wingStyle);
+                    const curWingForm = resolveWingForm(look);
+                    const curWingGenderPref = look.wingGender || 'auto';
+                    const outfitOn = look.wingOutfitOn !== false;
+                    const accOn = look.wingAccOn !== false;
+                    const isAuto = !look.wingOutfit || look.wingOutfit === 'auto';
+                    return (
+                      <>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h2 className="text-sm font-semibold">
+                            Wing Outfit ({curWingForm === 'male' ? '♂ Male Cut' : '♀ Female Cut'})
+                          </h2>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              aria-pressed={outfitOn}
+                              onClick={() => {
+                                setShowWings(true);
+                                applyPatch({ wingOutfitOn: !outfitOn });
+                              }}
+                              className={`px-2 py-1 rounded-md border text-[10px] font-bold cursor-pointer ${
+                                outfitOn ? 'border-[#c89b3c] bg-[#c89b3c]/20' : 'border-[var(--bd)]/65 opacity-75'
+                              }`}
+                            >
+                              Outfit {outfitOn ? 'On' : 'Off'}
+                            </button>
+                            <button
+                              type="button"
+                              aria-pressed={accOn}
+                              onClick={() => {
+                                setShowWings(true);
+                                applyPatch({ wingAccOn: !accOn });
+                              }}
+                              className={`px-2 py-1 rounded-md border text-[10px] font-bold cursor-pointer ${
+                                accOn ? 'border-[#c89b3c] bg-[#c89b3c]/20' : 'border-[var(--bd)]/65 opacity-75'
+                              }`}
+                            >
+                              Accessories {accOn ? 'On' : 'Off'}
+                            </button>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5" role="group" aria-label="Wing outfit design cut">
+                          {(
+                            [
+                              ['auto', 'Auto'],
+                              ['female', '♀ Female'],
+                              ['male', '♂ Male'],
+                            ] as const
+                          ).map(([id, label]) => (
+                            <button
+                              key={id}
+                              type="button"
+                              aria-pressed={curWingGenderPref === id}
+                              onClick={() => {
+                                setShowWings(true);
+                                applyPatch({ wingGender: id });
+                              }}
+                              className={`px-2.5 py-1 rounded-md border text-[10px] font-bold cursor-pointer ${
+                                curWingGenderPref === id
+                                  ? 'border-[#c89b3c] bg-[#c89b3c]/22'
+                                  : 'border-[var(--bd)]/65 hover:border-[var(--bd)]'
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                        <p className="text-[11px] leading-snug" style={{ color: 'var(--fg-muted)' }}>
+                          {curWingOut.icon}{' '}
+                          {curWingForm === 'male' ? curWingOut.maleLabel : curWingOut.femaleLabel} —{' '}
+                          {curWingForm === 'male' ? curWingOut.maleAccLabel : curWingOut.femaleAccLabel}.
+                        </p>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowWings(true);
+                              applyPatch({
+                                wingOutfit: 'auto',
+                                wingOutfitCol1: undefined,
+                                wingOutfitCol2: undefined,
+                                wingOutfitOn: true,
+                                wingAccOn: true,
+                              });
+                            }}
+                            className={`px-2.5 py-2 min-h-[38px] rounded-lg text-left text-xs font-semibold border transition-colors cursor-pointer truncate ${
+                              isAuto ? 'border-[#c89b3c] bg-[#c89b3c]/18' : 'border-[var(--bd)]/65 hover:border-[var(--bd)]'
+                            }`}
+                            style={isAuto ? { color: 'var(--fg)' } : { background: 'var(--season-card-bg)', color: 'var(--fg)' }}
+                          >
+                            ✨ Match Wing Lore
+                          </button>
+                          {WING_OUTFIT_OPTIONS.map((o) => {
+                            const active = look.wingOutfit === o.id;
+                            return (
+                              <button
+                                key={o.id}
+                                type="button"
+                                title={curWingForm === 'male' ? o.maleDesc : o.femaleDesc}
+                                onClick={() => {
+                                  setShowWings(true);
+                                  applyPatch({
+                                    wingOutfit: o.id,
+                                    wingOutfitCol1: o.defaultCol1,
+                                    wingOutfitCol2: o.defaultCol2,
+                                    wingOutfitOn: true,
+                                    wingAccOn: true,
+                                  });
+                                }}
+                                className={`px-2.5 py-2 min-h-[38px] rounded-lg text-left text-xs font-semibold border transition-colors cursor-pointer truncate ${
+                                  active ? 'border-[#c89b3c] bg-[#c89b3c]/18' : 'border-[var(--bd)]/65 hover:border-[var(--bd)]'
+                                }`}
+                                style={active ? { color: 'var(--fg)' } : { background: 'var(--season-card-bg)', color: 'var(--fg)' }}
+                              >
+                                {o.icon} {curWingForm === 'male' ? o.maleLabel : o.femaleLabel}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </>
+                    );
+                  })()}
                 </section>
 
                 <section className="pt-4 border-t border-[var(--bd)]/45">

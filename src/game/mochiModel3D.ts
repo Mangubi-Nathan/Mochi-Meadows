@@ -17,6 +17,7 @@ import {
   isMaleHumanSpecies,
   isFemaleHumanSpecies,
   getWingStyleDef,
+  resolveWingForm,
   resolveMerfolkForm,
 } from './constants';
 import {
@@ -26,6 +27,12 @@ import {
   disposeMerfolkRigParts,
   updateMerfolkRigParts,
 } from './merfolkModel3D';
+import {
+  WingRegaliaParts,
+  createWingRegaliaParts,
+  disposeWingRegaliaParts,
+  updateWingRegaliaParts,
+} from './wingRegalia3D';
 import {
   CoatFinishKind,
   CompanionTexKind,
@@ -103,10 +110,25 @@ export interface MochiActorOptions {
   isFlying?: boolean; // explicit sky/wing flight state
   forceShowWings?: boolean; // force wing visibility (e.g. Wardrobe Wings tab / transform)
   wingRevealScale?: number; // 0..1.25 scale override during wing transformation reveal
+  wingPartReveals?: {
+    boots: number;
+    legs: number;
+    torso: number;
+    arms: number;
+    head: number;
+    wings?: number;
+  };
   forceShowMerfolk?: boolean; // force merfolk tail/outfit preview (Wardrobe / Creator)
   merfolkRevealScale?: number; // 0..1.25 scale override during dive transformation
+  merfolkPartReveals?: {
+    tail: number;
+    outfit: number;
+    bracers: number;
+  };
+  transformGlowBoost?: number; // 0..2 extra emissive glow surge while transforming
   merfolkStudioPreview?: boolean; // graceful upright S-curve resting above studio plinth
   merfolkPose?: MerfolkPreviewPose; // pose selection for underwater preview toolbar
+  wingPose?: 'auto' | 'hover' | 'fly' | 'glide' | 'twirl' | 'wave'; // pose selection for flight/wings preview toolbar
   lowDetail?: boolean; // light CPU mode for distant/ghost actors
 }
 
@@ -723,6 +745,11 @@ export interface MochiRig {
   flightWingAccentMat?: THREE.MeshStandardMaterial;
   flightWingGlowMat?: THREE.MeshStandardMaterial;
   lastWingKey?: string;
+  wingRegalia?: WingRegaliaParts;
+  baseLegsVisible?: boolean;
+  baseFootVisible?: boolean;
+  baseShoesVisible?: boolean;
+  baseBellyVisible?: boolean;
   merfolk?: MerfolkRigParts;
   fishingRodGroup?: THREE.Group;
   fishingRodBasePivot?: THREE.Group;
@@ -823,6 +850,7 @@ export function disposeMochiRig(rig: MochiRig): void {
   ];
   for (const m of mats) m?.dispose();
   disposeMerfolkRigParts(rig.merfolk);
+  disposeWingRegaliaParts(rig.wingRegalia);
 }
 
 export function createMochiRig(): MochiRig {
@@ -1513,6 +1541,19 @@ export function createMochiRig(): MochiRig {
   leftElbowPivot.add(merfolk.bracerL);
   rightElbowPivot.add(merfolk.bracerR);
 
+  // Articulated 3D Wing Transformation Outfits & Lore Accessories (shown with wings outside water)
+  const wingRegalia = createWingRegaliaParts();
+  spinePivot.add(wingRegalia.torsoGroup);
+  leftArmPivot.add(wingRegalia.sleeveL);
+  rightArmPivot.add(wingRegalia.sleeveR);
+  leftElbowPivot.add(wingRegalia.bracerL);
+  rightElbowPivot.add(wingRegalia.bracerR);
+  leftLegPivot.add(wingRegalia.thighL);
+  rightLegPivot.add(wingRegalia.thighR);
+  leftKneePivot.add(wingRegalia.greaveL);
+  rightKneePivot.add(wingRegalia.greaveR);
+  headGroup.add(wingRegalia.headAccGroup);
+
   // Segmented 3D Fishing Rod (hidden unless fishing pose active)
   const fishingRodGroup = new THREE.Group();
   fishingRodGroup.position.set(0.11, -0.24, 0.26);
@@ -1734,6 +1775,7 @@ export function createMochiRig(): MochiRig {
     earGroup,
     outfitGroup,
     outfitLowerGroup,
+    wingRegalia,
     merfolk,
     hairGroup,
     hairAccGroup,
@@ -6691,6 +6733,10 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
   rig.leftShoeGroup.visible = hasShoes;
   rig.rightShoeGroup.visible = hasShoes;
   rig.bellyMesh.visible = !isSlime && !isHuman && !hasFullChestTop;
+  rig.baseLegsVisible = !isSlime && !hasFullPants;
+  rig.baseFootVisible = !isSlime && !hasShoes;
+  rig.baseShoesVisible = hasShoes;
+  rig.baseBellyVisible = !isSlime && !isHuman && !hasFullChestTop;
 
   const eyewearKey = `${eyewearId}|${sp}`;
   if (rig.lastEyewearKey !== eyewearKey) {
@@ -7119,7 +7165,7 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     !isFishingMode &&
     !isHousePoseMode &&
     !isDiving &&
-    (isFlying || isWingFlapping || (isSwimming ? jumpZ > 0.18 : jumpZ > 0.03));
+    (isFlying || isWingFlapping || opts.wingPose === 'glide' || (isSwimming ? jumpZ > 0.18 : jumpZ > 0.03));
 
   const effMoveSpd = THREE.MathUtils.clamp(
     opts.moveSpeed !== undefined ? opts.moveSpeed : isMoving || emoteAnim === 'walk' ? (isSprinting ? 1.48 : 1.0) : 0,
@@ -8755,8 +8801,9 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
       rig.flightWingMat.emissiveIntensity = isThermal
         ? 0.72 + Math.sin(time * 9) * 0.18
         : (0.42 + (wingIridescent ? 0.18 : 0) + Math.sin(time * 5.2) * 0.12) * visWeight;
-      rig.flightWingAccentMat.emissiveIntensity = (0.28 + Math.sin(time * 4.4 + 0.8) * 0.08) * visWeight;
-      rig.flightWingGlowMat.emissiveIntensity = (0.88 + Math.sin(time * 6.8) * 0.24) * visWeight;
+      const txBoost = Math.max(0, opts.transformGlowBoost ?? 0);
+      rig.flightWingAccentMat.emissiveIntensity = (0.28 + Math.sin(time * 4.4 + 0.8) * 0.08 + txBoost * 0.65) * visWeight;
+      rig.flightWingGlowMat.emissiveIntensity = (0.88 + Math.sin(time * 6.8) * 0.24 + txBoost * 1.15) * visWeight;
 
       const effectiveOpacity = Math.min(wingOpacity * (opts.forceShowWings || opts.cloudWings || isWingFlapping ? 1 : visWeight), opacity);
       rig.flightWingMat.opacity = effectiveOpacity;
@@ -8767,12 +8814,20 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
       const revealMul = opts.wingRevealScale !== undefined ? THREE.MathUtils.clamp(opts.wingRevealScale, 0, 1.35) : 1;
       rig.flightWingsGroup.scale.setScalar(wingSize * revealMul);
 
-      const isPreviewOnly = Boolean(opts.forceShowWings) && !isFlying && !isGliding && !isWingFlapping;
+      const isWingPoseTwirl = Boolean(opts.forceShowWings) && opts.wingPose === 'twirl';
+      const isWingPoseGlide = Boolean(opts.forceShowWings) && opts.wingPose === 'glide';
+      const isPreviewOnly = Boolean(opts.forceShowWings) && !isFlying && !isGliding && !isWingFlapping && !isWingPoseTwirl;
       const swoopFold = isPreviewOnly
+        ? 0
+        : isWingPoseGlide
+        ? 0.08
+        : isWingPoseTwirl
         ? 0
         : THREE.MathUtils.clamp(ms.moveBlend * 0.24 + Math.max(0, -jumpVy * 0.075), 0, 0.56);
       const wingSweepY = isWingFlapping
         ? Math.sin(ms.flyPhase) * 0.78 - 0.16
+        : isWingPoseTwirl
+        ? Math.sin(time * 9.2) * 0.42 - 0.06
         : isPreviewOnly
         ? Math.sin(time * 2.2) * 0.11 - 0.08
         : isGliding && !isFlying
@@ -8780,6 +8835,8 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
         : Math.sin(ms.flyPhase) * (isMoving ? 0.34 : 0.28) - swoopFold;
       const wingDihedralZ = isWingFlapping
         ? Math.cos(ms.flyPhase) * 0.28 + 0.08
+        : isWingPoseTwirl
+        ? Math.cos(time * 9.2) * 0.18 + 0.12
         : isPreviewOnly
         ? Math.cos(time * 2.2) * 0.05 + 0.08
         : isGliding && !isFlying
@@ -8791,36 +8848,121 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     }
   }
 
-  // Articulated 3D Mermaid / Merman transformation swap (hides legs & land outfits cleanly)
-  if (rig.merfolk) {
-    const showMerfolk =
-      Boolean(opts.forceShowMerfolk) ||
+  // Lift winged character cleanly above the studio plinth when previewing aerial flight poses
+  if (opts.forceShowWings && !opts.forceShowMerfolk && !isHousePoseMode && opts.wingPose && opts.wingPose !== 'auto') {
+    const wingLift =
+      opts.wingPose === 'fly'
+        ? 0.46 + Math.sin(time * 3.0) * 0.04
+        : opts.wingPose === 'glide'
+        ? 0.42 + Math.sin(time * 2.4) * 0.035
+        : opts.wingPose === 'hover'
+        ? 0.3 + Math.sin(time * 2.7) * 0.035
+        : opts.wingPose === 'twirl'
+        ? 0.16 + Math.sin(time * 4.5) * 0.03
+        : 0;
+    if (wingLift > 0) {
+      rig.bodyPivot.position.y += wingLift;
+    }
+  }
+
+  // Articulated 3D Mermaid / Merman & Wing Transformation outfit/accessory swap (lossless restore on land!)
+  const wpr = opts.wingPartReveals;
+  const mpr = opts.merfolkPartReveals;
+  const txGlowBoost = opts.transformGlowBoost;
+
+  const showMerfolk =
+    Boolean(rig.merfolk) &&
+    (Boolean(opts.forceShowMerfolk) ||
+      Boolean(mpr) ||
       (isDiving && !isHousePoseMode) ||
-      (opts.merfolkRevealScale !== undefined && opts.merfolkRevealScale > 0.02);
-    rig.leftLegPivot.visible = !showMerfolk;
-    rig.rightLegPivot.visible = !showMerfolk;
-    rig.leftShoeGroup.visible = !showMerfolk;
-    rig.rightShoeGroup.visible = !showMerfolk;
-    rig.tailGroup.visible = !showMerfolk;
-    rig.outfitLowerGroup.visible = !showMerfolk;
-    rig.outfitGroup.visible = !showMerfolk;
-    rig.leftSleeveGroup.visible = !showMerfolk;
-    rig.rightSleeveGroup.visible = !showMerfolk;
-    rig.leftForearmSleeveGroup.visible = !showMerfolk;
-    rig.rightForearmSleeveGroup.visible = !showMerfolk;
-    // Sync neckAccGroup breathing/chonk with torso so collars & necklaces never clip underwater or on land
-    rig.neckAccGroup.scale.set(chonk * (1 + breath), 1, chonk * (1 + breath * 1.15));
+      (opts.merfolkRevealScale !== undefined && opts.merfolkRevealScale > 0.02));
+  const showWingsNow = Boolean(rig.flightWingsGroup?.visible);
+  const showWingOutfit =
+    Boolean(rig.wingRegalia) &&
+    (showWingsNow || Boolean(wpr)) &&
+    !showMerfolk &&
+    !isHousePoseMode &&
+    look.wingOutfitOn !== false &&
+    look.wingOutfit !== 'none';
+  const showWingAcc =
+    Boolean(rig.wingRegalia) &&
+    (showWingsNow || Boolean(wpr)) &&
+    !showMerfolk &&
+    !isHousePoseMode &&
+    look.wingAccOn !== false;
+
+  // Swap land garments off progressively per body zone during active transformations!
+  const hideLegsForMer = showMerfolk && (!mpr || mpr.tail > 0.18);
+  const hideTorsoForMer = showMerfolk && (!mpr || mpr.outfit > 0.18);
+  const hideArmsForMer = showMerfolk && (!mpr || mpr.bracers > 0.18);
+
+  const hideBootsForWing = showWingAcc && !isSlime && (!wpr || wpr.boots > 0.18);
+  const hideLegsForWing = showWingOutfit && (!wpr || wpr.legs > 0.18);
+  const hideTorsoForWing = showWingOutfit && (!wpr || wpr.torso > 0.18);
+  const hideArmsForWing = showWingOutfit && (!wpr || wpr.arms > 0.18);
+
+  const hideTorsoGarment = hideTorsoForMer || hideTorsoForWing;
+  const hideArmGarment = hideArmsForMer || hideArmsForWing;
+  const hideLegGarment = hideLegsForMer || hideLegsForWing;
+  const hideCalfGarment = hideLegsForMer || hideBootsForWing || hideLegsForWing;
+
+  rig.leftLegPivot.visible = !hideLegsForMer && !isSlime;
+  rig.rightLegPivot.visible = !hideLegsForMer && !isSlime;
+  rig.tailGroup.visible = !hideLegsForMer;
+  rig.outfitLowerGroup.visible = !hideTorsoGarment;
+  rig.outfitGroup.visible = !hideTorsoGarment;
+  rig.leftSleeveGroup.visible = !hideArmGarment;
+  rig.rightSleeveGroup.visible = !hideArmGarment;
+  rig.leftForearmSleeveGroup.visible = !hideArmGarment;
+  rig.rightForearmSleeveGroup.visible = !hideArmGarment;
+  rig.leftLegGarmentGroup.visible = !hideLegGarment;
+  rig.rightLegGarmentGroup.visible = !hideLegGarment;
+  rig.leftCalfGarmentGroup.visible = !hideCalfGarment;
+  rig.rightCalfGarmentGroup.visible = !hideCalfGarment;
+
+  const baseLegsVis = rig.baseLegsVisible ?? !isSlime;
+  const baseFootVis = rig.baseFootVisible ?? !isSlime;
+  const baseShoesVis = rig.baseShoesVisible ?? false;
+  const baseBellyVis = rig.baseBellyVisible ?? (!isSlime && !isHuman);
+  if (hideLegsForWing) {
+    rig.leftLeg.visible = !isSlime;
+    rig.rightLeg.visible = !isSlime;
+    rig.leftCalf.visible = !isSlime;
+    rig.rightCalf.visible = !isSlime;
+  } else if (!hideLegsForMer) {
+    rig.leftLeg.visible = baseLegsVis;
+    rig.rightLeg.visible = baseLegsVis;
+    rig.leftCalf.visible = baseLegsVis;
+    rig.rightCalf.visible = baseLegsVis;
+  }
+  if (hideLegsForMer || hideBootsForWing) {
+    rig.leftShoeGroup.visible = false;
+    rig.rightShoeGroup.visible = false;
+    rig.leftFoot.visible = false;
+    rig.rightFoot.visible = false;
+  } else {
+    rig.leftShoeGroup.visible = baseShoesVis;
+    rig.rightShoeGroup.visible = baseShoesVis;
+    rig.leftFoot.visible = baseFootVis;
+    rig.rightFoot.visible = baseFootVis;
+  }
+
+  // Sync neckAccGroup breathing/chonk with torso so collars & necklaces never clip underwater or on land
+  rig.neckAccGroup.scale.set(chonk * (1 + breath), 1, chonk * (1 + breath * 1.15));
+
+  let hidesBellyOverride = false;
+  if (rig.merfolk) {
     // Hide animal belly tuft when wearing full-bodice underwater outfits
     const merfolkOutfitId = look.merfolkOutfit || 'auto';
-    const hidesBellyUnderwater =
-      showMerfolk &&
+    if (
+      hideTorsoForMer &&
       (merfolkOutfitId === 'coral_wrap' ||
         merfolkOutfitId === 'kelp_tunic' ||
         merfolkOutfitId === 'bubble_silk' ||
         merfolkOutfitId === 'golden_regalia' ||
-        merfolkOutfitId === 'abyssal_armor');
-    if (hidesBellyUnderwater) {
-      rig.bellyMesh.visible = false;
+        merfolkOutfitId === 'abyssal_armor')
+    ) {
+      hidesBellyOverride = true;
     }
 
     const liftOffset = updateMerfolkRigParts(rig.merfolk, {
@@ -8849,11 +8991,55 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
       studioPreview: Boolean(opts.merfolkStudioPreview),
       studioPose: opts.merfolkPose,
       revealScale: opts.merfolkRevealScale,
+      partReveals: mpr,
+      transformGlowBoost: txGlowBoost,
     });
-    if (showMerfolk && liftOffset > 0 && !isHousePoseMode) {
-      rig.bodyPivot.position.y += liftOffset;
+    if (showMerfolk && (!mpr || mpr.tail > 0.12) && liftOffset > 0 && !isHousePoseMode) {
+      rig.bodyPivot.position.y += liftOffset * Math.min(1, mpr ? mpr.tail : 1);
     }
   }
+
+  if (rig.wingRegalia) {
+    const lsx = Math.max(0.5, rig.leftLeg.scale.x || 1);
+    const lsy = Math.max(0.5, rig.leftLeg.scale.y || 1);
+    const lsz = Math.max(0.5, rig.leftLeg.scale.z || 1);
+    const csx = Math.max(0.5, rig.leftCalf.scale.x || 1);
+    const csy = Math.max(0.5, rig.leftCalf.scale.y || 1);
+    const csz = Math.max(0.5, rig.leftCalf.scale.z || 1);
+    const wingStyleDef = getWingStyleDef(look.wingStyle);
+    const wingHidesBelly = updateWingRegaliaParts(rig.wingRegalia, {
+      visibleOutfit: showWingOutfit,
+      visibleAcc: showWingAcc,
+      outfitId: look.wingOutfit,
+      wingStyle: look.wingStyle,
+      outfitCol1: look.wingOutfitCol1,
+      outfitCol2: look.wingOutfitCol2,
+      glowCol: look.wingGlowCol || wingStyleDef.defaultGlow,
+      form: resolveWingForm(look),
+      torsoCenterY: rig.torsoMesh.position.y,
+      torsoScale: rig.torsoBaseScale,
+      armScale: rig.armBaseScale,
+      legScale: [lsx, lsy, lsz],
+      calfScale: [csx, csy, csz],
+      footScale: [
+        rig.footBaseScale[0] / csx,
+        rig.footBaseScale[1] / csy,
+        rig.footBaseScale[2] / csz,
+      ],
+      breathX: chonk * (1 + breath),
+      breathZ: chonk * (1 + breath * 1.15),
+      isHuman,
+      isSlime,
+      time,
+      revealScale: opts.wingRevealScale,
+      partReveals: wpr,
+      transformGlowBoost: txGlowBoost,
+    });
+    if (hideTorsoForWing && wingHidesBelly) {
+      hidesBellyOverride = true;
+    }
+  }
+  rig.bellyMesh.visible = baseBellyVis && !hidesBellyOverride;
 
   const hasAura = Boolean(look.aura && look.aura > 0);
   const auraHex = AURA_COLOR_MAP[look.aura || 0] ?? 0xffd23f;

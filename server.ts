@@ -370,7 +370,8 @@ async function startServer() {
       server: {
         middlewareMode: true,
         allowedHosts: true,
-        ws: { server: httpServer },
+        forwardConsole: false,
+        ...(process.env.DISABLE_HMR === 'true' ? { hmr: false, ws: false } : { ws: { server: httpServer } }),
       },
       appType: 'spa',
     });

@@ -90,6 +90,7 @@ export function createSkyDomeMaterial(uniforms: SharedWorldShaderUniforms): THRE
       uNightFactor: uniforms.uNightFactor,
       uSunsetFactor: uniforms.uSunsetFactor,
       uWeatherMode: uniforms.uWeatherMode,
+      uLowQuality: uniforms.uLowQuality,
     },
     vertexShader: /* glsl */ `
       varying vec3 vSkyDir;
@@ -110,6 +111,7 @@ export function createSkyDomeMaterial(uniforms: SharedWorldShaderUniforms): THRE
       uniform float uNightFactor;
       uniform float uSunsetFactor;
       uniform float uWeatherMode;
+      uniform float uLowQuality;
       varying vec3 vSkyDir;
 
       float skyHash(vec2 p) {
@@ -130,6 +132,9 @@ export function createSkyDomeMaterial(uniforms: SharedWorldShaderUniforms): THRE
       }
 
       float skyFbm(vec2 p) {
+        if (uLowQuality > 0.5) {
+          return 0.66 * skyNoise(p) + 0.34 * skyNoise(p * 2.04 + vec2(17.3, -9.1));
+        }
         float v = 0.0;
         float a = 0.52;
         for (int i = 0; i < 4; i++) {
@@ -236,12 +241,14 @@ export function createSkyDomeMaterial(uniforms: SharedWorldShaderUniforms): THRE
           // High-altitude wispy cirrus streaks + Volumetric Silver-Lined Cumulus Clouds
           if (y > 0.012) {
             vec2 cUV = dir.xz / (y + 0.17);
-            float cirrus = skyNoise(vec2(cUV.x * 0.55 + uTime * 0.008, cUV.y * 2.4 - uTime * 0.004));
-            float cirrusStreak = smoothstep(0.66, 0.92, cirrus) * smoothstep(0.08, 0.34, y) * (1.0 - uNightFactor * 0.72);
-            col = mix(col, mix(vec3(0.96, 0.98, 1.0), uSunColor, 0.22 + uSunsetFactor * 0.45), cirrusStreak * 0.24);
-
             float c1 = skyFbm(cUV * 0.82 + vec2(uTime * 0.018, uTime * 0.008));
-            float c2 = skyFbm(cUV * 1.85 - vec2(uTime * 0.012, 0.0));
+            float c2 = c1;
+            if (uLowQuality < 0.5) {
+              float cirrus = skyNoise(vec2(cUV.x * 0.55 + uTime * 0.008, cUV.y * 2.4 - uTime * 0.004));
+              float cirrusStreak = smoothstep(0.66, 0.92, cirrus) * smoothstep(0.08, 0.34, y) * (1.0 - uNightFactor * 0.72);
+              col = mix(col, mix(vec3(0.96, 0.98, 1.0), uSunColor, 0.22 + uSunsetFactor * 0.45), cirrusStreak * 0.24);
+              c2 = skyFbm(cUV * 1.85 - vec2(uTime * 0.012, 0.0));
+            }
             float cloudCover = uWeatherMode > 0.5 && uWeatherMode < 2.5 ? 0.36 : 0.49;
             float cloudDensity = c1 * 0.70 + c2 * 0.30;
             float cloudMask = smoothstep(cloudCover, cloudCover + 0.24, cloudDensity);
@@ -271,7 +278,7 @@ export function createSkyDomeMaterial(uniforms: SharedWorldShaderUniforms): THRE
           if (uLayer > 0.5 && uLayer < 1.5 && y < 0.04) {
             vec2 seaUV = dir.xz / max(0.12, -y + 0.16);
             float f1 = skyFbm(seaUV * 1.35 + vec2(uTime * 0.024, uTime * 0.01));
-            float f2 = skyFbm(seaUV * 2.9 - vec2(uTime * 0.015, -uTime * 0.012));
+            float f2 = uLowQuality > 0.5 ? f1 : skyFbm(seaUV * 2.9 - vec2(uTime * 0.015, -uTime * 0.012));
             float billow = clamp(f1 * 0.65 + f2 * 0.35, 0.0, 1.0);
             float ridgeCrest = smoothstep(0.56, 0.88, billow);
             vec3 seaDark = mix(vec3(0.48, 0.72, 0.94), uSkyHorizon, 0.42);
@@ -302,7 +309,7 @@ export function applyTerrainShader(
   mat: THREE.MeshStandardMaterial,
   uniforms: SharedWorldShaderUniforms
 ): void {
-  mat.customProgramCacheKey = () => 'mochi_terrain_pbr_v9';
+  mat.customProgramCacheKey = () => 'mochi_terrain_pbr_v10';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = uniforms.uTime;
     shader.uniforms.uLayer = uniforms.uLayer;
@@ -383,6 +390,9 @@ export function applyTerrainShader(
         }
 
         float mochiFbm2(vec2 p) {
+          if (uLowQuality > 0.5) {
+            return 0.65 * mochiNoise2(p) + 0.35 * mochiNoise2(p * 2.13 + vec2(5.2, 1.3));
+          }
           float s = 0.0;
           s += 0.52 * mochiNoise2(p);
           s += 0.28 * mochiNoise2(p * 2.13 + vec2(5.2, 1.3));
@@ -393,6 +403,10 @@ export function applyTerrainShader(
 
         // Seamless 3D triplanar FBM for steep mountains, canyon walls & cavern cliffs (prevents vertical UV stretching)
         float mochiTriFbm(vec3 wp, vec3 wn, float scale) {
+          if (uLowQuality > 0.5) {
+            vec2 uv = abs(wn.y) > 0.65 ? wp.xz : (abs(wn.x) > abs(wn.z) ? wp.zy : wp.xy);
+            return 0.65 * mochiNoise2(uv * scale) + 0.35 * mochiNoise2(uv * (scale * 2.1) + vec2(3.7, -2.1));
+          }
           vec3 w = pow(abs(wn) + vec3(0.001), vec3(4.0));
           w /= (w.x + w.y + w.z);
           float nx = mochiFbm2(wp.zy * scale);
@@ -454,17 +468,29 @@ export function applyTerrainShader(
         float camDist = length(cameraPosition - vMochiWorldPos);
         float detailFade = 1.0 - smoothstep(18.0, 38.0, camDist);
 
-        // Domain-warped multi-octave noises (removes all triangle/grid look)
-        vec2 warp = vec2(mochiNoise2(wp * 0.42), mochiNoise2(wp * 0.42 + vec2(9.4, -4.1))) - 0.5;
-        vec2 wpWarp = wp + warp * 0.65;
+        // Domain-warped multi-octave noises (skips expensive triplanar rock & micro noise on flat meadow pixels / mobile fast path)
         float nBroad = mochiNoise2(wp * 0.19);
-        float nMed = mochiFbm2(wpWarp * 0.95);
-        float nFine = mochiNoise2(wp * 6.4);
-        float nMicro = mochiNoise2(wp * 16.5);
-        float triRock = mochiTriFbm(vMochiWorldPos, wNorm, 1.35);
+        vec2 wpWarp = wp;
+        float nMed = nBroad;
+        float nFine = 0.5;
+        float nMicro = 0.5;
+        if (uLowQuality > 0.5) {
+          nMed = mochiNoise2(wp * 0.92 + vec2(nBroad - 0.5) * 0.45);
+          nFine = nMed;
+          nMicro = nMed;
+        } else {
+          vec2 warp = vec2(mochiNoise2(wp * 0.42), mochiNoise2(wp * 0.42 + vec2(9.4, -4.1))) - 0.5;
+          wpWarp = wp + warp * 0.65;
+          nMed = mochiFbm2(wpWarp * 0.95);
+          nFine = mochiNoise2(wp * 6.4);
+          nMicro = mochiNoise2(wp * 16.5);
+        }
+        float triRock = (slope > 0.12 || uLayer > 2.5)
+          ? mochiTriFbm(vMochiWorldPos, wNorm, 1.35)
+          : nMed;
 
         vec4 worldMapSample = texture2D(uWorldMapTex, clamp(wp / uWorldMapSize, vec2(0.002), vec2(0.998)));
-        vec4 detailTexSample = texture2D(uDetailTex, wp * 0.48 + warp * 0.08);
+        vec4 detailTexSample = texture2D(uDetailTex, wp * 0.48 + (wpWarp - wp) * 0.12);
         float biomeCode = vTerrainMeta.x;
         float roadW = clamp(max(vTerrainMeta.y, worldMapSample.b), 0.0, 1.0);
         // Organic FBM edge breakup on roads & biome transitions
@@ -474,7 +500,9 @@ export function applyTerrainShader(
         float texGrain = mix(0.91, 1.09, detailTexSample.b);
         diffuseColor.rgb *= mix(0.88, 1.13, nBroad * 0.52 + nMed * 0.48) * mix(0.94, 1.06, mix(0.5, nFine, detailFade)) * mix(1.0, texGrain, 0.45 + 0.55 * detailFade);
         if (uLayer < 0.5) {
-          float cloudDrift = mochiFbm2(wp * 0.048 - vec2(uTime * 0.082, uTime * 0.044));
+          float cloudDrift = uLowQuality > 0.5
+            ? mochiNoise2(wp * 0.052 - vec2(uTime * 0.082, uTime * 0.044))
+            : mochiFbm2(wp * 0.048 - vec2(uTime * 0.082, uTime * 0.044));
           float cloudShadow = mix(0.83, 1.06, smoothstep(0.28, 0.72, cloudDrift));
           diffuseColor.rgb *= cloudShadow;
         }
@@ -492,9 +520,22 @@ export function applyTerrainShader(
 
           // 1. Chamfered Ashlar Cobblestone Streets & Sandy Verge Borders
           if (roadEdgeMask > 0.04) {
-            vec3 cob = mochiVoronoiBevel(wp * 2.55);
-            float mortar = smoothstep(0.032, 0.14, cob.y);
-            float stoneBody = mix(0.82, 1.17, cob.z) * mix(0.91, 1.07, nMicro);
+            float mortar = 1.0;
+            float stoneId = nMed;
+            if (uLowQuality > 0.5) {
+              vec2 cUV = wp * vec2(2.4, 2.8);
+              float cRow = floor(cUV.y);
+              float cOff = mod(cRow, 2.0) * 0.5;
+              vec2 cell = fract(vec2(cUV.x + cOff, cUV.y));
+              float edgeD = min(min(cell.x, 1.0 - cell.x), min(cell.y, 1.0 - cell.y));
+              mortar = smoothstep(0.05, 0.16, edgeD);
+              stoneId = mochiHash21(vec2(floor(cUV.x + cOff), cRow));
+            } else {
+              vec3 cob = mochiVoronoiBevel(wp * 2.55);
+              mortar = smoothstep(0.032, 0.14, cob.y);
+              stoneId = cob.z;
+            }
+            float stoneBody = mix(0.82, 1.17, stoneId) * mix(0.91, 1.07, nMicro);
             vec3 warmCobble = diffuseColor.rgb * stoneBody * vec3(1.04, 1.01, 0.95);
             vec3 recessedGrout = diffuseColor.rgb * vec3(0.49, 0.45, 0.42);
             vec3 stoneTint = mix(recessedGrout, warmCobble, mortar);
@@ -1078,7 +1119,7 @@ export function applyArchitectureShader(
         #include <color_fragment>
         vec2 aUV = archPlanarUV(vArchWorldPos, vArchWorldNorm);
         float aNoise = archNoise2(aUV * 3.8);
-        float aFine = archNoise2(aUV * 12.5);
+        float aFine = uLowQuality > 0.5 ? aNoise : archNoise2(aUV * 12.5);
         float archDistFade = 1.0 - smoothstep(14.0, 32.0, length(cameraPosition - vArchWorldPos));
 
         if (uArchStyle < 0.5) {

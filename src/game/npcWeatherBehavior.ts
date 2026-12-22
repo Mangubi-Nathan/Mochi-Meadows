@@ -631,12 +631,21 @@ export function updateNPCWeatherBehavior(
   dt: number,
   activeLayer?: WorldLayerId,
   towns?: Town[],
-  canWalk?: (x: number, y: number, npc: NPC) => boolean
+  canWalk?: (x: number, y: number, npc: NPC) => boolean,
+  talkingNpc?: NPC | null
 ) {
   for (const n of npcs) {
     // Only actively tick NPCs belonging to the player's current world layer
     if (activeLayer !== undefined && getNpcLayer(n) !== activeLayer) {
       n.mv = 0;
+      continue;
+    }
+
+    // Hold the NPC completely still while the player is actively talking to them
+    if (talkingNpc && n === talkingNpc) {
+      n.mv = 0;
+      n.weatherBehavior = 'idle';
+      n.weatherPoseY = 0;
       continue;
     }
 

@@ -361,7 +361,7 @@ function computeViewportDpr(
   const rawDpr = Math.min(Math.max(1, pixelRatio || 1), maxDeviceDpr);
   const maxPixelBudget = isSmooth ? 560_000 : isPhone ? 640_000 : isTablet ? 900_000 : isUltra ? 4_100_000 : 1_450_000;
   const pixelCapDpr = Math.sqrt(maxPixelBudget / Math.max(1, w * h));
-  const minDpr = isSmooth ? 0.75 : isPhone ? 0.85 : isTablet ? 0.95 : 1;
+  const minDpr = isSmooth ? 0.72 : isPhone ? 0.72 : isTablet ? 0.8 : 1;
   return Math.max(minDpr, Math.min(rawDpr, pixelCapDpr));
 }
 
@@ -3062,7 +3062,11 @@ export default function App() {
         if (activeNpcRef.current) {
           e.preventDefault();
           audio.init();
-          activeNpcRef.current.met = true;
+          const npcNow = activeNpcRef.current;
+          npcNow.met = true;
+          npcNow.mv = 0;
+          npcNow.weatherBehavior = 'idle';
+          npcNow.weatherPoseY = 0;
           setQuestRevision((r) => r + 1);
           setActiveModal('dialog');
         } else if (W.player.house) {
@@ -8135,6 +8139,9 @@ export default function App() {
     if (npc) {
       audio.init();
       npc.met = true;
+      npc.mv = 0;
+      npc.weatherBehavior = 'idle';
+      npc.weatherPoseY = 0;
       setQuestRevision((r) => r + 1);
       setActiveModal('dialog');
     }
@@ -8341,14 +8348,15 @@ export default function App() {
       const lowQ = Boolean(settingsRef.current.low);
       const canvas = canvasRef.current;
       if (canvas) {
-        const cw = Math.max(1, canvas.parentElement?.clientWidth || window.innerWidth);
-        const ch = Math.max(1, canvas.parentElement?.clientHeight || window.innerHeight);
+        const vv = window.visualViewport;
+        const cw = Math.max(1, canvas.parentElement?.clientWidth || vv?.width || window.innerWidth);
+        const ch = Math.max(1, canvas.parentElement?.clientHeight || vv?.height || window.innerHeight);
         if (
           !force &&
           dev.isTouch &&
           lastTouchW > 0 &&
           Math.abs(cw - lastTouchW) <= 2 &&
-          Math.abs(ch - lastTouchH) < 56
+          Math.abs(ch - lastTouchH) < 36
         ) {
           return;
         }
@@ -8373,8 +8381,9 @@ export default function App() {
       }
       const r3d = renderer3DRef.current;
       if (r3d) {
-        const mw = Math.max(1, threeMountRef.current?.clientWidth || window.innerWidth);
-        const mh = Math.max(1, threeMountRef.current?.clientHeight || window.innerHeight);
+        const vv = window.visualViewport;
+        const mw = Math.max(1, threeMountRef.current?.clientWidth || vv?.width || window.innerWidth);
+        const mh = Math.max(1, threeMountRef.current?.clientHeight || vv?.height || window.innerHeight);
         const dpr = computeViewportDpr(
           mw,
           mh,
@@ -8395,7 +8404,7 @@ export default function App() {
       resizeTimer = window.setTimeout(() => {
         resizeTimer = null;
         applyResize(false);
-      }, 140);
+      }, 120);
     };
     const onOrientation = () => {
       if (resizeTimer !== null) window.clearTimeout(resizeTimer);
@@ -8408,11 +8417,13 @@ export default function App() {
     applyResize(true);
     window.addEventListener('resize', onWindowResize, { passive: true });
     window.addEventListener('orientationchange', onOrientation, { passive: true });
+    window.visualViewport?.addEventListener('resize', onWindowResize, { passive: true });
     window.screen?.orientation?.addEventListener?.('change', onOrientation);
     return () => {
       if (resizeTimer !== null) window.clearTimeout(resizeTimer);
       window.removeEventListener('resize', onWindowResize);
       window.removeEventListener('orientationchange', onOrientation);
+      window.visualViewport?.removeEventListener('resize', onWindowResize);
       window.screen?.orientation?.removeEventListener?.('change', onOrientation);
     };
   }, [device.width, device.height, device.isPortraitViewport, device.pixelRatio, settings.low, settings.gfxQuality, webglReady]);
@@ -8423,9 +8434,14 @@ export default function App() {
     let lastTime = performance.now();
     let lastLoopWorkMs = 0;
     let emaWorkMs = 12;
+    let emaFrameMs = 16.7;
     let slowFrameStreak = 0;
     let fastFrameStreak = 0;
     let adaptiveLowQ = false;
+    let drsScale = 1.0;
+    let drsSlowStreak = 0;
+    let drsFastStreak = 0;
+    let lastDrsAdjustMs = 0;
     let lastAudioEnvSyncMs = 0;
     let lastAudioEnvKey = '';
     const projOut = { x: 0, y: 0, visible: false };
@@ -8446,17 +8462,6 @@ export default function App() {
       const liveSeason = currentSeasonRef.current;
       W.season = liveSeason;
       const liveDevice = deviceRef.current;
-      if (liveDevice.isPortraitViewport) {
-        if (W.keys.size > 0) W.keys.clear();
-        W.touchJoystick.active = false;
-        W.player.moveTarget = null;
-        lastTime = now;
-        lastLoopWorkMs = 0;
-        slowFrameStreak = 0;
-        fastFrameStreak = 0;
-        animId = requestAnimationFrame(loop);
-        return;
-      }
       const isPhone = liveDevice.isPhone;
       const isTablet = liveDevice.isTablet;
       const r3d = renderer3DRef.current;
@@ -8623,7 +8628,10 @@ export default function App() {
       const liveUpgrades = upgradesRef.current;
       const lowQ = Boolean(liveSettings.low);
 
-      // Stable adaptive quality tracking BOTH CPU work and actual GPU frame pacing
+      // Stable adaptive quality & Dynamic Resolution Scaling (DRS) across PC, tablets & phones
+      if (rawFrameMs > 2 && rawFrameMs < 240) {
+        emaFrameMs = emaFrameMs * 0.92 + rawFrameMs * 0.08;
+      }
       if (!isPhone && !liveDevice.isLowEnd && lastLoopWorkMs > 0) {
         emaWorkMs = emaWorkMs * 0.9 + Math.min(80, lastLoopWorkMs) * 0.1;
         const isGpuSlow = rawFrameMs > 38 && rawFrameMs < 240;
@@ -8638,6 +8646,34 @@ export default function App() {
             if (fastFrameStreak >= 300) adaptiveLowQ = false;
           }
         }
+      }
+      // Gentle hysteresis-guarded DRS for phones, tablets & integrated GPUs (keeps frame pacing silky with zero pumping)
+      if ((isPhone || isTablet || liveDevice.isLowEnd) && r3d && !r3d.isSoftwareGl) {
+        const minDrs = isPhone ? 0.72 : 0.8;
+        if (rawFrameMs > 2 && rawFrameMs < 240 && now - lastDrsAdjustMs >= 1600) {
+          if (emaFrameMs > 21.5 && drsScale > minDrs + 0.01) {
+            drsSlowStreak++;
+            drsFastStreak = 0;
+            if (drsSlowStreak >= 36) {
+              drsScale = Math.max(minDrs, Number((drsScale - 0.08).toFixed(2)));
+              drsSlowStreak = 0;
+              lastDrsAdjustMs = now;
+            }
+          } else if (emaFrameMs < 15.6 && drsScale < 0.99 && now - lastDrsAdjustMs >= 2600) {
+            drsFastStreak++;
+            drsSlowStreak = 0;
+            if (drsFastStreak >= 150) {
+              drsScale = Math.min(1.0, Number((drsScale + 0.06).toFixed(2)));
+              drsFastStreak = 0;
+              lastDrsAdjustMs = now;
+            }
+          } else {
+            drsSlowStreak = Math.max(0, drsSlowStreak - 1);
+            drsFastStreak = Math.max(0, drsFastStreak - 1);
+          }
+        }
+      } else {
+        drsScale = 1.0;
       }
 
       const dropNonEssentialUi = false;
@@ -8676,7 +8712,8 @@ export default function App() {
         const idx = ty * N + tx;
         return W.B[idx] >= 2 && !isSurfaceSolidDk(W.DK[idx]);
       };
-      updateNPCWeatherBehavior(W.npcs, weatherRef.current.currentWeather.id, W.time, dt, activeWorldLayer, W.towns, canNpcWalk);
+      const talkingNpc = activeModalRef.current === 'dialog' ? activeNpcRef.current : null;
+      updateNPCWeatherBehavior(W.npcs, weatherRef.current.currentWeather.id, W.time, dt, activeWorldLayer, W.towns, canNpcWalk, talkingNpc);
 
       // Tick living patrol routes for Sky Kingdom guards, nobles, scholars & civilians
       if (activeWorldLayer === 2 && skyPatrolsRef.current.size > 0) {
@@ -8686,8 +8723,8 @@ export default function App() {
           if (!n.sky) continue;
           const p = patrols.get(n.n);
           if (!p || p.points.length === 0) continue;
-          // Pause gracefully if the player is right beside them to chat
-          if (Math.hypot(W.player.x - n.x, W.player.y - n.y) < 76) {
+          // Pause completely while being talked to or when player is right beside them to chat
+          if ((talkingNpc && n === talkingNpc) || Math.hypot(W.player.x - n.x, W.player.y - n.y) < 76) {
             n.mv = 0;
             continue;
           }
@@ -10733,7 +10770,9 @@ export default function App() {
       // Check nearby NPC on current layer (only entities with dialogue trigger Talk)
       let nearest: NPC | null = null;
       let minDist2 = 110 * 110;
-      if (!W.player.house) {
+      if (activeModalRef.current === 'dialog' && activeNpcRef.current) {
+        nearest = activeNpcRef.current;
+      } else if (!W.player.house) {
         const curPlayerLayer = getPlayerLayer(W.player);
         for (const n of W.npcs) {
           if (getNpcLayer(n) !== curPlayerLayer || !hasNpcDialogue(n)) continue;
@@ -11069,17 +11108,7 @@ export default function App() {
               if (W.worldPopups[i].age >= W.worldPopups[i].maxAge) W.worldPopups.splice(i, 1);
             }
 
-            const targetDpr3D = computeViewportDpr(
-              w,
-              h,
-              liveDevice.pixelRatio || 1,
-              isPhone,
-              isTablet,
-              lowQ,
-              r3d.isSoftwareGl,
-              liveSettings.gfxQuality ?? 0,
-              r3d.isDiscreteGpu
-            );
+            const targetDpr3D = Math.max(r3d.isSoftwareGl ? 1 : 0.7, safeDpr * drsScale);
             r3d.resize(w, h, targetDpr3D);
             // Refresh W.echoTargets3D when Star Sense (within 680px) or Echo Call (map-wide) is active
             W.echoTargets3D.length = 0;
@@ -13897,7 +13926,7 @@ export default function App() {
 
   return (
     <div
-      className="fixed inset-0 w-full h-full overflow-hidden select-none bg-[#181028]"
+      className="fixed inset-0 w-full h-[var(--vvh,100dvh)] overflow-hidden select-none bg-[#181028]"
       onWheel={(e) => {
         if (!is3DActive || gameState !== 'playing' || (activeModal !== 'none' && activeModal !== 'fishing') || activeCutscene) return;
         if (activeHouseInspectRef.current && renderer3DRef.current) {
@@ -13912,7 +13941,7 @@ export default function App() {
       <div
         ref={threeMountRef}
         aria-hidden="true"
-        className={`fixed inset-0 z-0 pointer-events-none ${is3DActive && !is3DOccluded ? 'opacity-100 visible' : 'opacity-0 invisible'}`}
+        className={`fixed inset-0 w-full h-[var(--vvh,100dvh)] z-0 pointer-events-none ${is3DActive && !is3DOccluded ? 'opacity-100 visible' : 'opacity-0 invisible'}`}
       />
 
       {/* Transparent 2D HUD projection overlay above 3D world canvas */}
@@ -14416,6 +14445,7 @@ export default function App() {
           isPhone={device.isPhone}
           isTablet={device.isTablet}
           isLandscapePhone={device.isLandscapePhone}
+          isPortraitPhone={device.isPortraitPhone}
           isCompactPhone={device.isCompactPhone}
           isShortHeight={device.isShortHeight}
           is3D={is3DActive}
@@ -14432,12 +14462,13 @@ export default function App() {
         />
       )}
 
-      {/* On-Screen Touch Controls (Virtual Joystick & Action Cluster for Phone/Tablet) */}
-      {gameState === 'playing' && resolvedUseTouchUI && !device.isPortraitViewport && activeModal === 'none' && !activeCutscene && (
+      {/* On-Screen Touch Controls (Virtual Joystick & Action Cluster for Phone/Tablet in both portrait & landscape) */}
+      {gameState === 'playing' && resolvedUseTouchUI && activeModal === 'none' && !activeCutscene && (
         <TouchControls
           isPhone={device.isPhone}
           isTablet={device.isTablet}
           isLandscapePhone={device.isLandscapePhone}
+          isPortraitPhone={device.isPortraitPhone}
           isCompactPhone={device.isCompactPhone}
           currentChapter={currentChapter}
           season={currentSeason}
@@ -14473,7 +14504,7 @@ export default function App() {
       )}
 
       {/* 3D Mochi House Interior Room Navigator & Interactive Controls */}
-      {gameState === 'playing' && playerPos.house && !device.isPortraitViewport && activeModal === 'none' && !activeCutscene && (
+      {gameState === 'playing' && playerPos.house && activeModal === 'none' && !activeCutscene && (
         <>
           {/* Integrated Translucent In-House 3D Observatory, Kitchen & Bookshelf Overlay */}
           {housePanelMode !== 'none' && (
@@ -14491,7 +14522,7 @@ export default function App() {
                 const reading = HOUSE_STARGAZE_READINGS[housePanelIndex % HOUSE_STARGAZE_READINGS.length];
                 const isFirstPersonNow = (settings.camPreset ?? 0) === 3;
                 return (
-                  <div className="storybook-modal border-2 border-[#a88bff] rounded-2xl p-3 shadow-2xl space-y-2 backdrop-blur-md">
+                  <div className="storybook-modal border-2 border-[#a88bff] rounded-2xl p-3 shadow-2xl space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span className="text-lg">🔭</span>
@@ -14556,7 +14587,7 @@ export default function App() {
               })()}
 
               {housePanelMode === 'kitchen' && (
-                <div className="storybook-modal border-2 border-[#ffb28a] rounded-2xl p-3 shadow-2xl space-y-2 backdrop-blur-md">
+                <div className="storybook-modal border-2 border-[#ffb28a] rounded-2xl p-3 shadow-2xl space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <span className="text-lg">🍳</span>
@@ -14615,7 +14646,7 @@ export default function App() {
               {housePanelMode === 'bookshelf' && (() => {
                 const ch = HOUSE_BOOKSHELF_CHAPTERS[housePanelIndex % HOUSE_BOOKSHELF_CHAPTERS.length];
                 return (
-                  <div className="storybook-modal border-2 border-[#f4c06d] rounded-2xl p-3 shadow-2xl space-y-2 backdrop-blur-md">
+                  <div className="storybook-modal border-2 border-[#f4c06d] rounded-2xl p-3 shadow-2xl space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs sm:text-sm font-black text-[#4a3550] dark:text-[#fdeeff] truncate">
                         📚 {ch.title}
@@ -15076,7 +15107,7 @@ export default function App() {
                 title="Browse all portraits, paintings, maps & keepsakes in close-up 3D"
               >
                 <span>🖼️</span>
-                <span className={device.isLandscapePhone ? 'hidden sm:inline' : ''}>Gallery</span>
+                <span className={device.isPhone ? 'hidden sm:inline' : ''}>Gallery</span>
               </button>
               <button
                 type="button"
@@ -15085,7 +15116,7 @@ export default function App() {
                 title={resolvedShowKeyboardHints ? 'Open House Decorator & Hamlet (Key H)' : 'Open House Decorator & Hamlet'}
               >
                 <span>🎨</span>
-                <span className={device.isLandscapePhone ? 'hidden sm:inline' : ''}>Decorate</span>
+                <span className={device.isPhone ? 'hidden sm:inline' : ''}>Decorate</span>
               </button>
               <button
                 type="button"
@@ -15102,10 +15133,12 @@ export default function App() {
           {/* Touch-Friendly Bottom-Center Pose & Object Action Prompt (Phones & Tablets) */}
           {resolvedUseTouchUI && (housePose || activeHouseInteractable) && (
             <div
-              className={`fixed left-1/2 -translate-x-1/2 z-30 pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 max-w-[66vw] ${
-                device.isLandscapePhone
-                  ? 'bottom-[max(4.4rem,calc(env(safe-area-inset-bottom,0px)+4.4rem))]'
-                  : 'bottom-[max(5.5rem,calc(env(safe-area-inset-bottom,0px)+5.5rem))]'
+              className={`fixed left-1/2 -translate-x-1/2 z-30 pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 ${
+                device.isPortraitPhone
+                  ? 'max-w-[92vw] bottom-[max(9rem,calc(env(safe-area-inset-bottom,0px)+9rem))]'
+                  : device.isLandscapePhone
+                  ? 'max-w-[62vw] bottom-[max(4.4rem,calc(env(safe-area-inset-bottom,0px)+4.4rem))]'
+                  : 'max-w-[66vw] bottom-[max(5.5rem,calc(env(safe-area-inset-bottom,0px)+5.5rem))]'
               }`}
             >
               {housePose ? (
@@ -16126,85 +16159,6 @@ export default function App() {
         />
       )}
 
-      {/* Landscape-Only Guard Overlay (replaces retired portrait mode cleanly) */}
-      {device.isPortraitViewport && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Landscape mode required"
-          className="fixed inset-0 z-[120] pointer-events-auto flex items-center justify-center p-6 bg-linear-to-b from-[#231838]/98 via-[#2e2048]/98 to-[#1c142e]/98 text-[#fff9ec] select-none"
-        >
-          <div className="w-full max-w-sm rounded-3xl storybook-modal p-6 flex flex-col items-center text-center gap-4 shadow-2xl">
-            <div className="relative w-24 h-24 rounded-2xl storybook-well flex items-center justify-center">
-              <svg
-                viewBox="0 0 96 96"
-                className="w-16 h-16 text-[var(--ac)]"
-                fill="none"
-                aria-hidden="true"
-              >
-                <rect
-                  x="28"
-                  y="14"
-                  width="40"
-                  height="68"
-                  rx="8"
-                  stroke="currentColor"
-                  strokeWidth="3.5"
-                  strokeDasharray="5 4"
-                  opacity="0.38"
-                />
-                <g className="origin-center animate-[pulse_2.2s_ease-in-out_infinite]">
-                  <rect
-                    x="14"
-                    y="28"
-                    width="68"
-                    height="40"
-                    rx="8"
-                    fill="currentColor"
-                    fillOpacity="0.16"
-                    stroke="currentColor"
-                    strokeWidth="4"
-                  />
-                  <circle cx="74" cy="48" r="2.6" fill="currentColor" />
-                  <path
-                    d="M36 45 L43 38 L52 47 L60 40"
-                    stroke="#ffd23f"
-                    strokeWidth="3"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </g>
-              </svg>
-              <span className="absolute -top-2 -right-2 text-xl">✨</span>
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <div className="text-[11px] font-black uppercase tracking-[0.2em] text-[#ff7aa8] dark:text-[#ffd23f]">
-                Widescreen Adventure
-              </div>
-              <h2 className="font-display text-2xl font-black text-[var(--fg)] leading-tight">
-                Rotate to Landscape
-              </h2>
-              <p className="text-xs sm:text-sm font-bold text-[var(--fg)]/80 leading-relaxed">
-                {device.isTouch
-                  ? 'Mochi Meadows 2 plays exclusively in landscape mode. Turn your device sideways to continue your journey!'
-                  : 'Mochi Meadows 2 plays exclusively in landscape mode. Widen your browser window horizontally to continue!'}
-              </p>
-            </div>
-
-            {device.isTouch && (
-              <button
-                type="button"
-                onClick={() => void tryLockLandscape(true)}
-                className="w-full py-3 px-4 rounded-2xl bg-linear-to-r from-[#ff7aa8] to-[#f46496] hover:brightness-105 active:scale-95 text-white font-black text-sm shadow-lg transition-all cursor-pointer flex items-center justify-center gap-2"
-              >
-                <span>🔄</span>
-                <span>Lock Landscape & Fullscreen</span>
-              </button>
-            )}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

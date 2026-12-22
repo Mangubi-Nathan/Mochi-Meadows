@@ -756,6 +756,23 @@ function rebuildMerfolkGeometry(
       ]);
       const halterGeo = trackGeo(parts, new THREE.TubeGeometry(strapCurve, 16, 0.0105, 8, false));
       parts.outfitGroup.add(new THREE.Mesh(halterGeo, parts.pearlMat));
+
+      // Delicate draped pearl shoulder swag connecting upper shell edge over shoulder to back band
+      const swagCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(k * (cupOffsetX + cupW * 0.56), chestY + cupH * 0.3, cupSurfaceZ * 0.85),
+        new THREE.Vector3(k * (chestRX * 1.06), chestY + cupH * 0.06, chestRZ * 0.18),
+        new THREE.Vector3(k * (chestRX * 0.94), chestY - cupH * 0.18, -chestRZ * 0.58),
+        new THREE.Vector3(k * (chestRX * 0.42), chestY - cupH * 0.24, -chestRZ * 0.94),
+      ]);
+      const swagGeo = trackGeo(parts, new THREE.TubeGeometry(swagCurve, 14, 0.0055, 6, false));
+      parts.outfitGroup.add(new THREE.Mesh(swagGeo, parts.outfitMat2));
+      const swagPearlGeo = trackGeo(parts, new THREE.SphereGeometry(0.0105, 8, 6));
+      for (const t of [0.22, 0.46, 0.7]) {
+        const pt = swagCurve.getPoint(t);
+        const sp = new THREE.Mesh(swagPearlGeo, parts.pearlMat);
+        sp.position.copy(pt);
+        parts.outfitGroup.add(sp);
+      }
     }
 
     // Center starfish clasp nestled flush between the two shells
@@ -773,6 +790,14 @@ function rebuildMerfolkGeometry(
     const centerPearl = new THREE.Mesh(trackGeo(parts, new THREE.SphereGeometry(0.014, 10, 8)), parts.pearlMat);
     centerPearl.position.z = 0.006;
     starGrp.add(centerPearl);
+    // Hanging luminous teardrop pearl suspended cleanly beneath the starfish clasp
+    const dropPin = new THREE.Mesh(trackGeo(parts, new THREE.CylinderGeometry(0.0028, 0.0028, 0.028, 6)), parts.outfitMat2);
+    dropPin.position.set(0, -0.028, 0.004);
+    starGrp.add(dropPin);
+    const dropPearl = new THREE.Mesh(trackGeo(parts, new THREE.SphereGeometry(0.013, 10, 8)), parts.pearlMat);
+    dropPearl.position.set(0, -0.044, 0.005);
+    dropPearl.scale.set(0.85, 1.28, 0.85);
+    starGrp.add(dropPearl);
     parts.outfitGroup.add(starGrp);
 
     // Contoured pearl back/underbust band hugging the exact ribcage ellipse
@@ -809,34 +834,70 @@ function rebuildMerfolkGeometry(
       const geo = trackGeo(parts, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true), 36, rad, 8, true));
       parts.outfitGroup.add(new THREE.Mesh(geo, mat));
     };
-    makeCrossStrap(1, parts.outfitMat1, 0.017);
+    makeCrossStrap(1, parts.outfitMat1, 0.018);
     makeCrossStrap(-1, parts.outfitMat2, 0.015);
 
-    // Waist sash hugging natural waist
-    const waistY = -0.03;
+    // Wide sculpted waist belt + armored gold buckle frame
+    const waistY = -0.032;
     const wR = sampleTorsoRadius(waistY, fit);
-    const waistGeo = trackGeo(parts, createEllipticalBandGeo(wR * fit.sx + 0.011, wR * fit.sz + 0.011, 0.017, 28));
+    const wRX = wR * fit.sx + 0.013;
+    const wRZ = wR * fit.sz + 0.013;
+    const waistGeo = trackGeo(parts, createEllipticalBandGeo(wRX, wRZ, 0.02, 28));
     const waistBand = new THREE.Mesh(waistGeo, parts.outfitMat2);
     waistBand.position.y = waistY * fit.sy;
     parts.outfitGroup.add(waistBand);
+    const wBuckle = new THREE.Mesh(trackGeo(parts, new THREE.BoxGeometry(0.068, 0.052, 0.022)), parts.outfitMat2);
+    wBuckle.position.set(0, waistY * fit.sy, wRZ + 0.014);
+    parts.outfitGroup.add(wBuckle);
+    const wGem = new THREE.Mesh(trackGeo(parts, new THREE.OctahedronGeometry(0.02, 0)), parts.glowMat);
+    wGem.position.set(0, waistY * fit.sy, wRZ + 0.028);
+    parts.outfitGroup.add(wGem);
 
-    // Trident sternum emblem & glowing gem flush on chest
-    const emblem = new THREE.Mesh(trackGeo(parts, new THREE.OctahedronGeometry(0.044, 0)), parts.outfitMat2);
-    emblem.position.set(0, chestY - 0.015 * fit.sy, chestRZ + 0.015);
-    emblem.scale.set(1.0, 1.15, 0.42);
-    parts.outfitGroup.add(emblem);
-    const gem = new THREE.Mesh(trackGeo(parts, new THREE.SphereGeometry(0.02, 10, 8)), parts.glowMat);
-    gem.position.set(0, chestY - 0.015 * fit.sy, chestRZ + 0.027);
-    parts.outfitGroup.add(gem);
+    // Sculpted golden 3-pronged Trident sternum emblem & glowing pearl core flush on chest
+    const tridentGrp = new THREE.Group();
+    tridentGrp.position.set(0, chestY - 0.008 * fit.sy, chestRZ + 0.019);
+    const shaft = new THREE.Mesh(trackGeo(parts, new THREE.CylinderGeometry(0.007, 0.009, 0.11, 6)), parts.outfitMat2);
+    tridentGrp.add(shaft);
+    const crossbar = new THREE.Mesh(trackGeo(parts, new THREE.BoxGeometry(0.088, 0.014, 0.014)), parts.outfitMat2);
+    crossbar.position.y = 0.024;
+    tridentGrp.add(crossbar);
+    const prongGeo = trackGeo(parts, new THREE.ConeGeometry(0.011, 0.052, 5));
+    for (const px of [-0.036, 0, 0.036]) {
+      const p = new THREE.Mesh(prongGeo, parts.outfitMat2);
+      p.position.set(px, px === 0 ? 0.06 : 0.05, 0);
+      tridentGrp.add(p);
+    }
+    const coreGem = new THREE.Mesh(trackGeo(parts, new THREE.SphereGeometry(0.019, 10, 8)), parts.glowMat);
+    coreGem.position.set(0, 0.018, 0.014);
+    tridentGrp.add(coreGem);
+    parts.outfitGroup.add(tridentGrp);
 
-    // Sculpted left shoulder fin pauldron anchored to deltoid
+    // Layered 2-tier sea-guardian finned pauldron anchored to deltoid with dorsal fin crest
     const shR = sampleTorsoRadius(0.165, fit);
-    const pauldronGeo = trackGeo(parts, new THREE.SphereGeometry(0.084, 14, 10, 0, Math.PI, 0, Math.PI * 0.65));
-    const pld = new THREE.Mesh(pauldronGeo, parts.outfitMat2);
-    pld.position.set(-(shR * fit.sx + 0.012), 0.17 * fit.sy, 0);
-    pld.rotation.set(0, -Math.PI * 0.5, 0.65);
-    pld.scale.set(1.08, 0.85, 0.95);
-    parts.outfitGroup.add(pld);
+    for (let i = 0; i < 2; i++) {
+      const pR = 0.088 - i * 0.008;
+      const pauldronGeo = trackGeo(parts, new THREE.SphereGeometry(pR, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56));
+      const pld = new THREE.Mesh(pauldronGeo, i === 0 ? parts.outfitMat2 : parts.outfitMat1);
+      pld.position.set(-(shR * fit.sx + 0.016 + i * 0.014), (0.18 - i * 0.034) * fit.sy, 0);
+      pld.rotation.set(0, 0, 0.65 + i * 0.22);
+      pld.scale.set(1.08, 0.85, 1.05);
+      pld.castShadow = true;
+      parts.outfitGroup.add(pld);
+      const pRim = new THREE.Mesh(trackGeo(parts, new THREE.TorusGeometry(pR * 0.96, 0.006, 6, 18)), parts.glowMat);
+      pRim.rotation.x = Math.PI / 2;
+      pRim.position.copy(pld.position);
+      pRim.position.y -= 0.01;
+      pRim.rotation.z = pld.rotation.z;
+      parts.outfitGroup.add(pRim);
+    }
+    const finCrest = new THREE.Mesh(
+      trackGeo(parts, new THREE.ExtrudeGeometry(createSideFinShape('shark'), { depth: 0.01, bevelEnabled: false })),
+      parts.finMat
+    );
+    finCrest.position.set(-(shR * fit.sx + 0.042), 0.245 * fit.sy, -0.01);
+    finCrest.scale.set(-0.55, 0.58, 1);
+    finCrest.rotation.set(0.1, 0.2, 0.48);
+    parts.outfitGroup.add(finCrest);
   } else if (outfitId === 'coral_wrap' || outfitId === 'kelp_tunic' || outfitId === 'bubble_silk') {
     // Form-fitting contoured bodice matching exact waist-to-bust curvature
     const yBot = isFemale ? -0.02 : -0.045;
@@ -882,40 +943,164 @@ function rebuildMerfolkGeometry(
     clasp.position.set(0, chestY + 0.015 * fit.sy, chestRZ + 0.018);
     clasp.scale.set(0.95, 1.1, 0.5);
     parts.outfitGroup.add(clasp);
+
+    // Female mermaid couture: scalloped sweetheart neckline piping, pearl rosette & sheer shoulder swags
+    if (isFemale) {
+      const swMat = outfitId === 'bubble_silk' ? parts.pearlMat : parts.outfitMat2;
+      const swPts: THREE.Vector3[] = [];
+      for (let i = 0; i <= 12; i++) {
+        const u = (i / 12) * 2 - 1;
+        const ang = u * 0.78;
+        const dip = Math.abs(u) < 0.01 ? 0.03 : 0.028 * (1 - Math.sin(Math.abs(u) * Math.PI));
+        const yL = yTop - dip * Math.max(0, 1 - Math.abs(u) * 0.85);
+        const rL = sampleTorsoRadius(yL, fit) + 0.016;
+        swPts.push(new THREE.Vector3(Math.sin(ang) * rL * fit.sx, yL * fit.sy, Math.cos(ang) * rL * fit.sz));
+      }
+      parts.outfitGroup.add(
+        new THREE.Mesh(trackGeo(parts, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(swPts), 18, 0.0072, 6, false)), swMat)
+      );
+      const rosGeo = trackGeo(parts, new THREE.SphereGeometry(0.0105, 8, 6));
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const rp = new THREE.Mesh(rosGeo, outfitId === 'coral_wrap' ? parts.pearlMat : parts.outfitMat2);
+        rp.position.set(Math.sin(a) * 0.028, chestY + 0.015 * fit.sy + Math.cos(a) * 0.028, chestRZ + 0.015);
+        parts.outfitGroup.add(rp);
+      }
+      const sheerDropGeo = trackGeo(parts, new THREE.TubeGeometry(
+        new THREE.CatmullRomCurve3([
+          new THREE.Vector3(0, 0, 0),
+          new THREE.Vector3(0.036, -0.022 * fit.sy, -0.025),
+          new THREE.Vector3(0.056, -0.058 * fit.sy, -0.068),
+        ]),
+        10,
+        0.0055,
+        6,
+        false
+      ));
+      for (const k of [-1, 1]) {
+        const sw = new THREE.Mesh(sheerDropGeo, parts.finMat);
+        sw.position.set(k * rTop * fit.sx * 0.86, yTop * fit.sy - 0.006 * fit.sy, rTop * fit.sz * 0.42);
+        sw.scale.x = k;
+        parts.outfitGroup.add(sw);
+      }
+    }
   } else if (outfitId === 'golden_regalia' || outfitId === 'abyssal_armor') {
     // Ornate contoured cuirass plate hugging waist through upper chest
-    const yBot = -0.065;
-    const yTop = 0.205;
-    const plateGeo = trackGeo(parts, createContouredBodiceGeo(yBot, yTop, 0.013, fit, 14));
+    const yBot = isFemale ? -0.065 : -0.085;
+    const yTop = isFemale ? 0.205 : 0.228;
+    const plateGeo = trackGeo(parts, createContouredBodiceGeo(yBot, yTop, 0.014, fit, 14));
     parts.outfitGroup.add(new THREE.Mesh(plateGeo, parts.outfitMat1));
 
+    // Structured sculpted collar + rim
     const collar = new THREE.Mesh(
-      trackGeo(parts, createEllipticalBandGeo(neckRX + 0.014, neckRZ + 0.014, 0.017, 28)),
+      trackGeo(parts, createEllipticalBandGeo(neckRX + 0.015, neckRZ + 0.015, isFemale ? 0.015 : 0.02, 28)),
       parts.outfitMat2
     );
-    collar.position.y = (neckYLocal - 0.008) * fit.sy;
+    collar.position.y = (neckYLocal - 0.006) * fit.sy;
     parts.outfitGroup.add(collar);
 
     const hemR = sampleTorsoRadius(yBot, fit);
     const hem = new THREE.Mesh(
-      trackGeo(parts, createEllipticalBandGeo(hemR * fit.sx + 0.016, hemR * fit.sz + 0.016, 0.014, 28)),
+      trackGeo(parts, createEllipticalBandGeo(hemR * fit.sx + 0.017, hemR * fit.sz + 0.017, isFemale ? 0.013 : 0.018, 28)),
       parts.outfitMat2
     );
     hem.position.y = yBot * fit.sy;
     parts.outfitGroup.add(hem);
 
-    const core = new THREE.Mesh(trackGeo(parts, new THREE.OctahedronGeometry(0.042, 0)), parts.glowMat);
-    core.position.set(0, chestY + 0.01 * fit.sy, chestRZ + 0.02);
-    core.scale.set(0.92, 1.25, 0.45);
+    // Masculine center sternum keel + bioluminescent/gilded rib chevrons on male cuirass
+    if (!isFemale) {
+      const kPts: THREE.Vector3[] = [];
+      for (let i = 0; i <= 7; i++) {
+        const yL = THREE.MathUtils.lerp(yBot, yTop - 0.01, i / 7);
+        const rr = sampleTorsoRadius(yL, fit) + 0.025;
+        kPts.push(new THREE.Vector3(0, yL * fit.sy, rr * fit.sz));
+      }
+      parts.outfitGroup.add(
+        new THREE.Mesh(
+          trackGeo(parts, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(kPts), 14, 0.009, 6, false)),
+          outfitId === 'abyssal_armor' ? parts.glowMat : parts.outfitMat2
+        )
+      );
+      for (const yL of [0.06, 0.0, -0.048]) {
+        const rr = sampleTorsoRadius(yL, fit) + 0.021;
+        const rPts: THREE.Vector3[] = [];
+        for (let i = 0; i <= 8; i++) {
+          const a = THREE.MathUtils.lerp(-0.68, 0.68, i / 8);
+          const dip = (1 - Math.abs(a) / 0.68) * 0.022;
+          rPts.push(new THREE.Vector3(Math.sin(a) * rr * fit.sx, (yL - dip) * fit.sy, Math.cos(a) * rr * fit.sz));
+        }
+        parts.outfitGroup.add(
+          new THREE.Mesh(
+            trackGeo(parts, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rPts), 12, 0.0068, 6, false)),
+            outfitId === 'abyssal_armor' ? parts.glowMat : parts.outfitMat2
+          )
+        );
+      }
+    }
+
+    if (isFemale) {
+      // Sculpted sweetheart V-trim collar piping & pointed waist chevron accentuating the female cuirass
+      const vMat = outfitId === 'abyssal_armor' ? parts.glowMat : parts.outfitMat2;
+      for (const k of [-1, 1]) {
+        const vPts: THREE.Vector3[] = [];
+        for (let i = 0; i <= 6; i++) {
+          const t = i / 6;
+          const yL = THREE.MathUtils.lerp(yTop - 0.012, chestYLocal + 0.008, t);
+          const rr = sampleTorsoRadius(yL, fit) + 0.02;
+          const ang = k * THREE.MathUtils.lerp(0.68, 0.06, t);
+          vPts.push(new THREE.Vector3(Math.sin(ang) * rr * fit.sx, yL * fit.sy, Math.cos(ang) * rr * fit.sz));
+        }
+        parts.outfitGroup.add(
+          new THREE.Mesh(trackGeo(parts, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(vPts), 12, 0.0072, 6, false)), vMat)
+        );
+      }
+      const wPts: THREE.Vector3[] = [];
+      for (let i = 0; i <= 10; i++) {
+        const u = (i / 10) * 2 - 1;
+        const yL = yBot + (1 - Math.abs(u)) * 0.036;
+        const rr = sampleTorsoRadius(yL, fit) + 0.021;
+        const ang = u * 0.72;
+        wPts.push(new THREE.Vector3(Math.sin(ang) * rr * fit.sx, yL * fit.sy, Math.cos(ang) * rr * fit.sz));
+      }
+      parts.outfitGroup.add(
+        new THREE.Mesh(trackGeo(parts, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(wPts), 14, 0.0072, 6, false)), vMat)
+      );
+      const dropJewel = new THREE.Mesh(trackGeo(parts, new THREE.OctahedronGeometry(0.022, 0)), parts.pearlMat);
+      dropJewel.position.set(0, (yBot + 0.028) * fit.sy, hemR * fit.sz + 0.026);
+      dropJewel.scale.set(0.85, 1.35, 0.45);
+      parts.outfitGroup.add(dropJewel);
+    }
+
+    const core = new THREE.Mesh(trackGeo(parts, new THREE.OctahedronGeometry(isFemale ? 0.04 : 0.048, 0)), parts.glowMat);
+    core.position.set(0, chestY + 0.01 * fit.sy, chestRZ + 0.024);
+    core.scale.set(0.92, 1.3, 0.45);
     parts.outfitGroup.add(core);
 
+    // Layered sculpted dome shoulder pauldrons with glowing trim rims
     const shR = sampleTorsoRadius(0.18, fit);
-    const wingGeo = trackGeo(parts, new THREE.ConeGeometry(0.042, 0.15, 6));
     for (const k of [-1, 1]) {
-      const sh = new THREE.Mesh(wingGeo, parts.outfitMat2);
-      sh.position.set(k * (shR * fit.sx + 0.042), 0.188 * fit.sy, 0);
-      sh.rotation.z = -k * 1.12;
-      parts.outfitGroup.add(sh);
+      const capCount = isFemale ? 1 : 2;
+      for (let i = 0; i < capCount; i++) {
+        const pR = 0.086 - i * 0.008;
+        const dome = new THREE.Mesh(
+          trackGeo(parts, new THREE.SphereGeometry(pR, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56)),
+          i === 0 ? parts.outfitMat2 : parts.outfitMat1
+        );
+        dome.position.set(k * (shR * fit.sx + 0.028 + i * 0.014), (0.194 - i * 0.032) * fit.sy, 0);
+        dome.rotation.z = -k * (0.58 + i * 0.22);
+        dome.scale.set(1.06, 0.85, 1.08);
+        dome.castShadow = true;
+        parts.outfitGroup.add(dome);
+        const rim = new THREE.Mesh(
+          trackGeo(parts, new THREE.TorusGeometry(pR * 0.96, 0.006, 6, 18)),
+          outfitId === 'abyssal_armor' ? parts.glowMat : parts.outfitMat2
+        );
+        rim.rotation.x = Math.PI / 2;
+        rim.position.copy(dome.position);
+        rim.position.y -= 0.01;
+        rim.rotation.z = dome.rotation.z;
+        parts.outfitGroup.add(rim);
+      }
     }
   } else {
     // 'minimal': clean pearl collar necklace + glowing sea-drop pendant resting flush on upper chest
@@ -1004,6 +1189,12 @@ export interface UpdateMerfolkOpts {
   studioPreview?: boolean;
   studioPose?: MerfolkPreviewPose;
   revealScale?: number;
+  partReveals?: {
+    tail: number;
+    outfit: number;
+    bracers: number;
+  };
+  transformGlowBoost?: number;
 }
 
 /**
@@ -1012,10 +1203,11 @@ export interface UpdateMerfolkOpts {
  * offset so upright studio previews keep the full fluke cleanly above the plinth.
  */
 export function updateMerfolkRigParts(parts: MerfolkRigParts, opts: UpdateMerfolkOpts): number {
-  parts.tailRoot.visible = opts.visible;
-  parts.outfitGroup.visible = opts.visible;
-  parts.bracerL.visible = opts.visible;
-  parts.bracerR.visible = opts.visible;
+  const pr = opts.partReveals;
+  parts.tailRoot.visible = opts.visible && (!pr || pr.tail > 0.01);
+  parts.outfitGroup.visible = opts.visible && (!pr || pr.outfit > 0.01);
+  parts.bracerL.visible = opts.visible && (!pr || pr.bracers > 0.01);
+  parts.bracerR.visible = opts.visible && (!pr || pr.bracers > 0.01);
   if (!opts.visible) return 0;
 
   const styleDef = getMerfolkTailStyleDef(opts.styleId);
@@ -1042,14 +1234,18 @@ export function updateMerfolkRigParts(parts: MerfolkRigParts, opts: UpdateMerfol
 
   const bx = opts.breathX ?? 1.0;
   const bz = opts.breathZ ?? 1.0;
+  const rTail = pr ? THREE.MathUtils.clamp(pr.tail, 0.01, 1.3) : opts.revealScale !== undefined ? THREE.MathUtils.clamp(opts.revealScale, 0.01, 1.25) : 1.0;
+  const rOutfit = pr ? THREE.MathUtils.clamp(pr.outfit, 0.01, 1.3) : 1.0;
+  const rBracers = pr ? THREE.MathUtils.clamp(pr.bracers, 0.01, 1.3) : 1.0;
+  const glowBoost = Math.max(0, opts.transformGlowBoost ?? 0);
 
   // Anchor outfit directly to torsoMesh center & mirror live chonk + breathing expansion
   parts.outfitGroup.position.set(0, torsoCenterY, 0);
-  parts.outfitGroup.scale.set(bx, 1.0, bz);
+  parts.outfitGroup.scale.set(bx * rOutfit, rOutfit, bz * rOutfit);
 
   // Scale forearm bracers directly with rig.armBaseScale so they hug every species' arms & flippers
-  parts.bracerL.scale.set(asx, asy, asz);
-  parts.bracerR.scale.set(asx, asy, asz);
+  parts.bracerL.scale.set(asx * rBracers, asy * rBracers, asz * rBracers);
+  parts.bracerR.scale.set(asx * rBracers, asy * rBracers, asz * rBracers);
 
   const col1 = opts.tailCol1 || styleDef.defaultCol1;
   const col2 = opts.tailCol2 || styleDef.defaultCol2;
@@ -1060,28 +1256,29 @@ export function updateMerfolkRigParts(parts: MerfolkRigParts, opts: UpdateMerfol
 
   parts.scaleMat.color.set(col1);
   parts.scaleMat.emissive.set(col1);
-  parts.scaleMat.emissiveIntensity = irid ? 0.16 : 0.06;
+  parts.scaleMat.emissiveIntensity = (irid ? 0.16 : 0.06) + glowBoost * 0.55;
   parts.scaleMat.iridescence = irid ? 0.9 : 0.1;
 
   parts.finMat.color.set(col2);
   parts.finMat.emissive.set(glow);
-  parts.finMat.emissiveIntensity = irid ? 0.24 : 0.1;
+  parts.finMat.emissiveIntensity = (irid ? 0.24 : 0.1) + glowBoost * 0.72;
   parts.finMat.iridescence = irid ? 0.85 : 0.1;
 
   parts.glowMat.color.set(glow);
   parts.glowMat.emissive.set(glow);
-  parts.glowMat.emissiveIntensity = 0.58 + Math.sin(opts.time * 3.6) * 0.16;
+  parts.glowMat.emissiveIntensity = 0.58 + Math.sin(opts.time * 3.6) * 0.16 + glowBoost * 1.1;
 
   parts.outfitMat1.color.set(oCol1);
+  parts.outfitMat1.emissive.set(glow);
+  parts.outfitMat1.emissiveIntensity = glowBoost * 0.4;
   parts.outfitMat2.color.set(oCol2);
 
   // Anchor tail seamlessly to exact hip cross-section inside spinePivot (zero gap on swim pitch/yaw!)
   const hipYLocal = isSlime ? -0.14 : isHuman ? (opts.form === 'male' ? -0.184 : -0.182) : -0.19;
   parts.tailRoot.position.set(0, torsoCenterY + hipYLocal * tsy, 0);
 
-  const reveal = opts.revealScale !== undefined ? THREE.MathUtils.clamp(opts.revealScale, 0.01, 1.25) : 1.0;
-  const rxScale = THREE.MathUtils.lerp(0.25, 1.0, Math.min(1, reveal)) * (reveal > 1 ? 1 + (reveal - 1) * 0.2 : 1);
-  parts.tailRoot.scale.set(rxScale * bx, reveal, rxScale * bz);
+  const rxScale = THREE.MathUtils.lerp(0.28, 1.0, Math.min(1, rTail)) * (rTail > 1 ? 1 + (rTail - 1) * 0.22 : 1);
+  parts.tailRoot.scale.set(rxScale * bx, rTail, rxScale * bz);
 
   // Graceful traveling-wave dolphin kick tailored to active preview pose or live swimming
   if (opts.studioPreview) {

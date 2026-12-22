@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { PlayerLook } from '../game/engine';
 import { getWingStyleDef } from '../game/constants';
 import { audio } from '../game/audio';
+import { getWingPhaseFromProgress } from '../game/transformSequence';
 
 export type WinxPhase = 'spark' | 'closeup' | 'ribbons' | 'spin' | 'wings' | 'pose';
 
@@ -17,20 +18,11 @@ interface WinxTransformOverlayProps {
 const PHASE_LABELS: Record<WinxPhase, string> = {
   spark: 'Magic Awakening',
   closeup: 'Spirit Focus',
-  ribbons: 'Starlight Ribbons',
-  spin: 'Pirouette Surge',
+  ribbons: 'Boots & Armor',
+  spin: 'Pirouette & Crown',
   wings: 'Wings Blossom!',
   pose: 'Take Flight!',
 };
-
-function getPhaseFromProgress(p: number): WinxPhase {
-  if (p < 0.16) return 'spark';
-  if (p < 0.34) return 'closeup';
-  if (p < 0.56) return 'ribbons';
-  if (p < 0.72) return 'spin';
-  if (p < 0.88) return 'wings';
-  return 'pose';
-}
 
 /** Play shimmering ascending transformation chimes */
 function playWinxBeatSound(phase: WinxPhase) {
@@ -61,7 +53,7 @@ function playWinxBeatSound(phase: WinxPhase) {
 export const WinxTransformOverlay: React.FC<WinxTransformOverlayProps> = ({
   look,
   destinationLabel = 'Meadow Flight',
-  durationMs = 2900,
+  durationMs = 3450,
   onPhaseChange,
   onComplete,
   onSkip,
@@ -90,7 +82,7 @@ export const WinxTransformOverlay: React.FC<WinxTransformOverlayProps> = ({
       if (finishedRef.current) return;
       const raw = (now - start) / durationMs;
       const p = Math.min(1, Math.max(0, raw));
-      const nextPhase = getPhaseFromProgress(p);
+      const nextPhase = getWingPhaseFromProgress(p);
       setProgress(p);
       if (nextPhase !== lastPhaseRef.current) {
         lastPhaseRef.current = nextPhase;
@@ -119,31 +111,31 @@ export const WinxTransformOverlay: React.FC<WinxTransformOverlayProps> = ({
     onSkip();
   };
 
-  // Beat-specific normalized progress values
-  const curtainAlpha = phase === 'spark' ? Math.sin((progress / 0.16) * Math.PI) * 0.72 : 0;
+  // Beat-specific normalized progress values (kept lighter in the center so the real 3D transformation shines)
+  const curtainAlpha = phase === 'spark' ? Math.sin((progress / 0.14) * Math.PI) * 0.42 : 0;
   const flashAlpha =
     phase === 'wings'
-      ? Math.max(0, 1 - ((progress - 0.72) / 0.16) * 1.45) * 0.75
+      ? Math.max(0, 1 - ((progress - 0.72) / 0.17) * 1.65) * 0.46
       : phase === 'pose'
-      ? Math.max(0, (1 - (progress - 0.88) / 0.12) * 0.18)
+      ? Math.max(0, (1 - (progress - 0.89) / 0.11) * 0.12)
       : 0;
   const ribbonOpacity =
     phase === 'ribbons'
-      ? Math.min(1, (progress - 0.34) / 0.06)
+      ? Math.min(0.68, (progress - 0.3) / 0.08)
       : phase === 'spin'
-      ? Math.max(0.25, 1 - (progress - 0.56) / 0.16)
+      ? Math.max(0.18, 0.68 - ((progress - 0.56) / 0.16) * 0.5)
       : 0;
-  const sigilOpacity = phase === 'spin' ? Math.sin(((progress - 0.56) / 0.16) * Math.PI) : phase === 'wings' ? 0.45 : 0;
-  const burstProgress = phase === 'wings' ? (progress - 0.72) / 0.16 : phase === 'pose' ? 1 : 0;
-  const titleVisible = progress >= 0.15 && progress <= 0.96;
+  const sigilOpacity = phase === 'spin' ? Math.sin(((progress - 0.56) / 0.16) * Math.PI) * 0.48 : phase === 'wings' ? 0.28 : 0;
+  const burstProgress = phase === 'wings' ? (progress - 0.72) / 0.17 : phase === 'pose' ? 1 : 0;
+  const titleVisible = progress >= 0.12 && progress <= 0.96;
 
-  // Deterministic radial burst tokens (14 motifs fanning from center)
+  // Deterministic radial burst tokens fanning outward past character silhouette
   const burstParticles = Array.from({ length: 14 }, (_, i) => {
     const angle = (i / 14) * Math.PI * 2 + (i % 2 === 0 ? 0.08 : -0.05);
-    const radius = 14 + burstProgress * (36 + (i % 3) * 12);
+    const radius = 24 + burstProgress * (34 + (i % 3) * 10);
     const x = 50 + Math.cos(angle) * radius;
     const y = 50 + Math.sin(angle) * radius * 0.82;
-    const scale = 0.7 + Math.sin(Math.min(1, burstProgress) * Math.PI) * 0.65;
+    const scale = 0.65 + Math.sin(Math.min(1, burstProgress) * Math.PI) * 0.55;
     return { i, x, y, scale, rot: (angle * 180) / Math.PI };
   });
 
@@ -152,7 +144,7 @@ export const WinxTransformOverlay: React.FC<WinxTransformOverlayProps> = ({
       className="fixed inset-0 z-[120] pointer-events-none overflow-hidden select-none"
       aria-live="polite"
       style={{
-        background: `radial-gradient(circle at 50% 48%, transparent 30%, ${col1}42 74%, ${col2}78 100%)`,
+        background: `radial-gradient(circle at 50% 48%, transparent 38%, ${col1}34 78%, ${col2}68 100%)`,
       }}
     >
       {/* Beat 1: Elemental Fabric / Light Curtain Sweep */}
@@ -161,34 +153,23 @@ export const WinxTransformOverlay: React.FC<WinxTransformOverlayProps> = ({
           className="absolute inset-0 transition-opacity duration-75"
           style={{
             opacity: curtainAlpha,
-            background: `linear-gradient(125deg, ${col1}cc 0%, transparent 36%, ${glow}aa 52%, transparent 68%, ${col2}dd 100%)`,
+            background: `linear-gradient(125deg, ${col1}b0 0%, transparent 38%, ${glow}88 52%, transparent 68%, ${col2}be 100%)`,
           }}
         />
       )}
 
-      {/* Beat 2: Focus Iris Frame & Confident Glint */}
+      {/* Beat 2: Unobstructed Focus Iris Ring */}
       {phase === 'closeup' && (
         <div className="absolute inset-0 flex items-center justify-center">
           <div
-            className="w-[70vmin] h-[70vmin] rounded-full border-4"
+            className="w-[74vmin] h-[74vmin] rounded-full border-2"
             style={{
               borderColor: glow,
-              boxShadow: `0 0 42px ${glow}, inset 0 0 36px ${col1}80`,
-              transform: `scale(${1.18 - ((progress - 0.16) / 0.18) * 0.24})`,
-              opacity: Math.sin(((progress - 0.16) / 0.18) * Math.PI),
+              boxShadow: `0 0 36px ${glow}99, inset 0 0 28px ${col1}55`,
+              transform: `scale(${1.18 - ((progress - 0.14) / 0.16) * 0.2})`,
+              opacity: Math.sin(((progress - 0.14) / 0.16) * Math.PI) * 0.72,
             }}
           />
-          <div
-            className="absolute text-5xl sm:text-6xl"
-            style={{
-              top: '31%',
-              left: '58%',
-              filter: `drop-shadow(0 0 18px ${glow})`,
-              transform: `rotate(${(progress - 0.16) * 260}deg) scale(${0.7 + Math.sin(((progress - 0.16) / 0.18) * Math.PI) * 0.75})`,
-            }}
-          >
-            {motif}
-          </div>
         </div>
       )}
 
@@ -310,33 +291,33 @@ export const WinxTransformOverlay: React.FC<WinxTransformOverlayProps> = ({
 
       {/* Top Transformation Title Ribbon */}
       {titleVisible && (
-        <div className="absolute top-6 sm:top-10 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 text-center px-4">
+        <div className="absolute top-[max(1rem,env(safe-area-inset-top))] sm:top-8 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1 text-center px-4 w-full max-w-lg">
           <div
-            className="text-[10px] sm:text-xs font-black uppercase tracking-[0.28em] px-3 py-0.5 rounded-full border"
+            className="text-[10px] sm:text-xs font-black uppercase tracking-[0.26em] px-3 py-0.5 rounded-lg border"
             style={{
               backgroundColor: 'rgba(18, 12, 32, 0.72)',
               borderColor: glow,
               color: '#ffffff',
-              boxShadow: `0 0 16px ${glow}66`,
+              boxShadow: `0 0 14px ${glow}55`,
             }}
           >
             {PHASE_LABELS[phase]}
           </div>
           <div
-            className="font-display font-black text-2xl sm:text-4xl tracking-tight text-white"
+            className="font-display font-black text-xl sm:text-3xl md:text-4xl tracking-tight text-white"
             style={{
-              textShadow: `0 0 18px ${glow}, 0 3px 14px rgba(0,0,0,0.65)`,
-              transform: `scale(${phase === 'wings' || phase === 'pose' ? 1.06 : 1})`,
+              textShadow: `0 0 18px ${glow}, 0 3px 14px rgba(0,0,0,0.72)`,
+              transform: `scale(${phase === 'wings' || phase === 'pose' ? 1.05 : 1})`,
               transition: 'transform 180ms ease-out',
             }}
           >
-            {styleDef.icon} {styleDef.transformTitle}
+            {styleDef.transformTitle}
           </div>
           <div
-            className="text-[11px] sm:text-xs font-bold tracking-wider uppercase"
+            className="text-[10px] sm:text-xs font-bold tracking-wider uppercase"
             style={{
               color: '#fff6da',
-              textShadow: '0 2px 6px rgba(0,0,0,0.75)',
+              textShadow: '0 2px 6px rgba(0,0,0,0.8)',
             }}
           >
             {styleDef.label} · {destinationLabel}
@@ -345,7 +326,7 @@ export const WinxTransformOverlay: React.FC<WinxTransformOverlayProps> = ({
       )}
 
       {/* Bottom Progress Bar & Skip Button */}
-      <div className="absolute bottom-5 sm:bottom-8 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2.5 w-[min(340px,84vw)]">
+      <div className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] sm:bottom-7 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 w-[min(320px,84vw)]">
         <div className="w-full h-1.5 rounded-full bg-black/45 overflow-hidden border border-white/25">
           <div
             className="h-full rounded-full"
@@ -358,7 +339,7 @@ export const WinxTransformOverlay: React.FC<WinxTransformOverlayProps> = ({
         </div>
         <button
           onClick={handleSkip}
-          className="pointer-events-auto px-4 py-1.5 rounded-full bg-black/55 hover:bg-black/75 border border-white/35 text-white text-xs font-bold tracking-wide cursor-pointer transition-colors"
+          className="pointer-events-auto px-4 py-1.5 rounded-lg bg-black/60 hover:bg-black/80 border border-white/30 text-white text-xs font-bold tracking-wide cursor-pointer transition-colors"
         >
           Skip Transformation
         </button>

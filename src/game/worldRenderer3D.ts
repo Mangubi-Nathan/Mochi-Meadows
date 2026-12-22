@@ -49,6 +49,8 @@ import {
   resolveHouseElevation,
 } from './houseInterior3D';
 import type { SeasonId, WeatherId } from './constants';
+import { getWingStyleDef, getMerfolkTailStyleDef } from './constants';
+import { evaluateWingTransform, evaluateMerfolkTransform } from './transformSequence';
 import { SEASON_THEMES, getSeasonalBiomeColor } from './seasons';
 import { getSeasonalSpellVariant } from './seasonalSpells';
 import {
@@ -1160,6 +1162,26 @@ export class WorldRenderer3D {
   private lastFishingRippleTime = -10;
   private lastFishingSplashTime = -10;
 
+  // Reusable 3D Transformation Stage VFX Rig (Wing & Merfolk sequences)
+  private txStageGroup!: THREE.Group;
+  private txSigilGroup!: THREE.Group;
+  private txSigilOuterMat!: THREE.MeshBasicMaterial;
+  private txSigilInnerMat!: THREE.MeshBasicMaterial;
+  private txSigilDiskMat!: THREE.MeshBasicMaterial;
+  private txSigilStar!: THREE.Group;
+  private txMorphRingGroup!: THREE.Group;
+  private txMorphRingMat!: THREE.MeshBasicMaterial;
+  private txMorphInnerMat!: THREE.MeshBasicMaterial;
+  private txHelixGroup!: THREE.Group;
+  private txHelixAMat!: THREE.MeshBasicMaterial;
+  private txHelixBMat!: THREE.MeshBasicMaterial;
+  private txPillarMesh!: THREE.Mesh;
+  private txPillarMat!: THREE.MeshBasicMaterial;
+  private txShockwaveMesh!: THREE.Mesh;
+  private txShockwaveMat!: THREE.MeshBasicMaterial;
+  private txMotes: THREE.Mesh[] = [];
+  private txMoteMats: THREE.MeshBasicMaterial[] = [];
+
   // Camera smooth state
   private camPos = new THREE.Vector3();
   private camTarget = new THREE.Vector3();
@@ -1194,6 +1216,15 @@ export class WorldRenderer3D {
   private lastResizeW = -1;
   private lastResizeH = -1;
   private lastResizeDpr = -1;
+  private shadowFrameCounter = 0;
+  private lastShadowSnapX = 1e9;
+  private lastShadowSnapZ = 1e9;
+  private lastShadowLayer: WorldLayer3D | '' = '';
+  private lastCloudsUpdateTime = -10;
+  private lastCloudsLayer: WorldLayer3D | '' = '';
+  private lastCloudsKey = '';
+  private lastWeatherColorKey = '';
+  private lastMoteColorKey = '';
   private activeLowQuality: boolean | null = null;
   private vibrantInitialized = false;
   private cachedNpcsRef: NPC[] | null = null;
@@ -1251,6 +1282,11 @@ export class WorldRenderer3D {
     renderer.toneMappingExposure = 1.08;
     renderer.shadowMap.enabled = !this.isSoftwareGl;
     renderer.shadowMap.type = isMobile || this.isSoftwareGl ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    // Pace shadow-map redraws on phones & tablets so mobile GPUs skip redundant double-rendering every frame
+    if (isMobile && !this.isSoftwareGl) {
+      renderer.shadowMap.autoUpdate = false;
+      renderer.shadowMap.needsUpdate = true;
+    }
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
@@ -1373,10 +1409,13 @@ export class WorldRenderer3D {
     this.spellCastLight = new THREE.PointLight(0xffd23f, 0.0, 14, 1.4);
     this.scene.add(this.spellCastLight);
 
-    for (let i = 0; i < 2; i++) {
-      const pl = new THREE.PointLight(0xffcb78, 0.0, 14, 1.45);
-      this.scene.add(pl);
-      this.townPlazaLights.push(pl);
+    // Skip dead plaza PointLights on phones & tablets so Three.js excludes them from every PBR fragment shader
+    if (!isMobile) {
+      for (let i = 0; i < 2; i++) {
+        const pl = new THREE.PointLight(0xffcb78, 0.0, 14, 1.45);
+        this.scene.add(pl);
+        this.townPlazaLights.push(pl);
+      }
     }
 
     const streetLampLightCount = isMobile ? 2 : 4;
@@ -1788,6 +1827,211 @@ export class WorldRenderer3D {
 
     this.companionRig = createCompanionRig();
     this.scene.add(this.companionRig.root);
+
+    // Build reusable 3D Transformation Stage VFX rig (zero per-frame allocations)
+    this.txStageGroup = new THREE.Group();
+    this.txStageGroup.visible = false;
+    this.scene.add(this.txStageGroup);
+
+    this.txSigilGroup = new THREE.Group();
+    this.txStageGroup.add(this.txSigilGroup);
+
+    const txSigilOuterGeo = new THREE.TorusGeometry(1.18, 0.032, 8, 48);
+    txSigilOuterGeo.rotateX(Math.PI * 0.5);
+    this.txSigilOuterMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const txSigilOuter = new THREE.Mesh(txSigilOuterGeo, this.txSigilOuterMat);
+    txSigilOuter.position.y = 0.04;
+    this.txSigilGroup.add(txSigilOuter);
+
+    const txSigilInnerGeo = new THREE.TorusGeometry(0.84, 0.022, 8, 40);
+    txSigilInnerGeo.rotateX(Math.PI * 0.5);
+    this.txSigilInnerMat = new THREE.MeshBasicMaterial({
+      color: 0xffd2ff,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const txSigilInner = new THREE.Mesh(txSigilInnerGeo, this.txSigilInnerMat);
+    txSigilInner.position.y = 0.05;
+    this.txSigilGroup.add(txSigilInner);
+
+    this.txSigilStar = new THREE.Group();
+    this.txSigilStar.position.y = 0.045;
+    const txTickGeo = new THREE.BoxGeometry(0.035, 0.012, 0.34);
+    for (let i = 0; i < 8; i++) {
+      const tick = new THREE.Mesh(txTickGeo, this.txSigilOuterMat);
+      const a = (i / 8) * Math.PI * 2;
+      tick.position.set(Math.sin(a) * 1.0, 0, Math.cos(a) * 1.0);
+      tick.rotation.y = a;
+      this.txSigilStar.add(tick);
+    }
+    const txStarGeo = new THREE.RingGeometry(0.38, 0.44, 6);
+    txStarGeo.rotateX(-Math.PI * 0.5);
+    const txStarRing = new THREE.Mesh(txStarGeo, this.txSigilInnerMat);
+    this.txSigilStar.add(txStarRing);
+    this.txSigilGroup.add(this.txSigilStar);
+
+    const txSigilDiskGeo = new THREE.CircleGeometry(1.16, 36);
+    txSigilDiskGeo.rotateX(-Math.PI * 0.5);
+    this.txSigilDiskMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const txSigilDisk = new THREE.Mesh(txSigilDiskGeo, this.txSigilDiskMat);
+    txSigilDisk.position.y = 0.025;
+    this.txSigilGroup.add(txSigilDisk);
+
+    // Sweeping horizontal Morph Scan Ring that glides across forming body zones
+    this.txMorphRingGroup = new THREE.Group();
+    this.txStageGroup.add(this.txMorphRingGroup);
+
+    const txMorphGeo = new THREE.TorusGeometry(0.68, 0.038, 10, 44);
+    txMorphGeo.rotateX(Math.PI * 0.5);
+    this.txMorphRingMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.txMorphRingGroup.add(new THREE.Mesh(txMorphGeo, this.txMorphRingMat));
+
+    const txMorphBandGeo = new THREE.CylinderGeometry(0.66, 0.58, 0.14, 32, 1, true);
+    this.txMorphInnerMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.txMorphRingGroup.add(new THREE.Mesh(txMorphBandGeo, this.txMorphInnerMat));
+
+    const txRingGemGeo = new THREE.OctahedronGeometry(0.068, 0);
+    for (let i = 0; i < 4; i++) {
+      const gem = new THREE.Mesh(txRingGemGeo, this.txMorphRingMat);
+      const a = (i / 4) * Math.PI * 2;
+      gem.position.set(Math.cos(a) * 0.72, 0, Math.sin(a) * 0.72);
+      this.txMorphRingGroup.add(gem);
+    }
+
+    // Twin 3D Double-Helix Light Ribbons wrapping upward around the character
+    this.txHelixGroup = new THREE.Group();
+    this.txStageGroup.add(this.txHelixGroup);
+
+    const makeHelixGeo = (phaseOff: number, baseR: number) => {
+      const pts: THREE.Vector3[] = [];
+      const steps = 42;
+      for (let i = 0; i <= steps; i++) {
+        const u = i / steps;
+        const ang = u * Math.PI * 5 + phaseOff;
+        const rad = baseR + Math.sin(u * Math.PI) * 0.24;
+        pts.push(new THREE.Vector3(Math.cos(ang) * rad, 0.04 + u * 1.92, Math.sin(ang) * rad));
+      }
+      const curve = new THREE.CatmullRomCurve3(pts);
+      return new THREE.TubeGeometry(curve, 52, 0.028, 6, false);
+    };
+    const txHelixAGeo = makeHelixGeo(0, 0.56);
+    const txHelixBGeo = makeHelixGeo(Math.PI, 0.62);
+    this.txHelixAMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.txHelixBMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.txHelixGroup.add(new THREE.Mesh(txHelixAGeo, this.txHelixAMat));
+    this.txHelixGroup.add(new THREE.Mesh(txHelixBGeo, this.txHelixBMat));
+
+    // Vertical Radiant Light Pillar
+    const txPillarGeo = new THREE.CylinderGeometry(0.92, 1.18, 8.5, 24, 1, true);
+    this.txPillarMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.txPillarMesh = new THREE.Mesh(txPillarGeo, this.txPillarMat);
+    this.txPillarMesh.position.y = 4.2;
+    this.txStageGroup.add(this.txPillarMesh);
+
+    // Expanding Reveal Shockwave Ring
+    const txShockGeo = new THREE.TorusGeometry(1.0, 0.065, 10, 48);
+    txShockGeo.rotateX(Math.PI * 0.5);
+    this.txShockwaveMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.txShockwaveMesh = new THREE.Mesh(txShockGeo, this.txShockwaveMat);
+    this.txShockwaveMesh.position.y = 0.85;
+    this.txStageGroup.add(this.txShockwaveMesh);
+
+    // Orbiting elemental sparks / bubble motes
+    const txMoteGeo = new THREE.OctahedronGeometry(0.055, 0);
+    for (let i = 0; i < 14; i++) {
+      const mMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const mote = new THREE.Mesh(txMoteGeo, mMat);
+      this.txStageGroup.add(mote);
+      this.txMotes.push(mote);
+      this.txMoteMats.push(mMat);
+      this.ownedMats.push(mMat);
+    }
+
+    this.ownedGeos.push(
+      txSigilOuterGeo,
+      txSigilInnerGeo,
+      txTickGeo,
+      txStarGeo,
+      txSigilDiskGeo,
+      txMorphGeo,
+      txMorphBandGeo,
+      txRingGemGeo,
+      txHelixAGeo,
+      txHelixBGeo,
+      txPillarGeo,
+      txShockGeo,
+      txMoteGeo
+    );
+    this.ownedMats.push(
+      this.txSigilOuterMat,
+      this.txSigilInnerMat,
+      this.txSigilDiskMat,
+      this.txMorphRingMat,
+      this.txMorphInnerMat,
+      this.txHelixAMat,
+      this.txHelixBMat,
+      this.txPillarMat,
+      this.txShockwaveMat
+    );
 
     for (let i = 0; i < 64; i++) {
       const rig = createMochiRig();
@@ -2653,8 +2897,10 @@ export class WorldRenderer3D {
       roughness: 0.68,
     });
     applyFoliageShader(canopyMat, this.shaderUniforms);
-    const canopyBatch = this.makeBatch('canopies', canopyGeo, canopyMat, 5800);
-    if (foliageFrondTex.map) {
+    // Phones skip DoubleSide alphaTest cutout shadow-casting to preserve mobile tile-based early-Z speed (treeTrunks & buildings still cast crisp shadows)
+    const castFoliageShadow = !(this.isMobileMode && !this.isTabletMode) && !this.isSoftwareGl;
+    const canopyBatch = this.makeBatch('canopies', canopyGeo, canopyMat, 5800, castFoliageShadow);
+    if (castFoliageShadow && foliageFrondTex.map) {
       const canopyDepthMat = new THREE.MeshDepthMaterial({
         depthPacking: THREE.RGBADepthPacking,
         map: foliageFrondTex.map,
@@ -2678,8 +2924,8 @@ export class WorldRenderer3D {
       roughness: 0.72,
     });
     applyFoliageShader(pineBoughMat, this.shaderUniforms);
-    const pineBatch = this.makeBatch('pineBoughs', pineBoughGeo, pineBoughMat, 1400);
-    if (pineFrondTex.map) {
+    const pineBatch = this.makeBatch('pineBoughs', pineBoughGeo, pineBoughMat, 1400, castFoliageShadow);
+    if (castFoliageShadow && pineFrondTex.map) {
       const pineDepthMat = new THREE.MeshDepthMaterial({
         depthPacking: THREE.RGBADepthPacking,
         map: pineFrondTex.map,
@@ -3590,7 +3836,8 @@ export class WorldRenderer3D {
           const gyDx = this.surfaceHeightCache[gzRow + gxRel + 1];
           const gyDz = this.surfaceHeightCache[gzRow + spanX + gxRel];
           const localSlope = Math.abs(gyDx - gy) + Math.abs(gyDz - gy);
-          const nearFocusForGrass = (x - centerTx) * (x - centerTx) + dzFocus * dzFocus <= 324;
+          const grassMaxDistSq = this.isMobileMode && !this.isTabletMode ? 196 : 324;
+          const nearFocusForGrass = (x - centerTx) * (x - centerTx) + dzFocus * dzFocus <= grassMaxDistSq;
 
           // Sheltered pond/cove water lilies, lotus blooms & swaying shore reeds
           if (b === 1 && !W.iceMap.has(idx) && !dk && h1 < 0.085 && gy > -0.48) {
@@ -4950,52 +5197,81 @@ export class WorldRenderer3D {
     this.sunLight.target.position.set(snapX, snapY, snapZ);
     this.sunLight.target.updateMatrixWorld();
 
+    if (this.isMobileMode && !this.isSoftwareGl && !this.renderer.shadowMap.autoUpdate) {
+      this.shadowFrameCounter++;
+      const movedShadow =
+        Math.abs(snapX - this.lastShadowSnapX) >= shadowTexel * 2 ||
+        Math.abs(snapZ - this.lastShadowSnapZ) >= shadowTexel * 2 ||
+        layer !== this.lastShadowLayer;
+      const interval = this.isTabletMode ? 2 : 3;
+      if (movedShadow || this.shadowFrameCounter >= interval) {
+        this.shadowFrameCounter = 0;
+        this.lastShadowSnapX = snapX;
+        this.lastShadowSnapZ = snapZ;
+        this.lastShadowLayer = layer;
+        this.renderer.shadowMap.needsUpdate = true;
+      }
+    }
+
     this.rimLight.position.set(focusX - 10, focusY + 10, focusZ - 11);
     this.rimLight.target.position.set(focusX, focusY, focusZ);
     this.rimLight.target.updateMatrixWorld();
 
-    // Update volumetric cumulus clouds (cloud-sea beneath Sky Kingdom OR high horizon drift on Surface)
+    // Update volumetric cumulus clouds (throttled to ~12Hz on phones/tablets since clouds drift gently)
     if (this.skyCloudsMesh.visible) {
-      const cloudCount = W.lowQuality || this.isMobileMode || this.isSoftwareGl ? 28 : 58;
-      const cMat = this.skyCloudsMesh.material as THREE.MeshStandardMaterial;
-      if (layer === 'surface') {
-        cMat.color.set('#ffffff');
-        if (sunsetFactor > 0.05) cMat.color.lerp(_col2.set('#ffbfa8'), sunsetFactor * 0.55);
-        if (nightFactor > 0.05) cMat.color.lerp(_col2.set('#465280'), nightFactor * 0.72);
-        cMat.opacity = 0.86;
-        for (let i = 0; i < cloudCount; i++) {
-          const ang = (i / cloudCount) * Math.PI * 2 + hash(i, 1, 885) * 0.25 + t * 0.004;
-          const dist = 30 + hash(i, 2, 886) * 44;
-          const cx = focusX + Math.cos(ang) * dist;
-          const cz = focusZ + Math.sin(ang) * dist;
-          const cy = 12.2 + hash(i, 3, 887) * 8.5 + Math.sin(t * 0.35 + i) * 0.25;
-          const s = 2.0 + hash(i, 4, 888) * 2.3;
-          _v3.set(cx, cy, cz);
-          _euler.set(0, -ang, 0);
-          _q.setFromEuler(_euler);
-          _scale.set(s * 1.45, s * 0.75, s);
-          _m4.compose(_v3, _q, _scale);
-          this.skyCloudsMesh.setMatrixAt(i, _m4);
+      const cloudLowMode = Boolean(W.lowQuality || this.isMobileMode || this.isSoftwareGl);
+      const cloudsKey = `${layer}|${Math.floor(focusX * 0.5)},${Math.floor(focusZ * 0.5)}|${cloudLowMode ? 1 : 0}`;
+      const shouldUpdateClouds =
+        !cloudLowMode ||
+        layer !== this.lastCloudsLayer ||
+        cloudsKey !== this.lastCloudsKey ||
+        t - this.lastCloudsUpdateTime >= 0.085 ||
+        t < this.lastCloudsUpdateTime;
+      if (shouldUpdateClouds) {
+        this.lastCloudsLayer = layer;
+        this.lastCloudsKey = cloudsKey;
+        this.lastCloudsUpdateTime = t;
+        const cloudCount = cloudLowMode ? 26 : 58;
+        const cMat = this.skyCloudsMesh.material as THREE.MeshStandardMaterial;
+        if (layer === 'surface') {
+          cMat.color.set('#ffffff');
+          if (sunsetFactor > 0.05) cMat.color.lerp(_col2.set('#ffbfa8'), sunsetFactor * 0.55);
+          if (nightFactor > 0.05) cMat.color.lerp(_col2.set('#465280'), nightFactor * 0.72);
+          cMat.opacity = 0.86;
+          for (let i = 0; i < cloudCount; i++) {
+            const ang = (i / cloudCount) * Math.PI * 2 + hash(i, 1, 885) * 0.25 + t * 0.004;
+            const dist = 30 + hash(i, 2, 886) * 44;
+            const cx = focusX + Math.cos(ang) * dist;
+            const cz = focusZ + Math.sin(ang) * dist;
+            const cy = 12.2 + hash(i, 3, 887) * 8.5 + Math.sin(t * 0.35 + i) * 0.25;
+            const s = 2.0 + hash(i, 4, 888) * 2.3;
+            _v3.set(cx, cy, cz);
+            _euler.set(0, -ang, 0);
+            _q.setFromEuler(_euler);
+            _scale.set(s * 1.45, s * 0.75, s);
+            _m4.compose(_v3, _q, _scale);
+            this.skyCloudsMesh.setMatrixAt(i, _m4);
+          }
+        } else {
+          cMat.color.set('#ffffff');
+          cMat.opacity = 0.94;
+          for (let i = 0; i < cloudCount; i++) {
+            const cx = focusX + (((hash(i, 1, 881) - 0.5) * 72 + t * (0.28 + (i % 3) * 0.09)) % 72);
+            const cz = focusZ + (hash(i, 2, 882) - 0.5) * 72;
+            const isUpper = i % 4 === 0;
+            const cy = isUpper ? 9.8 + hash(i, 3, 883) * 4.8 : -2.2 - hash(i, 3, 883) * 3.0;
+            const s = (isUpper ? 1.85 : 2.15) + hash(i, 4, 884) * 2.5;
+            _v3.set(cx, cy, cz);
+            _euler.set(0, hash(i, 5, 889) * 3.14, 0);
+            _q.setFromEuler(_euler);
+            _scale.set(s * 1.45, s * 0.72, s);
+            _m4.compose(_v3, _q, _scale);
+            this.skyCloudsMesh.setMatrixAt(i, _m4);
+          }
         }
-      } else {
-        cMat.color.set('#ffffff');
-        cMat.opacity = 0.94;
-        for (let i = 0; i < cloudCount; i++) {
-          const cx = focusX + (((hash(i, 1, 881) - 0.5) * 72 + t * (0.28 + (i % 3) * 0.09)) % 72);
-          const cz = focusZ + (hash(i, 2, 882) - 0.5) * 72;
-          const isUpper = i % 4 === 0;
-          const cy = isUpper ? 9.8 + hash(i, 3, 883) * 4.8 : -2.2 - hash(i, 3, 883) * 3.0;
-          const s = (isUpper ? 1.85 : 2.15) + hash(i, 4, 884) * 2.5;
-          _v3.set(cx, cy, cz);
-          _euler.set(0, hash(i, 5, 889) * 3.14, 0);
-          _q.setFromEuler(_euler);
-          _scale.set(s * 1.45, s * 0.72, s);
-          _m4.compose(_v3, _q, _scale);
-          this.skyCloudsMesh.setMatrixAt(i, _m4);
-        }
+        this.skyCloudsMesh.count = cloudCount;
+        this.skyCloudsMesh.instanceMatrix.needsUpdate = true;
       }
-      this.skyCloudsMesh.count = cloudCount;
-      this.skyCloudsMesh.instanceMatrix.needsUpdate = true;
     }
 
     // Dynamic 3D Weather Particle Field + Northern Aurora Ribbons
@@ -5014,6 +5290,8 @@ export class WorldRenderer3D {
       !showWeather || wType === 'none' ? 0 : W.lowQuality || this.isMobileMode || this.isSoftwareGl ? 38 : 120;
     this.weatherInstMesh.visible = activeCount > 0;
     if (activeCount > 0) {
+      const weatherColorKey = `${wType}|${activeCount}`;
+      const weatherColorsDirty = weatherColorKey !== this.lastWeatherColorKey;
       for (let i = 0; i < activeCount; i++) {
         const speed = wType === 'rain' ? 14 : wType === 'muffins' ? 3.5 : 2.1;
         const fall = (t * speed + hash(i, 5, 910) * 16) % 14;
@@ -5025,30 +5303,33 @@ export class WorldRenderer3D {
         if (wType === 'rain') {
           _scale.set(0.35, 3.2, 0.35);
           _euler.set(0, 0, 0.2);
-          _col.set('#b8e4ff');
+          if (weatherColorsDirty) _col.set('#b8e4ff');
         } else if (wType === 'snow') {
           _scale.set(0.9, 0.6, 0.9);
           _euler.set(t + i, t * 0.7, 0);
-          _col.set('#ffffff');
+          if (weatherColorsDirty) _col.set('#ffffff');
         } else if (wType === 'muffins') {
           _scale.set(1.5, 1.3, 1.5);
           _euler.set(t * 0.5, t + i, 0);
-          _col.set(i % 2 === 0 ? '#ffd27d' : '#ff9ebb');
+          if (weatherColorsDirty) _col.set(i % 2 === 0 ? '#ffd27d' : '#ff9ebb');
         } else {
           // stardust / aurora motes
           _scale.set(0.85, 0.85, 0.85);
           _euler.set(t, t, 0);
-          _col.set(i % 2 === 0 ? '#ffe89a' : '#64f5c1');
+          if (weatherColorsDirty) _col.set(i % 2 === 0 ? '#ffe89a' : '#64f5c1');
         }
         _v3.set(px, py, pz);
         _q.setFromEuler(_euler);
         _m4.compose(_v3, _q, _scale);
         this.weatherInstMesh.setMatrixAt(i, _m4);
-        this.weatherInstMesh.setColorAt(i, _col);
+        if (weatherColorsDirty) this.weatherInstMesh.setColorAt(i, _col);
       }
       this.weatherInstMesh.count = activeCount;
       this.weatherInstMesh.instanceMatrix.needsUpdate = true;
-      if (this.weatherInstMesh.instanceColor) this.weatherInstMesh.instanceColor.needsUpdate = true;
+      if (weatherColorsDirty) {
+        this.lastWeatherColorKey = weatherColorKey;
+        if (this.weatherInstMesh.instanceColor) this.weatherInstMesh.instanceColor.needsUpdate = true;
+      }
     }
 
     // Continuous Ambient Realm Motes (rising pearl bubbles underwater, fireflies/petals on surface, spores in caverns, starlight)
@@ -5062,6 +5343,8 @@ export class WorldRenderer3D {
         ? 34
         : 96;
     const isNightSurface = layer === 'surface' && (nightFactor > 0.28 || sunsetFactor > 0.38);
+    const moteColorKey = `${layer}|${season}|${isNightSurface ? 1 : 0}|${moteCount}`;
+    const moteColorsDirty = moteColorKey !== this.lastMoteColorKey;
     for (let i = 0; i < moteCount; i++) {
       const hX = hash(i, 1, 951);
       const hZ = hash(i, 2, 952);
@@ -5075,7 +5358,7 @@ export class WorldRenderer3D {
         my = 0.65 + focusY + hP * 2.1 + Math.sin(t * 0.9 + i) * 0.18;
         mx += Math.sin(t * 0.55 + i) * 0.22;
         mScale = 0.32 + Math.sin(t * 2.1 + i) * 0.12;
-        _col.set(i % 2 === 0 ? '#fff2bd' : '#ffd8ea');
+        if (moteColorsDirty) _col.set(i % 2 === 0 ? '#fff2bd' : '#ffd8ea');
       } else if (layer === 'dive') {
         // Delicate rising air bubbles & tiny golden sea-plankton (tracks local trench depth)
         const rise = (t * (0.85 + (i % 4) * 0.22) + hP * 7) % 6.2;
@@ -5083,23 +5366,23 @@ export class WorldRenderer3D {
         mx += Math.sin(t * 2.1 + i) * 0.26;
         mz += Math.cos(t * 1.7 + i) * 0.2;
         mScale = 0.36 + Math.sin(t * 3 + i) * 0.14 + (i % 6 === 0 ? 0.18 : 0);
-        _col.set(i % 5 === 0 ? '#ffd87a' : i % 2 === 0 ? '#c4f8ff' : '#6eeeff');
+        if (moteColorsDirty) _col.set(i % 5 === 0 ? '#ffd87a' : i % 2 === 0 ? '#c4f8ff' : '#6eeeff');
       } else if (layer === 'glowdeep') {
         const floatY = (t * 0.55 + hP * 5) % 4.5;
         my = 0.25 + floatY;
         mx += Math.sin(t * 1.4 + i) * 0.45;
         mScale = 0.75 + Math.sin(t * 3.5 + i) * 0.3;
-        _col.set(i % 2 === 0 ? '#64f5c1' : '#d299ff');
+        if (moteColorsDirty) _col.set(i % 2 === 0 ? '#64f5c1' : '#d299ff');
       } else if (layer === 'moonroad') {
         my = 0.45 + ((t * 0.4 + hP * 5) % 4.2);
         mx += Math.cos(t * 1.2 + i) * 0.4;
         mScale = 0.6 + Math.abs(Math.sin(t * 2.8 + i)) * 0.6;
-        _col.set(i % 2 === 0 ? '#ffe484' : '#c9b8ff');
+        if (moteColorsDirty) _col.set(i % 2 === 0 ? '#ffe484' : '#c9b8ff');
       } else if (layer === 'sky') {
         my = Math.max(0.4, focusY) + hP * 4.5 + Math.sin(t * 1.4 + i) * 0.45;
         mx += Math.sin(t * 0.9 + i) * 0.5;
         mScale = 0.7 + Math.sin(t * 2.6 + i) * 0.25;
-        _col.set(i % 2 === 0 ? '#fff5b8' : '#b2ebff');
+        if (moteColorsDirty) _col.set(i % 2 === 0 ? '#fff5b8' : '#b2ebff');
       } else if (isNightSurface) {
         // Warm golden twilight/night fireflies with soft organic lantern glow pulse
         my = Math.max(0.15, focusY) + 0.35 + hP * 2.2 + Math.sin(t * 1.6 + i) * 0.38;
@@ -5107,7 +5390,7 @@ export class WorldRenderer3D {
         mz += Math.cos(t * 0.95 + i) * 0.62;
         const glowPulse = Math.max(0, Math.sin(t * 2.2 + i * 1.9));
         mScale = 0.42 + glowPulse * glowPulse * 0.92;
-        _col.set(i % 3 === 0 ? '#a6ff88' : '#ffd65a');
+        if (moteColorsDirty) _col.set(i % 3 === 0 ? '#a6ff88' : '#ffd65a');
       } else {
         // Daytime seasonal blossoms / dandelion / autumn leaves / frost sparkle with wind drift
         const drift = (t * 0.72 + hP * 5) % 4.8;
@@ -5116,10 +5399,12 @@ export class WorldRenderer3D {
         mz += Math.cos(t * 0.85 + i * 1.3) * 0.42;
         const tumble = 0.72 + 0.34 * Math.abs(Math.sin(t * 2.4 + i));
         mScale = (season === 'spring' || season === 'autumn' ? 1.02 : 0.76) * tumble;
-        if (season === 'spring') _col.set(i % 2 === 0 ? '#ffb5d0' : '#ffe3ee');
-        else if (season === 'summer') _col.set(i % 2 === 0 ? '#fff39e' : '#a8f2ff');
-        else if (season === 'autumn') _col.set(i % 2 === 0 ? '#ff944d' : '#ffcb52');
-        else _col.set('#dff7ff');
+        if (moteColorsDirty) {
+          if (season === 'spring') _col.set(i % 2 === 0 ? '#ffb5d0' : '#ffe3ee');
+          else if (season === 'summer') _col.set(i % 2 === 0 ? '#fff39e' : '#a8f2ff');
+          else if (season === 'autumn') _col.set(i % 2 === 0 ? '#ff944d' : '#ffcb52');
+          else _col.set('#dff7ff');
+        }
       }
 
       _v3.set(mx, my, mz);
@@ -5127,12 +5412,15 @@ export class WorldRenderer3D {
       _scale.setScalar(mScale);
       _m4.compose(_v3, _q, _scale);
       this.ambientMotesMesh.setMatrixAt(i, _m4);
-      this.ambientMotesMesh.setColorAt(i, _col);
+      if (moteColorsDirty) this.ambientMotesMesh.setColorAt(i, _col);
     }
     this.ambientMotesMesh.count = moteCount;
     if (moteCount > 0) {
       this.ambientMotesMesh.instanceMatrix.needsUpdate = true;
-      if (this.ambientMotesMesh.instanceColor) this.ambientMotesMesh.instanceColor.needsUpdate = true;
+      if (moteColorsDirty) {
+        this.lastMoteColorKey = moteColorKey;
+        if (this.ambientMotesMesh.instanceColor) this.ambientMotesMesh.instanceColor.needsUpdate = true;
+      }
     }
   }
 
@@ -5465,7 +5753,7 @@ export class WorldRenderer3D {
     const w = Math.max(1, Math.round(width));
     const h = Math.max(1, Math.round(height));
     const maxDpr = this.isMobileMode ? 1.5 : 2;
-    const safeDpr = this.isSoftwareGl ? 1 : Math.max(0.75, Math.min(Number.isFinite(dpr) ? dpr : 1, maxDpr));
+    const safeDpr = this.isSoftwareGl ? 1 : Math.max(0.7, Math.min(Number.isFinite(dpr) ? dpr : 1, maxDpr));
     const dimTolerance = this.isMobileMode && this.lastResizeW > 0 ? 6 : 1;
     if (
       Math.abs(w - this.lastResizeW) < dimTolerance &&
@@ -6356,98 +6644,53 @@ export class WorldRenderer3D {
                 ? 1.55
                 : 1.0
               : 0;
-          const wtSpin =
-            wt && wt.phase === 'spin'
-              ? ((wt.progress - 0.56) / 0.16) * Math.PI * 4
-              : wt && wt.phase === 'ribbons'
-              ? ((wt.progress - 0.34) / 0.22) * Math.PI * 1.2
-              : 0;
-          const wtWingReveal = wt
-            ? wt.phase === 'wings'
-              ? (() => {
-                  const u = (wt.progress - 0.72) / 0.16;
-                  return u < 0.62 ? (u / 0.62) * 1.24 : 1.24 - ((u - 0.62) / 0.38) * 0.24;
-                })()
-              : wt.phase === 'pose'
-              ? 1.0
-              : 0.0
-            : undefined;
-          const wtEmote = wt
-            ? wt.phase === 'closeup'
-              ? 'wink'
-              : wt.phase === 'ribbons' || wt.phase === 'spin'
-              ? 'twirl'
-              : wt.phase === 'wings' || wt.phase === 'pose'
-              ? 'cheer'
-              : 'float'
-            : undefined;
-          const mtSpin =
-            mt && mt.phase === 'spin'
-              ? ((mt.progress - 0.56) / 0.16) * Math.PI * 4
-              : mt && mt.phase === 'currents'
-              ? ((mt.progress - 0.34) / 0.22) * Math.PI * 1.2
-              : 0;
-          const mtTailReveal = mt
-            ? mt.phase === 'tail'
-              ? (() => {
-                  const u = (mt.progress - 0.72) / 0.16;
-                  return u < 0.62 ? (u / 0.62) * 1.22 : 1.22 - ((u - 0.62) / 0.38) * 0.22;
-                })()
-              : mt.phase === 'pose'
-              ? 1.0
-              : 0.0
-            : undefined;
-          const mtEmote = mt
-            ? mt.phase === 'closeup'
-              ? 'wink'
-              : mt.phase === 'currents' || mt.phase === 'spin'
-              ? 'twirl'
-              : mt.phase === 'tail' || mt.phase === 'pose'
-              ? 'cheer'
-              : 'float'
-            : undefined;
-          const wtLift = wt
-            ? Math.sin(Math.min(1, wt.progress) * Math.PI * 0.78) * 0.42
-            : mt
-            ? Math.sin(Math.min(1, mt.progress) * Math.PI * 0.78) * 0.36
-            : 0;
-          if (wt || mt) {
-            this.playerRig.root.position.y = pY + wtLift;
+          const wtEval = wt ? evaluateWingTransform(wt.progress) : null;
+          const mtEval = mt ? evaluateMerfolkTransform(mt.progress) : null;
+          const txLift = wtEval ? wtEval.lift : mtEval ? mtEval.lift : 0;
+          const txSpin = wtEval ? wtEval.spinYaw : mtEval ? mtEval.spinYaw : 0;
+          const txEmote = wtEval ? wtEval.emote : mtEval ? mtEval.emote : undefined;
+          const txGlowBoost = wtEval ? wtEval.glowBoost : mtEval ? mtEval.glowBoost : 0;
+          if (wtEval || mtEval) {
+            this.playerRig.root.position.y = pY + txLift;
           }
-          const anyTx = Boolean(wt || mt);
-          const showMerfolkPreview = Boolean(mt && mt.progress >= 0.7);
+          const anyTx = Boolean(wtEval || mtEval);
+          const showWingsForTx = Boolean(wtEval && wtEval.parts.wings > 0.01);
+          const showMerfolkForTx = Boolean(mtEval && (mtEval.parts.tail > 0.01 || mtEval.parts.outfit > 0.01 || mtEval.parts.bracers > 0.01));
           updateMochiRig(this.playerRig, {
             look: W.playerLook,
             time: t,
             isMoving: anyTx ? false : W.player.isMoving,
             isBlinking: anyTx ? false : t % 4 < 0.12,
-            facingYaw: this.playerSmoothYaw + wtSpin + mtSpin,
+            facingYaw: this.playerSmoothYaw + txSpin,
             headYaw: anyTx ? 0 : this.playerHeadTurn,
             scale: 0.92,
             opacity: dreamOpacity,
             isSwimming: anyTx ? false : Boolean(W.player.swim),
             isDiving: anyTx ? false : Boolean(W.player.dive) || Boolean(W.player.isDivingPose),
             isGliding: anyTx ? false : Boolean(W.player.isGliding),
-            isWingFlapping: wt ? wt.phase === 'wings' || wt.phase === 'pose' : mt ? false : Boolean(W.player.isWingFlapping),
-            isFlying: wt ? wt.phase === 'wings' || wt.phase === 'pose' : mt ? false : Boolean(W.player.isFlying),
+            isWingFlapping: wtEval ? wtEval.phase === 'wings' || wtEval.phase === 'pose' : mtEval ? false : Boolean(W.player.isWingFlapping),
+            isFlying: wtEval ? wtEval.phase === 'wings' || wtEval.phase === 'pose' : mtEval ? false : Boolean(W.player.isFlying),
             isSprinting: anyTx ? false : Boolean(W.player.isSprinting),
             turnRate: anyTx ? 0 : this.playerTurnRate,
-            jumpZ: (W.player.z || 0) / T + wtLift,
+            jumpZ: (W.player.z || 0) / T + txLift,
             jumpVy: (W.player.vz || 0) / T,
             dt,
             moveSpeed: anyTx ? 0 : playerMoveSpeed,
-            emoteAnim: wtEmote || mtEmote,
+            emoteAnim: txEmote,
             cloudWings:
               Boolean(W.player.sky) ||
               Boolean(W.player.isFlying) ||
               Boolean(W.player.isGliding) ||
               Boolean(W.player.isWingFlapping) ||
               (W.activeSpellTimers.thermalGlideTimer ?? 0) > 0,
-            forceShowWings: wt ? wt.progress >= 0.7 : undefined,
-            wingRevealScale: wtWingReveal,
-            forceShowMerfolk: showMerfolkPreview || undefined,
-            merfolkRevealScale: mtTailReveal,
-            merfolkStudioPreview: showMerfolkPreview || undefined,
+            forceShowWings: wtEval ? showWingsForTx : undefined,
+            wingRevealScale: wtEval ? wtEval.parts.wings : undefined,
+            wingPartReveals: wtEval ? wtEval.parts : undefined,
+            forceShowMerfolk: mtEval ? showMerfolkForTx : undefined,
+            merfolkRevealScale: mtEval ? mtEval.parts.tail : undefined,
+            merfolkPartReveals: mtEval ? mtEval.parts : undefined,
+            merfolkStudioPreview: mtEval ? showMerfolkForTx : undefined,
+            transformGlowBoost: anyTx ? txGlowBoost : undefined,
             thermalWings: (W.activeSpellTimers.thermalGlideTimer ?? 0) > 0,
             spellCastAge: W.spellCastTime !== undefined ? t - W.spellCastTime : 99,
             comboAura: W.comboStreak ?? 0,
@@ -6495,19 +6738,123 @@ export class WorldRenderer3D {
       (layer === 'glowdeep' || layer === 'moonroad' ? 1.85 : layer === 'dive' ? 0.5 : 0.35) +
       compLightBonus;
 
-    // Spell Cast Transient Impact PointLight & Post-Process Flare Decay
+    // Animate reusable 3D Transformation Stage VFX rig + live palette lighting
     const spellCastAge = W.spellCastTime !== undefined ? Math.max(0, t - W.spellCastTime) : 99;
-    const spellFlashDecay = spellCastAge < 0.85 ? Math.pow(1 - spellCastAge / 0.85, 1.85) : 0;
-    if (spellFlashDecay > 0.005 && !W.isTitleMode) {
-      this.spellCastLight.position.set(
-        W.player.x / T,
-        pY + (W.player.z || 0) / T + 1.15,
-        W.player.y / T
-      );
-      this.spellCastLight.color.set(W.spellCastColor || '#ffd23f');
-      this.spellCastLight.intensity = spellFlashDecay * (2.6 + Math.min(2.0, (W.comboStreak ?? 0) * 0.28));
+    let spellFlashDecay = spellCastAge < 0.85 ? Math.pow(1 - spellCastAge / 0.85, 1.85) : 0;
+    let txMagicColor = W.spellCastColor || '#ffd23f';
+    if ((wt || mt) && !W.isTitleMode) {
+      const txEval = wt ? evaluateWingTransform(wt.progress) : evaluateMerfolkTransform(mt!.progress);
+      const px = W.player.x / T;
+      const pz = W.player.y / T;
+      let col1Hex: string;
+      let col2Hex: string;
+      let glowHex: string;
+      if (wt) {
+        const wDef = getWingStyleDef(W.playerLook.wingStyle);
+        col1Hex = W.playerLook.wingCol1 || wDef.defaultCol1;
+        col2Hex = W.playerLook.wingCol2 || wDef.defaultCol2;
+        glowHex = W.playerLook.wingGlowCol || wDef.defaultGlow;
+      } else {
+        const mDef = getMerfolkTailStyleDef(W.playerLook.merfolkTailStyle);
+        col1Hex = W.playerLook.merfolkTailCol1 || mDef.defaultCol1;
+        col2Hex = W.playerLook.merfolkTailCol2 || mDef.defaultCol2;
+        glowHex = W.playerLook.merfolkGlowCol || mDef.defaultGlow;
+      }
+
+      this.txStageGroup.visible = true;
+      this.txStageGroup.position.set(px, pY + txEval.lift * 0.25, pz);
+
+      const sigilScale = 0.78 + txEval.runeAlpha * 0.34 + (txEval.shockwave > 0 ? txEval.shockwave * 0.38 : 0);
+      this.txSigilGroup.scale.setScalar(sigilScale);
+      this.txSigilGroup.rotation.y = t * (mt ? -0.95 : 1.15);
+      this.txSigilStar.rotation.y = -t * 2.1;
+      this.txSigilOuterMat.color.set(glowHex);
+      this.txSigilOuterMat.opacity = txEval.runeAlpha * 0.88;
+      this.txSigilInnerMat.color.set(col1Hex);
+      this.txSigilInnerMat.opacity = txEval.runeAlpha * 0.72;
+      this.txSigilDiskMat.color.set(col2Hex);
+      this.txSigilDiskMat.opacity = txEval.runeAlpha * 0.16;
+
+      // Sweeping morph ring follows exact transformed body zone!
+      this.txMorphRingGroup.visible = txEval.ringAlpha > 0.02;
+      this.txMorphRingGroup.position.y = txEval.lift * 0.75 + txEval.ringY;
+      this.txMorphRingGroup.rotation.y = t * (mt ? -4.2 : 4.2);
+      const mrPulse = 0.92 + Math.sin(t * 14) * 0.08 + txEval.glowBoost * 0.16;
+      this.txMorphRingGroup.scale.set(mrPulse, 1, mrPulse);
+      this.txMorphRingMat.color.set(glowHex);
+      this.txMorphRingMat.opacity = txEval.ringAlpha * 0.95;
+      this.txMorphInnerMat.color.set(col1Hex);
+      this.txMorphInnerMat.opacity = txEval.ringAlpha * 0.48;
+
+      // Twin spiral ribbons wrapping around the character
+      this.txHelixGroup.visible = txEval.helixAlpha > 0.02;
+      this.txHelixGroup.position.y = txEval.lift * 0.65;
+      this.txHelixGroup.rotation.y = t * (mt ? -3.4 : 3.8);
+      const hScale = 0.86 + Math.sin(t * 6) * 0.08;
+      this.txHelixGroup.scale.set(hScale, 1 + txEval.helixAlpha * 0.14, hScale);
+      this.txHelixAMat.color.set(col1Hex);
+      this.txHelixAMat.opacity = txEval.helixAlpha * 0.78;
+      this.txHelixBMat.color.set(glowHex);
+      this.txHelixBMat.opacity = txEval.helixAlpha * 0.82;
+
+      // Vertical radiant pillar
+      this.txPillarMesh.visible = txEval.pillarAlpha > 0.02;
+      this.txPillarMat.color.set(glowHex);
+      this.txPillarMat.opacity = txEval.pillarAlpha * 0.24;
+      const pRad = 0.78 + txEval.shockwave * 0.75;
+      this.txPillarMesh.scale.set(pRad, 1, pRad);
+
+      // Burst shockwave ring when wings blossom / fluke awakens
+      this.txShockwaveMesh.visible = txEval.shockwave > 0.01 && txEval.shockwave < 0.99;
+      if (this.txShockwaveMesh.visible) {
+        const swScale = 0.45 + txEval.shockwave * 3.85;
+        this.txShockwaveMesh.position.y = txEval.lift * 0.75 + 0.82;
+        this.txShockwaveMesh.scale.setScalar(swScale);
+        this.txShockwaveMat.color.set(glowHex);
+        this.txShockwaveMat.opacity = (1 - txEval.shockwave) * 0.92;
+      }
+
+      // Orbiting elemental motes rising in a corkscrew vortex
+      const pNorm = wt ? wt.progress : mt!.progress;
+      const moteAlpha = pNorm < 0.08 ? pNorm / 0.08 : pNorm > 0.9 ? (1 - pNorm) / 0.1 : 1;
+      for (let i = 0; i < this.txMotes.length; i++) {
+        const ang = t * (mt ? -2.8 : 3.2) + (i / this.txMotes.length) * Math.PI * 2;
+        const cycle = (t * (mt ? 0.85 : 1.05) + i / this.txMotes.length) % 1;
+        const rad = 0.65 + (i % 3) * 0.26 + txEval.shockwave * 1.4;
+        const mote = this.txMotes[i];
+        mote.position.set(
+          Math.cos(ang) * rad,
+          txEval.lift * 0.4 + 0.12 + cycle * 2.05,
+          Math.sin(ang) * rad
+        );
+        mote.rotation.set(t * 2.4 + i, t * 3.1, i);
+        const sc = 0.65 + Math.sin(cycle * Math.PI) * 0.75 + txEval.glowBoost * 0.25;
+        mote.scale.setScalar(sc);
+        const mMat = this.txMoteMats[i];
+        mMat.color.set(i % 3 === 0 ? '#ffffff' : i % 3 === 1 ? glowHex : col1Hex);
+        mMat.opacity = moteAlpha * Math.sin(cycle * Math.PI) * 0.92;
+      }
+
+      // Dramatic dynamic point light illuminating the transforming hero & ground
+      this.spellCastLight.position.set(px, pY + txEval.lift + 1.05, pz);
+      this.spellCastLight.color.set(glowHex);
+      this.spellCastLight.intensity = 1.9 + txEval.glowBoost * 2.4 + (txEval.shockwave > 0 ? (1 - txEval.shockwave) * 2.6 : 0);
+      spellFlashDecay = Math.min(0.65, txEval.glowBoost * 0.22 + (txEval.shockwave > 0 ? (1 - txEval.shockwave) * 0.42 : 0));
+      txMagicColor = glowHex;
     } else {
-      this.spellCastLight.intensity = 0;
+      this.txStageGroup.visible = false;
+      // Spell Cast Transient Impact PointLight & Post-Process Flare Decay
+      if (spellFlashDecay > 0.005 && !W.isTitleMode) {
+        this.spellCastLight.position.set(
+          W.player.x / T,
+          pY + (W.player.z || 0) / T + 1.15,
+          W.player.y / T
+        );
+        this.spellCastLight.color.set(W.spellCastColor || '#ffd23f');
+        this.spellCastLight.intensity = spellFlashDecay * (2.6 + Math.min(2.0, (W.comboStreak ?? 0) * 0.28));
+      } else {
+        this.spellCastLight.intensity = 0;
+      }
     }
 
     // Move target ring
@@ -7087,62 +7434,126 @@ export class WorldRenderer3D {
       dampPosLambda = 6;
       dampTargetLambda = 6;
     } else if (wt) {
-      // Cinematic 6-beat wing transformation orbit framing!
+      // Cinematic 6-beat wing transformation orbit framing every forming piece!
       const p = wt.progress;
+      const wtEvalCam = evaluateWingTransform(p);
       const baseFrontYaw = this.playerSmoothYaw;
+      const aspectPull = this.camera.aspect < 1 ? THREE.MathUtils.clamp(1 / Math.max(0.56, this.camera.aspect), 1.0, 1.48) : 1.0;
       let camOrbitYaw = baseFrontYaw;
-      let camDist = 4.2;
-      let camElev = 0.24;
-      let lookYOff = 1.16;
+      let camDist = 3.9;
+      let camElev = 0.22;
+      let lookYOff = 1.02;
 
       if (wt.phase === 'spark') {
-        camOrbitYaw = baseFrontYaw + 0.35 - p * 1.4;
-        camDist = 4.6;
+        camOrbitYaw = baseFrontYaw + 0.42 - p * 1.6;
+        camDist = 4.2;
         camElev = 0.28;
-        lookYOff = 1.15;
+        lookYOff = 1.02;
       } else if (wt.phase === 'closeup') {
-        camOrbitYaw = baseFrontYaw + 0.16 * Math.sin((p - 0.16) * 14);
-        camDist = 2.35;
-        camElev = 0.12;
-        lookYOff = 1.38;
-      } else if (wt.phase === 'ribbons') {
-        const u = (p - 0.34) / 0.22;
-        camOrbitYaw = baseFrontYaw + u * Math.PI * 1.25;
-        camDist = 3.55;
-        camElev = 0.18 + u * 0.16;
+        camOrbitYaw = baseFrontYaw + 0.14 * Math.sin((p - 0.14) * 14);
+        camDist = 2.15;
+        camElev = 0.1;
         lookYOff = 1.24;
+      } else if (wt.phase === 'ribbons') {
+        // Low-to-mid tracking tilt following the morph ring up boots -> legs -> torso!
+        const u = (p - 0.3) / 0.26;
+        camOrbitYaw = baseFrontYaw + u * Math.PI * 1.1;
+        camDist = 3.05 + u * 0.35;
+        camElev = 0.04 + u * 0.18;
+        lookYOff = 0.45 + u * 0.62;
       } else if (wt.phase === 'spin') {
         const u = (p - 0.56) / 0.16;
-        camOrbitYaw = baseFrontYaw + Math.PI * 1.25 + u * Math.PI * 0.85;
-        camDist = 3.85 + u * 0.55;
-        camElev = 0.26;
-        lookYOff = 1.22;
+        camOrbitYaw = baseFrontYaw + Math.PI * 1.1 + u * Math.PI * 0.85;
+        camDist = 3.55 + u * 0.45;
+        camElev = 0.22;
+        lookYOff = 1.14;
       } else if (wt.phase === 'wings') {
-        const u = (p - 0.72) / 0.16;
-        // Swing smoothly behind/3-4 so players see their sculpted 3D wings snap open!
-        camOrbitYaw = baseFrontYaw + Math.PI * 0.82 - u * 0.18;
-        camDist = 4.35 + u * 0.55;
-        camElev = 0.24;
-        lookYOff = 1.26;
+        const u = (p - 0.72) / 0.17;
+        // Swing smoothly to dramatic 3/4 rear so sculpted 3D wings snap open center-stage!
+        camOrbitYaw = baseFrontYaw + Math.PI * 0.84 - u * 0.22;
+        camDist = 4.05 + u * 0.5;
+        camElev = 0.22;
+        lookYOff = 1.12;
       } else {
-        const u = (p - 0.88) / 0.12;
-        camOrbitYaw = baseFrontYaw + Math.PI * 0.68 - u * 0.28;
-        camDist = 4.95;
-        camElev = 0.28;
-        lookYOff = 1.28;
+        const u = (p - 0.89) / 0.11;
+        camOrbitYaw = baseFrontYaw + Math.PI * 0.62 - u * 0.28;
+        camDist = 4.55;
+        camElev = 0.26;
+        lookYOff = 1.14;
       }
 
-      const wtLiftCam = Math.sin(Math.min(1, p) * Math.PI * 0.78) * 0.42;
+      camDist *= aspectPull;
       desiredCamX = focusX + Math.sin(camOrbitYaw) * Math.cos(camElev) * camDist;
-      desiredCamY = playerFeetY + wtLiftCam + Math.sin(camElev) * camDist + 0.55;
+      desiredCamY = playerFeetY + wtEvalCam.lift + Math.sin(camElev) * camDist + 0.48;
       desiredCamZ = focusZ + Math.cos(camOrbitYaw) * Math.cos(camElev) * camDist;
       desiredTargetX = focusX;
-      desiredTargetY = playerFeetY + wtLiftCam + lookYOff;
+      desiredTargetY = playerFeetY + wtEvalCam.lift + lookYOff;
       desiredTargetZ = focusZ;
-      targetFov = wt.phase === 'closeup' ? 46 : wt.phase === 'wings' ? 58 : 52;
+      targetFov = wt.phase === 'closeup' ? 45 : wt.phase === 'wings' ? 56 : 50;
       targetNear = 0.18;
-      dampPosLambda = 11;
-      dampTargetLambda = 14;
+      dampPosLambda = 11.5;
+      dampTargetLambda = 14.5;
+    } else if (mt) {
+      // Dedicated Cinematic 6-beat Merfolk (Mermaid & Merman) transformation choreography!
+      const p = mt.progress;
+      const mtEvalCam = evaluateMerfolkTransform(p);
+      const baseFrontYaw = this.playerSmoothYaw;
+      const aspectPull = this.camera.aspect < 1 ? THREE.MathUtils.clamp(1 / Math.max(0.56, this.camera.aspect), 1.0, 1.52) : 1.0;
+      let camOrbitYaw = baseFrontYaw;
+      let camDist = 3.8;
+      let camElev = 0.2;
+      let lookYOff = 0.9;
+
+      if (mt.phase === 'bubbles') {
+        camOrbitYaw = baseFrontYaw - 0.42 + p * 1.4;
+        camDist = 4.0;
+        camElev = 0.26;
+        lookYOff = 0.94;
+      } else if (mt.phase === 'closeup') {
+        camOrbitYaw = baseFrontYaw - 0.14 * Math.sin((p - 0.14) * 14);
+        camDist = 2.15;
+        camElev = 0.1;
+        lookYOff = 1.24;
+      } else if (mt.phase === 'currents') {
+        // Track downward along the forming scaled tail from hips to fluke!
+        const u = (p - 0.3) / 0.26;
+        camOrbitYaw = baseFrontYaw - u * Math.PI * 0.95;
+        camDist = 3.15 + u * 0.45;
+        camElev = 0.18 - u * 0.16;
+        lookYOff = 0.85 - u * 0.32;
+      } else if (mt.phase === 'spin') {
+        // Rise back up during whirlpool spin as bodice/armor & bracers lock on!
+        const u = (p - 0.56) / 0.16;
+        camOrbitYaw = baseFrontYaw - Math.PI * 0.95 - u * Math.PI * 0.9;
+        camDist = 3.4 + u * 0.4;
+        camElev = 0.12 + u * 0.14;
+        lookYOff = 0.72 + u * 0.38;
+      } else if (mt.phase === 'tail') {
+        // Dramatic low sweeping hero shot showcasing the full undulating tail & fluke!
+        const u = (p - 0.72) / 0.17;
+        camOrbitYaw = baseFrontYaw + 0.58 - u * 0.36;
+        camDist = 4.2 + u * 0.45;
+        camElev = 0.08 + u * 0.12;
+        lookYOff = 0.68 + u * 0.16;
+      } else {
+        const u = (p - 0.89) / 0.11;
+        camOrbitYaw = baseFrontYaw + 0.22 + u * 0.18;
+        camDist = 4.55;
+        camElev = 0.18;
+        lookYOff = 0.78;
+      }
+
+      camDist *= aspectPull;
+      desiredCamX = focusX + Math.sin(camOrbitYaw) * Math.cos(camElev) * camDist;
+      desiredCamY = playerFeetY + mtEvalCam.lift + Math.sin(camElev) * camDist + 0.38;
+      desiredCamZ = focusZ + Math.cos(camOrbitYaw) * Math.cos(camElev) * camDist;
+      desiredTargetX = focusX;
+      desiredTargetY = playerFeetY + mtEvalCam.lift + lookYOff;
+      desiredTargetZ = focusZ;
+      targetFov = mt.phase === 'closeup' ? 45 : mt.phase === 'tail' ? 56 : 51;
+      targetNear = 0.18;
+      dampPosLambda = 11.5;
+      dampTargetLambda = 14.5;
     } else if (isHouse && this.houseInspect) {
       const hi = this.houseInspect;
       const baseYaw = Math.atan2(hi.normalX, hi.normalZ);
@@ -7394,6 +7805,20 @@ export class WorldRenderer3D {
       targetFov += Math.min(fovBoostMax, speedNormCam * fovBoostMax + glideBonusCam * 0.72);
     }
 
+    // Hor+ responsive FOV scaling & subtle pullback on portrait / narrow viewports (phone, split-screen, narrow tablet)
+    const liveAspect = this.camera.aspect || 1;
+    if (liveAspect < 1.15) {
+      const narrowFactor = THREE.MathUtils.clamp((1.15 - liveAspect) / 0.7, 0, 1);
+      const targetVertBoost = THREE.MathUtils.lerp(0, camPresetActive === 'first_person' ? 18 : 24, narrowFactor);
+      targetFov = Math.min(88, targetFov + targetVertBoost);
+      if (camPresetActive !== 'first_person' && !isHouse) {
+        const pullBack = 1 + narrowFactor * 0.24;
+        desiredCamX = desiredTargetX + (desiredCamX - desiredTargetX) * pullBack;
+        desiredCamZ = desiredTargetZ + (desiredCamZ - desiredTargetZ) * pullBack;
+        desiredCamY = desiredTargetY + (desiredCamY - desiredTargetY) * (1 + narrowFactor * 0.14);
+      }
+    }
+
     // Prevent 3rd-person / orbit cameras from ever clipping below hills, cliffs, or cavern walls
     if (camPresetActive !== 'first_person' && !isHouse) {
       const camGroundY = getTerrainHeight3D(desiredCamX, desiredCamZ, layer, W.B, W.SB, W.iceMap);
@@ -7472,7 +7897,7 @@ export class WorldRenderer3D {
       if (this.filmicPass) {
         this.filmicPass.enabled = true;
         this.filmicPass.uniforms.uMagicFlash.value = spellFlashDecay * 0.72;
-        this.filmicPass.uniforms.uMagicColor.value.set(W.spellCastColor || '#ffd23f');
+        this.filmicPass.uniforms.uMagicColor.value.set(txMagicColor);
       }
       try {
         this.composer.render(safeDt);

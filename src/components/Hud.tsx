@@ -137,6 +137,7 @@ interface HudProps {
   isPhone?: boolean;
   isTablet?: boolean;
   isLandscapePhone?: boolean;
+  isPortraitPhone?: boolean;
   isCompactPhone?: boolean;
   isShortHeight?: boolean;
   useTouchUI?: boolean;
@@ -228,6 +229,7 @@ export const Hud: React.FC<HudProps> = React.memo(({
   isPhone = false,
   isTablet = false,
   isLandscapePhone = false,
+  isPortraitPhone = false,
   isCompactPhone = false,
   isShortHeight = false,
   useTouchUI: useTouchUIProp,
@@ -260,12 +262,12 @@ export const Hud: React.FC<HudProps> = React.memo(({
 }) => {
   const useTouchUI = useTouchUIProp ?? isTouch;
   const showKeyboardHints = showKeyboardHintsProp ?? !useTouchUI;
-  const isCompactHud = isLandscapePhone || isPhone || isShortHeight;
-  const [minimapCollapsed, setMinimapCollapsed] = useState(() => isPhone || isLandscapePhone || (isTablet && isShortHeight));
-  const [trackerCollapsed, setTrackerCollapsed] = useState(() => isPhone || isLandscapePhone || isTablet);
-  const [charLogCollapsed, setCharLogCollapsed] = useState(() => isPhone || isLandscapePhone || isTablet);
+  const isCompactHud = isLandscapePhone || isPortraitPhone || isPhone || isShortHeight;
+  const [minimapCollapsed, setMinimapCollapsed] = useState(() => isPhone || isLandscapePhone || isPortraitPhone || (isTablet && isShortHeight));
+  const [trackerCollapsed, setTrackerCollapsed] = useState(() => isPhone || isLandscapePhone || isPortraitPhone || isTablet);
+  const [charLogCollapsed, setCharLogCollapsed] = useState(() => isPhone || isLandscapePhone || isPortraitPhone || isTablet);
   const [charLogTab, setCharLogTab] = useState<'all' | 'humans' | 'coop'>('all');
-  const [statusCollapsed, setStatusCollapsed] = useState(() => isCompactPhone);
+  const [statusCollapsed, setStatusCollapsed] = useState(() => isCompactPhone || isPortraitPhone);
   const [spellsCollapsed, setSpellsCollapsed] = useState(() => isTablet && isShortHeight);
   const [camMenuOpen, setCamMenuOpen] = useState(false);
   const [flightMenuOpen, setFlightMenuOpen] = useState(false);
@@ -301,12 +303,12 @@ export const Hud: React.FC<HudProps> = React.memo(({
       : '3rd';
 
   useEffect(() => {
-    setMinimapCollapsed(isPhone || isLandscapePhone || (isTablet && isShortHeight));
-    setTrackerCollapsed(isPhone || isLandscapePhone || isTablet);
-    setCharLogCollapsed(isPhone || isLandscapePhone || isTablet);
-    if (isCompactPhone) setStatusCollapsed(true);
+    setMinimapCollapsed(isPhone || isLandscapePhone || isPortraitPhone || (isTablet && isShortHeight));
+    setTrackerCollapsed(isPhone || isLandscapePhone || isPortraitPhone || isTablet);
+    setCharLogCollapsed(isPhone || isLandscapePhone || isPortraitPhone || isTablet);
+    if (isCompactPhone || isPortraitPhone) setStatusCollapsed(true);
     setSpellsCollapsed(isTablet && isShortHeight);
-  }, [isPhone, isLandscapePhone, isCompactPhone, isTablet, isShortHeight]);
+  }, [isPhone, isLandscapePhone, isPortraitPhone, isCompactPhone, isTablet, isShortHeight]);
 
   const renderGazetteButton = (sizeClass: string) => (
     <button
@@ -330,7 +332,7 @@ export const Hud: React.FC<HudProps> = React.memo(({
     </button>
   );
 
-  const dockBtnSize = isLandscapePhone
+  const dockBtnSize = isLandscapePhone || isPortraitPhone || isCompactPhone
     ? 'w-8 h-8 text-sm'
     : isPhone
     ? 'w-8.5 h-8.5 text-sm'
@@ -372,16 +374,18 @@ export const Hud: React.FC<HudProps> = React.memo(({
 
       {/* Top Left: Telemetry, Vitals & Quest Tracker */}
       <div
-        className={`absolute left-1.5 sm:left-3 top-1.5 sm:top-3 pt-safe pl-safe flex flex-col gap-1.5 pointer-events-auto ${
+        className={`absolute flex flex-col gap-1.5 pointer-events-auto ${
           isLandscapePhone
-            ? 'max-w-[44vw]'
+            ? 'left-[max(0.5rem,env(safe-area-inset-left,0px))] top-[max(0.45rem,env(safe-area-inset-top,0px))] max-w-[44vw]'
+            : isPortraitPhone
+            ? 'left-[max(0.5rem,env(safe-area-inset-left,0px))] top-[max(0.5rem,env(safe-area-inset-top,0px))] max-w-[calc(100vw-8.75rem)]'
             : isCompactPhone
-            ? 'max-w-[calc(100vw-8.5rem)]'
+            ? 'left-[max(0.5rem,env(safe-area-inset-left,0px))] top-[max(0.45rem,env(safe-area-inset-top,0px))] max-w-[calc(100vw-8.5rem)]'
             : isPhone
-            ? 'max-w-[calc(100vw-9rem)]'
+            ? 'left-[max(0.5rem,env(safe-area-inset-left,0px))] top-[max(0.5rem,env(safe-area-inset-top,0px))] max-w-[calc(100vw-9rem)]'
             : isTablet
-            ? 'max-w-[272px]'
-            : 'max-w-[336px]'
+            ? 'left-[max(0.75rem,env(safe-area-inset-left,0px))] top-[max(0.75rem,env(safe-area-inset-top,0px))] max-w-[272px]'
+            : 'left-[max(0.75rem,env(safe-area-inset-left,0px))] top-[max(0.75rem,env(safe-area-inset-top,0px))] max-w-[336px]'
         }`}
       >
         {statusCollapsed ? (
@@ -797,7 +801,13 @@ export const Hud: React.FC<HudProps> = React.memo(({
       </div>
 
       {/* Top Right: Precision Radar Minimap & Utility Dock */}
-      <div className="absolute right-1.5 sm:right-3 top-1.5 sm:top-3 pt-safe pr-safe flex flex-col items-end gap-1.5 pointer-events-auto">
+      <div
+        className={`absolute flex flex-col items-end gap-1.5 pointer-events-auto ${
+          isCompactHud
+            ? 'right-[max(0.5rem,env(safe-area-inset-right,0px))] top-[max(0.45rem,env(safe-area-inset-top,0px))]'
+            : 'right-[max(0.75rem,env(safe-area-inset-right,0px))] top-[max(0.75rem,env(safe-area-inset-top,0px))]'
+        }`}
+      >
         <div className="relative group flex items-center gap-1.5">
           {minimapCollapsed ? (
             <div className="storybook-panel rounded-xl p-1 flex items-center gap-1">
@@ -1237,7 +1247,11 @@ export const Hud: React.FC<HudProps> = React.memo(({
               {/* Scrollable Storyline & Cooperative Task Feed */}
               <div
                 className={`overflow-y-auto overscroll-contain divide-y divide-[var(--bd)]/20 ${
-                  isLandscapePhone || isShortHeight ? 'max-h-[34vh]' : 'max-h-[min(42vh,310px)]'
+                  isLandscapePhone || isShortHeight
+                    ? 'max-h-[min(32dvh,220px)]'
+                    : isPortraitPhone
+                    ? 'max-h-[min(38dvh,260px)]'
+                    : 'max-h-[min(42dvh,310px)]'
                 }`}
               >
                 {charLogTab === 'all' && (
@@ -1309,7 +1323,7 @@ export const Hud: React.FC<HudProps> = React.memo(({
           useTouchUI
             ? isPhone
               ? 'hidden'
-              : 'hidden sm:flex bottom-[max(0.85rem,env(safe-area-inset-bottom,0px))] max-w-[calc(100vw-24rem)] lg:max-w-[min(600px,calc(100vw-26rem))]'
+              : 'hidden sm:flex bottom-[max(0.85rem,env(safe-area-inset-bottom,0px))] max-w-[calc(100vw-25.5rem)] lg:max-w-[min(560px,calc(100vw-26.5rem))]'
             : 'flex bottom-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:bottom-[max(1rem,env(safe-area-inset-bottom,0px))] max-w-[calc(100vw-18.5rem)] md:max-w-[calc(100vw-21rem)] lg:max-w-fit'
         }`}
       >

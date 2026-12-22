@@ -1,6 +1,12 @@
 import React, { useState, useRef } from 'react';
 import { CompanionId, HouseDecorThemeId, PlayerLook } from '../game/engine';
 import {
+  evaluateWingTransform,
+  evaluateMerfolkTransform,
+  WingPartReveals,
+  MerfolkPartReveals,
+} from '../game/transformSequence';
+import {
   SPECIES_LIST,
   COLOR_PALETTE,
   HUMAN_SKIN_PALETTE,
@@ -50,8 +56,11 @@ import {
   PieceStyle,
   WING_STYLE_OPTIONS,
   WING_SHAPE_OPTIONS,
+  WING_OUTFIT_OPTIONS,
   WING_COLOR_SWATCHES,
   getWingStyleDef,
+  getWingOutfitDef,
+  resolveWingForm,
   MERFOLK_TAIL_STYLES,
   MERFOLK_TAIL_SHAPES,
   MERFOLK_OUTFIT_OPTIONS,
@@ -67,6 +76,7 @@ import {
   StudioCameraPreset,
   StudioEmote,
   StudioLightingMood,
+  WingPreviewPose,
 } from './MochiStudioPreview3D';
 import { WinxTransformOverlay } from './WinxTransformOverlay';
 import { MerfolkTransformOverlay } from './MerfolkTransformOverlay';
@@ -176,9 +186,13 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
   const [showWingsPreview, setShowWingsPreview] = useState(false);
   const [previewWinxActive, setPreviewWinxActive] = useState(false);
   const [previewWingScale, setPreviewWingScale] = useState<number | undefined>(undefined);
+  const [previewWingParts, setPreviewWingParts] = useState<WingPartReveals | undefined>(undefined);
+  const [previewTxGlow, setPreviewTxGlow] = useState<number | undefined>(undefined);
+  const [wingPose, setWingPose] = useState<WingPreviewPose>('hover');
   const [showMerfolkPreview, setShowMerfolkPreview] = useState(false);
   const [previewMerfolkActive, setPreviewMerfolkActive] = useState(false);
   const [previewMerfolkScale, setPreviewMerfolkScale] = useState<number | undefined>(undefined);
+  const [previewMerfolkParts, setPreviewMerfolkParts] = useState<MerfolkPartReveals | undefined>(undefined);
   const [merfolkPose, setMerfolkPose] = useState<MerfolkPreviewPose>('float');
   const [hairFilter, setHairFilter] = useState<'all' | PieceStyle>('all');
   const [outfitFilter, setOutfitFilter] = useState<'all' | OutfitCategory | 'floor'>('all');
@@ -584,8 +598,17 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                 presetTrigger={presetTrigger}
                 forceShowWings={showWingsPreview || activeTab === 'wings' || previewWinxActive}
                 wingRevealScale={previewWingScale}
+                wingPartReveals={previewWingParts}
+                wingPose={
+                  !(showMerfolkPreview || activeTab === 'merfolk' || previewMerfolkActive) &&
+                  (showWingsPreview || activeTab === 'wings' || previewWinxActive)
+                    ? wingPose
+                    : 'auto'
+                }
                 forceShowMerfolk={showMerfolkPreview || activeTab === 'merfolk' || previewMerfolkActive}
                 merfolkRevealScale={previewMerfolkScale}
+                merfolkPartReveals={previewMerfolkParts}
+                transformGlowBoost={previewTxGlow}
                 merfolkPose={showMerfolkPreview || activeTab === 'merfolk' || previewMerfolkActive ? merfolkPose : 'auto'}
                 className={`rounded-xl border border-[var(--bd)]/75 shadow-inner shrink-0 ${
                   useSidePreview
@@ -625,7 +648,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                   ))}
                 </div>
 
-                {/* Emote & Pose Switcher (automatically swaps to Underwater Poses when Merfolk view is active) */}
+                {/* Emote & Pose Switcher (automatically swaps to Underwater or Flight Poses when active) */}
                 {showMerfolkPreview || activeTab === 'merfolk' || previewMerfolkActive ? (
                   <div className="grid grid-cols-5 gap-1" role="group" aria-label="Underwater preview pose">
                     {(
@@ -649,6 +672,38 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           merfolkPose === key
                             ? 'bg-linear-to-b from-[#0891b2] to-[#0369a1] border-[#67e8f9] text-white'
                             : 'storybook-card hover:border-[#38bdf8] text-[var(--fg)]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                ) : showWingsPreview || activeTab === 'wings' || previewWinxActive ? (
+                  <div className="grid grid-cols-5 gap-1" role="group" aria-label="Flight preview pose">
+                    {(
+                      [
+                        ['hover', 'Hover'],
+                        ['fly', 'Fly'],
+                        ['glide', 'Glide'],
+                        ['twirl', 'Spin'],
+                        ['wave', 'Wave'],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        aria-pressed={wingPose === key}
+                        onClick={() => {
+                          audio.noteSpeech?.(key === 'fly' ? 80 : key === 'glide' ? 76 : key === 'hover' ? 72 : 74);
+                          setWingPose(key);
+                          if (key === 'fly') selectCamera('side');
+                          else if (key === 'glide') selectCamera('three_quarter');
+                          else if (key === 'hover' || key === 'wave') selectCamera('front');
+                        }}
+                        className={`py-1 px-0.5 rounded-md border text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap truncate ${
+                          wingPose === key
+                            ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] border-[#f0cf7b] text-[#14110a]'
+                            : 'storybook-card hover:border-[#e6c36e] text-[var(--fg)]'
                         }`}
                       >
                         {label}
@@ -3496,6 +3551,14 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                 const curOpacity = look.wingOpacity ?? curStyleDef.defaultOpacity;
                 const curIridescent = look.wingIridescent ?? curStyleDef.defaultIridescent;
                 const curTransformOn = look.wingTransformOn !== false;
+                const curWingOutfitDef = getWingOutfitDef(look.wingOutfit, look.wingStyle);
+                const curWingForm = resolveWingForm(look);
+                const curWingGenderPref = look.wingGender || 'auto';
+                const curWingOutCol1 = look.wingOutfitCol1 || curWingOutfitDef.defaultCol1;
+                const curWingOutCol2 = look.wingOutfitCol2 || curWingOutfitDef.defaultCol2;
+                const curWingOutfitOn = look.wingOutfitOn !== false;
+                const curWingAccOn = look.wingAccOn !== false;
+                const isWingOutfitAuto = !look.wingOutfit || look.wingOutfit === 'auto';
 
                 return (
                   <div className="space-y-2.5">
@@ -3526,6 +3589,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             audio.chime?.();
                             setShowWingsPreview(true);
                             setStudioEmote('twirl');
+                            setWingPose('twirl');
                             setPreviewWingScale(0.05);
                             setPreviewWinxActive(true);
                           }}
@@ -3533,6 +3597,54 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                         >
                           ✨ Replay Transform
                         </button>
+                      </div>
+                    </div>
+
+                    {/* Flight Pose Selection Toolbar */}
+                    <div className="storybook-card rounded-2xl p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
+                          Flight Preview Pose
+                        </span>
+                        <span className="text-[10px] font-semibold opacity-70 capitalize">
+                          {wingPose === 'twirl' ? 'Spin' : wingPose}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-5 gap-1.5" role="group" aria-label="Flight animation pose toolbar">
+                        {(
+                          [
+                            ['hover', 'Hover', 'Gentle aerial hover beat'],
+                            ['fly', 'Fly', 'Full cruising wing flight'],
+                            ['glide', 'Glide', 'Wind-glider soar & bank'],
+                            ['twirl', 'Spin', 'Joyful fluttering spin'],
+                            ['wave', 'Wave', 'Friendly poised wave'],
+                          ] as const
+                        ).map(([id, label, desc]) => {
+                          const active = wingPose === id;
+                          return (
+                            <button
+                              key={id}
+                              type="button"
+                              aria-pressed={active}
+                              title={desc}
+                              onClick={() => {
+                                audio.noteSpeech?.(id === 'fly' ? 80 : id === 'glide' ? 76 : id === 'hover' ? 72 : 74);
+                                setShowWingsPreview(true);
+                                setWingPose(id);
+                                if (id === 'fly') selectCamera('side');
+                                else if (id === 'glide') selectCamera('three_quarter');
+                                else if (id === 'hover' || id === 'wave') selectCamera('front');
+                              }}
+                              className={`py-2 px-1 rounded-xl border text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap truncate ${
+                                active
+                                  ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] border-[#f0cf7b] text-[#14110a] shadow-sm'
+                                  : 'storybook-well hover:border-[#e6c36e] text-[var(--fg)]'
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
 
@@ -3574,6 +3686,9 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                                   wingGlowCol: opt.defaultGlow,
                                   wingOpacity: opt.defaultOpacity,
                                   wingIridescent: opt.defaultIridescent,
+                                  ...(!look.wingOutfit || look.wingOutfit === 'auto'
+                                    ? { wingOutfitCol1: undefined, wingOutfitCol2: undefined }
+                                    : {}),
                                 });
                               }}
                               className={`flex items-center gap-2 p-2 rounded-xl border text-left transition-all cursor-pointer ${
@@ -3603,6 +3718,194 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             </button>
                           );
                         })}
+                      </div>
+                    </div>
+
+                    {/* Wing Lore Outfits & Accessories */}
+                    <div className="storybook-card rounded-2xl p-3 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e] block">
+                            Wing Outfit &amp; Lore Accessories ({curWingForm === 'male' ? '♂ Male Cut' : '♀ Female Cut'})
+                          </span>
+                          <p className="text-[10px] opacity-75 leading-snug">
+                            {curWingOutfitDef.icon}{' '}
+                            {curWingForm === 'male' ? curWingOutfitDef.maleLabel : curWingOutfitDef.femaleLabel} ·{' '}
+                            {curWingForm === 'male' ? curWingOutfitDef.maleAccLabel : curWingOutfitDef.femaleAccLabel}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            aria-pressed={curWingOutfitOn}
+                            onClick={() => {
+                              audio.noteSpeech?.(78);
+                              setShowWingsPreview(true);
+                              applyLook({ wingOutfitOn: !curWingOutfitOn });
+                            }}
+                            className={`px-2 py-1 rounded-lg border text-[10px] font-bold cursor-pointer ${
+                              curWingOutfitOn
+                                ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] border-[#f0cf7b] text-[#14110a]'
+                                : 'storybook-well text-[var(--fg)]'
+                            }`}
+                          >
+                            Outfit {curWingOutfitOn ? 'ON' : 'OFF'}
+                          </button>
+                          <button
+                            type="button"
+                            aria-pressed={curWingAccOn}
+                            onClick={() => {
+                              audio.noteSpeech?.(80);
+                              setShowWingsPreview(true);
+                              applyLook({ wingAccOn: !curWingAccOn });
+                            }}
+                            className={`px-2 py-1 rounded-lg border text-[10px] font-bold cursor-pointer ${
+                              curWingAccOn
+                                ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] border-[#f0cf7b] text-[#14110a]'
+                                : 'storybook-well text-[var(--fg)]'
+                            }`}
+                          >
+                            Accs {curWingAccOn ? 'ON' : 'OFF'}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5" role="group" aria-label="Wing outfit design cut">
+                        <span className="text-[10px] font-bold opacity-75 mr-1">Design Cut:</span>
+                        {(
+                          [
+                            ['auto', 'Auto'],
+                            ['female', '♀ Female'],
+                            ['male', '♂ Male'],
+                          ] as const
+                        ).map(([id, label]) => (
+                          <button
+                            key={id}
+                            type="button"
+                            aria-pressed={curWingGenderPref === id}
+                            onClick={() => {
+                              audio.noteSpeech?.(id === 'male' ? 68 : id === 'female' ? 76 : 72);
+                              setShowWingsPreview(true);
+                              applyLook({ wingGender: id });
+                            }}
+                            className={`px-2.5 py-1 rounded-lg border text-[10px] font-bold cursor-pointer transition-colors ${
+                              curWingGenderPref === id
+                                ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] border-[#f0cf7b] text-[#14110a]'
+                                : 'storybook-well hover:border-[#e6c36e] text-[var(--fg)]'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            audio.noteSpeech?.(82);
+                            setShowWingsPreview(true);
+                            applyLook({
+                              wingOutfit: 'auto',
+                              wingOutfitCol1: undefined,
+                              wingOutfitCol2: undefined,
+                              wingOutfitOn: true,
+                              wingAccOn: true,
+                            });
+                          }}
+                          className={`p-2 rounded-xl border text-left transition-colors cursor-pointer ${
+                            isWingOutfitAuto
+                              ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] border-[#f0cf7b] text-[#14110a]'
+                              : 'storybook-well hover:border-[#e6c36e] text-[var(--fg)]'
+                          }`}
+                        >
+                          <div className="text-[11px] font-black">✨ Match Wing Lore</div>
+                          <div className={`text-[10px] ${isWingOutfitAuto ? 'opacity-85' : 'opacity-65'}`}>
+                            Auto-pairs with active wings
+                          </div>
+                        </button>
+                        {WING_OUTFIT_OPTIONS.map((o) => {
+                          const active = look.wingOutfit === o.id;
+                          return (
+                            <button
+                              key={o.id}
+                              type="button"
+                              title={curWingForm === 'male' ? o.maleDesc : o.femaleDesc}
+                              onClick={() => {
+                                audio.noteSpeech?.(78);
+                                setShowWingsPreview(true);
+                                applyLook({
+                                  wingOutfit: o.id,
+                                  wingOutfitCol1: o.defaultCol1,
+                                  wingOutfitCol2: o.defaultCol2,
+                                  wingOutfitOn: true,
+                                  wingAccOn: true,
+                                });
+                              }}
+                              className={`flex items-center gap-2 p-2 rounded-xl border text-left transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] border-[#f0cf7b] text-[#14110a]'
+                                  : 'storybook-well hover:border-[#e6c36e] text-[var(--fg)]'
+                              }`}
+                            >
+                              <span className="text-base shrink-0">{o.icon}</span>
+                              <div className="min-w-0 flex-1">
+                                <div className="text-[11px] font-black truncate">
+                                  {curWingForm === 'male' ? o.maleLabel : o.femaleLabel}
+                                </div>
+                                <div className="flex gap-1 mt-0.5">
+                                  <span
+                                    className="w-2.5 h-2.5 rounded-full border border-black/25"
+                                    style={{ backgroundColor: o.defaultCol1 }}
+                                  />
+                                  <span
+                                    className="w-2.5 h-2.5 rounded-full border border-black/25"
+                                    style={{ backgroundColor: o.defaultCol2 }}
+                                  />
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 border-t border-[var(--bd)]/35">
+                        {(
+                          [
+                            ['Outfit Main Color', curWingOutCol1, 'wingOutfitCol1'],
+                            ['Trim & Armor Color', curWingOutCol2, 'wingOutfitCol2'],
+                          ] as const
+                        ).map(([label, val, field]) => (
+                          <div key={field} className="space-y-1">
+                            <div className="flex items-center justify-between text-[10px] font-bold">
+                              <span>{label}</span>
+                              <label className="inline-flex items-center gap-1 cursor-pointer font-mono uppercase opacity-80">
+                                <span>{val}</span>
+                                <input
+                                  type="color"
+                                  value={val}
+                                  onChange={(e) => applyLook({ [field]: e.target.value }, false)}
+                                  className="w-5 h-5 rounded border border-[var(--bd)] bg-transparent p-0 cursor-pointer"
+                                />
+                              </label>
+                            </div>
+                            <div className="flex flex-wrap gap-1">
+                              {WING_COLOR_SWATCHES.slice(0, 12).map((hex) => (
+                                <button
+                                  key={hex}
+                                  type="button"
+                                  onClick={() => applyLook({ [field]: hex })}
+                                  className={`w-4.5 h-4.5 rounded-md border cursor-pointer transition-transform ${
+                                    val.toLowerCase() === hex.toLowerCase()
+                                      ? 'border-white scale-110 ring-1 ring-[#e6c36e]'
+                                      : 'border-black/20 hover:scale-105'
+                                  }`}
+                                  style={{ backgroundColor: hex }}
+                                />
+                              ))}
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     </div>
 
@@ -3772,23 +4075,26 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
           look={look}
           destinationLabel="Studio Preview"
           onPhaseChange={(phase, p) => {
-            if (phase === 'wings') {
-              const t = (p - 0.72) / 0.16;
-              setPreviewWingScale(t < 0.65 ? (t / 0.65) * 1.24 : 1.24 - ((t - 0.65) / 0.35) * 0.24);
-            } else if (phase === 'pose') {
-              setPreviewWingScale(1);
-            } else {
-              setPreviewWingScale(0.08);
-            }
+            const ev = evaluateWingTransform(p);
+            setPreviewWingScale(ev.parts.wings);
+            setPreviewWingParts(ev.parts);
+            setPreviewTxGlow(ev.glowBoost);
+            if (phase === 'ribbons' || phase === 'spin') setStudioEmote('twirl');
+            else if (phase === 'wings' || phase === 'pose') setStudioEmote('wave');
+            else setStudioEmote('idle');
           }}
           onComplete={() => {
             setPreviewWinxActive(false);
             setPreviewWingScale(undefined);
+            setPreviewWingParts(undefined);
+            setPreviewTxGlow(undefined);
             setStudioEmote('idle');
           }}
           onSkip={() => {
             setPreviewWinxActive(false);
             setPreviewWingScale(undefined);
+            setPreviewWingParts(undefined);
+            setPreviewTxGlow(undefined);
             setStudioEmote('idle');
           }}
         />
@@ -3798,23 +4104,26 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
         <MerfolkTransformOverlay
           look={look}
           onPhaseChange={(phase, p) => {
-            if (phase === 'tail') {
-              const t = (p - 0.72) / 0.16;
-              setPreviewMerfolkScale(t < 0.65 ? (t / 0.65) * 1.22 : 1.22 - ((t - 0.65) / 0.35) * 0.22);
-            } else if (phase === 'pose') {
-              setPreviewMerfolkScale(1);
-            } else {
-              setPreviewMerfolkScale(0.08);
-            }
+            const ev = evaluateMerfolkTransform(p);
+            setPreviewMerfolkScale(ev.parts.tail);
+            setPreviewMerfolkParts(ev.parts);
+            setPreviewTxGlow(ev.glowBoost);
+            if (phase === 'currents' || phase === 'spin') setStudioEmote('twirl');
+            else if (phase === 'tail' || phase === 'pose') setStudioEmote('wave');
+            else setStudioEmote('idle');
           }}
           onComplete={() => {
             setPreviewMerfolkActive(false);
             setPreviewMerfolkScale(undefined);
+            setPreviewMerfolkParts(undefined);
+            setPreviewTxGlow(undefined);
             setStudioEmote('idle');
           }}
           onSkip={() => {
             setPreviewMerfolkActive(false);
             setPreviewMerfolkScale(undefined);
+            setPreviewMerfolkParts(undefined);
+            setPreviewTxGlow(undefined);
             setStudioEmote('idle');
           }}
         />

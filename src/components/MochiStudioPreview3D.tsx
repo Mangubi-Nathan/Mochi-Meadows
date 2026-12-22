@@ -14,6 +14,7 @@ import { createOutdoorEnvScene } from '../game/worldShaders3D';
 import type { MerfolkPreviewPose } from '../game/merfolkModel3D';
 
 export type { MerfolkPreviewPose };
+export type WingPreviewPose = 'auto' | 'hover' | 'fly' | 'glide' | 'twirl' | 'wave';
 export type StudioEmote = 'idle' | 'walk' | 'wave' | 'twirl' | 'dance';
 export type StudioLightingMood = 'day' | 'dawn' | 'starlight' | 'boutique' | 'sakura';
 export type StudioCameraPreset = 'front' | 'three_quarter' | 'side' | 'back' | 'face' | 'companion';
@@ -26,8 +27,23 @@ interface MochiStudioPreview3DProps {
   presetTrigger: number;
   forceShowWings?: boolean;
   wingRevealScale?: number;
+  wingPartReveals?: {
+    boots: number;
+    legs: number;
+    torso: number;
+    arms: number;
+    head: number;
+    wings?: number;
+  };
+  wingPose?: WingPreviewPose;
   forceShowMerfolk?: boolean;
   merfolkRevealScale?: number;
+  merfolkPartReveals?: {
+    tail: number;
+    outfit: number;
+    bracers: number;
+  };
+  transformGlowBoost?: number;
   merfolkPose?: MerfolkPreviewPose;
   className?: string;
 }
@@ -185,8 +201,12 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
   presetTrigger,
   forceShowWings = false,
   wingRevealScale,
+  wingPartReveals,
+  wingPose = 'auto',
   forceShowMerfolk = false,
   merfolkRevealScale,
+  merfolkPartReveals,
+  transformGlowBoost,
   merfolkPose = 'auto',
   className = '',
 }) => {
@@ -196,8 +216,12 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
   const moodRef = useRef(lightingMood);
   const forceWingsRef = useRef(forceShowWings);
   const wingRevealRef = useRef<number | undefined>(wingRevealScale);
+  const wingPartRevealsRef = useRef(wingPartReveals);
+  const wingPoseRef = useRef<WingPreviewPose>(wingPose);
   const forceMerfolkRef = useRef(forceShowMerfolk);
   const merfolkRevealRef = useRef<number | undefined>(merfolkRevealScale);
+  const merfolkPartRevealsRef = useRef(merfolkPartReveals);
+  const txGlowBoostRef = useRef<number | undefined>(transformGlowBoost);
   const merfolkPoseRef = useRef<MerfolkPreviewPose>(merfolkPose);
   const camTargetRef = useRef({ ...PRESET_ANGLES[cameraPreset] });
   const isDraggingRef = useRef(false);
@@ -207,8 +231,12 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
   moodRef.current = lightingMood;
   forceWingsRef.current = forceShowWings;
   wingRevealRef.current = wingRevealScale;
+  wingPartRevealsRef.current = wingPartReveals;
+  wingPoseRef.current = wingPose;
   forceMerfolkRef.current = forceShowMerfolk;
   merfolkRevealRef.current = merfolkRevealScale;
+  merfolkPartRevealsRef.current = merfolkPartReveals;
+  txGlowBoostRef.current = transformGlowBoost;
   merfolkPoseRef.current = merfolkPose;
 
   useEffect(() => {
@@ -636,19 +664,31 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
       // Update 3D Mochi + Companion
       const curEmote = emoteRef.current;
       const curLook = lookRef.current;
+      const curWings = forceWingsRef.current;
       const curMerfolk = forceMerfolkRef.current;
       const curMerPose = curMerfolk ? merfolkPoseRef.current : 'auto';
+      const curWingPose = curWings && !curMerfolk ? wingPoseRef.current : 'auto';
       const isBlinking = t % 4.1 < 0.13;
       const isMerSwim = curMerPose === 'swim';
-      const isWalk = curMerPose === 'auto' ? curEmote === 'walk' : isMerSwim;
+      const isWingHover = curWingPose === 'hover';
+      const isWingFly = curWingPose === 'fly';
+      const isWingGlide = curWingPose === 'glide';
+      const isWingTwirl = curWingPose === 'twirl';
+      const isWingWave = curWingPose === 'wave';
+      const isWalk =
+        curMerPose !== 'auto'
+          ? isMerSwim
+          : curWingPose !== 'auto'
+          ? isWingFly || isWingGlide
+          : curEmote === 'walk';
       const effectiveEmote =
         curMerPose === 'float'
           ? 'float'
-          : curMerPose === 'twirl'
+          : curMerPose === 'twirl' || isWingTwirl
           ? 'twirl'
-          : curMerPose === 'wave'
+          : curMerPose === 'wave' || isWingWave
           ? 'wave'
-          : curMerPose === 'swim' || curMerPose === 'glide'
+          : curMerPose === 'swim' || curMerPose === 'glide' || isWingHover || isWingFly || isWingGlide
           ? 'idle'
           : curEmote;
 
@@ -657,17 +697,34 @@ export const MochiStudioPreview3D: React.FC<MochiStudioPreview3DProps> = ({
         time: t,
         dt,
         isMoving: isWalk,
-        moveSpeed: isMerSwim ? 1.0 : isWalk ? 1.0 : effectiveEmote === 'twirl' ? 0.65 : 0,
+        moveSpeed: isMerSwim
+          ? 1.0
+          : isWingFly
+          ? 1.0
+          : isWingGlide
+          ? 0.85
+          : isWalk
+          ? 1.0
+          : effectiveEmote === 'twirl'
+          ? 0.65
+          : 0,
         isBlinking,
         facingYaw: 0,
         scale: 1,
         isSwimming: isMerSwim,
         isDiving: isMerSwim,
+        isFlying: isWingHover || isWingFly,
+        isWingFlapping: isWingHover || isWingFly,
+        isGliding: isWingGlide,
         emoteAnim: effectiveEmote,
-        forceShowWings: forceWingsRef.current,
+        forceShowWings: curWings,
         wingRevealScale: wingRevealRef.current,
+        wingPartReveals: wingPartRevealsRef.current,
+        wingPose: curWingPose,
         forceShowMerfolk: curMerfolk,
         merfolkRevealScale: merfolkRevealRef.current,
+        merfolkPartReveals: merfolkPartRevealsRef.current,
+        transformGlowBoost: txGlowBoostRef.current,
         merfolkStudioPreview: curMerfolk,
         merfolkPose: curMerPose,
       });

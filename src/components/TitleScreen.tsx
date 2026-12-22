@@ -317,7 +317,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const activeSlotInfo = slotSummaries.find((s) => s.slot === currentSlot);
 
   return (
-    <div className="fixed inset-0 z-20 pointer-events-auto overflow-y-auto overscroll-contain pt-safe pb-safe pl-safe pr-safe">
+    <div className="fixed inset-0 w-full h-[var(--vvh,100dvh)] z-20 pointer-events-auto overflow-y-auto overscroll-contain pt-safe pb-safe pl-safe pr-safe">
       {is3DBackdrop ? (
         <div
           aria-hidden="true"
@@ -325,6 +325,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           style={{
             background: isSplitLayout
               ? 'linear-gradient(90deg, rgba(10, 11, 20, 0.74) 0%, rgba(10, 11, 20, 0.35) 52%, rgba(10, 11, 20, 0.08) 100%)'
+              : device.isPortraitPhone
+              ? 'linear-gradient(180deg, rgba(10, 11, 20, 0.62) 0%, rgba(10, 11, 20, 0.25) 45%, rgba(10, 11, 20, 0.76) 100%)'
               : 'linear-gradient(90deg, rgba(10, 11, 20, 0.74) 0%, rgba(10, 11, 20, 0.36) 46%, rgba(10, 11, 20, 0.05) 100%)',
           }}
         />
@@ -336,7 +338,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       <div
         className={`min-h-full w-full flex ${
           isSplitLayout
-            ? 'flex-row items-center justify-between px-4 sm:px-8 py-2.5 gap-4'
+            ? 'flex-row items-center justify-between px-4 sm:px-8 py-2 gap-4'
+            : device.isPortraitPhone
+            ? 'flex-col items-center justify-between px-4 py-4 gap-3'
             : 'flex-col items-center md:items-start justify-between md:justify-center px-4 sm:px-8 md:px-12 lg:px-16 py-5 sm:py-8 gap-4 md:gap-6'
         }`}
       >

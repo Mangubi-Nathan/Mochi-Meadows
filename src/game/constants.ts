@@ -677,6 +677,266 @@ export function getWingStyleDef(wingStyle?: string): WingStyleOption {
   return WING_STYLE_OPTIONS.find((w) => w.id === wingStyle) || WING_STYLE_OPTIONS[11]; // default 'cloud'
 }
 
+export interface WingOutfitOption {
+  id: string;
+  wingStyle: string;
+  label: string;
+  femaleLabel: string;
+  maleLabel: string;
+  icon: string;
+  accLabel: string;
+  femaleAccLabel: string;
+  maleAccLabel: string;
+  defaultCol1: string;
+  defaultCol2: string;
+  defaultGlow: string;
+  hidesBelly: boolean;
+  desc: string;
+  femaleDesc: string;
+  maleDesc: string;
+}
+
+export const WING_OUTFIT_OPTIONS: WingOutfitOption[] = [
+  {
+    id: 'fairy_gossamer',
+    wingStyle: 'fairy',
+    label: 'Gossamer Bloom',
+    femaleLabel: 'Gossamer Petal Dress',
+    maleLabel: 'Fae Ranger Doublet',
+    icon: '🧚',
+    accLabel: 'Dewdrop tiara, pearl wristlets & ribbon anklets',
+    femaleAccLabel: 'Dewdrop tiara, pearl wristlets & satin winged slippers',
+    maleAccLabel: 'Leaf-gold circlet, ranger vambraces & winged boots',
+    defaultCol1: '#f472b6',
+    defaultCol2: '#fde68a',
+    defaultGlow: '#ff69b4',
+    hidesBelly: true,
+    desc: 'Petal-scalloped fairy bodice, layered sheer peplum skirt & ribbon choker.',
+    femaleDesc: 'Sweetheart petal corset with double-tier sheer gossamer petal skirt.',
+    maleDesc: 'Fitted fae doublet with diagonal leaf-gold baldric & split coat-tails.',
+  },
+  {
+    id: 'seraphim_robe',
+    wingStyle: 'angel',
+    label: 'Seraphim Choir',
+    femaleLabel: 'Seraphim Choir Gown',
+    maleLabel: 'Archangel Plate',
+    icon: '🕊️',
+    accLabel: 'Floating golden halo, gilded cuffs & ankle wings',
+    femaleAccLabel: 'Floating golden halo, feather wristlets & winged slippers',
+    maleAccLabel: 'Double sunburst halo, gilded gauntlets & knight greaves',
+    defaultCol1: '#f8fbff',
+    defaultCol2: '#f4d57b',
+    defaultGlow: '#bfe8ff',
+    hidesBelly: true,
+    desc: 'Celestial ivory tunic with crossed golden baldric sash & feathered pauldrons.',
+    femaleDesc: 'Graceful ivory-and-gold celestial dress with pleated hem & light trim.',
+    maleDesc: 'Broad archangel cuirass, crossed golden baldric, pauldrons & war tabards.',
+  },
+  {
+    id: 'wyvern_armor',
+    wingStyle: 'dragon',
+    label: 'Wyvern Scale Mail',
+    femaleLabel: 'Wyvern Valkyrie Mail',
+    maleLabel: 'Wyvern Knight Armor',
+    icon: '🐉',
+    accLabel: 'Curved dragon horns, clawed vambraces & scale greaves',
+    femaleAccLabel: 'Slender swept horns, scale cuffs & pointed ankle boots',
+    maleAccLabel: 'Massive curved horns, clawed gauntlets & tall shin greaves',
+    defaultCol1: '#7f1d1d',
+    defaultCol2: '#e6c36e',
+    defaultGlow: '#ff7b39',
+    hidesBelly: true,
+    desc: 'Sculpted ember-scale cuirass with bone-ridged pauldrons & hip tassets.',
+    femaleDesc: 'Fitted drake-scale corset-plate with sharp flared hip-fins.',
+    maleDesc: 'Heavy wyvern breastplate, spiked pauldrons & armored hip tassets.',
+  },
+  {
+    id: 'swallowtail_gown',
+    wingStyle: 'butterfly',
+    label: 'Swallowtail Silk',
+    femaleLabel: 'Swallowtail Silk Dress',
+    maleLabel: 'Swallowtail Tailcoat',
+    icon: '🦋',
+    accLabel: 'Dew-tipped antennae, silk wristlets & bow anklets',
+    femaleAccLabel: 'Curled dew antennae, silk wristlets & ribbon anklets',
+    maleAccLabel: 'Swept crest antennae, noble cuffs & buckled boots',
+    defaultCol1: '#38bdf8',
+    defaultCol2: '#3c3499',
+    defaultGlow: '#b8f4ff',
+    hidesBelly: true,
+    desc: 'Iridescent silk bodice crowned with arched twin swallowtail coat-tails.',
+    femaleDesc: 'Flowing silk bodice with pleated skirt & twin trailing swallowtails.',
+    maleDesc: 'High-collared noble coat-vest with structured twin swallowtail tails.',
+  },
+  {
+    id: 'prism_regalia',
+    wingStyle: 'crystal',
+    label: 'Prism Shard',
+    femaleLabel: 'Prism Shard Gown',
+    maleLabel: 'Prism Bastion Armor',
+    icon: '💎',
+    accLabel: 'Orbiting prism crown, crystal gauntlets & faceted anklets',
+    femaleAccLabel: 'Floating diamond crown, crystal wristlets & prism anklets',
+    maleAccLabel: 'Spiked shard crown, crystal gauntlets & faceted boots',
+    defaultCol1: '#7dd3fc',
+    defaultCol2: '#c084fc',
+    defaultGlow: '#ffffff',
+    hidesBelly: true,
+    desc: 'Faceted crystalline cuirass framed by floating diamond shoulder shards.',
+    femaleDesc: 'Faceted crystal-corset bodice with shimmering flared shard skirt.',
+    maleDesc: 'Broad crystal cuirass with twin floating shoulder monoliths & plates.',
+  },
+  {
+    id: 'solar_plume',
+    wingStyle: 'phoenix',
+    label: 'Solar Ember',
+    femaleLabel: 'Solar Flame Gown',
+    maleLabel: 'Phoenix Sovereign Mail',
+    icon: '🔥',
+    accLabel: 'Flame sun-diadem, gilded ember cuffs & gold greaves',
+    femaleAccLabel: 'Sunburst diadem, golden wristlets & ember slippers',
+    maleAccLabel: 'Tall spiked sun-crown, gilded gauntlets & heavy greaves',
+    defaultCol1: '#ea580c',
+    defaultCol2: '#ffd23f',
+    defaultGlow: '#ff3b5c',
+    hidesBelly: true,
+    desc: 'Blazing royal flame breastplate & tiered sunburst feathered hip mantle.',
+    femaleDesc: 'Radiant ember bodice with sweeping layered flame-plume skirt.',
+    maleDesc: 'Royal solar breastplate with blazing chest core & split war tabards.',
+  },
+  {
+    id: 'luna_velvet',
+    wingStyle: 'moth',
+    label: 'Luna Velvet',
+    femaleLabel: 'Luna Velvet Dress',
+    maleLabel: 'Luna Cloak-Tunic',
+    icon: '🌙',
+    accLabel: 'Feathered moth antennae, moonlet jewel & velvet cuffs',
+    femaleAccLabel: 'Feathered antennae, forehead moonlet & plush slippers',
+    maleAccLabel: 'Swept moth-crest antennae, velvet gauntlets & fur boots',
+    defaultCol1: '#34d399',
+    defaultCol2: '#f4e8b8',
+    defaultGlow: '#8ef5c8',
+    hidesBelly: true,
+    desc: 'Velvet moon-tunic framed by a plush fluffy collar ruff & drifting drape.',
+    femaleDesc: 'Velvet dress bodice with plush crescent collar & moon-silk skirt.',
+    maleDesc: 'Structured velvet cloak-tunic with broad fur mantle & split drape.',
+  },
+  {
+    id: 'blossom_garb',
+    wingStyle: 'petal',
+    label: 'Blossom Guardian',
+    femaleLabel: 'Blossom Petal Dress',
+    maleLabel: 'Spring Warden Haori',
+    icon: '🌸',
+    accLabel: 'Sakura flower wreath, vine bracers & floral anklets',
+    femaleAccLabel: 'Sakura blossom wreath, vine wristlets & floral anklets',
+    maleAccLabel: 'Gold-sakura brow circlet, vine bracers & warden boots',
+    defaultCol1: '#f9a8d4',
+    defaultCol2: '#4ade80',
+    defaultGlow: '#ffe0ef',
+    hidesBelly: true,
+    desc: 'Sculpted spring-petal bodice & scalloped sakura overskirt trimmed in leaf gold.',
+    femaleDesc: 'Spring petal corset with lush double-tier blossom skirt & rosette.',
+    maleDesc: 'Tailored warden haori-tunic with vine baldric & split robe panels.',
+  },
+  {
+    id: 'astral_vestment',
+    wingStyle: 'starlight',
+    label: 'Astral Oracle',
+    femaleLabel: 'Astral Starlit Gown',
+    maleLabel: 'Astral Sage Coat',
+    icon: '⭐',
+    accLabel: 'Crescent star halo, astrolabe cuffs & constellation anklets',
+    femaleAccLabel: 'Crescent tiara halo, astrolabe wristlets & star slippers',
+    maleAccLabel: 'Double-ring moon halo, engraved gauntlets & star boots',
+    defaultCol1: '#4338ca',
+    defaultCol2: '#ffd966',
+    defaultGlow: '#c9b8ff',
+    hidesBelly: true,
+    desc: 'Midnight starry vestment encircled by an orbiting golden planet-ring belt.',
+    femaleDesc: 'Fitted starlit corset dress framed by a tilted orbiting moon ring.',
+    maleDesc: 'High-collar astral coat-cuirass with waist astrolabe & cloak tails.',
+  },
+  {
+    id: 'cyber_frame',
+    wingStyle: 'tech',
+    label: 'Prism Harness',
+    femaleLabel: 'Prism Flight Suit',
+    maleLabel: 'Prism Exo-Harness',
+    icon: '🔷',
+    accLabel: 'Holographic temple visor, wrist projectors & thruster rings',
+    femaleAccLabel: 'Compact holo-visor, neon wrist rings & slim anklets',
+    maleAccLabel: 'Full tactical visor, tall antennas & heavy thruster boots',
+    defaultCol1: '#0f172a',
+    defaultCol2: '#22d3ee',
+    defaultGlow: '#a5f3fc',
+    hidesBelly: true,
+    desc: 'Sleek futuristic flight suit lit with glowing neon circuit ribs & holo-fins.',
+    femaleDesc: 'Sleek contoured cyber bodysuit with glowing holo-peplum panels.',
+    maleDesc: 'Broad exosuit chestplate with wide shoulder holo-fins & hip pods.',
+  },
+  {
+    id: 'nocturne_coat',
+    wingStyle: 'bat',
+    label: 'Nocturne Velvet',
+    femaleLabel: 'Nocturne Gothic Dress',
+    maleLabel: 'Nocturne Vampire Coat',
+    icon: '🦇',
+    accLabel: 'Bat-wing ear crown, spiked bracers & dusk anklets',
+    femaleAccLabel: 'Mini bat-wing tiara, velvet cuffs & buckled anklets',
+    maleAccLabel: 'Horned bat war-circlet, spiked vambraces & tall boots',
+    defaultCol1: '#2b2040',
+    defaultCol2: '#9333ea',
+    defaultGlow: '#c084fc',
+    hidesBelly: true,
+    desc: 'Gothic tailored velvet waistcoat with high scalloped collar & pointed tails.',
+    femaleDesc: 'Fitted gothic velvet corset with scalloped collar & bat-petal skirt.',
+    maleDesc: 'Sharp vampire waistcoat with high swept collar & pointed tailcoat.',
+  },
+  {
+    id: 'cirrus_tunic',
+    wingStyle: 'cloud',
+    label: 'Cirrus Sky Tunic',
+    femaleLabel: 'Cirrus Puff Dress',
+    maleLabel: 'Cirrus Sky-Knight',
+    icon: '☁️',
+    accLabel: 'Mini nimbus star crown, puffy cuffs & winged anklets',
+    femaleAccLabel: 'Floating nimbus star crown, puff cuffs & winged anklets',
+    maleAccLabel: 'Gold wind-crest circlet, sky gauntlets & winged tall boots',
+    defaultCol1: '#e0f2fe',
+    defaultCol2: '#7dd3fc',
+    defaultGlow: '#f4d57b',
+    hidesBelly: true,
+    desc: 'Breezy sky-blue tunic accented with soft cumulus cloud shoulder puffs & sash.',
+    femaleDesc: 'Airy sky bodice dress with soft cumulus puff-skirt & star sash.',
+    maleDesc: 'Breezy sky-knight tunic with broad cloud mantle & crossed gold sash.',
+  },
+];
+
+export function getWingOutfitDef(outfitId?: string, wingStyle?: string): WingOutfitOption {
+  if (outfitId && outfitId !== 'auto') {
+    const found = WING_OUTFIT_OPTIONS.find((o) => o.id === outfitId);
+    if (found) return found;
+  }
+  const styleKey = wingStyle || 'cloud';
+  return WING_OUTFIT_OPTIONS.find((o) => o.wingStyle === styleKey) || WING_OUTFIT_OPTIONS[11];
+}
+
+export function resolveWingForm(look: {
+  wingGender?: 'auto' | 'female' | 'male';
+  merfolkGender?: 'auto' | 'female' | 'male';
+  sp?: string;
+  out?: number;
+  hair?: string;
+}): MerfolkForm {
+  if (look.wingGender === 'female' || look.wingGender === 'male') {
+    return look.wingGender;
+  }
+  return resolveMerfolkForm(look);
+}
+
 export type MerfolkForm = 'female' | 'male';
 
 export interface MerfolkTailStyleOption {

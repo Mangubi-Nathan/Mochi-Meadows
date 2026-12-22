@@ -763,7 +763,7 @@ export const TelescopeSkyModal: React.FC<TelescopeSkyModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-[#0d081c]/75 backdrop-blur-sm">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-[#0d081c]/85">
       <div className="storybook-modal border-2 border-[#a88bff] rounded-3xl w-full max-w-3xl max-h-[92dvh] flex flex-col overflow-hidden shadow-2xl">
         {/* Header */}
         <div className="px-3.5 sm:px-5 py-2.5 sm:py-3 border-b border-[#ffd3e2]/40 dark:border-[#5e4480] flex items-center justify-between gap-2 shrink-0">

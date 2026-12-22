@@ -128,6 +128,30 @@ export default defineConfig(() => {
           }
         },
       },
+      {
+        name: 'disable-hmr-client-ws',
+        apply: 'serve',
+        transform: {
+          order: 'post',
+          handler(code: string, id: string) {
+            if (process.env.DISABLE_HMR !== 'true') return null;
+            if (!id.replace(/\\/g, '/').includes('vite/dist/client/client.mjs')) return null;
+            let next = code;
+            let changed = false;
+            const connectTarget = 'transport.connect(createHMRHandler(handleMessage));';
+            if (next.includes(connectTarget)) {
+              next = next.replace(connectTarget, '/* HMR WebSocket disabled via DISABLE_HMR=true */');
+              changed = true;
+            }
+            const sendTarget = 'this.transport.send(payload).catch((err) => {\n\t\t\tthis.logger.error(err);\n\t\t});';
+            if (next.includes(sendTarget)) {
+              next = next.replace(sendTarget, '/* HMR send disabled via DISABLE_HMR=true */');
+              changed = true;
+            }
+            return changed ? { code: next, map: null } : null;
+          },
+        },
+      },
     ],
     resolve: {
       alias: {
@@ -157,6 +181,8 @@ export default defineConfig(() => {
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      // Prevent Vite 8's forwardConsole from calling ws.send() on a closed/disabled HMR socket.
+      forwardConsole: false,
     },
   };
 });
