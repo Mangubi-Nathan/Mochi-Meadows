@@ -7,6 +7,8 @@ import React, { useState, useEffect } from 'react';
 import { MAGIC_SPELLS, SeasonId, WeatherConfig } from '../game/constants';
 import { SEASON_THEMES, normalizeSeasonId } from '../game/seasons';
 import { getSeasonalSpellVariant } from '../game/seasonalSpells';
+import { getMerfolkSpellVariant } from '../game/merfolkSpells';
+import { getSkySpellVariant } from '../game/skySpells';
 import { WeatherEffectBadges } from './WeatherEffectBadges';
 import { multiTouchTap } from '../utils/touchTap';
 
@@ -29,6 +31,10 @@ export interface QuestTrackerData {
   progressUnit: string;
   everlightMode?: boolean;
   activeSideQuest?: QuestTrackerSideQuest | null;
+  stepIndex?: number;
+  stepTotal?: number;
+  targetNpc?: string;
+  openWorldNote?: string;
 }
 
 export interface HumanStorylineEntry {
@@ -108,6 +114,7 @@ interface HudProps {
   canFish: boolean;
   nearNpc: boolean;
   currentChapter: number;
+  merfolkUnlocked?: boolean;
   minimapRef: React.RefObject<HTMLCanvasElement | null>;
   onCastSpell: (idx: number) => void;
   onDive: () => void;
@@ -179,6 +186,8 @@ interface HudProps {
   cooperativeTasks?: CooperativeTaskEntry[];
   trackedTargetId?: string | null;
   onTrackQuestTarget?: (target: WayfinderPinTarget | null) => void;
+  storyFocusOn?: boolean;
+  onToggleStoryFocus?: () => void;
 }
 
 export const Hud: React.FC<HudProps> = React.memo(({
@@ -208,6 +217,7 @@ export const Hud: React.FC<HudProps> = React.memo(({
   isFishing = false,
   nearNpc,
   currentChapter,
+  merfolkUnlocked = false,
   minimapRef,
   onCastSpell,
   onDive,
@@ -259,6 +269,8 @@ export const Hud: React.FC<HudProps> = React.memo(({
   cooperativeTasks = [],
   trackedTargetId = null,
   onTrackQuestTarget,
+  storyFocusOn = true,
+  onToggleStoryFocus,
 }) => {
   const useTouchUI = useTouchUIProp ?? isTouch;
   const showKeyboardHints = showKeyboardHintsProp ?? !useTouchUI;
@@ -403,7 +415,17 @@ export const Hud: React.FC<HudProps> = React.memo(({
               <span aria-hidden="true" className="opacity-35">·</span>
               <span className="text-[#2f9653] dark:text-[#74d491] shrink-0 font-mono-num">{Math.round(stamina)}%</span>
               {(isDiving || air < 100) && (
-                <span className="text-[#2b8be0] dark:text-[#7de0ff] shrink-0 font-mono-num">{Math.round(air)}%</span>
+                <span
+                  className={`shrink-0 font-mono-num ${
+                    isDiving && merfolkUnlocked
+                      ? 'text-[#0e9fb5] dark:text-[#67e8f9]'
+                      : air < 30
+                      ? 'text-[#d94646] dark:text-[#ff8585] animate-pulse'
+                      : 'text-[#2b8be0] dark:text-[#7de0ff]'
+                  }`}
+                >
+                  {isDiving && merfolkUnlocked ? '∞ O₂' : `${Math.round(air)}%`}
+                </span>
               )}
               <span className="text-[#7e58d6] dark:text-[#bea2ff] shrink-0 font-mono-num">{Math.round(mana)}%</span>
             </span>
@@ -542,12 +564,35 @@ export const Hud: React.FC<HudProps> = React.memo(({
                 </div>
               </div>
               {(isDiving || air < 100) && (
-                <div className="flex items-center gap-1 flex-1 min-w-0">
-                  <span className="text-[9px] font-mono-num font-bold text-[#2b8be0] dark:text-[#7de0ff]">O2</span>
+                <div
+                  className="flex items-center gap-1 flex-1 min-w-0"
+                  title={
+                    isDiving && merfolkUnlocked
+                      ? 'Breathing freely underwater in Merfolk form'
+                      : 'Breath meter — refill at Bubble Domes or surface'
+                  }
+                >
+                  <span
+                    className={`text-[9px] font-mono-num font-bold ${
+                      isDiving && merfolkUnlocked
+                        ? 'text-[#0e9fb5] dark:text-[#67e8f9]'
+                        : air < 30
+                        ? 'text-[#d94646] dark:text-[#ff8585]'
+                        : 'text-[#2b8be0] dark:text-[#7de0ff]'
+                    }`}
+                  >
+                    {isDiving && merfolkUnlocked ? 'O2 ∞' : 'O2'}
+                  </span>
                   <div className="flex-1 h-1.5 rounded-sm bg-black/20 dark:bg-black/45 overflow-hidden">
                     <div
-                      className="h-full bg-linear-to-r from-[#2e7fa8] to-[#67d4ff] transition-all duration-100"
-                      style={{ width: `${air}%` }}
+                      className={`h-full transition-all duration-100 ${
+                        isDiving && merfolkUnlocked
+                          ? 'bg-linear-to-r from-[#0891b2] to-[#67e8f9]'
+                          : air < 30
+                          ? 'bg-linear-to-r from-[#c43a3a] to-[#ff7d7d]'
+                          : 'bg-linear-to-r from-[#2e7fa8] to-[#67d4ff]'
+                      }`}
+                      style={{ width: `${isDiving && merfolkUnlocked ? 100 : air}%` }}
                     />
                   </div>
                 </div>
@@ -583,16 +628,47 @@ export const Hud: React.FC<HudProps> = React.memo(({
               </div>
 
               {(isDiving || air < 100) && (
-                <div className="flex items-center gap-2">
-                  <span className="text-[9.5px] font-mono-num font-bold w-6 text-[#2b8be0] dark:text-[#7de0ff]">O₂</span>
+                <div
+                  className="flex items-center gap-2"
+                  title={
+                    isDiving && merfolkUnlocked
+                      ? 'Breathing freely underwater in Merfolk form'
+                      : 'Hold your breath underwater — refill at Bubble Domes or surface'
+                  }
+                >
+                  <span
+                    className={`text-[9.5px] font-mono-num font-bold w-6 ${
+                      isDiving && merfolkUnlocked
+                        ? 'text-[#0e9fb5] dark:text-[#67e8f9]'
+                        : air < 30
+                        ? 'text-[#d94646] dark:text-[#ff8585]'
+                        : 'text-[#2b8be0] dark:text-[#7de0ff]'
+                    }`}
+                  >
+                    O₂
+                  </span>
                   <div className="relative flex-1 h-2 rounded-sm bg-black/15 dark:bg-black/50 border border-[var(--bd)]/35 overflow-hidden">
                     <div
-                      className="h-full bg-linear-to-r from-[#2878a3] via-[#45abdb] to-[#82e2ff] transition-all duration-100"
-                      style={{ width: `${air}%` }}
+                      className={`h-full transition-all duration-100 ${
+                        isDiving && merfolkUnlocked
+                          ? 'bg-linear-to-r from-[#0891b2] via-[#22d3ee] to-[#a5f3fc]'
+                          : air < 30
+                          ? 'bg-linear-to-r from-[#b83232] via-[#e05252] to-[#ff9494]'
+                          : 'bg-linear-to-r from-[#2878a3] via-[#45abdb] to-[#82e2ff]'
+                      }`}
+                      style={{ width: `${isDiving && merfolkUnlocked ? 100 : air}%` }}
                     />
                   </div>
-                  <span className="text-[9.5px] font-mono-num font-semibold w-7 text-right text-[#2b8be0] dark:text-[#7de0ff]">
-                    {Math.round(air)}
+                  <span
+                    className={`text-[9.5px] font-mono-num font-semibold w-7 text-right ${
+                      isDiving && merfolkUnlocked
+                        ? 'text-[#0e9fb5] dark:text-[#67e8f9]'
+                        : air < 30
+                        ? 'text-[#d94646] dark:text-[#ff8585] animate-pulse'
+                        : 'text-[#2b8be0] dark:text-[#7de0ff]'
+                    }`}
+                  >
+                    {isDiving && merfolkUnlocked ? '∞' : Math.round(air)}
                   </span>
                 </div>
               )}
@@ -699,6 +775,25 @@ export const Hud: React.FC<HudProps> = React.memo(({
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">
+                  {onToggleStoryFocus && !qt.everlightMode && (
+                    <button
+                      type="button"
+                      {...multiTouchTap(onToggleStoryFocus)}
+                      title={
+                        storyFocusOn
+                          ? 'Guided Story Mode: Compass follows your next chapter step (tap for Free Roam)'
+                          : 'Free Roam Mode: Compass tracks nearby discoveries (tap for Guided Story)'
+                      }
+                      className={`px-1.5 py-0.5 rounded-md touch-none text-[9.5px] font-bold flex items-center gap-1 cursor-pointer transition-colors border ${
+                        storyFocusOn
+                          ? 'bg-[#d9b35f]/22 border-[#e6c36e]/70 text-[#8f6614] dark:text-[#f2d682]'
+                          : 'storybook-well border-[var(--bd)]/55 text-[var(--fg)]/75 hover:border-[#e6c36e]/55'
+                      }`}
+                    >
+                      <span>{storyFocusOn ? '🧭' : '🌿'}</span>
+                      <span className="hidden sm:inline">{storyFocusOn ? 'Guided' : 'Free'}</span>
+                    </button>
+                  )}
                   {onOpenAchievements && (
                     <button
                       type="button"
@@ -733,7 +828,7 @@ export const Hud: React.FC<HudProps> = React.memo(({
 
               <div
                 {...multiTouchTap(onOpenJournal)}
-                title="Tap to open full Story Journal"
+                title="Tap to open full Story Journal & Chapter Steps"
                 className="cursor-pointer touch-none group space-y-1"
               >
                 <p
@@ -749,7 +844,9 @@ export const Hud: React.FC<HudProps> = React.memo(({
                     <span className="truncate">{qt.locationHint}</span>
                   </span>
                   <span className="shrink-0 font-mono-num font-bold text-[#b88628] dark:text-[#e6c36e]">
-                    {clampedProgress}/{safeTarget}
+                    {qt.stepTotal && qt.stepTotal > 1 && !qt.everlightMode
+                      ? `Step ${qt.stepIndex ?? 1}/${qt.stepTotal} · ${clampedProgress}/${safeTarget}`
+                      : `${clampedProgress}/${safeTarget}`}
                   </span>
                 </div>
 
@@ -1319,7 +1416,13 @@ export const Hud: React.FC<HudProps> = React.memo(({
         </button>
       ) : (
       <div
-        className={`fixed left-1/2 -translate-x-1/2 items-center gap-1 pointer-events-auto storybook-panel rounded-xl p-1 sm:p-1.5 overflow-x-auto scrollbar-none touch-pan-x ${
+        className={`fixed left-1/2 -translate-x-1/2 items-center gap-1 pointer-events-auto storybook-panel rounded-xl p-1 sm:p-1.5 overflow-x-auto scrollbar-none touch-pan-x transition-colors ${
+          isDiving && merfolkUnlocked
+            ? 'ring-1 ring-[#38f0d8]/75 shadow-[0_0_20px_rgba(34,211,238,0.28)]'
+            : !isDiving && (isSky || isFlying)
+            ? 'ring-1 ring-[#fde047]/70 shadow-[0_0_20px_rgba(125,211,252,0.28)]'
+            : ''
+        } ${
           useTouchUI
             ? isPhone
               ? 'hidden'
@@ -1327,13 +1430,33 @@ export const Hud: React.FC<HudProps> = React.memo(({
             : 'flex bottom-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:bottom-[max(1rem,env(safe-area-inset-bottom,0px))] max-w-[calc(100vw-18.5rem)] md:max-w-[calc(100vw-21rem)] lg:max-w-fit'
         }`}
       >
+        {isDiving && merfolkUnlocked && (
+          <span
+            title="The Drowned Choir — Merfolk Abyssal Magic Active"
+            className="hidden lg:inline-flex items-center px-1.5 py-0.5 mr-0.5 rounded-md bg-[#0891b2]/25 border border-[#38f0d8]/50 text-[9px] font-black uppercase tracking-wider text-[#67e8f9] shrink-0"
+          >
+            Mer
+          </span>
+        )}
+        {!isDiving && (isSky || isFlying) && (
+          <span
+            title="The Zephyr Chorus — Winged Sky Magic Active"
+            className="hidden lg:inline-flex items-center px-1.5 py-0.5 mr-0.5 rounded-md bg-[#0284c7]/25 border border-[#fde047]/55 text-[9px] font-black uppercase tracking-wider text-[#fef08a] shrink-0"
+          >
+            Sky
+          </span>
+        )}
         {MAGIC_SPELLS.map((spell, idx) => {
           const isLocked = currentChapter < spell.unlockChapter;
           const notEnoughMana = mana < spell.cost;
           const isActive = Boolean(activeSpells[spell.id]);
           const isTeleport = spell.id === 'teleport';
           const activeSeason = normalizeSeasonId(season);
+          const merVar = isDiving && merfolkUnlocked ? getMerfolkSpellVariant(spell.id) : null;
+          const skyVar = !merVar && !isDiving && (isSky || isFlying) ? getSkySpellVariant(spell.id) : null;
+          const modeVar = merVar || skyVar;
           const variant = getSeasonalSpellVariant(spell.id, activeSeason);
+          const accentColor = modeVar?.ringColor || variant?.ringColor;
           const keyLabel = isTeleport
             ? 'T'
             : idx === 9
@@ -1343,7 +1466,11 @@ export const Hud: React.FC<HudProps> = React.memo(({
             : idx === 11
             ? '='
             : String(idx + 1);
-          const spellTooltip = variant
+          const spellTooltip = merVar
+            ? `${merVar.variantName} [Merfolk] (${spell.name}${showKeyboardHints ? `, Key ${keyLabel}` : ''}, ${spell.cost} MP) — ${merVar.effectSummary} Lore: ${merVar.loreNote}`
+            : skyVar
+            ? `${skyVar.variantName} [Sky Flight] (${spell.name}${showKeyboardHints ? `, Key ${keyLabel}` : ''}, ${spell.cost} MP) — ${skyVar.effectSummary} Lore: ${skyVar.loreNote}`
+            : variant
             ? `${variant.variantName} (${spell.name}${showKeyboardHints ? `, Key ${keyLabel}` : ''}, ${spell.cost} MP) — ${variant.bonusSummary}`
             : `${spell.name} (${showKeyboardHints ? `Key ${keyLabel}, ` : ''}${spell.cost} MP) - ${spell.desc}`;
           return (
@@ -1354,11 +1481,13 @@ export const Hud: React.FC<HudProps> = React.memo(({
               title={spellTooltip}
               disabled={isLocked}
               style={
-                isActive && variant
+                isActive && accentColor
                   ? {
-                      boxShadow: `0 0 12px ${variant.ringColor}88`,
-                      borderColor: variant.ringColor,
+                      boxShadow: `0 0 12px ${accentColor}99`,
+                      borderColor: accentColor,
                     }
+                  : modeVar
+                  ? { borderColor: `${modeVar.ringColor}66` }
                   : undefined
               }
               className={`relative w-8.5 h-8.5 sm:w-9 sm:h-9 lg:w-10 lg:h-10 touch-none rounded-lg flex items-center justify-center text-base sm:text-lg transition-all cursor-pointer shrink-0 border ${
@@ -1367,18 +1496,26 @@ export const Hud: React.FC<HudProps> = React.memo(({
                 isLocked
                   ? 'opacity-25 grayscale cursor-not-allowed border-transparent'
                   : isActive
-                  ? 'bg-[#e6c36e]/22 border-[#e6c36e] scale-105'
+                  ? merVar
+                    ? 'bg-[#0891b2]/35 border-[#38f0d8] scale-105'
+                    : skyVar
+                    ? 'bg-[#0284c7]/35 border-[#fde047] scale-105'
+                    : 'bg-[#e6c36e]/22 border-[#e6c36e] scale-105'
                   : notEnoughMana
                   ? 'opacity-50 border-transparent hover:border-white/20'
+                  : merVar
+                  ? 'bg-[#0c4a6e]/25 hover:bg-[#0891b2]/30 active:scale-95'
+                  : skyVar
+                  ? 'bg-[#0c4a6e]/20 hover:bg-[#0284c7]/28 active:scale-95'
                   : 'border-[var(--bd)]/35 hover:border-[#e6c36e]/65 hover:bg-white/10 active:scale-95'
               }`}
             >
-              <span>{spell.icon}</span>
-              {!isLocked && variant && (
+              <span>{modeVar ? modeVar.icon : spell.icon}</span>
+              {!isLocked && accentColor && (
                 <span
                   aria-hidden="true"
                   className="absolute left-0.5 top-0.5 w-1.5 h-1.5 rounded-xs"
-                  style={{ backgroundColor: variant.ringColor }}
+                  style={{ backgroundColor: accentColor }}
                 />
               )}
               {showKeyboardHints && (
@@ -1575,14 +1712,16 @@ export const Hud: React.FC<HudProps> = React.memo(({
                       ? 'Surface (Key F)'
                       : isSky
                       ? 'Land via Cloud Wings'
-                      : isSwimming
-                      ? 'Dive Underwater (Key F)'
-                      : 'Dive in Water (Key F)'
+                      : merfolkUnlocked
+                      ? 'Dive in Merfolk Form (Key F)'
+                      : 'Dive Underwater — Hold Breath (Key F)'
                     : isDiving
                     ? 'Surface'
                     : isSky
                     ? 'Land'
-                    : 'Dive Underwater'
+                    : merfolkUnlocked
+                    ? 'Dive in Merfolk Form'
+                    : 'Dive Underwater (Hold Breath)'
                 }
               >
                 {showKeyboardHints && (

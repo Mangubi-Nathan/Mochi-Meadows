@@ -2556,7 +2556,7 @@ export const CHAPTERS_MM2 = [
     title: 'Echoes in the Fens',
     act: 'Act II: The Two Songs',
     goal: 'In Mirror Fens, recover Madame Mizzle’s real voice and your first Memory Echo.',
-    reward: 'Echo Call Spell & Verse 4',
+    reward: 'Echo Call Spell, Merfolk Form & Underwater Breathing, Verse 4',
   },
   {
     num: 7,

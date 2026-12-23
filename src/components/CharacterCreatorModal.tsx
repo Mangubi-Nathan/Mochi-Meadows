@@ -37,6 +37,12 @@ import {
   OutfitCategory,
   PieceStyle,
 } from '../game/constants';
+import {
+  getWingStyleLore,
+  getWingShapeLore,
+  getMerfolkStyleLore,
+  getMerfolkShapeLore,
+} from '../game/transformationLore';
 import { audio } from '../game/audio';
 import {
   MerfolkPreviewPose,
@@ -1070,6 +1076,11 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
                       );
                     })}
                   </div>
+                  <p className="text-[11px] leading-snug mt-2" style={{ color: 'var(--fg-muted)' }}>
+                    <strong>{getWingStyleLore(look.wingStyle).lineageTitle}</strong> ·{' '}
+                    {getWingStyleLore(look.wingStyle).originRealm} —{' '}
+                    {getWingStyleLore(look.wingStyle).whyExists}
+                  </p>
                 </section>
 
                 <section className="pt-4 border-t border-[var(--bd)]/45">
@@ -1095,6 +1106,10 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
                       );
                     })}
                   </div>
+                  <p className="text-[11px] leading-snug mt-2" style={{ color: 'var(--fg-muted)' }}>
+                    {getWingShapeLore(look.wingShape).whyExists}{' '}
+                    {getWingShapeLore(look.wingShape).craftNote}
+                  </p>
                 </section>
 
                 <section className="pt-4 border-t border-[var(--bd)]/45 grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1311,7 +1326,10 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
               return (
                 <>
                   <section>
-                    <h2 className="text-sm font-semibold mb-2">Underwater Form</h2>
+                    <h2 className="text-sm font-semibold mb-1">Underwater Form</h2>
+                    <p className="text-[11px] opacity-75 mb-2">
+                      Preview your future look — merfolk transformation and underwater breathing unlock at Chapter 6.
+                    </p>
                     <div className="grid grid-cols-3 gap-1.5">
                       {(
                         [
@@ -1366,10 +1384,15 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
                         );
                       })}
                     </div>
-                  </section>
+                  <p className="text-[11px] leading-snug mt-2" style={{ color: 'var(--fg-muted)' }}>
+                    <strong>{getMerfolkStyleLore(curStyle.id).lineageTitle}</strong> ·{' '}
+                    {getMerfolkStyleLore(curStyle.id).originRealm} —{' '}
+                    {getMerfolkStyleLore(curStyle.id).whyExists}
+                  </p>
+                </section>
 
-                  <section className="pt-4 border-t border-[var(--bd)]/45">
-                    <h2 className="text-sm font-semibold mb-2">Fin Shape</h2>
+                <section className="pt-4 border-t border-[var(--bd)]/45">
+                  <h2 className="text-sm font-semibold mb-2">Fin Shape</h2>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                       {MERFOLK_TAIL_SHAPES.map((sh) => {
                         const active = (look.merfolkTailShape || 'classic') === sh.id;
@@ -1388,7 +1411,11 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
                         );
                       })}
                     </div>
-                  </section>
+                  <p className="text-[11px] leading-snug mt-2" style={{ color: 'var(--fg-muted)' }}>
+                    {getMerfolkShapeLore(look.merfolkTailShape).whyExists}{' '}
+                    {getMerfolkShapeLore(look.merfolkTailShape).craftNote}
+                  </p>
+                </section>
 
                   <section className="pt-4 border-t border-[var(--bd)]/45 grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>

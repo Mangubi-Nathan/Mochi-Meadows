@@ -71,7 +71,13 @@ import { SongWeaverModal } from './components/SongWeaverModal';
 import { CottageModal } from './components/CottageModal';
 import { WinxTransformOverlay, WinxPhase } from './components/WinxTransformOverlay';
 import { MerfolkTransformOverlay, MerfolkPhase } from './components/MerfolkTransformOverlay';
-import { resolveMerfolkForm } from './game/constants';
+import { resolveMerfolkForm, MERFOLK_UNLOCK_CHAPTER } from './game/constants';
+import {
+  STORY_GUIDE_CHAPTERS,
+  evaluateChapterGuide,
+  resolveStoryCompassTarget,
+  EvaluatedChapterGuide,
+} from './game/storyGuide';
 import { CutsceneSlide } from './game/cutscenes';
 import { WeatherSystem, getWeatherForecast } from './game/weather';
 import {
@@ -90,6 +96,9 @@ import {
 import { MarketModal } from './components/MarketModal';
 import { SEASON_THEMES, SEASON_DURATION_SEC, getSeasonalBiomeColor, getScheduledSeasonState } from './game/seasons';
 import { getSeasonalSpellVariant } from './game/seasonalSpells';
+import { getMerfolkSpellVariant, MERFOLK_SPELL_LORE_ENTRY } from './game/merfolkSpells';
+import { getSkySpellVariant, SKY_SPELL_LORE_ENTRY } from './game/skySpells';
+import { WING_LINEAGES_LORE_ENTRY, MERFOLK_LINEAGES_LORE_ENTRY } from './game/transformationLore';
 import {
   triggerMagicSurge,
   tickWorldParticles,
@@ -693,6 +702,17 @@ export default function App() {
   const [pinnedQuestTarget, setPinnedQuestTarget] = useState<WayfinderPinTarget | null>(null);
   const pinnedQuestTargetRef = useRef<WayfinderPinTarget | null>(null);
   pinnedQuestTargetRef.current = pinnedQuestTarget;
+  const [storyFocusOn, setStoryFocusOn] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('mochi_meadows_story_guide_v1');
+      if (saved === '0') return false;
+      return true;
+    } catch {
+      return true;
+    }
+  });
+  const storyFocusOnRef = useRef<boolean>(storyFocusOn);
+  storyFocusOnRef.current = storyFocusOn;
   const syncState3DRef = useRef<World3DSyncState | null>(null);
   const aquariumFishCacheRef = useRef<{
     fishLog: Record<string, number>;
@@ -1291,19 +1311,44 @@ export default function App() {
     const dec = (b: number, h: number) => {
       switch (b) {
         case 3:
-          return h < 0.06 ? 1 : h < 0.14 ? 9 : 0;
+          return h < 0.06 ? 1 : h < 0.16 ? 9 : 0;
         case 4:
-          return h < 0.3 ? 2 : h < 0.36 ? 3 : h < 0.4 ? 1 : 0;
+          return h < 0.30 ? 2 : h < 0.37 ? 3 : h < 0.42 ? 1 : 0;
         case 5:
-          return h < 0.2 ? 4 : h < 0.4 ? 1 : 0;
+          return h < 0.22 ? 4 : h < 0.42 ? 1 : h < 0.50 ? 9 : 0;
         case 6:
-          return h < 0.05 ? 5 : h < 0.08 ? 6 : 0;
+          return h < 0.06 ? 5 : h < 0.10 ? 6 : 0;
         case 7:
-          return h < 0.15 ? 7 : h < 0.18 ? 6 : 0;
+          return h < 0.16 ? 7 : h < 0.20 ? 6 : 0;
         case 8:
-          return h < 0.25 ? 6 : 0;
+          return h < 0.26 ? 6 : h < 0.31 ? 7 : 0;
         case 2:
-          return h < 0.03 ? 8 : 0;
+          return h < 0.04 ? 8 : 0;
+        // Dedicated outer archipelago biome scatter (9..20)
+        case 9: // Honeycomb Hills
+          return h < 0.10 ? 1 : h < 0.28 ? 9 : h < 0.33 ? 2 : 0;
+        case 10: // Wildflower Terraces
+          return h < 0.08 ? 4 : h < 0.30 ? 9 : h < 0.38 ? 1 : 0;
+        case 11: // Tidepool Lagoon
+          return h < 0.08 ? 8 : h < 0.14 ? 1 : h < 0.18 ? 6 : 0;
+        case 12: // Coral Shallows
+          return h < 0.11 ? 8 : h < 0.15 ? 6 : h < 0.20 ? 9 : 0;
+        case 13: // Hot Spring Terraces
+          return h < 0.12 ? 6 : h < 0.16 ? 1 : 0;
+        case 14: // Cinder Cradle
+          return h < 0.22 ? 6 : h < 0.26 ? 5 : 0;
+        case 15: // Lily Marsh
+          return h < 0.12 ? 3 : h < 0.22 ? 1 : h < 0.30 ? 2 : 0;
+        case 16: // Mirror Fens
+          return h < 0.14 ? 3 : h < 0.26 ? 2 : h < 0.32 ? 1 : 0;
+        case 17: // Crystal Ice Caves
+          return h < 0.16 ? 7 : h < 0.24 ? 6 : 0;
+        case 18: // Bellwood Floor
+          return h < 0.28 ? 2 : h < 0.38 ? 3 : h < 0.44 ? 1 : 0;
+        case 19: // Chime Canopy
+          return h < 0.24 ? 2 : h < 0.34 ? 4 : h < 0.40 ? 9 : 0;
+        case 20: // Dawn Spire
+          return h < 0.12 ? 4 : h < 0.28 ? 9 : h < 0.34 ? 6 : 0;
       }
       return 0;
     };
@@ -1324,144 +1369,170 @@ export default function App() {
       return 0.36 + tNorm * 0.44 + (noiseVal - 0.5) * 0.14;
     };
 
-    // 1. Surface Archipelago Generation (Lantern Isle + 10 Outer Archipelago Islands across 420x420)
+    // 1. Surface Archipelago Generation (Balanced Central Lantern Isle + 10 Vast Outer Biome Islands across 600x600)
     const isl = WORLD_ANCHORS.islands;
     for (let y = 0; y < N; y++) {
       for (let x = 0; x < N; x++) {
-        // Primary Central Continent (Lantern Isle)
-        const dx = (x / N) * 2 - 1;
-        const dy = (y / N) * 2 - 1;
+        // Primary Central Continent (Lantern Isle — balanced so outer ocean & islands flourish equally)
+        const dx = (x - isl.lanternIsle.tx) / 146;
+        const dy = (y - isl.lanternIsle.ty) / 146;
         const d = Math.hypot(dx, dy);
-        const shapeN = fbm(x * 0.022, y * 0.022, 1);
-        let e = shapeN * 1.15 - Math.pow(d, 2.35) * 0.62 + 0.16;
+        const shapeN = fbm(x * 0.017, y * 0.017, 1);
+        let e = shapeN * 1.04 - Math.pow(d, 2.05) * 0.72 + 0.18;
 
         // Guarantee heart of Lantern Isle (Lantern Tree + Mochi Hamlet) is lush walkable meadow
         const distCenter = Math.hypot(x - isl.lanternIsle.tx, y - isl.lanternIsle.ty);
-        if (distCenter < 26) {
+        if (distCenter < 34) {
           e = Math.max(e, 0.56);
         }
 
-        const t = fbm(x * 0.02, y * 0.02, 2) * 0.5 + (y / N) * 0.5;
-        const m = fbm(x * 0.032, y * 0.032, 3);
-        const z = fbm(x * 0.048, y * 0.048, 4);
+        const t = fbm(x * 0.015, y * 0.015, 2) * 0.5 + (y / N) * 0.5;
+        const m = fbm(x * 0.024, y * 0.024, 3);
+        const z = fbm(x * 0.036, y * 0.036, 4);
 
         let b = 3;
         if (e < 0.3) b = 0;
         else if (e < 0.37) b = 1;
-        else if (e < 0.41) b = 2;
-        else if (e > 0.84) b = 8;
-        else if (t < 0.36) b = 7;
-        else if (t > 0.6 && m < 0.5) b = 6;
-        else if (m > 0.56) b = 4;
-        else if (z > 0.6) b = 5;
+        else if (e < 0.415) b = 2;
+        else if (e > 0.80) b = 8;
+        else if (t < 0.37) b = 7;
+        else if (t > 0.59 && m < 0.52) b = 6;
+        else if (m > 0.54) b = 4;
+        else if (z > 0.58) b = 5;
 
-        // Scenic Lantern Isle freshwater ponds (Mirror Pond & Meadow Brook Lagoon)
-        const pondWarp = (vn(x * 0.15, y * 0.15, 29) - 0.5) * 1.4;
-        if (b >= 3 && (Math.hypot(x - 174, y - 178) < 5.2 + pondWarp || Math.hypot(x - 244, y - 232) < 4.6 + pondWarp)) {
+        // Scenic Lantern Isle freshwater ponds (Mirror Pond & Meadow Brook Lagoon, anchored to Lantern Isle)
+        const pondWarp = (vn(x * 0.12, y * 0.12, 29) - 0.5) * 2.2;
+        const p1x = isl.lanternIsle.tx - 48;
+        const p1y = isl.lanternIsle.ty - 38;
+        const p2x = isl.lanternIsle.tx + 48;
+        const p2y = isl.lanternIsle.ty + 36;
+        if (b >= 3 && (Math.hypot(x - p1x, y - p1y) < 7.6 + pondWarp || Math.hypot(x - p2x, y - p2y) < 6.8 + pondWarp)) {
           b = 1;
         }
 
-        // Outer Named Archipelago Islands (matching WorldMapModal & WORLD_ANCHORS.islands)
-        const edgeN = vn(x * 0.1, y * 0.1, 17);
+        // Outer Named Archipelago Islands — each expanded to full-scale biome territory (r = 42..52)
+        const edgeN = vn(x * 0.075, y * 0.075, 17);
+        const subN = fbm(x * 0.042, y * 0.042, 31);
 
-        // Island 2: Honeycomb Hills (NW)
-        const hHoney = islandBulge(x, y, isl.honeycombHills.tx, isl.honeycombHills.ty, 25.5, edgeN);
+        // Island 2: Honeycomb Hills (NW) — Biomes 9 (Honeycomb Hills) & 10 (Wildflower Terraces)
+        const hHoney = islandBulge(x, y, isl.honeycombHills.tx, isl.honeycombHills.ty, 52.0, edgeN);
         if (hHoney > 0) {
           const distH = Math.hypot(x - isl.honeycombHills.tx, y - isl.honeycombHills.ty);
-          b = distH > 19.5 ? 2 : distH < 11.5 || m > 0.48 ? 5 : 3;
+          b = distH > 42.5 ? 2 : distH < 24.0 + (subN - 0.5) * 10.0 ? 9 : 10;
         }
 
-        // Island 3: Tidepool Atoll (SW Main Cay + Starfish Shallows Cay)
-        const hAtollA = islandBulge(x, y, isl.tidepoolAtoll.tx, isl.tidepoolAtoll.ty, 20.5, edgeN);
-        const hAtollB = islandBulge(x, y, isl.starfishCay.tx, isl.starfishCay.ty, 16.0, edgeN);
+        // Island 3: Tidepool Atoll (SW Main Cay + Starfish Shallows Cay) — Biomes 11 (Tidepool Lagoon) & 12 (Coral Shallows)
+        const hAtollA = islandBulge(x, y, isl.tidepoolAtoll.tx, isl.tidepoolAtoll.ty, 44.0, edgeN);
+        const hAtollB = islandBulge(x, y, isl.starfishCay.tx, isl.starfishCay.ty, 34.0, edgeN);
         if (hAtollA > 0 || hAtollB > 0) {
           const dA = Math.hypot(x - isl.tidepoolAtoll.tx, y - isl.tidepoolAtoll.ty);
           const dB = Math.hypot(x - isl.starfishCay.tx, y - isl.starfishCay.ty);
-          b = dA < 11.0 ? 3 : dB < 8.5 && hAtollB > 0.45 ? 2 : 2;
-          if (Math.hypot(x - (isl.tidepoolAtoll.tx + 5), y - (isl.tidepoolAtoll.ty - 3)) < 8.2) b = 3;
+          if (hAtollA >= hAtollB) {
+            b = dA > 35.5 ? 2 : dA < 17.5 + (subN - 0.5) * 7.0 ? 11 : subN > 0.44 ? 12 : 3;
+          } else {
+            b = dB > 27.0 ? 2 : dB < 14.0 ? 12 : 11;
+          }
+          // Guaranteed lush dry headland right at Tidepool Haven
+          if (Math.hypot(x - WORLD_ANCHORS.towns.tidepoolHaven.tx, y - WORLD_ANCHORS.towns.tidepoolHaven.ty) < 12.5) {
+            b = 3;
+          }
         }
 
-        // Island 4: Cinder Cradle (South)
-        const hCinder = islandBulge(x, y, isl.cinderCradle.tx, isl.cinderCradle.ty, 23.0, edgeN);
+        // Island 4: Cinder Cradle (South) — Biomes 13 (Hot Spring Terraces) & 14 (Cinder Cradle)
+        const hCinder = islandBulge(x, y, isl.cinderCradle.tx, isl.cinderCradle.ty, 48.0, edgeN);
         if (hCinder > 0) {
           const dC = Math.hypot(x - isl.cinderCradle.tx, y - isl.cinderCradle.ty);
-          b = dC > 17.8 ? 2 : dC < 7.6 && y < isl.cinderCradle.ty - 3 ? 8 : 6;
+          b = dC > 39.5 ? 2 : (dC < 23.0 + (subN - 0.5) * 8.0 && y < isl.cinderCradle.ty + 6) || subN > 0.62 ? 14 : 13;
         }
 
-        // Island 5: Mirror Fens (SE)
-        const hFens = islandBulge(x, y, isl.mirrorFens.tx, isl.mirrorFens.ty, 23.0, edgeN);
+        // Island 5: Mirror Fens (SE) — Biomes 15 (Lily Marsh) & 16 (Mirror Fens)
+        const hFens = islandBulge(x, y, isl.mirrorFens.tx, isl.mirrorFens.ty, 48.0, edgeN);
         if (hFens > 0) {
           const dF = Math.hypot(x - isl.mirrorFens.tx, y - isl.mirrorFens.ty);
-          b = dF > 17.8 ? 2 : z > 0.54 ? 3 : 4;
+          b = dF > 39.5 ? 2 : dF < 23.0 + (subN - 0.5) * 9.0 ? 16 : 15;
         }
 
-        // Island 6: Aurora Reach (NE)
-        const hAurora = islandBulge(x, y, isl.auroraReach.tx, isl.auroraReach.ty, 23.5, edgeN);
+        // Island 6: Aurora Reach (NE) — Biomes 17 (Crystal Ice Caves), 7 (Frosty Tundra) & 8 (Peaks)
+        const hAurora = islandBulge(x, y, isl.auroraReach.tx, isl.auroraReach.ty, 50.0, edgeN);
         if (hAurora > 0) {
           const dAu = Math.hypot(x - isl.auroraReach.tx, y - isl.auroraReach.ty);
-          b = dAu > 18.2 ? 2 : dAu < 7.2 && y < isl.auroraReach.ty - 3 ? 8 : 7;
+          b =
+            dAu > 41.0
+              ? 2
+              : dAu < 15.0 && y < isl.auroraReach.ty - 6
+              ? 8
+              : dAu < 27.0 + (subN - 0.5) * 10.0
+              ? 17
+              : 7;
         }
 
-        // Island 7: Chime Canopy (North)
-        const hChime = islandBulge(x, y, isl.chimeCanopy.tx, isl.chimeCanopy.ty, 22.0, edgeN);
+        // Island 7: Chime Canopy (North) — Biomes 18 (Bellwood Floor) & 19 (Chime Canopy)
+        const hChime = islandBulge(x, y, isl.chimeCanopy.tx, isl.chimeCanopy.ty, 48.0, edgeN);
         if (hChime > 0) {
           const dCh = Math.hypot(x - isl.chimeCanopy.tx, y - isl.chimeCanopy.ty);
-          b = dCh > 17.2 ? 2 : m > 0.52 ? 5 : 4;
+          b = dCh > 39.5 ? 2 : dCh < 24.5 + (subN - 0.5) * 9.0 ? 19 : 18;
         }
 
-        // Island 8: Dawn Spire (East)
-        const hDawn = islandBulge(x, y, isl.dawnSpire.tx, isl.dawnSpire.ty, 21.5, edgeN);
+        // Island 8: Dawn Spire (East) — Biomes 20 (Dawn Spire) & 5 (Blossom Grove)
+        const hDawn = islandBulge(x, y, isl.dawnSpire.tx, isl.dawnSpire.ty, 46.0, edgeN);
         if (hDawn > 0) {
           const dDa = Math.hypot(x - isl.dawnSpire.tx, y - isl.dawnSpire.ty);
-          b = dDa > 16.5 ? 2 : dDa < 6.5 && y < isl.dawnSpire.ty - 4 ? 5 : 3;
+          b = dDa > 37.5 ? 2 : dDa < 24.5 + (subN - 0.5) * 8.0 ? 20 : 5;
         }
 
-        // Island 9: Sapphire Bluff (Far West)
-        const hSapphire = islandBulge(x, y, isl.sapphireBluff.tx, isl.sapphireBluff.ty, 20.0, edgeN);
+        // Island 9: Sapphire Bluff (Far West) — Biomes 12 (Coral Shallows), 3 (Meadow) & 8 (Peaks)
+        const hSapphire = islandBulge(x, y, isl.sapphireBluff.tx, isl.sapphireBluff.ty, 44.0, edgeN);
         if (hSapphire > 0) {
           const dSa = Math.hypot(x - isl.sapphireBluff.tx, y - isl.sapphireBluff.ty);
-          b = dSa > 15.2 ? 2 : dSa < 6.0 && y < isl.sapphireBluff.ty - 3 ? 8 : m > 0.5 ? 4 : 3;
+          b =
+            dSa > 35.5
+              ? 2
+              : dSa < 13.0 && y < isl.sapphireBluff.ty - 5
+              ? 8
+              : dSa > 25.0 && subN > 0.48
+              ? 12
+              : 3;
         }
 
-        // Island 10: Maple Mist Isle (NW Strait)
-        const hMaple = islandBulge(x, y, isl.mapleMist.tx, isl.mapleMist.ty, 19.0, edgeN);
+        // Island 10: Maple Mist Isle (NW Strait) — Biomes 5 (Maple/Blossom Grove) & 18 (Bellwood Floor)
+        const hMaple = islandBulge(x, y, isl.mapleMist.tx, isl.mapleMist.ty, 42.0, edgeN);
         if (hMaple > 0) {
           const dMa = Math.hypot(x - isl.mapleMist.tx, y - isl.mapleMist.ty);
-          b = dMa > 14.4 ? 2 : z > 0.45 ? 5 : 4;
+          b = dMa > 34.0 ? 2 : z > 0.44 ? 5 : 18;
         }
 
-        // Island 11: Starfall Shoals (Far SE Atoll)
-        const hStarfall = islandBulge(x, y, isl.starfallShoals.tx, isl.starfallShoals.ty, 20.0, edgeN);
+        // Island 11: Starfall Shoals (Far SE Atoll) — Biomes 20 (Dawn Spire Crest), 11 (Tidepool Lagoon) & 6 (Dunes)
+        const hStarfall = islandBulge(x, y, isl.starfallShoals.tx, isl.starfallShoals.ty, 44.0, edgeN);
         if (hStarfall > 0) {
           const dSt = Math.hypot(x - isl.starfallShoals.tx, y - isl.starfallShoals.ty);
-          b = dSt > 14.5 ? 2 : dSt < 5.5 && y < isl.starfallShoals.ty - 3 ? 8 : m > 0.52 ? 3 : 6;
+          b = dSt > 35.0 ? 2 : dSt < 18.0 ? 20 : subN > 0.5 ? 11 : 6;
         }
 
         // Preserve key Undersea Reef landmark basins & outer quadrant sanctuaries as open ocean water
         const rfA = WORLD_ANCHORS.reef;
-        if (Math.hypot(x - rfA.atollSunkenRuins.tx, y - rfA.atollSunkenRuins.ty) < 4.5) {
+        if (Math.hypot(x - rfA.atollSunkenRuins.tx, y - rfA.atollSunkenRuins.ty) < 6.8) {
           b = 1;
         }
-        if (Math.hypot(x - rfA.coralConcertHall.tx, y - rfA.coralConcertHall.ty) < 6.8) {
+        if (Math.hypot(x - rfA.coralConcertHall.tx, y - rfA.coralConcertHall.ty) < 10.0) {
           b = 0;
         }
-        if (Math.hypot(x - rfA.starlitKelpTrench.tx, y - rfA.starlitKelpTrench.ty) < 6.8) {
+        if (Math.hypot(x - rfA.starlitKelpTrench.tx, y - rfA.starlitKelpTrench.ty) < 10.0) {
           b = 0;
         }
-        if (Math.hypot(x - rfA.driftwoodDiveLagoon.tx, y - rfA.driftwoodDiveLagoon.ty) < 3.6) {
+        if (Math.hypot(x - rfA.driftwoodDiveLagoon.tx, y - rfA.driftwoodDiveLagoon.ty) < 5.5) {
           b = 1;
         }
-        if (Math.hypot(x - rfA.sunkenPearlGrotto.tx, y - rfA.sunkenPearlGrotto.ty) < 5.5) {
+        if (Math.hypot(x - rfA.sunkenPearlGrotto.tx, y - rfA.sunkenPearlGrotto.ty) < 8.0) {
           b = 1;
         }
         if (
-          Math.hypot(x - rfA.auroraCoralTrench.tx, y - rfA.auroraCoralTrench.ty) < 8.5 ||
-          Math.hypot(x - rfA.northernWhaleSanctuary.tx, y - rfA.northernWhaleSanctuary.ty) < 7.5 ||
-          Math.hypot(x - rfA.westernAbyssalGarden.tx, y - rfA.westernAbyssalGarden.ty) < 8.5 ||
-          Math.hypot(x - rfA.easternShipwreckCove.tx, y - rfA.easternShipwreckCove.ty) < 7.5 ||
-          Math.hypot(x - rfA.cinderThermalVents.tx, y - rfA.cinderThermalVents.ty) < 8.5 ||
-          Math.hypot(x - rfA.starfallSunkenPlaza.tx, y - rfA.starfallSunkenPlaza.ty) < 8.5 ||
-          Math.hypot(x - rfA.abyssalGlassArch.tx, y - rfA.abyssalGlassArch.ty) < 7.5
+          Math.hypot(x - rfA.auroraCoralTrench.tx, y - rfA.auroraCoralTrench.ty) < 12.0 ||
+          Math.hypot(x - rfA.northernWhaleSanctuary.tx, y - rfA.northernWhaleSanctuary.ty) < 11.0 ||
+          Math.hypot(x - rfA.westernAbyssalGarden.tx, y - rfA.westernAbyssalGarden.ty) < 12.0 ||
+          Math.hypot(x - rfA.easternShipwreckCove.tx, y - rfA.easternShipwreckCove.ty) < 11.0 ||
+          Math.hypot(x - rfA.cinderThermalVents.tx, y - rfA.cinderThermalVents.ty) < 12.0 ||
+          Math.hypot(x - rfA.starfallSunkenPlaza.tx, y - rfA.starfallSunkenPlaza.ty) < 12.0 ||
+          Math.hypot(x - rfA.abyssalGlassArch.tx, y - rfA.abyssalGlassArch.ty) < 11.0
         ) {
           b = 0;
         }
@@ -1469,7 +1540,7 @@ export default function App() {
         W.B[y * N + x] = b;
         W.DK[y * N + x] = dec(b, hash(x, y, 9));
 
-        if (b >= 2 && !W.DK[y * N + x] && hash(x, y, 5) < 0.0052) {
+        if (b >= 2 && !W.DK[y * N + x] && hash(x, y, 5) < 0.0032) {
           W.stars.push({ x: x * T + T / 2, y: y * T + T / 2, got: 0 });
         }
       }
@@ -3727,12 +3798,21 @@ export default function App() {
   // Dive / Surface (real animated plunge to the sea floor & breach back to the surface)
   const executeDiveDownNow = () => {
     const W = worldRef.current;
-    const formLabel = resolveMerfolkForm(playerLookRef.current) === 'male' ? 'Merman' : 'Mermaid';
-    showToast(`Diving deep as a ${formLabel}...`);
-    startDiveTransition('down', () => {
-      spawnWorldPopup(W.player.x, W.player.y - 22, `🌊 ${formLabel} Form`, '#8cebff');
-      showToast(`Reached the coral sea floor in ${formLabel} form!`);
-    });
+    const unlocked = currentChapterRef.current >= MERFOLK_UNLOCK_CHAPTER || lullabyDoneRef.current;
+    if (unlocked) {
+      const formLabel = resolveMerfolkForm(playerLookRef.current) === 'male' ? 'Merman' : 'Mermaid';
+      showToast(`Diving deep as a ${formLabel}...`);
+      startDiveTransition('down', () => {
+        spawnWorldPopup(W.player.x, W.player.y - 22, `🌊 ${formLabel} Form`, '#8cebff');
+        showToast(`Reached the coral sea floor — breathing freely in ${formLabel} form!`);
+      });
+    } else {
+      showToast(`Diving into the reef — hold your breath! (Merfolk form unlocks in Ch. ${MERFOLK_UNLOCK_CHAPTER})`);
+      startDiveTransition('down', () => {
+        spawnWorldPopup(W.player.x, W.player.y - 22, '🫧 Hold Your Breath!', '#b8f2ff');
+        showToast(`Watch your O₂ meter! Bubble Domes refill air.`);
+      });
+    }
   };
 
   const completeActiveMerfolkTransform = () => {
@@ -3759,20 +3839,25 @@ export default function App() {
     const tileX = (W.player.x / T) | 0;
     const tileY = (W.player.y / T) | 0;
     const b = W.B[tileY * N + tileX];
+    const unlocked = currentChapterRef.current >= MERFOLK_UNLOCK_CHAPTER || lullabyDoneRef.current;
 
     if (W.player.dive) {
       merfolkTransformStateRef.current = null;
       setActiveMerfolkTransform(false);
       startDiveTransition('up', () => {
         spawnWorldPopup(W.player.x, W.player.y - 22, '🌊 Surfaced!', '#b8f2ff');
-        showToast('Surfaced to the air — back on your feet! 🌊');
+        showToast(
+          unlocked
+            ? 'Surfaced to the air — back on your feet! 🌊'
+            : 'Surfaced safely for fresh air! 🌊'
+        );
       });
     } else if (b < 2) {
-      if (W.player.o2 < 15) {
+      if (!unlocked && W.player.o2 < 15) {
         showToast('Catch your breath first!');
         return;
       }
-      if (playerLookRef.current.merfolkTransformOn !== false) {
+      if (unlocked && playerLookRef.current.merfolkTransformOn !== false) {
         merfolkTransformStateRef.current = { phase: 'bubbles', progress: 0 };
         setActiveMerfolkTransform(true);
       } else {
@@ -5387,9 +5472,7 @@ export default function App() {
           pip?.met ||
           pip?.h.some(Boolean) ||
           pip?.fr ||
-          (pq && pq.st >= 1) ||
-          friendsCount >= 1 ||
-          townsVisitedCount >= 3
+          (pq && pq.st >= 1)
         ) {
           ch = 2;
           coinReward += 15;
@@ -5405,9 +5488,7 @@ export default function App() {
           barnacle?.met ||
           barnacle?.h.some(Boolean) ||
           barnacle?.fr ||
-          friendsCount >= 2 ||
-          townVisited('Driftwood Dock') ||
-          townVisited('Tidepool Haven')
+          friendsCount >= 2
         ) {
           ch = 3;
           coinReward += 15;
@@ -5422,9 +5503,8 @@ export default function App() {
         if (
           bq?.st === 3 ||
           bumble?.fr ||
-          (bumble?.met && ((bq?.c ?? 0) >= 2 || honeyVisited || townsVisitedCount >= 4)) ||
-          (honeyVisited && (friendsCount >= 3 || starsGot >= 12)) ||
-          (friendsCount >= 4 && starsGot >= 18)
+          (bumble?.met && ((bq?.c ?? 0) >= 2 || honeyVisited)) ||
+          (honeyVisited && friendsCount >= 4 && starsGot >= 18)
         ) {
           ch = 4;
           coinReward += 15;
@@ -5440,9 +5520,7 @@ export default function App() {
           tq?.st === 3 ||
           tidbit?.fr ||
           (tidbit?.met && (pearlsGot >= 2 || (tq?.c ?? 0) >= 2 || atollVisited)) ||
-          pearlsGot >= 4 ||
-          soothedCount >= 1 ||
-          (atollVisited && starsGot >= 20)
+          (atollVisited && pearlsGot >= 4)
         ) {
           ch = 5;
           coinReward += 15;
@@ -5456,8 +5534,8 @@ export default function App() {
         if (
           ember?.fr ||
           (ember?.met && cinderVisited) ||
-          (cinderVisited && (soothedCount >= 2 || friendsCount >= 4 || starsGot >= 24)) ||
-          soothedCount >= 3
+          (cinderVisited && soothedCount >= 3) ||
+          soothedCount >= 4
         ) {
           ch = 6;
           coinReward += 15;
@@ -5471,9 +5549,7 @@ export default function App() {
         if (
           mizzle?.fr ||
           (mizzle?.met && (lilyVisited || echoAndDiaryCount >= 1)) ||
-          (lilyVisited && (soothedCount >= 2 || friendsCount >= 5 || starsGot >= 28)) ||
-          soothedCount >= 4 ||
-          friendsCount >= 6
+          (lilyVisited && (soothedCount >= 3 || friendsCount >= 6))
         ) {
           ch = 7;
           coinReward += 15;
@@ -5577,18 +5653,31 @@ export default function App() {
         const unlockedSpells = MAGIC_SPELLS.filter((s) => s.unlockChapter > startCh && s.unlockChapter <= ch)
           .map((s) => `${s.icon} ${s.name}`)
           .join(', ');
+        const unlockedMerfolkNow = startCh < MERFOLK_UNLOCK_CHAPTER && ch >= MERFOLK_UNLOCK_CHAPTER;
+        if (unlockedMerfolkNow) {
+          setLoreEntries((prev) => {
+            const next = [...prev];
+            if (!next.some((l) => l.id === MERFOLK_SPELL_LORE_ENTRY.id)) next.push(MERFOLK_SPELL_LORE_ENTRY);
+            if (!next.some((l) => l.id === MERFOLK_LINEAGES_LORE_ENTRY.id)) next.push(MERFOLK_LINEAGES_LORE_ENTRY);
+            return next;
+          });
+        }
+        const milestoneParts: string[] = [];
+        if (unlockedSpells) milestoneParts.push(`Spells: ${unlockedSpells}`);
+        if (unlockedMerfolkNow) milestoneParts.push('Merfolk Form, Underwater Breathing & Drowned Choir Spells');
+        const nextGuide = STORY_GUIDE_CHAPTERS.find((g) => g.num === ch);
+        const nextHint = nextGuide ? `Next: ${nextGuide.primaryNpc} · ${nextGuide.realmName}` : '';
         audio.chime();
         enqueueMilestone({
           id: `ch-${ch}`,
           kind: 'chapter',
-          icon: ch >= 12 ? '🌅' : ch >= 9 ? '🍄' : ch >= 7 ? '🌙' : '📖',
+          icon: ch >= 12 ? '🌅' : ch >= 9 ? '🍄' : ch >= 7 ? '🌙' : ch === MERFOLK_UNLOCK_CHAPTER ? '🧜' : '📖',
           eyebrow: `Chapter ${ch} of 12 Unlocked · +${coinReward} 🪙`,
           title: chInfo ? `Ch. ${ch}: ${chInfo.title}` : `Chapter ${ch}`,
-          subtitle: unlockedSpells
-            ? `Unlocked Spells: ${unlockedSpells}`
-            : prevChInfo
-            ? `Reward: ${prevChInfo.reward}`
-            : chInfo?.goal || 'A new chapter of the Dawn Duet begins!',
+          subtitle:
+            milestoneParts.length > 0
+              ? `Unlocked: ${milestoneParts.join(' · ')}${nextHint ? ` · ${nextHint}` : ''}`
+              : nextHint || (prevChInfo ? `Reward: ${prevChInfo.reward}` : chInfo?.goal || 'A new chapter of the Dawn Duet begins!'),
         });
       }
     },
@@ -5844,10 +5933,38 @@ export default function App() {
     const castLowQuality = Boolean(settingsRef.current.low) || Boolean(deviceRef.current?.isPhone);
     const isCloudLanding = (spell.id === 'cloud_wings' || spell.id === 'wings') && W.player.sky;
 
+    // Merfolk underwater spell shift activates once Ch. 6+ mer-form is unlocked & diving
+    const merfolkActiveNow = Boolean(
+      W.player.dive && (currentChapterRef.current >= MERFOLK_UNLOCK_CHAPTER || lullabyDoneRef.current)
+    );
+    const merVar = merfolkActiveNow ? getMerfolkSpellVariant(spell.id) : null;
+
+    // Winged sky flight spell shift activates whenever flying, gliding, flapping, or in Cirrus Kingdom
+    const skyActiveNow = Boolean(
+      !merfolkActiveNow &&
+        !W.player.house &&
+        (W.player.sky || W.player.isFlying || W.player.isGliding || W.player.isWingFlapping)
+    );
+    const skyVar = skyActiveNow ? getSkySpellVariant(spell.id) : null;
+    if (skyActiveNow) {
+      const needsSkySpell = !loreEntriesRef.current.some((l) => l.id === SKY_SPELL_LORE_ENTRY.id);
+      const needsWingLineages = !loreEntriesRef.current.some((l) => l.id === WING_LINEAGES_LORE_ENTRY.id);
+      if (needsSkySpell || needsWingLineages) {
+        setLoreEntries((prev) => {
+          const next = [...prev];
+          if (!next.some((l) => l.id === SKY_SPELL_LORE_ENTRY.id)) next.push(SKY_SPELL_LORE_ENTRY);
+          if (!next.some((l) => l.id === WING_LINEAGES_LORE_ENTRY.id)) next.push(WING_LINEAGES_LORE_ENTRY);
+          return next;
+        });
+      }
+    }
+
     // Validate layer restrictions before deducting mana
+    // (In Merfolk form, Cloud Wings -> Manta Thermal Surge & Frost Bridge -> Halocline Ice-Current!
+    //  In Sky Flight, Frost Bridge -> Cirrus Frost-Thermal!)
     if (
       (spell.id === 'cloud_wings' || spell.id === 'wings') &&
-      (W.player.house || W.player.glowdeep || W.player.moonroad || W.player.dive)
+      (W.player.house || W.player.glowdeep || W.player.moonroad || (W.player.dive && !merfolkActiveNow))
     ) {
       showToast(
         W.player.dive
@@ -5859,7 +5976,7 @@ export default function App() {
 
     if (
       (spell.id === 'frost_bridge' || spell.id === 'frost') &&
-      (W.player.house || W.player.sky || W.player.dive || W.player.glowdeep || W.player.moonroad)
+      (W.player.house || (W.player.sky && !skyActiveNow) || (W.player.dive && !merfolkActiveNow) || W.player.glowdeep || W.player.moonroad)
     ) {
       showToast('Step onto the surface shoreline first to cast Frost Bridge');
       return;
@@ -5988,7 +6105,7 @@ export default function App() {
     };
 
     // Environmental Helper 4: Collect nearby Memory Echoes & Moon Diary Pages with Echo Call
-    const discoverNearbyMemoryAndDiary = (radiusPx: number) => {
+    const discoverNearbyMemoryAndDiary = (radiusPx: number, bonusMult = 1) => {
       const playerLayer = W.player.sky ? 2 : W.player.dive ? 1 : W.player.glowdeep ? 3 : W.player.moonroad ? 4 : 0;
       const foundTitles: string[] = [];
 
@@ -6028,7 +6145,7 @@ export default function App() {
       });
 
       if (foundTitles.length > 0) {
-        const bonus = Math.round(15 * foundTitles.length * coinMult);
+        const bonus = Math.round(15 * foundTitles.length * coinMult * bonusMult);
         setCoins((c) => c + bonus);
         setTotalCoins((c) => c + bonus);
         audio.chime();
@@ -6289,21 +6406,32 @@ export default function App() {
       dreamwalk: '#b48cff',
       dawn_break: '#ffd23f',
     };
-    const spellRingColor = seasonVar?.ringColor || ringColors[spell.id] || '#ffd23f';
-    lastSpellCastRef.current = { time: W.time, color: seasonVar?.flashColor || spellRingColor };
+    const modeVar = merVar || skyVar;
+    const spellRingColor = modeVar?.ringColor || seasonVar?.ringColor || ringColors[spell.id] || '#ffd23f';
+    lastSpellCastRef.current = { time: W.time, color: modeVar?.flashColor || seasonVar?.flashColor || spellRingColor };
     const burstPalette = (colors: readonly string[]) =>
-      seasonVar
+      modeVar
+        ? [...modeVar.burstColors.filter((c): c is string => Boolean(c))]
+        : seasonVar
         ? [...seasonVar.burstColors.filter((c): c is string => Boolean(c))]
         : [...colors];
 
     spawnMagicRing(W.magicRings, {
       x: W.player.x,
       y: W.player.y,
-      m: 1.0,
-      r: spell.id === 'echo_call' || spell.id === 'dawn_break' ? 280 : 165,
+      m: modeVar ? 1.25 : 1.0,
+      r: spell.id === 'echo_call' || spell.id === 'dawn_break' ? (modeVar ? 420 : 280) : modeVar ? 220 : 165,
       c: spellRingColor,
     });
-    if (seasonVar && !harmonyTriggered) {
+    if (modeVar && !harmonyTriggered) {
+      spawnWorldPopup(
+        W.player.x,
+        W.player.y - 38,
+        `${modeVar.icon} ${modeVar.variantName}`,
+        modeVar.ringColor,
+        1.04
+      );
+    } else if (seasonVar && !harmonyTriggered) {
       spawnWorldPopup(
         W.player.x,
         W.player.y - 36,
@@ -6313,13 +6441,40 @@ export default function App() {
       );
     }
 
-    // Spell-specific environmental & player interactions (with seasonal variations!)
+    // Spell-specific environmental & player interactions (Seasonal + Merfolk Abyssal + Sky Flight shifts!)
     if (spell.id === 'star_sense' || spell.id === 'weave') {
       const baseSense = upgrades.lens ? 36 : 20;
       const senseMult = activeSeason === 'winter' ? 1.25 : activeSeason === 'spring' ? 1.15 : 1.0;
-      W.starSenseTimer = Math.max(W.starSenseTimer, Math.round(baseSense * senseMult));
+      const modeMult = merfolkActiveNow ? 1.35 : skyActiveNow ? 1.4 : 1.0;
+      W.starSenseTimer = Math.max(W.starSenseTimer, Math.round(baseSense * senseMult * modeMult));
+      if (merfolkActiveNow) {
+        W.player.st = Math.min(100, W.player.st + 15);
+        setStamina(Math.round(W.player.st));
+        // Ping up to 4 nearest sunken pearls with bioluminescent lantern rings
+        const nearPearls = W.pearls
+          .filter((p) => !p.got && Math.hypot(p.x - W.player.x, p.y - W.player.y) < 520)
+          .sort((a, b) => Math.hypot(a.x - W.player.x, a.y - W.player.y) - Math.hypot(b.x - W.player.x, b.y - W.player.y))
+          .slice(0, 4);
+        nearPearls.forEach((p) => {
+          spawnMagicRing(W.magicRings, { x: p.x, y: p.y, m: 0.9, r: 95, c: '#38f0d8' });
+          spawnBurst(['#38f0d8', '#67e8f9', '#e0fffb'], 10, 75, p.x, p.y);
+        });
+      } else if (skyActiveNow) {
+        W.player.st = Math.min(100, W.player.st + 15);
+        W.player.vz = Math.max(W.player.vz, 120);
+        setStamina(Math.round(W.player.st));
+        const skyPool = W.player.sky ? [...W.feathers, ...W.rings] : W.stars;
+        const nearSky = skyPool
+          .filter((it) => !it.got && Math.hypot(it.x - W.player.x, it.y - W.player.y) < 560)
+          .sort((a, b) => Math.hypot(a.x - W.player.x, a.y - W.player.y) - Math.hypot(b.x - W.player.x, b.y - W.player.y))
+          .slice(0, 4);
+        nearSky.forEach((it) => {
+          spawnMagicRing(W.magicRings, { x: it.x, y: it.y, m: 0.95, r: 105, c: '#fde047' });
+          spawnBurst(['#fde047', '#ffffff', '#7dd3fc'], 10, 80, it.x, it.y);
+        });
+      }
       if (activeSeason === 'spring') {
-        sootheNearbyHollows(160);
+        sootheNearbyHollows(merfolkActiveNow || skyActiveNow ? 220 : 160);
       } else if (activeSeason === 'summer') {
         W.player.st = Math.min(100, W.player.st + 12);
         setStamina(Math.round(W.player.st));
@@ -6342,7 +6497,9 @@ export default function App() {
       });
       if (!harmonyTriggered) {
         showToast(
-          seasonVar
+          modeVar
+            ? `${modeVar.icon} ${modeVar.variantName}: ${modeVar.effectSummary}`
+            : seasonVar
             ? `${seasonVar.seasonBadge} ${seasonVar.variantName}: ${seasonVar.bonusSummary}`
             : '✨ Star Sense: orbiting star crown illuminates treasures & nearby Echoes!'
         );
@@ -6355,8 +6512,8 @@ export default function App() {
       const dLen = Math.hypot(rawDx, rawDy);
       const stepX = dLen > 0.1 ? rawDx / dLen : W.player.face || 1;
       const stepY = dLen > 0.1 ? rawDy / dLen : 0;
-      const maxJumpDist = activeSeason === 'summer' ? 195 : 165;
-      const scoopRadius = activeSeason === 'summer' ? 46 : 38;
+      const maxJumpDist = skyActiveNow ? 240 : merfolkActiveNow ? 230 : activeSeason === 'summer' ? 195 : 165;
+      const scoopRadius = skyActiveNow ? 68 : merfolkActiveNow ? 66 : activeSeason === 'summer' ? 46 : 38;
 
       // Smart obstacle blink: skip normal hop movement if Comet Hop already vaulted right beside treasure
       let targetX = oldX;
@@ -6457,7 +6614,35 @@ export default function App() {
         }
       }
 
-      spawnMagicRing(W.magicRings, { x: targetX, y: targetY, m: 0.75, r: 105, c: spellRingColor });
+      if (merfolkActiveNow) {
+        for (let bi = 0; bi < 6; bi++) {
+          const bf = bi / 6;
+          W.blooms.push({
+            x: oldX + (targetX - oldX) * bf + (Math.random() - 0.5) * 18,
+            y: oldY + (targetY - oldY) * bf + (Math.random() - 0.5) * 14,
+            u: true,
+            b: W.time,
+            c: 1 + (bi % 3),
+            e: W.time + 36,
+          });
+        }
+        if (scooped > 0) {
+          W.player.mp = Math.min(100, W.player.mp + scooped * 3);
+          setMana(Math.round(W.player.mp));
+        }
+      }
+
+      if (skyActiveNow) {
+        W.player.z = Math.max(W.player.z, 18) + 18;
+        W.player.vz = Math.max(W.player.vz, 130);
+        if (scooped > 0) {
+          const skyBonus = Math.round(scooped * 1.5 * coinMult);
+          setCoins((c) => c + skyBonus);
+          setTotalCoins((c) => c + skyBonus);
+        }
+      }
+
+      spawnMagicRing(W.magicRings, { x: targetX, y: targetY, m: modeVar ? 0.95 : 0.75, r: modeVar ? 140 : 105, c: spellRingColor });
       triggerMagicSurge({
         particles: W.particles,
         magicRings: W.magicRings,
@@ -6476,13 +6661,21 @@ export default function App() {
       });
       if (!harmonyTriggered) {
         showToast(
-          scooped > 0
+          merVar
+            ? scooped > 0
+              ? `${merVar.icon} ${merVar.variantName}: rode the slipstream, scooped ${scooped} pearl${scooped > 1 ? 's' : ''} (+${scooped * 3} MP)!`
+              : `${merVar.icon} ${merVar.variantName}: ${merVar.effectSummary}`
+            : skyVar
+            ? scooped > 0
+              ? `${skyVar.icon} ${skyVar.variantName}: dashed through the gale, scooped ${scooped} item${scooped > 1 ? 's' : ''} (+50% coins)!`
+              : `${skyVar.icon} ${skyVar.variantName}: ${skyVar.effectSummary}`
+            : scooped > 0
             ? `${seasonVar?.seasonBadge || '⚡'} ${seasonVar?.variantName || 'Glimmer Step'}: blinked & scooped ${scooped} treasure${scooped > 1 ? 's' : ''}!`
             : `${seasonVar?.seasonBadge || '⚡'} ${seasonVar?.variantName || 'Glimmer Step'}: ${seasonVar?.bonusSummary || 'vaulted in a flash of starlight!'}`
         );
       }
     } else if (spell.id === 'ember_warmth' || spell.id === 'warmth') {
-      W.warmthTimer = Math.max(W.warmthTimer, activeSeason === 'summer' ? 21 : 16);
+      W.warmthTimer = Math.max(W.warmthTimer, merfolkActiveNow ? 24 : activeSeason === 'summer' ? 21 : 16);
       W.player.st = 100;
       setStamina(100);
       const ptx = (W.player.x / T) | 0;
@@ -6491,6 +6684,36 @@ export default function App() {
       const shatterRad = activeSeason === 'summer' ? 3.4 : 2.8;
       let melted = 0;
       let shattered = 0;
+      let ventCoins = 0;
+
+      if (merfolkActiveNow) {
+        // Hydrothermal Vent Surge: erupt a steaming mineral vent & crack nearby barnacled shells!
+        W.hotSprings.push({ x: W.player.x, y: W.player.y, expires: W.time + 32 });
+        if (W.hotSprings.length > 5) W.hotSprings.shift();
+        W.player.mp = Math.min(100, W.player.mp + 10);
+        setMana(Math.round(W.player.mp));
+        spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y, m: 1.2, r: 195, c: '#fb923c' });
+        spawnBurst(['#fb923c', '#facc15', '#38bdf8', '#ffedd5'], 26, 120, W.player.x, W.player.y);
+        for (let y = Math.max(1, pty - 4); y <= Math.min(N - 2, pty + 4) && shattered < 3; y++) {
+          for (let x = Math.max(1, ptx - 4); x <= Math.min(N - 2, ptx + 4) && shattered < 3; x++) {
+            const k = y * N + x;
+            if (!W.shakenTiles.has(k) && Math.hypot(x - ptx, y - pty) <= 4) {
+              W.shakenTiles.add(k);
+              shattered++;
+              const bx = x * T + T / 2;
+              const by = y * T + T / 2;
+              const rockGain = Math.round(6 * coinMult);
+              ventCoins += rockGain;
+              spawnMagicRing(W.magicRings, { x: bx, y: by, m: 0.72, r: 78, c: '#fb923c' });
+              spawnWorldPopup(bx, by - 14, `+${rockGain} 🪙 🐚`, '#fcd34d', 1.05);
+            }
+          }
+        }
+        if (ventCoins > 0) {
+          setCoins((c) => c + ventCoins);
+          setTotalCoins((c) => c + ventCoins);
+        }
+      }
 
       for (let y = Math.max(1, pty - meltRad); y <= Math.min(N - 2, pty + meltRad); y++) {
         for (let x = Math.max(1, ptx - meltRad); x <= Math.min(N - 2, ptx + meltRad); x++) {
@@ -6513,7 +6736,7 @@ export default function App() {
         }
       }
 
-      if (shattered > 0) {
+      if (!merfolkActiveNow && shattered > 0) {
         W.dkRevision += 1;
         const rockCoins = Math.round(shattered * 6 * coinMult);
         setCoins((c) => c + rockCoins);
@@ -6527,18 +6750,22 @@ export default function App() {
         setMana(Math.round(W.player.mp));
       }
 
-      if (weatherRef.current.currentWeather.id === 'snowy') {
+      if (!merfolkActiveNow && weatherRef.current.currentWeather.id === 'snowy') {
         weatherRef.current.setWeather('sunny');
       }
 
       W.npcs.forEach((n) => {
         if (!n.tree && isNpcOnPlayerLayer(n, W.player) && Math.hypot(n.x - W.player.x, n.y - W.player.y) < 280) {
-          n.say = activeSeason === 'autumn' ? '🔥 Bonfire warmth!' : '🔥 Cozy fire! (+20% stride)';
+          n.say = merfolkActiveNow
+            ? '🌋 Warm Cinder vent!'
+            : activeSeason === 'autumn'
+            ? '🔥 Bonfire warmth!'
+            : '🔥 Cozy fire! (+20% stride)';
           n.sayT = 3.4;
           n.wave = 1;
         }
       });
-      sootheNearbyHollows(activeSeason === 'autumn' ? 260 : 180);
+      sootheNearbyHollows(merfolkActiveNow ? 300 : activeSeason === 'autumn' ? 260 : 180);
       triggerMagicSurge({
         particles: W.particles,
         magicRings: W.magicRings,
@@ -6551,8 +6778,24 @@ export default function App() {
         triggerFlash: triggerRealmFlash,
         triggerShake: triggerCameraShake,
       });
+      if (skyActiveNow) {
+        W.warmthTimer = Math.max(W.warmthTimer, 24);
+        W.thermalGlideTimer = Math.max(W.thermalGlideTimer, 22);
+        W.player.vz = Math.max(W.player.vz, 285);
+        W.player.mp = Math.min(100, W.player.mp + 8);
+        setMana(Math.round(W.player.mp));
+        sootheNearbyHollows(280);
+      }
       if (!harmonyTriggered) {
-        if (shattered > 0) {
+        if (merVar) {
+          showToast(
+            ventCoins > 0
+              ? `${merVar.icon} ${merVar.variantName}: opened a steaming vent, cracked barnacled shells (+${ventCoins} 🪙), +10 MP & 24s surge!`
+              : `${merVar.icon} ${merVar.variantName}: ${merVar.effectSummary}`
+          );
+        } else if (skyVar) {
+          showToast(`${skyVar.icon} ${skyVar.variantName}: ${skyVar.effectSummary}`);
+        } else if (shattered > 0) {
           showToast(`${seasonVar?.seasonBadge || '🔥'} ${seasonVar?.variantName || 'Ember Warmth'}: shattered ${shattered} boulder${shattered > 1 ? 's' : ''} (+${Math.round(shattered * 6 * coinMult)} 🪙)!`);
         } else if (melted > 0) {
           showToast(`${seasonVar?.seasonBadge || '🔥'} ${seasonVar?.variantName || 'Ember Warmth'}: thawed ${melted} ice tiles & ignited blazing stride!`);
@@ -6561,18 +6804,64 @@ export default function App() {
         }
       }
     } else if (spell.id === 'tide_song' || spell.id === 'glide') {
-      W.tideTimer = Math.max(W.tideTimer, activeSeason === 'summer' ? 20 : 15);
-      W.player.dash = 0.36;
+      if (skyActiveNow) {
+        // Nimbus Jetstream Song: high-altitude trade winds & feather scoop!
+        W.tideTimer = Math.max(W.tideTimer, 22);
+        W.thermalGlideTimer = Math.max(W.thermalGlideTimer, 18);
+        W.player.vz = Math.max(W.player.vz, 225);
+        W.player.dash = Math.max(W.player.dash, 0.45);
+        W.player.mp = Math.min(100, W.player.mp + 10);
+        setMana(Math.round(W.player.mp));
+        if (weatherRef.current.currentWeather.id === 'drizzle') {
+          weatherRef.current.setWeather('sunny');
+        }
+        const skyItems = W.player.sky ? [...W.feathers, ...W.rings] : W.stars;
+        let caughtSky = 0;
+        for (const it of skyItems) {
+          if (!it.got && Math.hypot(it.x - W.player.x, it.y - W.player.y) <= 140) {
+            it.got = 1;
+            caughtSky++;
+            const val = Math.round(4 * coinMult);
+            setCoins((c) => c + val);
+            setTotalCoins((c) => c + val);
+            spawnWorldPopup(it.x, it.y - 12, `+${val} 🪙 🌬️`, '#67e8f9', 0.95);
+          }
+        }
+        triggerMagicSurge({
+          particles: W.particles,
+          magicRings: W.magicRings,
+          spellId: 'tide_song',
+          season: activeSeason,
+          x: W.player.x,
+          y: W.player.y,
+          lowQuality: castLowQuality,
+          comboLevel: nextCombo,
+          triggerFlash: triggerRealmFlash,
+          triggerShake: triggerCameraShake,
+        });
+        if (!harmonyTriggered) {
+          showToast(
+            skyVar
+              ? caughtSky > 0
+                ? `${skyVar.icon} ${skyVar.variantName}: scooped ${caughtSky} sky item${caughtSky > 1 ? 's' : ''}, +18s glide & +10 MP!`
+                : `${skyVar.icon} ${skyVar.variantName}: ${skyVar.effectSummary}`
+              : 'Nimbus Jetstream Song!'
+          );
+        }
+        return;
+      }
+      W.tideTimer = Math.max(W.tideTimer, merfolkActiveNow ? 30 : activeSeason === 'summer' ? 20 : 15);
+      W.player.dash = merfolkActiveNow ? 0.48 : 0.36;
       W.player.o2 = 100;
       setAir(100);
-      if (weatherRef.current.currentWeather.id === 'drizzle') {
+      if (!merfolkActiveNow && weatherRef.current.currentWeather.id === 'drizzle') {
         weatherRef.current.setWeather('sunny');
       }
 
       // Open shoreline seashells & wake shallow waves for bonus pearls!
       let pearlCoins = activeSeason === 'spring' ? 2 : 0;
       let shellsOpened = 0;
-      const patchLimit = activeSeason === 'summer' ? 4 : 3;
+      const patchLimit = merfolkActiveNow ? 6 : activeSeason === 'summer' ? 4 : 3;
       if (!W.player.sky && !W.player.glowdeep && !W.player.moonroad) {
         const ptx = (W.player.x / T) | 0;
         const pty = (W.player.y / T) | 0;
@@ -6584,9 +6873,9 @@ export default function App() {
               shellsOpened++;
               const wx = x * T + T / 2;
               const wy = y * T + T / 2;
-              const pGain = Math.round(4 * coinMult);
+              const pGain = Math.round((merfolkActiveNow ? 6 : 4) * coinMult);
               pearlCoins += pGain;
-              spawnMagicRing(W.magicRings, { x: wx, y: wy, m: 0.85, r: 80, c: '#52d6c6' });
+              spawnMagicRing(W.magicRings, { x: wx, y: wy, m: 0.85, r: 80, c: spellRingColor });
               spawnBurst(burstPalette(['#ffffff', '#8fd5ff', '#ffd23f']), 14, 90, wx, wy);
               spawnWorldPopup(wx, wy - 14, `+${pGain} 🪙 🐚 Pearl!`, '#8ff6ff', 1.15);
               if (W.B[k] < 2) {
@@ -6601,6 +6890,18 @@ export default function App() {
         setTotalCoins((c) => c + pearlCoins);
       }
 
+      if (merfolkActiveNow) {
+        W.player.mp = Math.min(100, W.player.mp + 12);
+        setMana(Math.round(W.player.mp));
+        sootheNearbyHollows(280);
+        W.npcs.forEach((n) => {
+          if (isNpcOnPlayerLayer(n, W.player) && Math.hypot(n.x - W.player.x, n.y - W.player.y) < 340) {
+            n.say = '🐋 The whale-song echoes!';
+            n.sayT = 3.6;
+            n.wave = 1;
+          }
+        });
+      }
       if (activeSeason === 'autumn') {
         W.player.st = Math.min(100, W.player.st + 25);
         setStamina(Math.round(W.player.st));
@@ -6610,17 +6911,17 @@ export default function App() {
         setMana(Math.round(W.player.mp));
       }
 
-      // Sprout temporary coastal blossoms around feet
-      const blossomCount = activeSeason === 'spring' ? 12 : 8;
+      // Sprout temporary coastal/reef blossoms around feet
+      const blossomCount = merfolkActiveNow ? 14 : activeSeason === 'spring' ? 12 : 8;
       for (let k = 0; k < blossomCount; k++) {
         const a = (k / blossomCount) * Math.PI * 2;
         W.blooms.push({
-          x: W.player.x + Math.cos(a) * 58,
-          y: W.player.y + Math.sin(a) * 48,
+          x: W.player.x + Math.cos(a) * (merfolkActiveNow ? 74 : 58),
+          y: W.player.y + Math.sin(a) * (merfolkActiveNow ? 62 : 48),
           u: W.player.dive,
           b: W.time,
           c: k % 4,
-          e: W.time + 35,
+          e: W.time + (merfolkActiveNow ? 52 : 35),
         });
       }
 
@@ -6638,33 +6939,49 @@ export default function App() {
       });
       if (!harmonyTriggered) {
         showToast(
-          shellsOpened > 0
+          merVar
+            ? shellsOpened > 0
+              ? `${merVar.icon} ${merVar.variantName}: sang open ${shellsOpened} pearl shell${shellsOpened > 1 ? 's' : ''} (+${pearlCoins} 🪙), +12 MP & 30s surge!`
+              : `${merVar.icon} ${merVar.variantName}: ${merVar.effectSummary}`
+            : shellsOpened > 0
             ? `${seasonVar?.seasonBadge || '🌊'} ${seasonVar?.variantName || 'Tide Song'}: opened ${shellsOpened} pearl shell${shellsOpened > 1 ? 's' : ''} (+${pearlCoins} 🪙), +35% speed & infinite O₂!`
             : `${seasonVar?.seasonBadge || '🌊'} ${seasonVar?.variantName || 'Tide Song'}: ${seasonVar?.bonusSummary || 'infinite air & +35% speed!'}`
         );
       }
     } else if (spell.id === 'bloom') {
-      W.bloomStepTimer = Math.max(W.bloomStepTimer, activeSeason === 'spring' ? 18 : 14);
+      W.bloomStepTimer = Math.max(W.bloomStepTimer, merfolkActiveNow ? 22 : activeSeason === 'spring' ? 18 : 14);
       W.player.st = 100;
       W.player.o2 = 100;
       setStamina(100);
       setAir(100);
       const plantedCount = plantPermanentWildflowers(activeSeason === 'spring' ? 3 : 2, activeSeason === 'spring' ? 0.65 : 0.55);
       const treeCoins = shakeNearbyFlora(activeSeason === 'summer' ? 175 : 135, activeSeason === 'summer' ? 4 : 3, burstPalette(['#ff9ebb', '#ffd23f', '#7bd88f']));
-      const ringCount = activeSeason === 'spring' ? 28 : 20;
+      const ringCount = merfolkActiveNow ? 32 : activeSeason === 'spring' ? 28 : 20;
       for (let k = 0; k < ringCount; k++) {
         const a = (k / ringCount) * Math.PI * 2 + Math.random() * 0.25;
-        const r = 24 + Math.random() * 115;
+        const r = 24 + Math.random() * (merfolkActiveNow ? 140 : 115);
         W.blooms.push({
           x: W.player.x + Math.cos(a) * r,
           y: W.player.y + Math.sin(a) * r * 0.85,
           u: W.player.dive,
           b: W.time,
-          c: activeSeason === 'autumn' ? (k % 2 === 0 ? 1 : 2) : activeSeason === 'winter' ? 0 : k % 4,
-          e: W.time + 60,
+          c: merfolkActiveNow ? k % 5 : activeSeason === 'autumn' ? (k % 2 === 0 ? 1 : 2) : activeSeason === 'winter' ? 0 : k % 4,
+          e: W.time + (merfolkActiveNow ? 85 : 60),
         });
       }
-      if (activeSeason === 'autumn') {
+      let pearlsAwakened = 0;
+      if (merfolkActiveNow) {
+        W.player.mp = Math.min(100, W.player.mp + 10);
+        setMana(Math.round(W.player.mp));
+        for (let pi = 0; pi < 2; pi++) {
+          const ang = Math.random() * Math.PI * 2;
+          const px = Math.max(T * 2, Math.min((N - 2) * T, W.player.x + Math.cos(ang) * (58 + pi * 26)));
+          const py = Math.max(T * 2, Math.min((N - 2) * T, W.player.y + Math.sin(ang) * (48 + pi * 20)));
+          W.pearls.push({ x: px, y: py, got: 0 });
+          spawnMagicRing(W.magicRings, { x: px, y: py, m: 0.78, r: 68, c: '#f472b6' });
+          pearlsAwakened++;
+        }
+      } else if (activeSeason === 'autumn') {
         W.player.mp = Math.min(100, W.player.mp + 12);
         setMana(Math.round(W.player.mp));
       }
@@ -6680,15 +6997,148 @@ export default function App() {
         triggerFlash: triggerRealmFlash,
         triggerShake: triggerCameraShake,
       });
-      sootheNearbyHollows(activeSeason === 'winter' ? 260 : 180);
+      if (skyActiveNow) {
+        W.thermalGlideTimer = Math.max(W.thermalGlideTimer, 14);
+        W.player.mp = Math.min(100, W.player.mp + 10);
+        setMana(Math.round(W.player.mp));
+        for (let k = 0; k < 10; k++) {
+          const a = (k / 10) * Math.PI * 2;
+          W.blooms.push({
+            x: W.player.x + Math.cos(a) * 110,
+            y: W.player.y + Math.sin(a) * 90,
+            u: false,
+            b: W.time,
+            c: k % 4,
+            e: W.time + 55,
+          });
+        }
+      }
+      sootheNearbyHollows(merfolkActiveNow ? 290 : skyActiveNow ? 280 : activeSeason === 'winter' ? 260 : 180);
       if (!harmonyTriggered) {
-        if (treeCoins > 0) {
+        if (merVar) {
+          showToast(`${merVar.icon} ${merVar.variantName}: grew 32 glowing corals, woke ${pearlsAwakened} sunken pearl${pearlsAwakened === 1 ? '' : 's'} & restored +10 MP!`);
+        } else if (skyVar) {
+          showToast(`${skyVar.icon} ${skyVar.variantName}: ${skyVar.effectSummary}`);
+        } else if (treeCoins > 0) {
           showToast(`${seasonVar?.seasonBadge || '🌸'} ${seasonVar?.variantName || 'Bloom'}: rustled +${treeCoins} 🪙, planted ${plantedCount} wildflowers & trailing petals!`);
         } else {
           showToast(`${seasonVar?.seasonBadge || '🌸'} ${seasonVar?.variantName || 'Bloom'}: ${seasonVar?.bonusSummary || 'wildflowers bloomed & stamina/air full!'}`);
         }
       }
     } else if (spell.id === 'cloud_wings' || spell.id === 'wings') {
+      if (merfolkActiveNow) {
+        // Manta Thermal Surge: underwater wing-fin jet dash scooping pearls in your wake!
+        const oldX = W.player.x;
+        const oldY = W.player.y;
+        const rawDx = W.player.dx || 0;
+        const rawDy = W.player.dy || 0;
+        const dLen = Math.hypot(rawDx, rawDy);
+        const dirX = dLen > 0.1 ? rawDx / dLen : W.player.face || 1;
+        const dirY = dLen > 0.1 ? rawDy / dLen : 0;
+        let targetX = oldX;
+        let targetY = oldY;
+        for (const frac of [1.0, 0.8, 0.6, 0.4, 0.2]) {
+          const cx = Math.max(T * 1.5, Math.min((N - 1.5) * T, oldX + dirX * 185 * frac));
+          const cy = Math.max(T * 1.5, Math.min((N - 1.5) * T, oldY + dirY * 185 * frac));
+          if (!isPointSolidForBlink(cx, cy)) {
+            targetX = cx;
+            targetY = cy;
+            break;
+          }
+        }
+        let pearlsCaught = 0;
+        for (let i = 0; i <= 10; i++) {
+          const frac = i / 10;
+          const px = oldX + (targetX - oldX) * frac;
+          const py = oldY + (targetY - oldY) * frac;
+          if (i % 2 === 0) {
+            W.dashGhosts.push({ x: px, y: py, face: W.player.face, alpha: 0.58 - frac * 0.25 });
+            W.blooms.push({ x: px, y: py, u: true, b: W.time, c: 2, e: W.time + 28 });
+          }
+          for (const pearl of W.pearls) {
+            if (!pearl.got && Math.hypot(pearl.x - px, pearl.y - py) < 58) {
+              pearl.got = 1;
+              pearlsCaught++;
+              const val = Math.round(4 * coinMult);
+              setCoins((c) => c + val);
+              setTotalCoins((c) => c + val);
+              spawnWorldPopup(pearl.x, pearl.y - 12, `+${val} 🪙 🐚`, '#7dd3fc', 0.95);
+            }
+          }
+        }
+        W.player.x = targetX;
+        W.player.y = targetY;
+        W.player.dash = 0.55;
+        W.player.mp = Math.min(100, W.player.mp + 6);
+        setMana(Math.round(W.player.mp));
+        spawnMagicRing(W.magicRings, { x: targetX, y: targetY, m: 1.05, r: 165, c: spellRingColor });
+        spawnBurst(burstPalette(['#38bdf8', '#7dd3fc', '#c4b5fd']), 22, 125, targetX, targetY);
+        triggerMagicSurge({
+          particles: W.particles,
+          magicRings: W.magicRings,
+          spellId: 'cloud_wings',
+          season: activeSeason,
+          x: oldX,
+          y: oldY,
+          targetX,
+          targetY,
+          dirX,
+          dirY,
+          lowQuality: castLowQuality,
+          comboLevel: nextCombo,
+          triggerFlash: triggerRealmFlash,
+          triggerShake: triggerCameraShake,
+        });
+        if (!harmonyTriggered) {
+          showToast(
+            merVar
+              ? pearlsCaught > 0
+                ? `${merVar.icon} ${merVar.variantName}: surged through the reef, caught ${pearlsCaught} pearl${pearlsCaught > 1 ? 's' : ''} & refunded +6 MP!`
+                : `${merVar.icon} ${merVar.variantName}: ${merVar.effectSummary}`
+              : 'Manta Thermal Surge!'
+          );
+        }
+        return;
+      }
+      if (skyActiveNow && !W.player.sky && !skipBaseCloudLanding) {
+        // Flying over the surface: Sky-Silk Thermal Surge instead of restarting takeoff cutscene!
+        W.player.vz = Math.max(W.player.vz, 260);
+        W.player.dash = Math.max(W.player.dash, 0.45);
+        W.player.st = Math.min(100, W.player.st + 18);
+        W.player.mp = Math.min(100, W.player.mp + 5);
+        W.thermalGlideTimer = Math.max(W.thermalGlideTimer, 14);
+        setStamina(Math.round(W.player.st));
+        setMana(Math.round(W.player.mp));
+        for (const s of W.stars) {
+          if (!s.got && Math.hypot(s.x - W.player.x, s.y - W.player.y) <= 75) {
+            s.got = 1;
+            const val = Math.round(3 * coinMult);
+            setCoins((c) => c + val);
+            setTotalCoins((c) => c + val);
+          }
+        }
+        triggerMagicSurge({
+          particles: W.particles,
+          magicRings: W.magicRings,
+          spellId: 'cloud_wings',
+          season: activeSeason,
+          x: W.player.x,
+          y: W.player.y,
+          subtype: 'cast',
+          lowQuality: castLowQuality,
+          comboLevel: nextCombo,
+          triggerFlash: triggerRealmFlash,
+          triggerShake: triggerCameraShake,
+        });
+        if (!harmonyTriggered) {
+          showToast(
+            skyVar
+              ? `${skyVar.icon} ${skyVar.variantName}: ${skyVar.effectSummary}`
+              : 'Sky-Silk Thermal Surge!'
+          );
+        }
+        return;
+      }
       if (W.player.sky && !skipBaseCloudLanding) {
         // Real animated glide down from Cirrus Kingdom onto nearest unblocked surface spot
         showToast(`${seasonVar?.seasonBadge || '🌿'} Gliding gently back down to the Meadow...`);
@@ -6774,9 +7224,9 @@ export default function App() {
         }
       }
     } else if (spell.id === 'hush_hug' || spell.id === 'hug') {
-      W.hugTimer = Math.max(W.hugTimer, activeSeason === 'summer' ? 16 : 12);
-      const soothedCount = sootheNearbyHollows(activeSeason === 'winter' ? 360 : 280);
-      const drawRadius = activeSeason === 'spring' ? 350 : 300;
+      W.hugTimer = Math.max(W.hugTimer, merfolkActiveNow || skyActiveNow ? 18 : activeSeason === 'summer' ? 16 : 12);
+      const soothedCount = sootheNearbyHollows(merfolkActiveNow ? 480 : skyActiveNow ? 420 : activeSeason === 'winter' ? 360 : 280);
+      const drawRadius = merfolkActiveNow ? 450 : skyActiveNow ? 400 : activeSeason === 'spring' ? 350 : 300;
       let huggedFriends = 0;
       let cheerBonus = 0;
       let firstFriendX = W.player.x;
@@ -6790,7 +7240,15 @@ export default function App() {
           if (!n.say && Math.random() < 0.8) {
             cheerBonus += 1;
           }
-          n.say = activeSeason === 'autumn' ? '🍵 Warm tea & hugs!' : activeSeason === 'winter' ? '🔥 Cozy hearth hug!' : '💖 Warm hug!';
+          n.say = merfolkActiveNow
+            ? '🐚 What a soothing Siren song!'
+            : skyActiveNow
+            ? '🎐 Hear those wind-chimes!'
+            : activeSeason === 'autumn'
+            ? '🍵 Warm tea & hugs!'
+            : activeSeason === 'winter'
+            ? '🔥 Cozy hearth hug!'
+            : '💖 Warm hug!';
           n.sayT = 3.8;
           n.wave = 1;
           if (huggedFriends === 0) {
@@ -6801,15 +7259,19 @@ export default function App() {
           spawnBurst(burstPalette(['#ff7aa8', '#ffb3c7', '#ffd23f']), 6, 55, n.x, n.y - 6);
         }
       });
-      if (activeSeason === 'summer') {
+      if (skyActiveNow) {
+        W.player.st = Math.min(100, W.player.st + 20);
+        setStamina(Math.round(W.player.st));
+      } else if (activeSeason === 'summer') {
         W.player.st = Math.min(100, W.player.st + 25);
         setStamina(Math.round(W.player.st));
       } else if (activeSeason === 'winter') {
         W.warmthTimer = Math.max(W.warmthTimer, 6);
       }
+      const merGiftBonus = merfolkActiveNow && huggedFriends > 0 ? 5 : skyActiveNow && huggedFriends > 0 ? 4 : 0;
       const autumnTreat = activeSeason === 'autumn' && huggedFriends > 0 ? 3 : 0;
-      if (cheerBonus > 0 || autumnTreat > 0) {
-        const giftCoins = Math.round((Math.min(6, cheerBonus * 2) + autumnTreat) * coinMult);
+      if (cheerBonus > 0 || autumnTreat > 0 || merGiftBonus > 0) {
+        const giftCoins = Math.round((Math.min(6, cheerBonus * 2) + autumnTreat + merGiftBonus) * coinMult);
         setCoins((c) => c + giftCoins);
         setTotalCoins((c) => c + giftCoins);
         spawnWorldPopup(firstFriendX, firstFriendY - 22, `+${giftCoins} 🪙 💖`, '#ff9ebb', 1.15);
@@ -6827,7 +7289,19 @@ export default function App() {
         triggerShake: triggerCameraShake,
       });
       if (!harmonyTriggered) {
-        if (soothedCount > 0) {
+        if (merVar) {
+          showToast(
+            soothedCount > 0
+              ? `${merVar.icon} ${merVar.variantName}: Siren lullaby soothed ${soothedCount} Hollow${soothedCount > 1 ? 's' : ''} across 480px!`
+              : `${merVar.icon} ${merVar.variantName}: ${merVar.effectSummary}`
+          );
+        } else if (skyVar) {
+          showToast(
+            soothedCount > 0
+              ? `${skyVar.icon} ${skyVar.variantName}: chimes soothed ${soothedCount} Hollow${soothedCount > 1 ? 's' : ''} across 420px!`
+              : `${skyVar.icon} ${skyVar.variantName}: ${skyVar.effectSummary}`
+          );
+        } else if (soothedCount > 0) {
           showToast(`${seasonVar?.seasonBadge || '🤗'} ${seasonVar?.variantName || 'Hush Hug'}: Soothed ${soothedCount} Hollow${soothedCount > 1 ? 's' : ''} & raised Heart Aura!`);
         } else if (huggedFriends > 0) {
           showToast(`${seasonVar?.seasonBadge || '🤗'} ${seasonVar?.variantName || 'Hush Hug'}: ${huggedFriends} friend${huggedFriends > 1 ? 's' : ''} gathered close!`);
@@ -6836,6 +7310,63 @@ export default function App() {
         }
       }
     } else if (spell.id === 'frost_bridge' || spell.id === 'frost') {
+      if (skyActiveNow) {
+        // Cirrus Frost-Thermal: shimmering high-altitude updraft shield & glide!
+        W.frostShieldTimer = Math.max(W.frostShieldTimer, 22);
+        W.thermalGlideTimer = Math.max(W.thermalGlideTimer, 10);
+        W.player.vz = Math.max(W.player.vz, 210);
+        sootheNearbyHollows(280);
+        triggerMagicSurge({
+          particles: W.particles,
+          magicRings: W.magicRings,
+          spellId: 'frost_bridge',
+          season: activeSeason,
+          x: W.player.x,
+          y: W.player.y,
+          lowQuality: castLowQuality,
+          comboLevel: nextCombo,
+          triggerFlash: triggerRealmFlash,
+          triggerShake: triggerCameraShake,
+        });
+        if (!harmonyTriggered) {
+          showToast(
+            skyVar
+              ? `${skyVar.icon} ${skyVar.variantName}: ${skyVar.effectSummary}`
+              : 'Cirrus Frost-Thermal active!'
+          );
+        }
+        return;
+      }
+      if (merfolkActiveNow) {
+        // Halocline Ice-Current: dense brine shield, dash surge & calm reef aura!
+        W.frostShieldTimer = Math.max(W.frostShieldTimer, 24);
+        W.player.dash = Math.max(W.player.dash, 0.34);
+        sootheNearbyHollows(260);
+        const litPearls = W.pearls
+          .filter((p) => !p.got && Math.hypot(p.x - W.player.x, p.y - W.player.y) < 380)
+          .slice(0, 3);
+        litPearls.forEach((p) => spawnMagicRing(W.magicRings, { x: p.x, y: p.y, m: 0.9, r: 85, c: '#67e8f9' }));
+        triggerMagicSurge({
+          particles: W.particles,
+          magicRings: W.magicRings,
+          spellId: 'frost_bridge',
+          season: activeSeason,
+          x: W.player.x,
+          y: W.player.y,
+          lowQuality: castLowQuality,
+          comboLevel: nextCombo,
+          triggerFlash: triggerRealmFlash,
+          triggerShake: triggerCameraShake,
+        });
+        if (!harmonyTriggered) {
+          showToast(
+            merVar
+              ? `${merVar.icon} ${merVar.variantName}: ${merVar.effectSummary}`
+              : 'Halocline Ice-Current active!'
+          );
+        }
+        return;
+      }
       W.frostShieldTimer = activeSeason === 'winter' || activeSeason === 'summer' ? 22 : 16;
       const iceDur = activeSeason === 'winter' ? 90 : activeSeason === 'summer' ? 38 : 55;
       const pondRad = activeSeason === 'winter' ? 7 : 5;
@@ -6915,11 +7446,46 @@ export default function App() {
         }
       }
     } else if (spell.id === 'moon_pull' || spell.id === 'pull') {
-      W.moonPullTimer = activeSeason === 'summer' ? 12.0 : 9.0;
+      W.moonPullTimer = merfolkActiveNow || skyActiveNow ? 16.0 : activeSeason === 'summer' ? 12.0 : 9.0;
       if (activeSeason === 'spring') {
         W.bloomStepTimer = Math.max(W.bloomStepTimer, 6);
       } else if (activeSeason === 'winter') {
         W.player.dash = Math.max(W.player.dash, 0.22);
+      }
+      let gyrePearls = 0;
+      let skyCaught = 0;
+      if (merfolkActiveNow) {
+        for (const pearl of W.pearls) {
+          if (!pearl.got && Math.hypot(pearl.x - W.player.x, pearl.y - W.player.y) <= 165) {
+            pearl.got = 1;
+            gyrePearls++;
+            const val = Math.round(4 * coinMult);
+            setCoins((c) => c + val);
+            setTotalCoins((c) => c + val);
+            spawnWorldPopup(pearl.x, pearl.y - 12, `+${val} 🪙 🫧`, '#818cf8', 0.95);
+          }
+        }
+        const doubloons = Math.round(6 * coinMult);
+        setCoins((c) => c + doubloons);
+        setTotalCoins((c) => c + doubloons);
+        spawnWorldPopup(W.player.x, W.player.y - 18, `+${doubloons} 🪙 Kelp Gyre`, '#a5b4fc', 1.0);
+      } else if (skyActiveNow) {
+        W.player.vz = Math.max(W.player.vz, 150);
+        const skyPool = W.player.sky ? [...W.feathers, ...W.rings] : W.stars;
+        for (const it of skyPool) {
+          if (!it.got && Math.hypot(it.x - W.player.x, it.y - W.player.y) <= 190) {
+            it.got = 1;
+            skyCaught++;
+            const val = Math.round(4 * coinMult);
+            setCoins((c) => c + val);
+            setTotalCoins((c) => c + val);
+            spawnWorldPopup(it.x, it.y - 12, `+${val} 🪙 🪐`, '#c4b5fd', 0.95);
+          }
+        }
+        const dust = Math.round(6 * coinMult);
+        setCoins((c) => c + dust);
+        setTotalCoins((c) => c + dust);
+        spawnWorldPopup(W.player.x, W.player.y - 18, `+${dust} 🪙 Sky Dust`, '#ddd6fe', 1.0);
       }
       const groveCoins = shakeNearbyFlora(activeSeason === 'autumn' ? 220 : 155, activeSeason === 'autumn' ? 3 : 2, burstPalette(['#b48cff', '#e2d4ff', '#ffd23f']));
       triggerMagicSurge({
@@ -6936,21 +7502,38 @@ export default function App() {
       });
       if (!harmonyTriggered) {
         showToast(
-          groveCoins > 0
+          merVar
+            ? gyrePearls > 0
+              ? `${merVar.icon} ${merVar.variantName}: reeled in ${gyrePearls} pearl${gyrePearls > 1 ? 's' : ''} + doubloons for 16s!`
+              : `${merVar.icon} ${merVar.variantName}: ${merVar.effectSummary}`
+            : skyVar
+            ? skyCaught > 0
+              ? `${skyVar.icon} ${skyVar.variantName}: pulled ${skyCaught} sky item${skyCaught > 1 ? 's' : ''} + dust for 16s!`
+              : `${skyVar.icon} ${skyVar.variantName}: ${skyVar.effectSummary}`
+            : groveCoins > 0
             ? `${seasonVar?.seasonBadge || '🧲'} ${seasonVar?.variantName || 'Moon Pull'}: pulled +${groveCoins} 🪙 from groves & treasures!`
             : `${seasonVar?.seasonBadge || '🧲'} ${seasonVar?.variantName || 'Moon Pull'}: ${seasonVar?.bonusSummary || 'gravity field draws distant treasures!'}`
         );
       }
     } else if (spell.id === 'echo_call' || spell.id === 'echo') {
       W.dawnChimesCount += 1;
-      W.echoTimer = activeSeason === 'summer' ? 20 : 15;
-      spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y, m: 1.35, r: 340, c: spellRingColor });
-      sootheNearbyHollows(activeSeason === 'winter' ? 340 : 250);
-      const foundLore = discoverNearbyMemoryAndDiary(activeSeason === 'autumn' ? 230 : 185);
-      const waveReach = activeSeason === 'spring' ? 360 : 300;
+      W.echoTimer = merfolkActiveNow || skyActiveNow ? 24 : activeSeason === 'summer' ? 20 : 15;
+      spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y, m: modeVar ? 1.65 : 1.35, r: merfolkActiveNow ? 520 : skyActiveNow ? 480 : 340, c: spellRingColor });
+      sootheNearbyHollows(merfolkActiveNow || skyActiveNow ? 420 : activeSeason === 'winter' ? 340 : 250);
+      const foundLore = discoverNearbyMemoryAndDiary(
+        merfolkActiveNow ? 460 : skyActiveNow ? 420 : activeSeason === 'autumn' ? 230 : 185,
+        merfolkActiveNow ? 2 : skyActiveNow ? 1.5 : 1
+      );
+      const waveReach = merfolkActiveNow ? 480 : skyActiveNow ? 440 : activeSeason === 'spring' ? 360 : 300;
       W.npcs.forEach((n) => {
         if (!n.tree && isNpcOnPlayerLayer(n, W.player) && Math.hypot(n.x - W.player.x, n.y - W.player.y) < waveReach) {
-          n.say = activeSeason === 'winter' ? '🔔 Crystal resonance!' : '🔔 Such a sweet resonance!';
+          n.say = merfolkActiveNow
+            ? '📡 The coral pipes carried your call!'
+            : skyActiveNow
+            ? '🛎️ It rang like the Great Bell!'
+            : activeSeason === 'winter'
+            ? '🔔 Crystal resonance!'
+            : '🔔 Such a sweet resonance!';
           n.sayT = 3.2;
           n.wave = 1;
         }
@@ -6969,14 +7552,37 @@ export default function App() {
       });
       if (!harmonyTriggered) {
         if (foundLore.length > 0) {
-          showToast(`${seasonVar?.seasonBadge || '🔔'} ${seasonVar?.variantName || 'Echo Call'}: recorded ${foundLore.join(', ')} (+${Math.round(15 * foundLore.length * coinMult)} 🪙)!`);
+          showToast(`${modeVar?.icon || seasonVar?.seasonBadge || '🔔'} ${modeVar?.variantName || seasonVar?.variantName || 'Echo Call'}: recorded ${foundLore.join(', ')} (+${Math.round(15 * foundLore.length * coinMult * (merfolkActiveNow ? 2 : skyActiveNow ? 1.5 : 1))} 🪙)!`);
         } else {
-          showToast(`${seasonVar?.seasonBadge || '🔔'} ${seasonVar?.variantName || 'Echo Call'}: ${seasonVar?.bonusSummary || 'sonar wave chimes toward Memory Echoes!'}`);
+          showToast(
+            modeVar
+              ? `${modeVar.icon} ${modeVar.variantName}: ${modeVar.effectSummary}`
+              : `${seasonVar?.seasonBadge || '🔔'} ${seasonVar?.variantName || 'Echo Call'}: ${seasonVar?.bonusSummary || 'sonar wave chimes toward Memory Echoes!'}`
+          );
         }
       }
     } else if (spell.id === 'dreamwalk') {
-      W.dreamwalkTimer = activeSeason === 'summer' ? 20 : 16;
-      if (activeSeason === 'spring') {
+      W.dreamwalkTimer = merfolkActiveNow ? 26 : skyActiveNow ? 24 : activeSeason === 'summer' ? 20 : 16;
+      if (merfolkActiveNow) {
+        W.player.st = 100;
+        setStamina(100);
+        for (let k = 0; k < 10; k++) {
+          const a = (k / 10) * Math.PI * 2;
+          W.blooms.push({
+            x: W.player.x + Math.cos(a) * 52,
+            y: W.player.y + Math.sin(a) * 44,
+            u: true,
+            b: W.time,
+            c: 3,
+            e: W.time + 46,
+          });
+        }
+      } else if (skyActiveNow) {
+        W.player.st = 100;
+        W.thermalGlideTimer = Math.max(W.thermalGlideTimer, 20);
+        W.player.vz = Math.max(W.player.vz, 175);
+        setStamina(100);
+      } else if (activeSeason === 'spring') {
         W.bloomStepTimer = Math.max(W.bloomStepTimer, 6);
       } else if (activeSeason === 'autumn') {
         W.player.st = 100;
@@ -6984,7 +7590,7 @@ export default function App() {
       } else if (activeSeason === 'winter') {
         W.frostShieldTimer = Math.max(W.frostShieldTimer, 8);
       }
-      sootheNearbyHollows(220);
+      sootheNearbyHollows(merfolkActiveNow ? 340 : skyActiveNow ? 320 : 220);
       triggerMagicSurge({
         particles: W.particles,
         magicRings: W.magicRings,
@@ -7008,16 +7614,20 @@ export default function App() {
         } else {
           enterRealmLayer(4, MOONROAD_SPAWN_TILE.x, MOONROAD_SPAWN_TILE.y);
           setVisitedMoonRoad(true);
-          showToast(`${seasonVar?.seasonBadge || '🌙'} ${seasonVar?.variantName || 'Dreamwalk'}: stepped onto the Moon Road!`);
+          showToast(`${modeVar?.icon || seasonVar?.seasonBadge || '🌙'} ${modeVar?.variantName || seasonVar?.variantName || 'Dreamwalk'}: stepped onto the Moon Road!`);
         }
       } else if (!harmonyTriggered) {
-        showToast(`${seasonVar?.seasonBadge || '🌙'} ${seasonVar?.variantName || 'Dreamwalk'}: ${seasonVar?.bonusSummary || 'ghostly Starlight Form (+32% speed)!'}`);
+        showToast(
+          modeVar
+            ? `${modeVar.icon} ${modeVar.variantName}: ${modeVar.effectSummary}`
+            : `${seasonVar?.seasonBadge || '🌙'} ${seasonVar?.variantName || 'Dreamwalk'}: ${seasonVar?.bonusSummary || 'ghostly Starlight Form (+32% speed)!'}`
+        );
       }
       audio.duskWhistle?.();
     } else if (spell.id === 'dawn_break' || spell.id === 'sunburst') {
       W.dawnChimesCount += 1;
-      W.dawnTimer = activeSeason === 'summer' ? 24 : 18;
-      W.starSenseTimer = Math.max(W.starSenseTimer, 24);
+      W.dawnTimer = skyActiveNow ? 30 : merfolkActiveNow ? 28 : activeSeason === 'summer' ? 24 : 18;
+      W.starSenseTimer = Math.max(W.starSenseTimer, merfolkActiveNow ? 32 : skyActiveNow ? 30 : 24);
       W.player.st = 100;
       W.player.o2 = 100;
       // Melt surrounding ice + clear storms
@@ -7030,26 +7640,61 @@ export default function App() {
       }
       plantPermanentWildflowers(activeSeason === 'spring' ? 4 : 3, activeSeason === 'spring' ? 0.6 : 0.5);
       shakeNearbyFlora(activeSeason === 'summer' ? 210 : 160, 4, burstPalette(['#ffd23f', '#ff9f43', '#ff7aa8']));
-      const dawnBlooms = activeSeason === 'spring' ? 22 : 16;
+      const dawnBlooms = merfolkActiveNow ? 30 : activeSeason === 'spring' ? 22 : 16;
       for (let k = 0; k < dawnBlooms; k++) {
         const a = (k / dawnBlooms) * Math.PI * 2;
+        const dist = merfolkActiveNow ? 115 : 90;
         W.blooms.push({
-          x: W.player.x + Math.cos(a) * 90,
-          y: W.player.y + Math.sin(a) * 78,
+          x: W.player.x + Math.cos(a) * dist,
+          y: W.player.y + Math.sin(a) * (dist * 0.86),
           u: W.player.dive,
           b: W.time,
           c: k % 4,
-          e: W.time + 65,
+          e: W.time + (merfolkActiveNow ? 90 : 65),
         });
       }
-      if (activeSeason === 'autumn') {
+      if (merfolkActiveNow) {
+        W.player.mp = Math.min(100, W.player.mp + 22);
+        setMana(Math.round(W.player.mp));
+        let auroraPearls = 0;
+        for (let pi = 0; pi < 5; pi++) {
+          const ang = (pi / 5) * Math.PI * 2;
+          const px = Math.max(T * 2, Math.min((N - 2) * T, W.player.x + Math.cos(ang) * 92));
+          const py = Math.max(T * 2, Math.min((N - 2) * T, W.player.y + Math.sin(ang) * 76));
+          W.pearls.push({ x: px, y: py, got: 0 });
+          spawnMagicRing(W.magicRings, { x: px, y: py, m: 0.85, r: 78, c: '#34d399' });
+          auroraPearls++;
+        }
+        if (auroraPearls > 0) {
+          const aurGain = Math.round(auroraPearls * 4 * coinMult);
+          setCoins((c) => c + aurGain);
+          setTotalCoins((c) => c + aurGain);
+        }
+      } else if (skyActiveNow) {
+        W.thermalGlideTimer = Math.max(W.thermalGlideTimer, 26);
+        W.player.vz = Math.max(W.player.vz, 300);
+        W.player.mp = Math.min(100, W.player.mp + 22);
+        setMana(Math.round(W.player.mp));
+        const skyPool = W.player.sky ? [...W.feathers, ...W.rings] : W.stars;
+        let skyScoops = 0;
+        for (const it of skyPool) {
+          if (!it.got && skyScoops < 5 && Math.hypot(it.x - W.player.x, it.y - W.player.y) <= 220) {
+            it.got = 1;
+            skyScoops++;
+            const val = Math.round(4 * coinMult);
+            setCoins((c) => c + val);
+            setTotalCoins((c) => c + val);
+            spawnWorldPopup(it.x, it.y - 12, `+${val} 🪙 🌄`, '#fde047', 1.0);
+          }
+        }
+      } else if (activeSeason === 'autumn') {
         W.player.mp = Math.min(100, W.player.mp + 20);
         setMana(Math.round(W.player.mp));
       }
-      if (weatherRef.current.currentWeather.id === 'drizzle' || weatherRef.current.currentWeather.id === 'snowy') {
+      if (!merfolkActiveNow && (weatherRef.current.currentWeather.id === 'drizzle' || weatherRef.current.currentWeather.id === 'snowy')) {
         weatherRef.current.setWeather('sunny');
       }
-      sootheNearbyHollows(activeSeason === 'winter' ? 440 : 340);
+      sootheNearbyHollows(merfolkActiveNow ? 520 : skyActiveNow ? 500 : activeSeason === 'winter' ? 440 : 340);
       triggerMagicSurge({
         particles: W.particles,
         magicRings: W.magicRings,
@@ -7075,7 +7720,11 @@ export default function App() {
         }
       }
       if (!harmonyTriggered) {
-        showToast(`${seasonVar?.seasonBadge || '🌅'} ${seasonVar?.variantName || 'Dawn Break'}: ${seasonVar?.bonusSummary || 'sunrise blooms flowers & melts ice!'}`);
+        showToast(
+          modeVar
+            ? `${modeVar.icon} ${modeVar.variantName}: ${modeVar.effectSummary}`
+            : `${seasonVar?.seasonBadge || '🌅'} ${seasonVar?.variantName || 'Dawn Break'}: ${seasonVar?.bonusSummary || 'sunrise blooms flowers & melts ice!'}`
+        );
       }
     } else if (spell.id === 'duet') {
       triggerMagicSurge({
@@ -7710,10 +8359,19 @@ export default function App() {
         setVisitedMoonRoad(true);
       }
       if (Array.isArray(data.lore)) {
-        loreEntriesRef.current = data.lore;
-        setLoreEntries(data.lore);
+        const loadedLore: LoreEntry[] = [...data.lore];
+        if ((typeof data.ch === 'number' && data.ch >= MERFOLK_UNLOCK_CHAPTER) || Boolean(data.done)) {
+          if (!loadedLore.some((l: LoreEntry) => l.id === MERFOLK_SPELL_LORE_ENTRY.id)) {
+            loadedLore.push(MERFOLK_SPELL_LORE_ENTRY);
+          }
+          if (!loadedLore.some((l: LoreEntry) => l.id === MERFOLK_LINEAGES_LORE_ENTRY.id)) {
+            loadedLore.push(MERFOLK_LINEAGES_LORE_ENTRY);
+          }
+        }
+        loreEntriesRef.current = loadedLore;
+        setLoreEntries(loadedLore);
         VERSES_OF_REVEILLE.forEach((v) => {
-          v.unlocked = data.lore.some((l: LoreEntry) => l.id === `verse-${v.num}`);
+          v.unlocked = loadedLore.some((l: LoreEntry) => l.id === `verse-${v.num}`);
         });
       }
       if (Array.isArray(data.ach)) {
@@ -10417,8 +11075,11 @@ export default function App() {
         W.player.mp + ((liveUpgrades.crys ? 14 : 9) * weatherMods.manaRegenMultiplier + lanternManaBonus) * dt
       );
 
-      // Diving oxygen handling (Tide Song grants infinite underwater air, Bubble Domes & Reef Hubs refill O2)
-      if (!activeRealmTr && W.player.dive && W.tideTimer <= 0) {
+      // Diving oxygen handling: Chapter 6+ Merfolk form breathes underwater freely; earlier divers hold breath (Bubble Domes, Reef Hubs & Tide Song protect O2)
+      const hasMerfolkBreathing = currentChapterRef.current >= MERFOLK_UNLOCK_CHAPTER || lullabyDoneRef.current;
+      if (!activeRealmTr && W.player.dive && hasMerfolkBreathing) {
+        W.player.o2 = 100;
+      } else if (!activeRealmTr && W.player.dive && W.tideTimer <= 0) {
         const ptx = Math.max(2, Math.min(N - 3, (W.player.x / T) | 0));
         const pty = Math.max(2, Math.min(N - 3, (W.player.y / T) | 0));
         let nearAirPocket = false;
@@ -11188,6 +11849,44 @@ export default function App() {
                   };
                 }
               }
+              // Golden Thread: automatically steer new players straight to the active chapter beat in Guided mode
+              if (!nextWayfinderTarget && storyFocusOnRef.current && !lullabyDoneRef.current) {
+                const storyTarget = resolveStoryCompassTarget(
+                  currentChapterRef.current,
+                  {
+                    npcs: W.npcs,
+                    towns: W.towns,
+                    quests: W.quests,
+                    questItems: W.questItems,
+                    hollows: W.hollows,
+                    rings: W.rings,
+                    stars: W.stars,
+                    pearls: W.pearls,
+                    feathers: W.feathers,
+                    glowSpores: W.glowSpores,
+                    moonNotes: W.moonNotes,
+                    glowdeepPortal: W.glowdeepPortal,
+                    moonGatePortal: W.moonGatePortal,
+                    visitedGlowdeep: visitedGlowdeepRef.current,
+                    visitedMoonRoad: visitedMoonRoadRef.current,
+                    playerMoonroad: Boolean(W.player.moonroad),
+                    lullabyDone: lullabyDoneRef.current,
+                    currentChapter: currentChapterRef.current,
+                  },
+                  curWfLayer,
+                  W.player.x,
+                  W.player.y
+                );
+                if (storyTarget) {
+                  nextWayfinderTarget = {
+                    x: storyTarget.x,
+                    y: storyTarget.y,
+                    label: storyTarget.label,
+                    icon: storyTarget.icon,
+                    color: storyTarget.color,
+                  };
+                }
+              }
               let bestDist2 = Infinity;
               if (!nextWayfinderTarget) {
                 for (let i = 0; i < W.questItems.length; i++) {
@@ -11353,6 +12052,7 @@ export default function App() {
                 cameraPreset: livePreset,
                 cameraShake: { x: W.screenShake.offsetX, y: W.screenShake.offsetY },
                 winxTransform: winxTransformStateRef.current ?? undefined,
+                merfolkUnlocked: currentChapterRef.current >= MERFOLK_UNLOCK_CHAPTER || lullabyDoneRef.current,
                 merfolkTransform: merfolkTransformStateRef.current ?? undefined,
               };
               syncState3DRef.current = sync;
@@ -11432,6 +12132,7 @@ export default function App() {
                 sync.cameraShake.y = W.screenShake.offsetY;
               }
               sync.winxTransform = winxTransformStateRef.current ?? undefined;
+              sync.merfolkUnlocked = currentChapterRef.current >= MERFOLK_UNLOCK_CHAPTER || lullabyDoneRef.current;
               sync.merfolkTransform = merfolkTransformStateRef.current ?? undefined;
               const fSpot = activeModalRef.current === 'fishing' ? activeFishingSpotRef.current : null;
               if (fSpot) {
@@ -13335,34 +14036,34 @@ export default function App() {
     return () => cancelAnimationFrame(animId);
   }, []);
 
-  // Objective summary text across all 12 Story Chapters
+  // Objective summary text across all 12 Story Chapters (one clear primary action per chapter)
   const getObjectiveText = () => {
     if (lullabyDone) return '✨ The Dawn Duet echoes forever! Wander all 5 realms freely.';
     switch (currentChapter) {
       case 1:
-        return 'Ch. 1: Talk to Pip near where you woke under the Lantern Tree';
+        return 'Ch. 1: Talk to Pip right beside the Lantern Tree';
       case 2:
-        return 'Ch. 2: Deliver Pip’s muffin to Captain Barnacle or befriend 2 islanders';
+        return 'Ch. 2: Bring Pip’s muffin south to Captain Barnacle at Driftwood Dock';
       case 3:
-        return 'Ch. 3: Help Bumble gather Wildflower Nectar for Verse 1: Wake';
+        return 'Ch. 3: Travel NW to Honeycomb Village and help Bumble restore Verse 1';
       case 4:
-        return 'Ch. 4: Help Tidbit gather 3 Star Shards on the coast for Verse 2';
+        return 'Ch. 4: Travel SW to Tidepool Haven and help Tidbit relight the lighthouse';
       case 5:
-        return 'Ch. 5: Meet Ember in Cinder Cradle or soothe 3 Hollows for Verse 3';
+        return 'Ch. 5: Head South to Cinder Spas and meet Ember for Verse 3';
       case 6:
-        return 'Ch. 6: Meet Madame Mizzle in Mirror Fens or soothe 4 Hollows for Moon Road';
+        return 'Ch. 6: Travel SE to Lily Pavilion and meet Madame Mizzle (unlocks Merfolk Form!)';
       case 7:
-        return 'Ch. 7: Silver Moon Gate OPEN! Step onto Moon Road or meet Penny & Quill';
+        return 'Ch. 7: Head NE to Aurora Station and meet Penny & Quill for Verse 5';
       case 8:
-        return 'Ch. 8: Befriend Bellamy or fly 2 Rainbow Rings by Cirrus Castle for Glowdeep';
+        return 'Ch. 8: Climb North to Bellwood Treetops and meet Bellamy to unseal Glowdeep';
       case 9:
-        return 'Ch. 9: Enter Glowdeep Roots by the Lantern Tree & help Lumi cook the Soup';
+        return 'Ch. 9: Enter Glowdeep Portal by the Lantern Tree & cook Soup with Lumi';
       case 10:
-        return 'Ch. 10: Enter the Moon Road Gate & meet The Moon and Dusk';
+        return 'Ch. 10: Enter Silver Moon Gate by the Lantern Tree & meet The Moon or Dusk';
       case 11:
-        return 'Ch. 11: Meet Aurelle on the eastern coast toward Dawn Spire';
+        return 'Ch. 11: Travel East to Dawn Spire Summit and meet Aurelle';
       case 12:
-        return 'Ch. 12: Talk to Aurelle, Wick, or Lantern Tree & Sing the Dawn Duet!';
+        return 'Ch. 12: Sing the Dawn Duet using the Quest Tracker button or with Aurelle!';
       default:
         return 'Explore Mochi Meadows across all 5 Realms';
     }
@@ -13443,6 +14144,30 @@ export default function App() {
     let progressTarget = 1;
     let progressUnit = 'Step';
 
+    const activeGuide = evaluateChapterGuide(chInfo.num, {
+      npcs: W.npcs,
+      towns: W.towns,
+      quests: W.quests,
+      questItems: W.questItems,
+      hollows: W.hollows,
+      rings: W.rings,
+      stars: W.stars,
+      pearls: W.pearls,
+      feathers: W.feathers,
+      glowSpores: W.glowSpores,
+      moonNotes: W.moonNotes,
+      glowdeepPortal: W.glowdeepPortal,
+      moonGatePortal: W.moonGatePortal,
+      visitedGlowdeep,
+      visitedMoonRoad,
+      playerMoonroad: Boolean(W.player.moonroad),
+      lullabyDone,
+      currentChapter,
+    });
+    const currentStepIdx = activeGuide.activeStep
+      ? Math.max(1, activeGuide.steps.findIndex((s) => s.id === activeGuide.activeStep?.id) + 1)
+      : activeGuide.totalCount;
+
     switch (currentChapter) {
       case 1: {
         const pip = byName('Pip');
@@ -13450,7 +14175,7 @@ export default function App() {
         const spokePip = Boolean(
           pip?.met || pip?.h.some(Boolean) || pip?.fr || (pq && pq.st >= 1)
         );
-        objective = 'Wake under the Lantern Tree and talk to Pip nearby.';
+        objective = 'Talk to Pip right beside the Lantern Tree to begin your journey.';
         locationHint = 'Lantern Tree Clearing';
         progressCurrent = spokePip ? 1 : 0;
         progressTarget = 1;
@@ -13458,39 +14183,38 @@ export default function App() {
         break;
       }
       case 2: {
-        const barnacle = byName('Captain Barnacle');
         const pq = qByTitle('Pip’s Flying Muffins');
         objective =
           pq?.st === 1
-            ? 'Deliver Pip’s Warm Cloud Muffin to Captain Barnacle at the harbor, or befriend 2 islanders.'
-            : 'Talk to Captain Barnacle at Harbor Docks or befriend 2 islanders to set sail.';
-        locationHint = 'Harbor Docks (South Meadow)';
-        progressCurrent = Math.min(2, Math.max(friendsCount, barnacle?.met ? 2 : pq?.st === 1 ? 1 : 0));
-        progressTarget = 2;
+            ? 'Bring Pip’s Warm Cloud Muffin south to Captain Barnacle at Driftwood Dock.'
+            : 'Talk to Pip for her muffin, then meet Captain Barnacle at Driftwood Dock.';
+        locationHint = pq?.st === 1 ? 'Driftwood Dock (South)' : 'Lantern Tree → Driftwood Dock';
+        progressCurrent = activeGuide.completedCount;
+        progressTarget = activeGuide.totalCount;
         progressUnit = 'Steps';
         break;
       }
       case 3: {
         const bq = qByTitle('The Troubled Honeycomb');
         const bNeed = bq?.n ?? 4;
-        locationHint = 'Honeycomb Hills (NW)';
+        locationHint = 'Honeycomb Village (NW)';
         progressTarget = bNeed;
         progressUnit = 'Nectar';
         if (bq && bq.st === 1) {
           progressCurrent = Math.min(bq.c, progressTarget);
           objective =
             bq.c >= bNeed
-              ? 'Return to Bumble in Honeycomb Hills to restore Verse 1: Wake!'
-              : `Help Bumble gather Wildflower Nectar (${bq.c}/${bNeed}) in Honeycomb Hills.`;
+              ? 'Return to Bumble in Honeycomb Village to restore Verse 1: Wake!'
+              : `Gather Wildflower Nectar (${bq.c}/${bNeed}) for Bumble in Honeycomb Village.`;
         } else {
           progressCurrent = Math.min(bNeed, Math.floor(starsGot / 4));
-          objective = 'Travel to Honeycomb Hills (NW) and talk to Bumble (or gather Star Gems).';
+          objective = activeGuide.activeStep?.detail || 'Travel NW to Honeycomb Village and speak with Bumble.';
         }
         break;
       }
       case 4: {
         const tq = qByTitle('Lighthouse Kindling');
-        locationHint = 'Tidepool Atoll (SW)';
+        locationHint = 'Tidepool Haven (SW)';
         if (tq && tq.st === 1) {
           const tNeed = tq.n ?? 3;
           progressTarget = tNeed;
@@ -13498,53 +14222,45 @@ export default function App() {
           progressUnit = 'Shards';
           objective =
             tq.c >= tNeed
-              ? 'Return to Tidbit at Tidepool Atoll to relight the lighthouse!'
+              ? 'Return to Tidbit at Tidepool Haven to relight the lighthouse!'
               : `Gather ${tNeed} Star Shards (${tq.c}/${tNeed}) along Tidepool Atoll for Tidbit.`;
         } else {
-          progressTarget = 4;
-          progressCurrent = Math.min(4, pearlsGot);
-          progressUnit = 'Pearls';
-          objective = 'Meet Tidbit at Tidepool Atoll or collect 4 Sea Pearls.';
+          progressTarget = activeGuide.totalCount;
+          progressCurrent = activeGuide.completedCount;
+          progressUnit = 'Steps';
+          objective = activeGuide.activeStep?.detail || 'Travel SW to Tidepool Haven and speak with Tidbit.';
         }
         break;
       }
       case 5: {
-        const ember = byName('Ember');
-        const cinderVisited = W.towns.some((t) => t.n === 'Cinder Spas' && t.vis === 1);
-        objective = 'Meet Ember in Cinder Cradle (South) or soothe 3 Hollows for Verse 3: Warm.';
-        locationHint = 'Cinder Cradle (South)';
-        progressCurrent = Math.min(3, Math.max(soothedCount, (ember?.met ? 1 : 0) + (cinderVisited ? 2 : 0)));
-        progressTarget = 3;
+        objective = activeGuide.activeStep?.detail || 'Head South to Cinder Spas and meet Ember for Verse 3.';
+        locationHint = 'Cinder Spas (South)';
+        progressCurrent = activeGuide.completedCount;
+        progressTarget = activeGuide.totalCount;
         progressUnit = 'Steps';
         break;
       }
       case 6: {
-        const mizzle = byName('Madame Mizzle');
-        const lilyVisited = W.towns.some((t) => t.n === 'Lily Pavilion' && t.vis === 1);
-        objective = 'Meet Madame Mizzle in Mirror Fens (SE) or soothe 4 Hollows to unseal Moon Road!';
-        locationHint = 'Mirror Fens (SE) · Moon Gate';
-        progressCurrent = Math.min(4, Math.max(soothedCount, (mizzle?.met ? 2 : 0) + (lilyVisited ? 1 : 0)));
-        progressTarget = 4;
+        objective = activeGuide.activeStep?.detail || 'Travel SE to Lily Pavilion and meet Madame Mizzle to unlock Merfolk Form!';
+        locationHint = 'Lily Pavilion (SE · Merfolk Unlock)';
+        progressCurrent = activeGuide.completedCount;
+        progressTarget = activeGuide.totalCount;
         progressUnit = 'Steps';
         break;
       }
       case 7: {
-        const ringsGot = W.rings.filter((r) => r.got).length;
-        const twins = byName('Penny and Quill');
-        objective = 'Silver Moon Gate OPEN! Visit Moon Road, or meet Penny & Quill in Aurora Reach (NE).';
-        locationHint = 'Aurora Reach / Moon Gate';
-        progressCurrent = Math.min(3, Math.max(ringsGot, visitedMoonRoad ? 3 : twins?.met ? 2 : Math.floor(feathersGot / 2)));
-        progressTarget = 3;
+        objective = activeGuide.activeStep?.detail || 'Travel NE to Aurora Station and meet Penny & Quill for Verse 5.';
+        locationHint = 'Aurora Station (NE)';
+        progressCurrent = activeGuide.completedCount;
+        progressTarget = activeGuide.totalCount;
         progressUnit = 'Steps';
         break;
       }
       case 8: {
-        const ringsGot = W.rings.filter((r) => r.got).length;
-        const bellamy = byName('Bellamy');
-        objective = 'Befriend Bellamy in Chime Canopy (N) or fly 2 Rainbow Rings by Cirrus Castle to unseal Glowdeep!';
-        locationHint = 'Chime Canopy (N) / Cirrus Castle';
-        progressCurrent = Math.min(3, Math.max(ringsGot, bellamy?.fr ? 3 : bellamy?.met ? 2 : 0));
-        progressTarget = 3;
+        objective = activeGuide.activeStep?.detail || 'Head North to Bellwood Treetops and meet Bellamy to unseal Glowdeep.';
+        locationHint = 'Bellwood Treetops (North)';
+        progressCurrent = activeGuide.completedCount;
+        progressTarget = activeGuide.totalCount;
         progressUnit = 'Steps';
         break;
       }
@@ -13552,7 +14268,7 @@ export default function App() {
         const lq = qByTitle('Soup of Remembering');
         const lNeed = lq?.n ?? 5;
         const sporesGot = W.glowSpores.filter((s) => s.got).length;
-        locationHint = 'Glowdeep Roots (Lantern Tree)';
+        locationHint = 'Glowdeep Portal (Lantern Tree)';
         progressTarget = lNeed;
         progressUnit = 'Spores';
         progressCurrent = Math.min(lNeed, Math.max(lq?.c ?? 0, sporesGot));
@@ -13562,31 +14278,29 @@ export default function App() {
               ? 'Return to Lumi in Glowdeep to brew the Soup of Remembering!'
               : `Collect Glowcap Spores (${lq.c}/${lNeed}) inside Glowdeep for Lumi.`;
         } else {
-          objective = 'Enter Glowdeep Roots by the Lantern Tree & collect 5 Glowcap Spores with Lumi.';
+          objective = activeGuide.activeStep?.detail || 'Enter Glowdeep Portal by the Lantern Tree & meet Lumi.';
         }
         break;
       }
       case 10: {
-        const moonNotesGot = W.moonNotes.filter((n) => n.got).length;
-        objective = 'Step through the Silver Moon Gate & meet The Moon or Dusk along the Moon Road.';
-        locationHint = 'Moon Road (Lantern Tree Gate)';
-        progressCurrent = Math.min(2, (visitedMoonRoad || W.player.moonroad ? 1 : 0) + (moonNotesGot >= 3 ? 1 : 0));
-        progressTarget = 2;
+        objective = activeGuide.activeStep?.detail || 'Step through the Silver Moon Gate & visit The Moon or Dusk.';
+        locationHint = 'Silver Moon Gate (Lantern Tree)';
+        progressCurrent = activeGuide.completedCount;
+        progressTarget = activeGuide.totalCount;
         progressUnit = 'Steps';
         break;
       }
       case 11: {
-        const dawnTown = W.towns.find((t) => t.n === 'Dawn Spire Summit');
-        objective = 'Travel to Dawn Spire on the eastern shore & meet Aurelle!';
-        locationHint = 'Dawn Spire (East)';
-        progressCurrent = Math.min(2, (dawnTown?.vis === 1 ? 1 : 0) + (friendsCount >= 5 ? 1 : 0));
-        progressTarget = 2;
+        objective = activeGuide.activeStep?.detail || 'Travel East to Dawn Spire Summit & meet Aurelle.';
+        locationHint = 'Dawn Spire Summit (East)';
+        progressCurrent = activeGuide.completedCount;
+        progressTarget = activeGuide.totalCount;
         progressUnit = 'Steps';
         break;
       }
       case 12:
-        objective = 'Sing the Dawn Duet via the Quest Tracker button or with Aurelle, Wick, or the Lantern Tree!';
-        locationHint = 'Dawn Spire / Anywhere in Ch. 12';
+        objective = 'Press "Sing the Dawn Duet" below or speak with Aurelle, Wick, or the Lantern Tree!';
+        locationHint = 'Dawn Spire Summit';
         progressCurrent = 1;
         progressTarget = 2;
         progressUnit = 'Finale';
@@ -13611,6 +14325,10 @@ export default function App() {
       progressUnit,
       everlightMode: false,
       activeSideQuest,
+      stepIndex: currentStepIdx,
+      stepTotal: activeGuide.totalCount,
+      targetNpc: activeGuide.primaryNpc,
+      openWorldNote: activeGuide.openWorldNote,
     };
   };
 
@@ -13620,7 +14338,11 @@ export default function App() {
       pinnedQuestTargetRef.current = target;
       hudSyncRef.current.wayfinderSig = '';
       if (!target) {
-        showToast('Compass returned to automatic Wayfinder tracking.');
+        showToast(
+          storyFocusOnRef.current
+            ? 'Compass returned to Guided Story tracking.'
+            : 'Compass returned to Free Roam tracking.'
+        );
         return;
       }
       const curLyr = getPlayerLayer(worldRef.current.player);
@@ -13632,6 +14354,124 @@ export default function App() {
     },
     [showToast]
   );
+
+  const handleToggleStoryFocus = useCallback(() => {
+    setStoryFocusOn((prev) => {
+      const next = !prev;
+      storyFocusOnRef.current = next;
+      try {
+        localStorage.setItem('mochi_meadows_story_guide_v1', next ? '1' : '0');
+      } catch {}
+      if (next) {
+        setPinnedQuestTarget(null);
+        pinnedQuestTargetRef.current = null;
+      }
+      hudSyncRef.current.wayfinderSig = '';
+      showToast(
+        next
+          ? '🧭 Guided Story Mode on — compass leads to your next chapter beat.'
+          : '🌿 Free Roam compass on — explore at your own pace anytime.'
+      );
+      return next;
+    });
+  }, [showToast]);
+
+  const handleTrackStoryChapter = useCallback(
+    (chapterNum: number) => {
+      const W = worldRef.current;
+      const curLyr = getPlayerLayer(W.player);
+      const target = resolveStoryCompassTarget(
+        chapterNum,
+        {
+          npcs: W.npcs,
+          towns: W.towns,
+          quests: W.quests,
+          questItems: W.questItems,
+          hollows: W.hollows,
+          rings: W.rings,
+          stars: W.stars,
+          pearls: W.pearls,
+          feathers: W.feathers,
+          glowSpores: W.glowSpores,
+          moonNotes: W.moonNotes,
+          glowdeepPortal: W.glowdeepPortal,
+          moonGatePortal: W.moonGatePortal,
+          visitedGlowdeep: visitedGlowdeepRef.current,
+          visitedMoonRoad: visitedMoonRoadRef.current,
+          playerMoonroad: Boolean(W.player.moonroad),
+          lullabyDone: lullabyDoneRef.current,
+          currentChapter: currentChapterRef.current,
+        },
+        curLyr,
+        W.player.x,
+        W.player.y
+      );
+      if (!target) {
+        showToast('No active target found for this chapter.');
+        return;
+      }
+      // If tracking the current active chapter, enable Guided Story Mode & clear manual pin
+      if (chapterNum === currentChapterRef.current && !lullabyDoneRef.current) {
+        setStoryFocusOn(true);
+        storyFocusOnRef.current = true;
+        try {
+          localStorage.setItem('mochi_meadows_story_guide_v1', '1');
+        } catch {}
+        setPinnedQuestTarget(null);
+        pinnedQuestTargetRef.current = null;
+        hudSyncRef.current.wayfinderSig = '';
+        showToast(`🧭 Guiding to Ch. ${chapterNum}: ${target.label}`);
+      } else {
+        handleTrackQuestTarget({
+          id: target.id,
+          label: target.label,
+          icon: target.icon,
+          x: target.x,
+          y: target.y,
+          layer: target.layer,
+          realmName: target.realmName,
+          npcName: target.npcName,
+          color: target.color,
+        });
+      }
+      setActiveModal('none');
+    },
+    [handleTrackQuestTarget, showToast]
+  );
+
+  const storyChapterGuides = useMemo<Record<number, EvaluatedChapterGuide>>(() => {
+    void questRevision;
+    void currentChapter;
+    void lullabyDone;
+    void visitedGlowdeep;
+    void visitedMoonRoad;
+    const W = worldRef.current;
+    const snap = {
+      npcs: W.npcs,
+      towns: W.towns,
+      quests: W.quests,
+      questItems: W.questItems,
+      hollows: W.hollows,
+      rings: W.rings,
+      stars: W.stars,
+      pearls: W.pearls,
+      feathers: W.feathers,
+      glowSpores: W.glowSpores,
+      moonNotes: W.moonNotes,
+      glowdeepPortal: W.glowdeepPortal,
+      moonGatePortal: W.moonGatePortal,
+      visitedGlowdeep,
+      visitedMoonRoad,
+      playerMoonroad: Boolean(W.player.moonroad),
+      lullabyDone,
+      currentChapter,
+    };
+    const out: Record<number, EvaluatedChapterGuide> = {};
+    for (const ch of STORY_GUIDE_CHAPTERS) {
+      out[ch.num] = evaluateChapterGuide(ch.num, snap);
+    }
+    return out;
+  }, [questRevision, currentChapter, lullabyDone, visitedGlowdeep, visitedMoonRoad]);
 
   const characterQuestLogData = useMemo<{
     humanStorylines: HumanStorylineEntry[];
@@ -14406,6 +15246,7 @@ export default function App() {
           onTownInteract={handleStableTownInteract}
           nearbyPortal={nearbyPortal}
           currentChapter={currentChapter}
+          merfolkUnlocked={currentChapter >= MERFOLK_UNLOCK_CHAPTER || lullabyDone}
           minimapRef={minimapRef}
           activeSpells={{
             star_sense: worldRef.current.starSenseTimer > 0,
@@ -14459,6 +15300,8 @@ export default function App() {
           cooperativeTasks={characterQuestLogData.cooperativeTasks}
           trackedTargetId={pinnedQuestTarget?.id ?? null}
           onTrackQuestTarget={handleTrackQuestTarget}
+          storyFocusOn={storyFocusOn}
+          onToggleStoryFocus={handleToggleStoryFocus}
         />
       )}
 
@@ -15555,6 +16398,7 @@ export default function App() {
           unlockedCutscenes={unlockedCutscenes}
           unlockedAchievements={unlockedAchievements}
           currentChapter={currentChapter}
+          merfolkUnlocked={currentChapter >= MERFOLK_UNLOCK_CHAPTER || lullabyDone}
           lullabyDone={lullabyDone}
           initialTab={journalInitialTab}
           season={currentSeason}
@@ -15562,6 +16406,10 @@ export default function App() {
           showKeyboardHints={resolvedShowKeyboardHints}
           onClose={() => setActiveModal('none')}
           onPlayCutscene={(key) => triggerCutscene(key)}
+          storyFocusOn={storyFocusOn}
+          onToggleStoryFocus={handleToggleStoryFocus}
+          onTrackChapter={handleTrackStoryChapter}
+          chapterGuides={storyChapterGuides}
         />
       )}
 
@@ -15579,7 +16427,7 @@ export default function App() {
       )}
 
       {/* Mermaid / Merman Underwater Dive Transformation Sequence */}
-      {activeMerfolkTransform && (
+      {activeMerfolkTransform && (currentChapter >= MERFOLK_UNLOCK_CHAPTER || lullabyDone) && (
         <MerfolkTransformOverlay
           look={playerLook}
           onPhaseChange={(phase, progress) => {
@@ -15594,6 +16442,8 @@ export default function App() {
       {activeModal === 'wardrobe' && (
         <WardrobeModal
           look={playerLook}
+          merfolkUnlocked={currentChapter >= MERFOLK_UNLOCK_CHAPTER || lullabyDone}
+          currentChapter={currentChapter}
           cottageDecorTheme={cottageState.decorTheme || 'storybook'}
           onChangeDecorTheme={(decorTheme) => {
             setCottageState((prev) => {

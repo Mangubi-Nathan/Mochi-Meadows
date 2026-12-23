@@ -17,9 +17,14 @@ import {
   isMaleHumanSpecies,
   isFemaleHumanSpecies,
   getWingStyleDef,
+  getMerfolkTailStyleDef,
   resolveWingForm,
   resolveMerfolkForm,
 } from './constants';
+import {
+  TransformHairDescriptor,
+  buildTransformationHair,
+} from './transformationHair3D';
 import {
   MerfolkPreviewPose,
   MerfolkRigParts,
@@ -119,6 +124,7 @@ export interface MochiActorOptions {
     wings?: number;
   };
   forceShowMerfolk?: boolean; // force merfolk tail/outfit preview (Wardrobe / Creator)
+  merfolkUnlocked?: boolean; // true once Chapter 6 unlocks merfolk form & underwater breathing
   merfolkRevealScale?: number; // 0..1.25 scale override during dive transformation
   merfolkPartReveals?: {
     tail: number;
@@ -734,6 +740,11 @@ export interface MochiRig {
   hairTailAmp: number;
   hairHasDomeHat: boolean;
   hairHasCapHat: boolean;
+  baseHairCol: THREE.Color;
+  baseHairTipCol: THREE.Color;
+  baseHairAccCol: THREE.Color;
+  lastTransformHairKey: string;
+  baseHatVisible: boolean;
   hairSpring: HairSpringState;
   motionState: MochiMotionState;
   wingL?: THREE.Group;
@@ -1869,6 +1880,11 @@ export function createMochiRig(): MochiRig {
     hairTailAmp: 1,
     hairHasDomeHat: false,
     hairHasCapHat: false,
+    baseHairCol: new THREE.Color(0x6e473b),
+    baseHairTipCol: new THREE.Color(0xff8fb8),
+    baseHairAccCol: new THREE.Color(0xff7aa8),
+    lastTransformHairKey: '',
+    baseHatVisible: true,
     hairSpring: {
       pitch: 0,
       pitchVel: 0,
@@ -6500,6 +6516,10 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     rig.hairShadeMat.color.copy(_hairCol).multiplyScalar(0.8);
     rig.hairTipMat.color.copy(_hairTipCol);
     rig.hairAccMat.color.copy(_hairAccCol);
+    rig.baseHairCol.copy(_hairCol);
+    rig.baseHairTipCol.copy(_hairTipCol);
+    rig.baseHairAccCol.copy(_hairAccCol);
+    rig.lastTransformHairKey = '';
     rig.eyewearMat.color.copy(_eyewearCol);
     rig.eyewearTintMat.color.copy(_eyewearCol);
     rig.jewelryMat.color.copy(_jewelryCol);
@@ -6759,6 +6779,7 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
   const hairKey = `${hairId}|${sp}|${hatKey}`;
   if (rig.lastHairKey !== hairKey) {
     rig.lastHairKey = hairKey;
+    rig.lastTransformHairKey = '';
     rebuildHairParts(rig, hairId, sp, hatKey);
     syncHatPlacement();
   }
@@ -8870,12 +8891,14 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
   const mpr = opts.merfolkPartReveals;
   const txGlowBoost = opts.transformGlowBoost;
 
+  const canUseMerfolkDive = opts.merfolkUnlocked !== false;
   const showMerfolk =
     Boolean(rig.merfolk) &&
     (Boolean(opts.forceShowMerfolk) ||
-      Boolean(mpr) ||
-      (isDiving && !isHousePoseMode) ||
-      (opts.merfolkRevealScale !== undefined && opts.merfolkRevealScale > 0.02));
+      (canUseMerfolkDive &&
+        (Boolean(mpr) ||
+          (isDiving && !isHousePoseMode) ||
+          (opts.merfolkRevealScale !== undefined && opts.merfolkRevealScale > 0.02))));
   const showWingsNow = Boolean(rig.flightWingsGroup?.visible);
   const showWingOutfit =
     Boolean(rig.wingRegalia) &&
@@ -8895,6 +8918,70 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
   const hideLegsForMer = showMerfolk && (!mpr || mpr.tail > 0.18);
   const hideTorsoForMer = showMerfolk && (!mpr || mpr.outfit > 0.18);
   const hideArmsForMer = showMerfolk && (!mpr || mpr.bracers > 0.18);
+
+  // ==================== TRANSFORMATION HAIRSTYLE SWAP (36 UNIQUE VARIATIONS) ====================
+  // Every flying (12 wing styles x M/F) and swimming (6 merfolk styles x M/F) transformation
+  // grants its own distinct, skull-fitted hairstyle with harmonized ombre tips & ornaments!
+  const useMerfolkHair = showMerfolk && (!mpr || mpr.outfit > 0.22 || mpr.tail > 0.35);
+  const useWingHair =
+    !useMerfolkHair &&
+    !isHousePoseMode &&
+    ((showWingsNow && !wpr) ||
+      Boolean(wpr && wpr.head > 0.22) ||
+      showWingOutfit ||
+      showWingAcc);
+  let activeTxHairKey = 'none';
+  let activeTxHairDesc: TransformHairDescriptor | null = null;
+  if (useMerfolkHair) {
+    const mfStyle = getMerfolkTailStyleDef(look.merfolkTailStyle);
+    const mfForm = resolveMerfolkForm(look);
+    const accentHex = look.merfolkGlowCol || look.merfolkTailCol2 || mfStyle.defaultGlow;
+    const bandHex = look.merfolkOutfitCol2 || look.merfolkTailCol1 || mfStyle.defaultCol1;
+    activeTxHairKey = `merfolk|${mfStyle.id}|${mfForm}|${sp}|${accentHex}|${bandHex}`;
+    activeTxHairDesc = {
+      kind: 'merfolk',
+      variant: mfStyle.id,
+      form: mfForm,
+      accentHex,
+      bandHex,
+    };
+  } else if (useWingHair) {
+    const wStyle = getWingStyleDef(look.wingStyle);
+    const wForm = resolveWingForm(look);
+    const accentHex = look.wingGlowCol || look.wingCol2 || wStyle.defaultGlow;
+    const bandHex = look.wingOutfitCol2 || look.wingCol1 || wStyle.defaultCol1;
+    activeTxHairKey = `wing|${wStyle.id}|${wForm}|${sp}|${accentHex}|${bandHex}`;
+    activeTxHairDesc = {
+      kind: 'wing',
+      variant: wStyle.id,
+      form: wForm,
+      accentHex,
+      bandHex,
+    };
+  }
+
+  if (rig.lastTransformHairKey !== activeTxHairKey) {
+    rig.lastTransformHairKey = activeTxHairKey;
+    if (activeTxHairDesc) {
+      buildTransformationHair(rig, GEO, activeTxHairDesc, sp, isHuman);
+      enableCharacterShadowReceiving(rig.hairGroup);
+      // Harmonize ombre tips, ornaments & silk sheen with active wing/merfolk palette
+      resolveCachedColor(activeTxHairDesc.accentHex, '#fff0c8', _hairTipCol);
+      resolveCachedColor(activeTxHairDesc.bandHex, '#ffd23f', _hairAccCol);
+      rig.hairTipMat.color.copy(rig.baseHairCol).lerp(_hairTipCol, 0.72);
+      rig.hairAccMat.color.copy(_hairAccCol);
+      rig.hairMat.sheenColor.copy(_hairTipCol).lerp(STATIC_MAT.white.color, 0.42);
+      rig.hatGroup.visible = false;
+    } else {
+      // Restore player's everyday hairstyle, colors & hat cleanly
+      const baseHat = look.hat || 'none';
+      rebuildHairParts(rig, hairId, sp, baseHat);
+      rig.hairTipMat.color.copy(rig.baseHairTipCol);
+      rig.hairAccMat.color.copy(rig.baseHairAccCol);
+      rig.hairMat.sheenColor.setHex(0xfff5fa);
+      rig.hatGroup.visible = true;
+    }
+  }
 
   const hideBootsForWing = showWingAcc && !isSlime && (!wpr || wpr.boots > 0.18);
   const hideLegsForWing = showWingOutfit && (!wpr || wpr.legs > 0.18);

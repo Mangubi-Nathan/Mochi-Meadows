@@ -1037,7 +1037,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
     };
 
-    const groundPalette = Array.from({ length: 8 }, (_, b) => hexToRgb(getSeasonalBiomeColor(b, season)));
+    const groundPalette = Array.from({ length: 21 }, (_, b) => hexToRgb(getSeasonalBiomeColor(b, season)));
 
     // 0. GROUND ARCHIPELAGO BITMAP (Directional NW Relief Hill-Shading + Coastal Bathymetry)
     layerBitmapsRef.current[0] = makeCanvas((data) => {
@@ -1050,7 +1050,16 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
             elev[i] = -0.35 + fbm(x * 0.045, y * 0.045, 19) * 0.28;
           } else {
             const ridge = fbm(x * 0.075, y * 0.075, 29);
-            const biomeBoost = b === 4 ? 0.55 : b === 6 ? 0.36 : b === 5 ? 0.22 : b === 1 ? 0.06 : 0.24;
+            const biomeBoost =
+              b === 8 || b === 14 ? 0.62
+              : b === 20 || b === 17 ? 0.50
+              : b === 19 || b === 7 ? 0.42
+              : b === 6 || b === 9 ? 0.36
+              : b === 4 || b === 13 ? 0.30
+              : b === 5 || b === 10 || b === 18 ? 0.24
+              : b === 11 || b === 15 || b === 16 ? 0.10
+              : b === 1 ? 0.06
+              : 0.22;
             elev[i] = 0.22 + biomeBoost + ridge * 0.42;
           }
         }

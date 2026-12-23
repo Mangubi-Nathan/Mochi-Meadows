@@ -38,8 +38,8 @@ export function distToSegment(
 }
 
 export function getGlowdeepCell(x: number, y: number): GlowdeepCell {
-  // Hard perimeter enclosure so players stay cleanly inside the 420x420 cavern bounds
-  if (x < 5 || y < 5 || x >= WORLD_GRID_SIZE - 5 || y >= WORLD_GRID_SIZE - 5) {
+  // Hard perimeter enclosure so players stay cleanly inside the 600x600 cavern bounds
+  if (x < 6 || y < 6 || x >= WORLD_GRID_SIZE - 6 || y >= WORLD_GRID_SIZE - 6) {
     return 'wall';
   }
 
@@ -94,26 +94,26 @@ export function getGlowdeepCell(x: number, y: number): GlowdeepCell {
   ) + wNoiseB * 0.75;
 
   const minCanal = Math.min(minRadial, minOuterRing);
-  if (!onCanalWharf && minCanal < 3.4) return 'canal';
+  if (!onCanalWharf && minCanal < 4.4) return 'canal';
 
   // Wide walkable caverns across the whole underground realm, broken up by sculpted basalt pillars
-  const caveNoise = fbm(x * 0.032, y * 0.032, 88);
-  const inArtery = dCenter < 36 || minRadial < 17 || minOuterRing < 16;
+  const caveNoise = fbm(x * 0.025, y * 0.025, 88);
+  const inArtery = dCenter < 48 || minRadial < 24 || minOuterRing < 22;
   const inOutpost =
-    Math.hypot(x - gd.sporeGrotto.tx, y - gd.sporeGrotto.ty) < 24 ||
-    Math.hypot(x - gd.magmaGeode.tx, y - gd.magmaGeode.ty) < 25 ||
-    Math.hypot(x - gd.prismIce.tx, y - gd.prismIce.ty) < 24 ||
-    Math.hypot(x - gd.seEchoCavern.tx, y - gd.seEchoCavern.ty) < 23 ||
-    Math.hypot(x - gd.deepCanalHub.tx, y - gd.deepCanalHub.ty) < 24 ||
-    Math.hypot(x - gd.crystalConservatory.tx, y - gd.crystalConservatory.ty) < 24 ||
-    Math.hypot(x - gd.northernRootVault.tx, y - gd.northernRootVault.ty) < 24 ||
-    Math.hypot(x - gd.northWestSporeBasin.tx, y - gd.northWestSporeBasin.ty) < 23 ||
-    Math.hypot(x - gd.northEastPrismSanctum.tx, y - gd.northEastPrismSanctum.ty) < 24 ||
-    Math.hypot(x - gd.westernCinderWell.tx, y - gd.westernCinderWell.ty) < 23 ||
-    Math.hypot(x - gd.easternEchoSpire.tx, y - gd.easternEchoSpire.ty) < 23 ||
-    Math.hypot(x - gd.southWestSubterraneanBay.tx, y - gd.southWestSubterraneanBay.ty) < 23 ||
-    Math.hypot(x - gd.southEastEmberCaldera.tx, y - gd.southEastEmberCaldera.ty) < 25 ||
-    Math.hypot(x - gd.southernDeepGorge.tx, y - gd.southernDeepGorge.ty) < 23;
+    Math.hypot(x - gd.sporeGrotto.tx, y - gd.sporeGrotto.ty) < 34 ||
+    Math.hypot(x - gd.magmaGeode.tx, y - gd.magmaGeode.ty) < 36 ||
+    Math.hypot(x - gd.prismIce.tx, y - gd.prismIce.ty) < 34 ||
+    Math.hypot(x - gd.seEchoCavern.tx, y - gd.seEchoCavern.ty) < 33 ||
+    Math.hypot(x - gd.deepCanalHub.tx, y - gd.deepCanalHub.ty) < 34 ||
+    Math.hypot(x - gd.crystalConservatory.tx, y - gd.crystalConservatory.ty) < 34 ||
+    Math.hypot(x - gd.northernRootVault.tx, y - gd.northernRootVault.ty) < 34 ||
+    Math.hypot(x - gd.northWestSporeBasin.tx, y - gd.northWestSporeBasin.ty) < 33 ||
+    Math.hypot(x - gd.northEastPrismSanctum.tx, y - gd.northEastPrismSanctum.ty) < 34 ||
+    Math.hypot(x - gd.westernCinderWell.tx, y - gd.westernCinderWell.ty) < 33 ||
+    Math.hypot(x - gd.easternEchoSpire.tx, y - gd.easternEchoSpire.ty) < 33 ||
+    Math.hypot(x - gd.southWestSubterraneanBay.tx, y - gd.southWestSubterraneanBay.ty) < 33 ||
+    Math.hypot(x - gd.southEastEmberCaldera.tx, y - gd.southEastEmberCaldera.ty) < 36 ||
+    Math.hypot(x - gd.southernDeepGorge.tx, y - gd.southernDeepGorge.ty) < 33;
 
   if (!inArtery && !inOutpost && caveNoise < 0.34) {
     return 'wall';
@@ -121,22 +121,22 @@ export function getGlowdeepCell(x: number, y: number): GlowdeepCell {
 
   // Geothermal cinder pockets at volcanic cavern belts & western cinder well
   if (
-    Math.hypot(x - gd.westernCinderWell.tx, y - gd.westernCinderWell.ty) < 11.5 ||
-    Math.hypot(x - gd.southEastEmberCaldera.tx, y - gd.southEastEmberCaldera.ty) < 12.5 ||
-    Math.hypot(x - gd.magmaGeode.tx, y - gd.magmaGeode.ty) < 11.0 ||
-    Math.hypot(x - gd.southernDeepGorge.tx, y - gd.southernDeepGorge.ty) < 10.5 ||
-    ((y > gd.magmaGeode.ty - 42 || Math.hypot(x - gd.southEastEmberCaldera.tx, y - gd.southEastEmberCaldera.ty) < 28) &&
-      fbm(x * 0.072, y * 0.072, 89) > 0.48)
+    Math.hypot(x - gd.westernCinderWell.tx, y - gd.westernCinderWell.ty) < 16.5 ||
+    Math.hypot(x - gd.southEastEmberCaldera.tx, y - gd.southEastEmberCaldera.ty) < 18.0 ||
+    Math.hypot(x - gd.magmaGeode.tx, y - gd.magmaGeode.ty) < 16.0 ||
+    Math.hypot(x - gd.southernDeepGorge.tx, y - gd.southernDeepGorge.ty) < 15.0 ||
+    ((y > gd.magmaGeode.ty - 58 || Math.hypot(x - gd.southEastEmberCaldera.tx, y - gd.southEastEmberCaldera.ty) < 40) &&
+      fbm(x * 0.056, y * 0.056, 89) > 0.48)
   ) {
     return 'cinder';
   }
 
   // Lush glowcap mushroom basins around Spore Grotto, NW Spore Basin & Deep Canal Basin
   const inSporeGrove =
-    Math.hypot(x - gd.northWestSporeBasin.tx, y - gd.northWestSporeBasin.ty) < 12 ||
-    Math.hypot(x - gd.sporeGrotto.tx, y - gd.sporeGrotto.ty) < 11 ||
-    Math.hypot(x - gd.deepCanalHub.tx, y - gd.deepCanalHub.ty) < 9.5;
-  if ((inSporeGrove && vn(x * 0.24, y * 0.24, 92) > 0.36) || vn(x * 0.18, y * 0.18, 90) > 0.62 || hash(x, y, 91) < 0.05) {
+    Math.hypot(x - gd.northWestSporeBasin.tx, y - gd.northWestSporeBasin.ty) < 18 ||
+    Math.hypot(x - gd.sporeGrotto.tx, y - gd.sporeGrotto.ty) < 16 ||
+    Math.hypot(x - gd.deepCanalHub.tx, y - gd.deepCanalHub.ty) < 14;
+  if ((inSporeGrove && vn(x * 0.2, y * 0.2, 92) > 0.36) || vn(x * 0.14, y * 0.14, 90) > 0.62 || hash(x, y, 91) < 0.05) {
     return 'glowcap';
   }
 
@@ -166,29 +166,29 @@ export function getMoonRoadCell(x: number, y: number): MoonRoadCell {
 
   // Starlight terrace platforms at every constellation waystation
   if (
-    Math.hypot(x - th.tx, y - th.ty) < 15 ||
-    Math.hypot(x - ts.tx, y - ts.ty) < 12 ||
-    Math.hypot(x - us.tx, y - us.ty) < 12 ||
-    Math.hypot(x - wc.tx, y - wc.ty) < 11.5 ||
-    Math.hypot(x - sl.tx, y - sl.ty) < 11.5 ||
-    Math.hypot(x - cb.tx, y - cb.ty) < 12 ||
-    Math.hypot(x - zo.tx, y - zo.ty) < 14 ||
-    Math.hypot(x - nw.tx, y - nw.ty) < 11.5 ||
-    Math.hypot(x - ne.tx, y - ne.ty) < 11.5 ||
-    Math.hypot(x - ww.tx, y - ww.ty) < 11.5 ||
-    Math.hypot(x - sw.tx, y - sw.ty) < 11.5 ||
-    Math.hypot(x - se.tx, y - se.ty) < 12 ||
-    Math.hypot(x - tb.tx, y - tb.ty) < 13 ||
-    Math.hypot(x - lb.tx, y - lb.ty) < 12
+    Math.hypot(x - th.tx, y - th.ty) < 21 ||
+    Math.hypot(x - ts.tx, y - ts.ty) < 17 ||
+    Math.hypot(x - us.tx, y - us.ty) < 17 ||
+    Math.hypot(x - wc.tx, y - wc.ty) < 16 ||
+    Math.hypot(x - sl.tx, y - sl.ty) < 16 ||
+    Math.hypot(x - cb.tx, y - cb.ty) < 17 ||
+    Math.hypot(x - zo.tx, y - zo.ty) < 20 ||
+    Math.hypot(x - nw.tx, y - nw.ty) < 16 ||
+    Math.hypot(x - ne.tx, y - ne.ty) < 16 ||
+    Math.hypot(x - ww.tx, y - ww.ty) < 16 ||
+    Math.hypot(x - sw.tx, y - sw.ty) < 16 ||
+    Math.hypot(x - se.tx, y - se.ty) < 17 ||
+    Math.hypot(x - tb.tx, y - tb.ty) < 18 ||
+    Math.hypot(x - lb.tx, y - lb.ty) < 17
   ) {
     return 'platform';
   }
 
-  if (Math.hypot(x - es.tx, y - es.ty) < 18) {
+  if (Math.hypot(x - es.tx, y - es.ty) < 25) {
     return 'silence';
   }
 
-  // Grand constellation circuit + inner crossroads spanning the entire 420x420 celestial plane
+  // Grand constellation circuit + inner crossroads spanning the entire 600x600 celestial plane
   const minRoadRaw = Math.min(
     // Inner celestial web
     distToSegment(x, y, wc.tx, wc.ty, cb.tx, cb.ty),
@@ -219,14 +219,14 @@ export function getMoonRoadCell(x: number, y: number): MoonRoadCell {
     distToSegment(x, y, tb.tx, tb.ty, us.tx, us.ty),
     distToSegment(x, y, lb.tx, lb.ty, wc.tx, wc.ty)
   );
-  const curveOffset = Math.sin(x * 0.055 + y * 0.048) * 1.45;
-  if (minRoadRaw + curveOffset < 5.6) {
+  const curveOffset = Math.sin(x * 0.045 + y * 0.038) * 1.8;
+  if (minRoadRaw + curveOffset < 7.2) {
     return 'road';
   }
 
   // Broad continuous walkable Aurora Nebula cloud banks bridging cosmic expanses cleanly
-  const neb = fbm(x * 0.024, y * 0.024, 101);
-  if (neb > 0.42 || minRoadRaw < 15.5) return 'nebula';
+  const neb = fbm(x * 0.018, y * 0.018, 101);
+  if (neb > 0.42 || minRoadRaw < 22.0) return 'nebula';
   return 'void';
 }
 

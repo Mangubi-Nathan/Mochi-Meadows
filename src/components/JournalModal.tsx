@@ -5,10 +5,30 @@
 
 import React, { useState } from 'react';
 import { LoreEntry, Quest, ReveilleVerse, MoonDiaryEntry, MemoryEcho } from '../game/engine';
-import { MAGIC_SPELLS, SPELL_HARMONIES, SeasonId, ACHIEVEMENTS } from '../game/constants';
+import {
+  MAGIC_SPELLS,
+  SPELL_HARMONIES,
+  SeasonId,
+  ACHIEVEMENTS,
+  MERFOLK_UNLOCK_CHAPTER,
+  WING_STYLE_OPTIONS,
+  WING_SHAPE_OPTIONS,
+  MERFOLK_TAIL_STYLES,
+  MERFOLK_TAIL_SHAPES,
+} from '../game/constants';
 import { SEASON_THEMES, SEASON_ORDER, normalizeSeasonId } from '../game/seasons';
 import { getSeasonalSpellVariant } from '../game/seasonalSpells';
+import { getMerfolkSpellVariant, MERFOLK_SPELL_LORE_ENTRY } from '../game/merfolkSpells';
+import { getSkySpellVariant, SKY_SPELL_LORE_ENTRY } from '../game/skySpells';
+import {
+  TRANSFORMATION_ORIGIN_LORE,
+  getWingStyleLore,
+  getWingShapeLore,
+  getMerfolkStyleLore,
+  getMerfolkShapeLore,
+} from '../game/transformationLore';
 import { VERSES_OF_REVEILLE, UNSUNG_VERSE, MOON_DIARY_PAGES, MEMORY_ECHOES, STORY_CHAPTERS } from '../game/worldData';
+import type { EvaluatedChapterGuide } from '../game/storyGuide';
 import { TOWN_CULTURE_LIST, CultureRealmId } from '../game/townCulture';
 import { audio } from '../game/audio';
 import { useDeviceProfile } from '../game/useDeviceProfile';
@@ -22,6 +42,7 @@ interface JournalModalProps {
   unlockedCutscenes: string[];
   unlockedAchievements?: string[];
   currentChapter: number;
+  merfolkUnlocked?: boolean;
   lullabyDone?: boolean;
   initialTab?: JournalTab;
   season?: SeasonId;
@@ -29,6 +50,10 @@ interface JournalModalProps {
   showKeyboardHints?: boolean;
   onClose: () => void;
   onPlayCutscene: (sceneKey: string) => void;
+  storyFocusOn?: boolean;
+  onToggleStoryFocus?: () => void;
+  onTrackChapter?: (chapterNum: number) => void;
+  chapterGuides?: Record<number, EvaluatedChapterGuide>;
 }
 
 export const JournalModal: React.FC<JournalModalProps> = ({
@@ -38,6 +63,7 @@ export const JournalModal: React.FC<JournalModalProps> = ({
   unlockedCutscenes,
   unlockedAchievements = [],
   currentChapter,
+  merfolkUnlocked = false,
   lullabyDone = false,
   initialTab = 'quests',
   season = 'spring',
@@ -45,9 +71,14 @@ export const JournalModal: React.FC<JournalModalProps> = ({
   showKeyboardHints = true,
   onClose,
   onPlayCutscene,
+  storyFocusOn = true,
+  onToggleStoryFocus,
+  onTrackChapter,
+  chapterGuides,
 }) => {
   const activeSeason = normalizeSeasonId(season);
   const [activeTab, setActiveTab] = useState<JournalTab>(initialTab);
+  const [magicMode, setMagicMode] = useState<'seasonal' | 'merfolk' | 'sky' | 'lineages'>('seasonal');
   const [previewSeason, setPreviewSeason] = useState<SeasonId>(activeSeason);
   const [cultureRealmFilter, setCultureRealmFilter] = useState<'all' | CultureRealmId>('all');
 
@@ -212,14 +243,29 @@ export const JournalModal: React.FC<JournalModalProps> = ({
           {/* ================= 2. STORY CHAPTERS TAB ================= */}
           {activeTab === 'chapters' && (
             <div className="space-y-3 py-1">
-              <div className="storybook-card rounded-xl p-3 space-y-1.5">
-                <div className="flex items-center justify-between text-xs font-bold">
+              <div className="storybook-card rounded-xl p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
                   <span className="text-[#9c7830] dark:text-[#e6c36e]">
                     {lullabyDone ? 'Everlight Finale Complete' : `Active Saga Progress · Chapter ${currentChapter} of 12`}
                   </span>
-                  <span className="font-mono-num opacity-80">
-                    {lullabyDone ? 12 : Math.max(0, currentChapter - 1)} / 12
-                  </span>
+                  <div className="flex items-center gap-2">
+                    {onToggleStoryFocus && !lullabyDone && (
+                      <button
+                        type="button"
+                        onClick={onToggleStoryFocus}
+                        className={`px-2 py-0.5 rounded-md border text-[10px] font-bold cursor-pointer transition-colors ${
+                          storyFocusOn
+                            ? 'bg-[#d9b35f]/25 border-[#e6c36e]/75 text-[#8f6614] dark:text-[#f2d682]'
+                            : 'storybook-well border-[var(--bd)]/60 text-[var(--fg)]/80 hover:border-[#e6c36e]/60'
+                        }`}
+                      >
+                        {storyFocusOn ? '🧭 Guided Story: ON' : '🌿 Free Roam: ON'}
+                      </button>
+                    )}
+                    <span className="font-mono-num opacity-80">
+                      {lullabyDone ? 12 : Math.max(0, currentChapter - 1)} / 12
+                    </span>
+                  </div>
                 </div>
                 <div className="w-full h-1.5 rounded-sm bg-black/15 dark:bg-black/45 overflow-hidden">
                   <div
@@ -229,37 +275,117 @@ export const JournalModal: React.FC<JournalModalProps> = ({
                     }}
                   />
                 </div>
+                <p className="text-[11px] opacity-75 leading-snug">
+                  Follow each chapter’s numbered steps in order so you never miss a friend or Verse — the whole open world stays free to explore anytime.
+                </p>
               </div>
 
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 {STORY_CHAPTERS.map((ch) => {
                   const isCurrent = !lullabyDone && currentChapter === ch.num;
                   const isPast = lullabyDone || currentChapter > ch.num;
+                  const guide = chapterGuides?.[ch.num];
+                  const canTrack = Boolean(onTrackChapter && !lullabyDone && (isCurrent || isPast || ch.num === currentChapter + 1));
                   return (
                     <div
                       key={ch.num}
-                      className={`p-3 rounded-xl border transition-all ${
+                      className={`p-3 rounded-xl border transition-all space-y-2 ${
                         isCurrent
                           ? 'storybook-card border-[#e6c36e] shadow-md'
                           : isPast
-                          ? 'storybook-card border-[#5ec474]/60 opacity-95'
-                          : 'storybook-well opacity-55'
+                          ? 'storybook-card border-[#5ec474]/55 opacity-95'
+                          : 'storybook-well opacity-65'
                       }`}
                     >
-                      <div className="flex items-center justify-between text-xs font-bold">
-                        <span className="flex items-center gap-1.5">
-                          <span>{isPast ? '✓' : isCurrent ? '✦' : '·'}</span>
-                          <span className="font-display">Ch. {ch.num}: {ch.title}</span>
-                        </span>
-                        <span className="text-[10px] uppercase font-mono-num text-[#9c7830] dark:text-[#e6c36e]">
-                          {ch.act}
-                        </span>
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 text-xs font-bold">
+                            <span>{isPast ? '✓' : isCurrent ? '✦' : '·'}</span>
+                            <span className="font-display">Ch. {ch.num}: {ch.title}</span>
+                          </div>
+                          {guide && (
+                            <div className="text-[10.5px] opacity-75 mt-0.5">
+                              <strong>{guide.realmName}</strong> · Key guide: <strong>{guide.primaryNpc}</strong>
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="text-[10px] uppercase font-mono-num text-[#9c7830] dark:text-[#e6c36e]">
+                            {ch.act}
+                          </span>
+                          {canTrack && (
+                            <button
+                              type="button"
+                              onClick={() => onTrackChapter?.(ch.num)}
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer transition-colors ${
+                                isCurrent
+                                  ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] hover:brightness-105'
+                                  : 'storybook-well border border-[var(--bd)]/60 text-[var(--fg)]/85 hover:border-[#e6c36e]/65'
+                              }`}
+                            >
+                              🧭 {isCurrent ? 'Guide Me' : 'Pin'}
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <div className="text-[11px] opacity-80 mt-1">
-                        <strong>Goal:</strong> {ch.goal}
+
+                      <div className="text-[11px] opacity-85 leading-snug">
+                        {ch.goal}
                       </div>
-                      <div className="text-[10.5px] text-[#9c7830] dark:text-[#e6c36e] font-semibold mt-0.5">
-                        Reward: {ch.reward}
+
+                      {guide && guide.steps.length > 0 && (isCurrent || isPast) && (
+                        <div className="rounded-lg bg-black/5 dark:bg-black/25 border border-[var(--bd)]/40 p-2 space-y-1.5">
+                          <div className="text-[9.5px] font-bold uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
+                            {isCurrent ? 'Step-by-Step Guide' : 'Completed Steps'}
+                          </div>
+                          {guide.steps.map((st, sIdx) => (
+                            <div
+                              key={st.id}
+                              className={`flex items-start gap-2 text-[11px] leading-snug ${
+                                st.active
+                                  ? 'text-[var(--fg)] font-semibold'
+                                  : st.done
+                                  ? 'opacity-70 line-through decoration-[#5ec474]/70'
+                                  : 'opacity-75'
+                              }`}
+                            >
+                              <span className={`font-mono-num shrink-0 font-bold ${
+                                st.done
+                                  ? 'text-[#3ea35a] dark:text-[#6fd988]'
+                                  : st.active
+                                  ? 'text-[#b88628] dark:text-[#f2d682]'
+                                  : 'opacity-60'
+                              }`}>
+                                {st.done ? '✓' : `${sIdx + 1}.`}
+                              </span>
+                              <div className="min-w-0">
+                                <span>{st.title}</span>
+                                {st.active && (
+                                  <div className="text-[10.5px] font-normal opacity-80 mt-0.5">
+                                    {st.detail}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {guide && !isCurrent && !isPast && (
+                        <div className="text-[10.5px] opacity-75">
+                          Path: {guide.directionHint}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] pt-0.5">
+                        <span className="text-[#9c7830] dark:text-[#e6c36e] font-semibold">
+                          Reward: {ch.reward}
+                        </span>
+                        {isCurrent && guide?.openWorldNote && (
+                          <span className="opacity-65 italic">
+                            {guide.openWorldNote}
+                          </span>
+                        )}
                       </div>
                     </div>
                   );
@@ -572,15 +698,101 @@ export const JournalModal: React.FC<JournalModalProps> = ({
                 <div className="storybook-card rounded-xl p-3 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <div className="font-display text-xs font-bold text-[#9c7830] dark:text-[#e6c36e] flex items-center gap-1.5">
-                        <span>{SEASON_THEMES[previewSeason].icon}</span>
-                        <span>Seasonal Spell Variations</span>
+                      <div className="font-display text-xs font-bold flex items-center gap-1.5 text-[#9c7830] dark:text-[#e6c36e]">
+                        <span>
+                          {magicMode === 'merfolk'
+                            ? '🧜'
+                            : magicMode === 'sky'
+                            ? '🪽'
+                            : magicMode === 'lineages'
+                            ? '📜'
+                            : SEASON_THEMES[previewSeason].icon}
+                        </span>
+                        <span>
+                          {magicMode === 'merfolk'
+                            ? 'The Drowned Choir — Merfolk Underwater Magic'
+                            : magicMode === 'sky'
+                            ? 'The Zephyr Chorus — Winged Sky Magic'
+                            : magicMode === 'lineages'
+                            ? 'Form Lineages — Why Wings & Tails Vary'
+                            : 'Seasonal Spell Variations'}
+                        </span>
                       </div>
                       <p className="text-[11px] opacity-80 leading-snug mt-0.5">
-                        Every spell attunes to the current season, reshaping its aura, burst colors, and magical bonus.
+                        {magicMode === 'merfolk'
+                          ? MERFOLK_SPELL_LORE_ENTRY.x
+                          : magicMode === 'sky'
+                          ? SKY_SPELL_LORE_ENTRY.x
+                          : magicMode === 'lineages'
+                          ? 'Every flying wing and merfolk tail shape exists because the islands drifted into distinct climates after the Great Slumber, preserving different echoes of the First Breath.'
+                          : 'Every spell attunes to the current season, reshaping its aura, burst colors, and magical bonus.'}
                       </p>
                     </div>
                     <div className="flex items-center gap-1 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          audio.noteSpeech?.(95);
+                          setMagicMode('seasonal');
+                        }}
+                        className={`px-2 py-1 rounded-lg text-[10.5px] font-bold transition-all cursor-pointer flex items-center gap-1 border ${
+                          magicMode === 'seasonal'
+                            ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] border-[#f0cf7b] text-[#14110a] shadow-xs'
+                            : 'storybook-well hover:border-[#e6c36e] text-[var(--fg)]'
+                        }`}
+                      >
+                        <span>{SEASON_THEMES[previewSeason].icon}</span>
+                        <span>Seasonal</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          audio.noteSpeech?.(108);
+                          setMagicMode('merfolk');
+                        }}
+                        className={`px-2 py-1 rounded-lg text-[10.5px] font-bold transition-all cursor-pointer flex items-center gap-1 border ${
+                          magicMode === 'merfolk'
+                            ? 'bg-linear-to-b from-[#0891b2] to-[#0e7490] border-[#67e8f9] text-white shadow-xs'
+                            : 'storybook-well hover:border-[#38bdf8] text-[#0284c7] dark:text-[#67e8f9]'
+                        }`}
+                      >
+                        <span>🧜</span>
+                        <span>{merfolkUnlocked ? 'Merfolk' : `Merfolk (Ch. ${MERFOLK_UNLOCK_CHAPTER})`}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          audio.noteSpeech?.(114);
+                          setMagicMode('sky');
+                        }}
+                        className={`px-2 py-1 rounded-lg text-[10.5px] font-bold transition-all cursor-pointer flex items-center gap-1 border ${
+                          magicMode === 'sky'
+                            ? 'bg-linear-to-b from-[#0284c7] to-[#1d4ed8] border-[#fde047] text-white shadow-xs'
+                            : 'storybook-well hover:border-[#fde047] text-[#0284c7] dark:text-[#fef08a]'
+                        }`}
+                      >
+                        <span>🪽</span>
+                        <span>Sky Flight</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          audio.noteSpeech?.(120);
+                          setMagicMode('lineages');
+                        }}
+                        className={`px-2 py-1 rounded-lg text-[10.5px] font-bold transition-all cursor-pointer flex items-center gap-1 border ${
+                          magicMode === 'lineages'
+                            ? 'bg-linear-to-b from-[#7c3aed] to-[#5b21b6] border-[#d8b4fe] text-white shadow-xs'
+                            : 'storybook-well hover:border-[#c084fc] text-[#6d28d9] dark:text-[#d8b4fe]'
+                        }`}
+                      >
+                        <span>📜</span>
+                        <span>Form Lineages</span>
+                      </button>
+                    </div>
+                  </div>
+                  {magicMode === 'seasonal' && (
+                    <div className="flex items-center gap-1 flex-wrap pt-0.5">
                       {SEASON_ORDER.map((sId) => {
                         const sTheme = SEASON_THEMES[sId];
                         const isSelected = previewSeason === sId;
@@ -613,33 +825,170 @@ export const JournalModal: React.FC<JournalModalProps> = ({
                         );
                       })}
                     </div>
-                  </div>
+                  )}
                 </div>
 
+                {magicMode === 'lineages' ? (
+                  <div className="space-y-4">
+                    {/* Flying Wing Lineages */}
+                    <div className="storybook-card rounded-xl p-3 space-y-2 border border-[#fde047]/35">
+                      <div>
+                        <div className="font-display text-xs font-bold text-[#9c7830] dark:text-[#fde68a]">
+                          🪽 {TRANSFORMATION_ORIGIN_LORE.wingTitle}
+                        </div>
+                        <p className="text-[11px] opacity-85 leading-snug mt-1">
+                          {TRANSFORMATION_ORIGIN_LORE.wingSummary}
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {WING_STYLE_OPTIONS.map((w) => {
+                          const wLore = getWingStyleLore(w.id);
+                          return (
+                            <div
+                              key={w.id}
+                              className="storybook-well rounded-xl p-2.5 text-xs flex flex-col gap-1 border border-[#e6c36e]/25"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-bold flex items-center gap-1.5 min-w-0">
+                                  <span className="text-base shrink-0">{w.icon}</span>
+                                  <span className="truncate">{w.label}</span>
+                                </span>
+                                <span className="text-[9.5px] font-bold uppercase text-[#9c7830] dark:text-[#fde68a] shrink-0">
+                                  {wLore.resonanceTag}
+                                </span>
+                              </div>
+                              <div className="text-[10px] font-semibold opacity-80">
+                                {wLore.lineageTitle} · {wLore.originRealm}
+                              </div>
+                              <div className="text-[10.5px] opacity-90 leading-snug">{wLore.whyExists}</div>
+                              <div className="text-[10px] italic opacity-75 leading-snug border-t border-[var(--bd)]/25 pt-1">
+                                {wLore.loreText}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <div className="pt-1 border-t border-[var(--bd)]/30">
+                        <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#9c7830] dark:text-[#fde68a] mb-1.5">
+                          Why Wing Silhouettes Differ (6 Shapes)
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                          {WING_SHAPE_OPTIONS.map((sh) => {
+                            const sLore = getWingShapeLore(sh.id);
+                            return (
+                              <div key={sh.id} className="storybook-well rounded-lg p-2 text-[10.5px] leading-snug">
+                                <div className="font-bold">{sh.label}</div>
+                                <div className="opacity-85 mt-0.5">{sLore.whyExists}</div>
+                                <div className="opacity-70 italic mt-0.5">{sLore.craftNote}</div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Swimming Merfolk Lineages */}
+                    <div className="storybook-card rounded-xl p-3 space-y-2 border border-[#38bdf8]/40">
+                      <div>
+                        <div className="font-display text-xs font-bold text-[#0284c7] dark:text-[#67e8f9]">
+                          🧜 {TRANSFORMATION_ORIGIN_LORE.merfolkTitle}
+                        </div>
+                        <p className="text-[11px] opacity-85 leading-snug mt-1">
+                          {TRANSFORMATION_ORIGIN_LORE.merfolkSummary}
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {MERFOLK_TAIL_STYLES.map((st) => {
+                          const mLore = getMerfolkStyleLore(st.id);
+                          return (
+                            <div
+                              key={st.id}
+                              className="storybook-well rounded-xl p-2.5 text-xs flex flex-col gap-1 border border-[#38bdf8]/25"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-bold flex items-center gap-1.5 min-w-0">
+                                  <span className="text-base shrink-0">{st.icon}</span>
+                                  <span className="truncate">{st.label}</span>
+                                </span>
+                                <span className="text-[9.5px] font-bold uppercase text-[#0284c7] dark:text-[#67e8f9] shrink-0">
+                                  {mLore.resonanceTag}
+                                </span>
+                              </div>
+                              <div className="text-[10px] font-semibold opacity-80">
+                                {mLore.lineageTitle} · {mLore.originRealm}
+                              </div>
+                              <div className="text-[10.5px] opacity-90 leading-snug">{mLore.whyExists}</div>
+                              <div className="text-[10px] italic opacity-75 leading-snug border-t border-[var(--bd)]/25 pt-1">
+                                {mLore.loreText}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <div className="pt-1 border-t border-[var(--bd)]/30">
+                        <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#0284c7] dark:text-[#67e8f9] mb-1.5">
+                          Why Fluke Fin Shapes Differ (5 Shapes)
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                          {MERFOLK_TAIL_SHAPES.map((sh) => {
+                            const sLore = getMerfolkShapeLore(sh.id);
+                            return (
+                              <div key={sh.id} className="storybook-well rounded-lg p-2 text-[10.5px] leading-snug">
+                                <div className="font-bold">{sh.label}</div>
+                                <div className="opacity-85 mt-0.5">{sLore.whyExists}</div>
+                                <div className="opacity-70 italic mt-0.5">{sLore.craftNote}</div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {MAGIC_SPELLS.map((spell) => {
+                    const merVar = magicMode === 'merfolk' ? getMerfolkSpellVariant(spell.id) : null;
+                    const skyVar = magicMode === 'sky' ? getSkySpellVariant(spell.id) : null;
+                    const modeVar = merVar || skyVar;
                     const variant = getSeasonalSpellVariant(spell.id, previewSeason);
-                    const isLocked = currentChapter < spell.unlockChapter;
+                    const isLocked = magicMode === 'merfolk' ? !merfolkUnlocked : currentChapter < spell.unlockChapter;
+                    const accentHex = modeVar?.ringColor || variant?.ringColor;
                     return (
                       <div
                         key={spell.id}
-                        className={`p-2.5 rounded-xl text-xs flex flex-col gap-1 ${
-                          isLocked ? 'storybook-well opacity-60' : 'storybook-card'
+                        className={`p-2.5 rounded-xl text-xs flex flex-col gap-1 border ${
+                          isLocked
+                            ? 'storybook-well opacity-65 border-transparent'
+                            : merVar
+                            ? 'storybook-card border-[#38bdf8]/40'
+                            : skyVar
+                            ? 'storybook-card border-[#fde047]/40'
+                            : 'storybook-card border-transparent'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-bold text-[var(--fg)] flex items-center gap-1.5 min-w-0">
-                            <span className="text-base shrink-0">{spell.icon}</span>
+                            <span className="text-base shrink-0">{modeVar ? modeVar.icon : spell.icon}</span>
                             <span className="truncate">
-                              {variant ? `${variant.seasonBadge} ${variant.variantName}` : spell.name}
+                              {modeVar
+                                ? modeVar.variantName
+                                : variant
+                                ? `${variant.seasonBadge} ${variant.variantName}`
+                                : spell.name}
                             </span>
                           </span>
                           <div className="flex items-center gap-1.5 shrink-0">
-                            {variant && (
+                            {accentHex && (
                               <span
                                 className="w-2.5 h-2.5 rounded-xs rotate-45 ring-1 ring-black/15 dark:ring-white/25"
-                                style={{ backgroundColor: variant.ringColor }}
-                                title="Seasonal Aura Color"
+                                style={{ backgroundColor: accentHex }}
+                                title={
+                                  merVar
+                                    ? 'Abyssal Resonance Color'
+                                    : skyVar
+                                    ? 'Zephyr Resonance Color'
+                                    : 'Seasonal Aura Color'
+                                }
                               />
                             )}
                             <span className="text-[10px] font-mono-num text-[#9c7830] dark:text-[#e6c36e]">
@@ -647,16 +996,39 @@ export const JournalModal: React.FC<JournalModalProps> = ({
                             </span>
                           </div>
                         </div>
-                        <div className="text-[10px] font-semibold text-[#9c7830] dark:text-[#e6c36e]">
-                          Base: {spell.name} {isLocked ? `· Unlocks Ch. ${spell.unlockChapter}` : ''}
+                        <div
+                          className={`text-[10px] font-semibold ${
+                            merVar
+                              ? 'text-[#0284c7] dark:text-[#67e8f9]'
+                              : skyVar
+                              ? 'text-[#0284c7] dark:text-[#fef08a]'
+                              : 'text-[#9c7830] dark:text-[#e6c36e]'
+                          }`}
+                        >
+                          Surface: {spell.name}{' '}
+                          {magicMode === 'merfolk'
+                            ? merfolkUnlocked
+                              ? '· Unlocked'
+                              : `· Unlocks Ch. ${MERFOLK_UNLOCK_CHAPTER}`
+                            : magicMode === 'sky'
+                            ? '· Active in Flight'
+                            : isLocked
+                            ? `· Unlocks Ch. ${spell.unlockChapter}`
+                            : ''}
                         </div>
-                        <div className="text-[10.5px] opacity-85 leading-snug">
-                          {variant?.bonusSummary || spell.desc}
+                        <div className="text-[10.5px] opacity-90 leading-snug">
+                          {modeVar ? modeVar.effectSummary : variant?.bonusSummary || spell.desc}
                         </div>
+                        {modeVar && (
+                          <div className="text-[10px] italic opacity-75 leading-snug border-t border-[var(--bd)]/25 pt-1 mt-0.5">
+                            {modeVar.loreNote}
+                          </div>
+                        )}
                       </div>
                     );
                   })}
                 </div>
+                )}
               </div>
 
               {/* Combination Harmonies */}

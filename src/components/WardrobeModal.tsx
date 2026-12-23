@@ -68,7 +68,15 @@ import {
   getMerfolkTailStyleDef,
   getMerfolkOutfitDef,
   resolveMerfolkForm,
+  MERFOLK_UNLOCK_CHAPTER,
 } from '../game/constants';
+import {
+  getWingStyleLore,
+  getWingShapeLore,
+  getMerfolkStyleLore,
+  getMerfolkShapeLore,
+  TRANSFORMATION_ORIGIN_LORE,
+} from '../game/transformationLore';
 import { audio } from '../game/audio';
 import {
   MerfolkPreviewPose,
@@ -161,6 +169,8 @@ interface WardrobeModalProps {
   onSelectTrack: (idx: number) => void;
   cottageDecorTheme?: HouseDecorThemeId;
   onChangeDecorTheme?: (theme: HouseDecorThemeId) => void;
+  merfolkUnlocked?: boolean;
+  currentChapter?: number;
 }
 
 export const WardrobeModal: React.FC<WardrobeModalProps> = ({
@@ -175,6 +185,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
   onSelectTrack,
   cottageDecorTheme = 'storybook',
   onChangeDecorTheme,
+  merfolkUnlocked = true,
+  currentChapter = 1,
 }) => {
   const device = useDeviceProfile();
   const isCompact = device.isPhone || device.isLandscapePhone || device.isShortHeight;
@@ -600,16 +612,16 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                 wingRevealScale={previewWingScale}
                 wingPartReveals={previewWingParts}
                 wingPose={
-                  !(showMerfolkPreview || activeTab === 'merfolk' || previewMerfolkActive) &&
+                  !(merfolkUnlocked && (showMerfolkPreview || activeTab === 'merfolk' || previewMerfolkActive)) &&
                   (showWingsPreview || activeTab === 'wings' || previewWinxActive)
                     ? wingPose
                     : 'auto'
                 }
-                forceShowMerfolk={showMerfolkPreview || activeTab === 'merfolk' || previewMerfolkActive}
-                merfolkRevealScale={previewMerfolkScale}
-                merfolkPartReveals={previewMerfolkParts}
+                forceShowMerfolk={merfolkUnlocked && (showMerfolkPreview || activeTab === 'merfolk' || previewMerfolkActive)}
+                merfolkRevealScale={merfolkUnlocked ? previewMerfolkScale : undefined}
+                merfolkPartReveals={merfolkUnlocked ? previewMerfolkParts : undefined}
                 transformGlowBoost={previewTxGlow}
-                merfolkPose={showMerfolkPreview || activeTab === 'merfolk' || previewMerfolkActive ? merfolkPose : 'auto'}
+                merfolkPose={merfolkUnlocked && (showMerfolkPreview || activeTab === 'merfolk' || previewMerfolkActive) ? merfolkPose : 'auto'}
                 className={`rounded-xl border border-[var(--bd)]/75 shadow-inner shrink-0 ${
                   useSidePreview
                     ? isCompact
@@ -649,7 +661,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                 </div>
 
                 {/* Emote & Pose Switcher (automatically swaps to Underwater or Flight Poses when active) */}
-                {showMerfolkPreview || activeTab === 'merfolk' || previewMerfolkActive ? (
+                {merfolkUnlocked && (showMerfolkPreview || activeTab === 'merfolk' || previewMerfolkActive) ? (
                   <div className="grid grid-cols-5 gap-1" role="group" aria-label="Underwater preview pose">
                     {(
                       [
@@ -866,7 +878,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                 ['outfits', 'Couture'],
                 ['studio', 'Designer'],
                 ['wings', 'Wings'],
-                ['merfolk', 'Merfolk'],
+                ['merfolk', merfolkUnlocked ? 'Merfolk' : `Merfolk 🔒`],
                 ['style', 'Glam & Gear'],
                 ['companions', 'Buddies'],
                 ['music', 'Music'],
@@ -887,7 +899,11 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                         setShowWingsPreview(true);
                         selectCamera('back');
                       } else if (nextTab === 'merfolk') {
-                        setShowMerfolkPreview(true);
+                        if (merfolkUnlocked) {
+                          setShowMerfolkPreview(true);
+                        } else {
+                          setShowMerfolkPreview(false);
+                        }
                         selectCamera('three_quarter');
                       } else if (cameraPreset === 'companion') {
                         selectCamera('three_quarter');
@@ -3202,32 +3218,59 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
 
                 return (
                   <div className="space-y-2.5">
+                    {!merfolkUnlocked && (
+                      <div className="storybook-card rounded-2xl p-3.5 border border-[#38bdf8]/45 bg-[#0284c7]/10 space-y-1">
+                        <div className="text-xs font-black uppercase tracking-wider text-[#0284c7] dark:text-[#7de0ff]">
+                          Locked · Unlocks at Chapter {MERFOLK_UNLOCK_CHAPTER}
+                        </div>
+                        <p className="text-xs opacity-85 leading-snug">
+                          You are currently in Chapter {currentChapter}. Early reef dives keep your legs and use your
+                          breath meter (O₂) — reach Chapter {MERFOLK_UNLOCK_CHAPTER} to awaken your merfolk tail and
+                          breathe freely underwater.
+                        </p>
+                      </div>
+                    )}
+                    <fieldset disabled={!merfolkUnlocked} className={`space-y-2.5 border-0 p-0 m-0 ${!merfolkUnlocked ? 'opacity-55 pointer-events-none select-none' : ''}`}>
                     {/* Preview Banner & Transform Replay */}
                     <div className="storybook-card rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-[11px] font-black uppercase tracking-wider text-[#0284c7] dark:text-[#67e8f9]">
-                          {curStyle.icon} {curForm === 'male' ? 'Merman' : 'Mermaid'} · {curStyle.label}
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] font-black uppercase tracking-wider text-[#0284c7] dark:text-[#67e8f9]">
+                            {curStyle.icon} {curForm === 'male' ? 'Merman' : 'Mermaid'} · {curStyle.label}
+                          </span>
+                          <span className="text-[9.5px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded border border-[#38bdf8]/40 bg-[#0284c7]/10 text-[#0284c7] dark:text-[#bae6fd]">
+                            {getMerfolkStyleLore(curStyle.id).originRealm}
+                          </span>
                         </div>
-                        <p className="text-[11px] opacity-80 leading-snug">{curStyle.desc}</p>
+                        <p className="text-[11px] opacity-85 leading-snug">{curStyle.desc}</p>
+                        <div className="text-[10.5px] leading-snug text-[#0369a1] dark:text-[#a5f3fc]">
+                          <strong>{getMerfolkStyleLore(curStyle.id).lineageTitle}:</strong>{' '}
+                          {getMerfolkStyleLore(curStyle.id).whyExists}
+                        </div>
+                        <p className="text-[10px] italic opacity-75 leading-snug">
+                          {getMerfolkStyleLore(curStyle.id).loreText}
+                        </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => {
+                            if (!merfolkUnlocked) return;
                             audio.noteSpeech?.(78);
                             setShowMerfolkPreview((v) => !v);
                           }}
                           className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors ${
-                            showMerfolkPreview
+                            merfolkUnlocked && showMerfolkPreview
                               ? 'bg-linear-to-b from-[#38bdf8] to-[#0284c7] border-[#bae6fd] text-white'
                               : 'storybook-well text-[var(--fg)]'
                           }`}
                         >
-                          {showMerfolkPreview ? 'Tail Shown' : 'Show Tail'}
+                          {merfolkUnlocked && showMerfolkPreview ? 'Tail Shown' : 'Show Tail'}
                         </button>
                         <button
                           type="button"
                           onClick={() => {
+                            if (!merfolkUnlocked) return;
                             audio.chime?.();
                             setShowMerfolkPreview(true);
                             setMerfolkPose('twirl');
@@ -3241,6 +3284,11 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                         </button>
                       </div>
                     </div>
+
+                    <p className="text-[10.5px] leading-snug px-1 text-[#0369a1]/90 dark:text-[#bae6fd]/85">
+                      <strong>{TRANSFORMATION_ORIGIN_LORE.merfolkTitle}:</strong>{' '}
+                      {TRANSFORMATION_ORIGIN_LORE.merfolkSummary}
+                    </p>
 
                     {/* Underwater Pose Selection Toolbar */}
                     <div className="storybook-card rounded-2xl p-3 space-y-2">
@@ -3374,15 +3422,22 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                         })}
                       </div>
 
-                      <div className="pt-1">
-                        <div className="text-[10.5px] font-bold opacity-80 mb-1.5">Fluke Fin Shape</div>
+                      <div className="pt-1 space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <span className="text-[10.5px] font-bold opacity-80">Fluke Fin Shape</span>
+                          <span className="text-[10px] opacity-75 italic">
+                            {getMerfolkShapeLore(curShape).whyExists}
+                          </span>
+                        </div>
                         <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
                           {MERFOLK_TAIL_SHAPES.map((sh) => {
                             const active = curShape === sh.id;
+                            const sLore = getMerfolkShapeLore(sh.id);
                             return (
                               <button
                                 key={sh.id}
                                 type="button"
+                                title={`${sLore.whyExists} ${sLore.craftNote}`}
                                 onClick={() => {
                                   setShowMerfolkPreview(true);
                                   applyLook({ merfolkTailShape: sh.id });
@@ -3398,6 +3453,9 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             );
                           })}
                         </div>
+                        <p className="text-[10px] opacity-70 leading-snug">
+                          {getMerfolkShapeLore(curShape).craftNote}
+                        </p>
                       </div>
                     </div>
 
@@ -3536,6 +3594,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                         ))}
                       </div>
                     </div>
+                    </fieldset>
                   </div>
                 );
               })()}
@@ -3564,11 +3623,23 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                   <div className="space-y-2.5">
                     {/* Top Actions & Preview Banner */}
                     <div className="storybook-card rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
-                          {curStyleDef.icon} {curStyleDef.label}
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
+                            {curStyleDef.icon} {curStyleDef.label}
+                          </span>
+                          <span className="text-[9.5px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded border border-[#e6c36e]/45 bg-[#e6c36e]/12 text-[#8a6820] dark:text-[#f5dfa4]">
+                            {getWingStyleLore(curStyleDef.id).originRealm}
+                          </span>
                         </div>
-                        <p className="text-[11px] opacity-80 leading-snug">{curStyleDef.desc}</p>
+                        <p className="text-[11px] opacity-85 leading-snug">{curStyleDef.desc}</p>
+                        <div className="text-[10.5px] leading-snug text-[#8a6820] dark:text-[#f2d488]">
+                          <strong>{getWingStyleLore(curStyleDef.id).lineageTitle}:</strong>{' '}
+                          {getWingStyleLore(curStyleDef.id).whyExists}
+                        </div>
+                        <p className="text-[10px] italic opacity-75 leading-snug">
+                          {getWingStyleLore(curStyleDef.id).loreText}
+                        </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <button
@@ -3599,6 +3670,11 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                         </button>
                       </div>
                     </div>
+
+                    <p className="text-[10.5px] leading-snug px-1 text-[#8a6820]/90 dark:text-[#f5dfa4]/85">
+                      <strong>{TRANSFORMATION_ORIGIN_LORE.wingTitle}:</strong>{' '}
+                      {TRANSFORMATION_ORIGIN_LORE.wingSummary}
+                    </p>
 
                     {/* Flight Pose Selection Toolbar */}
                     <div className="storybook-card rounded-2xl p-3 space-y-2">
@@ -3911,15 +3987,22 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
 
                     {/* 6 Wing Shape Options */}
                     <div className="storybook-card rounded-2xl p-3 space-y-2">
-                      <span className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e] block">
-                        Wing Silhouette &amp; Shape
-                      </span>
+                      <div className="flex flex-wrap items-center justify-between gap-1">
+                        <span className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
+                          Wing Silhouette &amp; Shape
+                        </span>
+                        <span className="text-[10px] opacity-75 italic">
+                          {getWingShapeLore(curShape).whyExists}
+                        </span>
+                      </div>
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                         {WING_SHAPE_OPTIONS.map((sh) => {
                           const isSelected = curShape === sh.id;
+                          const sLore = getWingShapeLore(sh.id);
                           return (
                             <button
                               key={sh.id}
+                              title={`${sLore.whyExists} ${sLore.craftNote}`}
                               onClick={() => {
                                 audio.noteSpeech?.(76);
                                 applyLook({ wingShape: sh.id });

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { PlayerLook } from '../game/engine';
 import { getMerfolkTailStyleDef, resolveMerfolkForm } from '../game/constants';
+import { getMerfolkStyleLore } from '../game/transformationLore';
 import { audio } from '../game/audio';
 import { getMerfolkPhaseFromProgress } from '../game/transformSequence';
 
@@ -76,6 +77,7 @@ export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = (
 }) => {
   const form = resolveMerfolkForm(look);
   const styleDef = getMerfolkTailStyleDef(look.merfolkTailStyle);
+  const styleLore = getMerfolkStyleLore(look.merfolkTailStyle);
   const col1 = look.merfolkTailCol1 || styleDef.defaultCol1;
   const col2 = look.merfolkTailCol2 || styleDef.defaultCol2;
   const glow = look.merfolkGlowCol || styleDef.defaultGlow;
@@ -577,7 +579,7 @@ export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = (
             className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-cyan-100/95"
             style={{ textShadow: '0 2px 8px rgba(4, 24, 48, 0.9)' }}
           >
-            {styleDef.label}
+            {styleDef.label} · {styleLore.originRealm}
           </div>
         </div>
       )}

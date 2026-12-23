@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { PlayerLook } from '../game/engine';
 import { getWingStyleDef } from '../game/constants';
+import { getWingStyleLore } from '../game/transformationLore';
 import { audio } from '../game/audio';
 import { getWingPhaseFromProgress } from '../game/transformSequence';
 
@@ -59,6 +60,7 @@ export const WinxTransformOverlay: React.FC<WinxTransformOverlayProps> = ({
   onSkip,
 }) => {
   const styleDef = getWingStyleDef(look.wingStyle);
+  const styleLore = getWingStyleLore(look.wingStyle);
   const col1 = look.wingCol1 || styleDef.defaultCol1;
   const col2 = look.wingCol2 || styleDef.defaultCol2;
   const glow = look.wingGlowCol || styleDef.defaultGlow;
@@ -320,7 +322,7 @@ export const WinxTransformOverlay: React.FC<WinxTransformOverlayProps> = ({
               textShadow: '0 2px 6px rgba(0,0,0,0.8)',
             }}
           >
-            {styleDef.label} · {destinationLabel}
+            {styleDef.label} · {styleLore.originRealm} · {destinationLabel}
           </div>
         </div>
       )}

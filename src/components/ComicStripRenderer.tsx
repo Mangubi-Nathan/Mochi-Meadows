@@ -1,447 +1,143 @@
-import React from 'react';
-import { ComicCharacterPose, ComicPanel, GazetteComic } from '../game/gazetteData';
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useMemo } from 'react';
+import { ComicPanel, GazetteComic } from '../game/gazetteData';
+import { renderComicPanelSnapshot } from '../game/gazette3DStage';
 
 interface ComicStripRendererProps {
   comic: GazetteComic;
   compact?: boolean;
+  onInspectPanel?: (comic: GazetteComic, panelIndex: number) => void;
 }
 
-const BG_THEMES: Record<
-  ComicPanel['bg'],
-  { skyTop: string; skyBot: string; ground: string; detail: string }
-> = {
-  meadow: { skyTop: '#a3e4ff', skyBot: '#dcf7ff', ground: '#9ee087', detail: '#7bc966' },
-  shore: { skyTop: '#9be0ff', skyBot: '#fff0d6', ground: '#f5dfae', detail: '#5ec7e6' },
-  sea: { skyTop: '#1e5b9b', skyBot: '#2983b8', ground: '#38a5c3', detail: '#ff95ad' },
-  sky: { skyTop: '#7cc7f7', skyBot: '#e4f6ff', ground: '#ffffff', detail: '#d4ecff' },
-  glowdeep: { skyTop: '#16112b', skyBot: '#291f4d', ground: '#34255c', detail: '#52e3c2' },
-  moonroad: { skyTop: '#1b1638', skyBot: '#392c6b', ground: '#4a3a7a', detail: '#ffd23f' },
-  bakery: { skyTop: '#fff3db', skyBot: '#ffe6c7', ground: '#e2b98a', detail: '#ff9ebb' },
-  teahouse: { skyTop: '#2a223b', skyBot: '#463761', ground: '#6e5244', detail: '#ffd23f' },
+const BIOME_BACKDROP: Record<ComicPanel['bg'], string> = {
+  meadow: 'linear-gradient(180deg, #5ec2ff 0%, #c6f0ff 68%, #88dc72 100%)',
+  shore: 'linear-gradient(180deg, #54c3ff 0%, #dcf7ff 64%, #f4d89e 100%)',
+  sea: 'linear-gradient(180deg, #0d3f75 0%, #176ca6 66%, #299ac2 100%)',
+  sky: 'linear-gradient(180deg, #57a8f2 0%, #bde3ff 70%, #f4faff 100%)',
+  glowdeep: 'linear-gradient(180deg, #120d26 0%, #241a4a 70%, #382669 100%)',
+  moonroad: 'linear-gradient(180deg, #151030 0%, #2f2363 72%, #4e3985 100%)',
+  bakery: 'linear-gradient(180deg, #ffe1c2 0%, #fff4e4 70%, #d4a678 100%)',
+  teahouse: 'linear-gradient(180deg, #241b36 0%, #463261 70%, #7d5740 100%)',
 };
 
-const renderCharacterSVG = (char: ComicCharacterPose, key: string) => {
-  const dir = char.facing ?? 1;
-  const x = char.x;
-  const y = char.y;
+export const ComicStripRenderer: React.FC<ComicStripRendererProps> = ({
+  comic,
+  compact = false,
+  onInspectPanel,
+}) => {
+  // Bake real 3D miniature diorama snapshots once per strip via shared WebGL renderer
+  const panelSnapshots = useMemo(() => {
+    const w = compact ? 380 : 440;
+    const h = compact ? 285 : 330;
+    return comic.panels.map((panel) => renderComicPanelSnapshot(comic, panel, w, h));
+  }, [comic, compact]);
 
-  const renderEarsOrBody = () => {
-    if (char.species === 'rock') {
-      return (
-        <ellipse
-          cx={0}
-          cy={2}
-          rx={14}
-          ry={10}
-          fill={char.color}
-          stroke="#3a2640"
-          strokeWidth={1.8}
-        />
-      );
-    }
-    if (char.species === 'cloud') {
-      return (
-        <g fill={char.color} stroke="#3a2640" strokeWidth={1.7}>
-          <circle cx={-8} cy={2} r={8} />
-          <circle cx={8} cy={2} r={8} />
-          <circle cx={0} cy={-4} r={10} />
-          <ellipse cx={0} cy={4} rx={14} ry={8} stroke="none" fill={char.color} />
-        </g>
-      );
-    }
-    if (char.species === 'bee') {
-      return (
-        <g>
-          <ellipse cx={-6} cy={-9} rx={6} ry={4} fill="#ffffff" stroke="#3a2640" strokeWidth={1.3} opacity={0.9} />
-          <ellipse cx={6} cy={-9} rx={6} ry={4} fill="#ffffff" stroke="#3a2640" strokeWidth={1.3} opacity={0.9} />
-          <ellipse cx={0} cy={0} rx={12} ry={10} fill={char.color} stroke="#3a2640" strokeWidth={1.8} />
-          <path d="M-4,-9 L-4,9 M4,-9 L4,9" stroke="#3a2640" strokeWidth={2.2} />
-        </g>
-      );
-    }
-    return (
-      <g>
-        {/* Species Ears */}
-        {char.species === 'bunny' && (
-          <g fill={char.color} stroke="#3a2640" strokeWidth={1.6}>
-            <ellipse cx={-6} cy={-16} rx={3.5} ry={8.5} transform="rotate(-10 -6 -16)" />
-            <ellipse cx={6} cy={-16} rx={3.5} ry={8.5} transform="rotate(10 6 -16)" />
-          </g>
-        )}
-        {(char.species === 'cat' || char.species === 'fox') && (
-          <g fill={char.color} stroke="#3a2640" strokeWidth={1.6}>
-            <polygon points="-11,-6 -9,-18 -2,-10" />
-            <polygon points="11,-6 9,-18 2,-10" />
-          </g>
-        )}
-        {(char.species === 'bear' || char.species === 'otter') && (
-          <g fill={char.color} stroke="#3a2640" strokeWidth={1.6}>
-            <circle cx={-9} cy={-11} r={4.5} />
-            <circle cx={9} cy={-11} r={4.5} />
-          </g>
-        )}
-        {char.species === 'axolotl' && (
-          <g stroke="#ff7aa8" strokeWidth={2.2} strokeLinecap="round">
-            <line x1={-12} y1={-4} x2={-18} y2={-8} />
-            <line x1={-13} y1={0} x2={-19} y2={0} />
-            <line x1={12} y1={-4} x2={18} y2={-8} />
-            <line x1={13} y1={0} x2={19} y2={0} />
-          </g>
-        )}
-        {char.species === 'frog' && (
-          <g fill={char.color} stroke="#3a2640" strokeWidth={1.6}>
-            <circle cx={-7} cy={-10} r={4.5} />
-            <circle cx={7} cy={-10} r={4.5} />
-          </g>
-        )}
-
-        {/* Mochi Blob Body */}
-        <ellipse cx={0} cy={1} rx={13.5} ry={11.5} fill={char.color} stroke="#3a2640" strokeWidth={1.8} />
-      </g>
-    );
-  };
-
-  const renderMoodFace = () => {
-    const eyeY = char.species === 'frog' ? -10 : -1;
-    const eyeSep = char.species === 'frog' ? 7 : 4.5;
-    if (char.mood === 'shocked') {
-      return (
-        <g>
-          <circle cx={-eyeSep} cy={eyeY} r={2.2} fill="#ffffff" stroke="#3a2640" strokeWidth={1.2} />
-          <circle cx={eyeSep} cy={eyeY} r={2.2} fill="#ffffff" stroke="#3a2640" strokeWidth={1.2} />
-          <circle cx={-eyeSep} cy={eyeY} r={0.8} fill="#3a2640" />
-          <circle cx={eyeSep} cy={eyeY} r={0.8} fill="#3a2640" />
-          <ellipse cx={dir * 1.5} cy={4.5} rx={2.5} ry={3} fill="#ff7aa8" stroke="#3a2640" strokeWidth={1.2} />
-        </g>
-      );
-    }
-    if (char.mood === 'heart') {
-      return (
-        <g>
-          <path d={`M${-eyeSep - 2},${eyeY} Q${-eyeSep},${eyeY - 2.5} ${-eyeSep + 2},${eyeY}`} fill="none" stroke="#3a2640" strokeWidth={1.6} strokeLinecap="round" />
-          <path d={`M${eyeSep - 2},${eyeY} Q${eyeSep},${eyeY - 2.5} ${eyeSep + 2},${eyeY}`} fill="none" stroke="#3a2640" strokeWidth={1.6} strokeLinecap="round" />
-          <circle cx={-8} cy={3} r={2.2} fill="#ff7aa8" opacity={0.65} />
-          <circle cx={8} cy={3} r={2.2} fill="#ff7aa8" opacity={0.65} />
-          <path d="M-2,4 Q0,6.5 2,4" fill="none" stroke="#3a2640" strokeWidth={1.4} strokeLinecap="round" />
-        </g>
-      );
-    }
-    if (char.mood === 'sleepy') {
-      return (
-        <g>
-          <line x1={-eyeSep - 2} y1={eyeY} x2={-eyeSep + 2} y2={eyeY} stroke="#3a2640" strokeWidth={1.6} strokeLinecap="round" />
-          <line x1={eyeSep - 2} y1={eyeY} x2={eyeSep + 2} y2={eyeY} stroke="#3a2640" strokeWidth={1.6} strokeLinecap="round" />
-          <circle cx={dir * 1} cy={4} r={1.4} fill="#3a2640" />
-          <text x={11} y={-11} fontSize="6" fontWeight="900" fill="#b48cff">z</text>
-        </g>
-      );
-    }
-    if (char.mood === 'dizzy') {
-      return (
-        <g stroke="#3a2640" strokeWidth={1.4} strokeLinecap="round">
-          <line x1={-eyeSep - 1.5} y1={eyeY - 1.5} x2={-eyeSep + 1.5} y2={eyeY + 1.5} />
-          <line x1={-eyeSep + 1.5} y1={eyeY - 1.5} x2={-eyeSep - 1.5} y2={eyeY + 1.5} />
-          <line x1={eyeSep - 1.5} y1={eyeY - 1.5} x2={eyeSep + 1.5} y2={eyeY + 1.5} />
-          <line x1={eyeSep + 1.5} y1={eyeY - 1.5} x2={eyeSep - 1.5} y2={eyeY + 1.5} />
-          <path d="M-3,4.5 Q0,2.5 3,4.5" fill="none" />
-        </g>
-      );
-    }
-    if (char.mood === 'confused') {
-      return (
-        <g>
-          <circle cx={-eyeSep} cy={eyeY} r={1.6} fill="#3a2640" />
-          <circle cx={eyeSep} cy={eyeY} r={1.6} fill="#3a2640" />
-          <line x1={-2.5} y1={4.5} x2={2.5} y2={3.5} stroke="#3a2640" strokeWidth={1.5} strokeLinecap="round" />
-          <text x={12} y={-10} fontSize="7" fontWeight="900" fill="#ff6b6b">?</text>
-        </g>
-      );
-    }
-    if (char.mood === 'smug') {
-      return (
-        <g>
-          <line x1={-eyeSep - 2} y1={eyeY - 2} x2={-eyeSep + 2} y2={eyeY - 1} stroke="#3a2640" strokeWidth={1.4} />
-          <line x1={eyeSep - 2} y1={eyeY - 1} x2={eyeSep + 2} y2={eyeY - 2} stroke="#3a2640" strokeWidth={1.4} />
-          <circle cx={-eyeSep} cy={eyeY + 0.5} r={1.5} fill="#3a2640" />
-          <circle cx={eyeSep} cy={eyeY + 0.5} r={1.5} fill="#3a2640" />
-          <path d="M-2,4 Q1,6 3,3" fill="none" stroke="#3a2640" strokeWidth={1.4} strokeLinecap="round" />
-        </g>
-      );
-    }
-    // happy default
-    return (
-      <g>
-        <circle cx={-eyeSep} cy={eyeY} r={1.7} fill="#3a2640" />
-        <circle cx={eyeSep} cy={eyeY} r={1.7} fill="#3a2640" />
-        <circle cx={-8} cy={3} r={2} fill="#ff7aa8" opacity={0.5} />
-        <circle cx={8} cy={3} r={2} fill="#ff7aa8" opacity={0.5} />
-        <path d="M-2.2,3.5 Q0,6 2.2,3.5" fill="none" stroke="#3a2640" strokeWidth={1.4} strokeLinecap="round" />
-      </g>
-    );
-  };
-
-  const renderHat = () => {
-    switch (char.hat) {
-      case 'chef':
-        return (
-          <g fill="#ffffff" stroke="#3a2640" strokeWidth={1.4}>
-            <ellipse cx={0} cy={-16} rx={9} ry={5} />
-            <rect x={-7} y={-13} width={14} height={4} rx={1.5} />
-          </g>
-        );
-      case 'captain':
-        return (
-          <g stroke="#3a2640" strokeWidth={1.4}>
-            <rect x={-9} y={-15} width={18} height={5} rx={2} fill="#2b4570" />
-            <rect x={-11} y={-11} width={22} height={2.5} rx={1} fill="#ffd23f" />
-          </g>
-        );
-      case 'crown':
-        return (
-          <polygon
-            points="-7,-11 -5,-19 0,-14 5,-19 7,-11"
-            fill="#ffd23f"
-            stroke="#3a2640"
-            strokeWidth={1.4}
-          />
-        );
-      case 'mushroom':
-        return (
-          <g stroke="#3a2640" strokeWidth={1.4}>
-            <path d="M-12,-9 Q0,-23 12,-9 Z" fill="#c26bff" />
-            <circle cx={-4} cy={-14} r={1.8} fill="#ffffff" stroke="none" />
-            <circle cx={4} cy={-13} r={1.5} fill="#ffffff" stroke="none" />
-          </g>
-        );
-      case 'seashell':
-        return <polygon points="0,-19 -5,-11 5,-11" fill="#ff9ebb" stroke="#3a2640" strokeWidth={1.3} />;
-      case 'moon':
-        return <path d="M-6,-15 A7,7 0 1,0 6,-15 A5,5 0 1,1 -6,-15 Z" fill="#ffd23f" stroke="#3a2640" strokeWidth={1.2} />;
-      case 'leaf':
-        return <ellipse cx={2} cy={-14} rx={6} ry={3} fill="#7bd88f" stroke="#3a2640" strokeWidth={1.3} transform="rotate(-15 2 -14)" />;
-      case 'bow':
-        return (
-          <g fill="#ff7aa8" stroke="#3a2640" strokeWidth={1.2}>
-            <polygon points="-2,-13 -8,-17 -8,-10" />
-            <polygon points="2,-13 8,-17 8,-10" />
-            <circle cx={0} cy={-13.5} r={2} />
-          </g>
-        );
-      default:
-        return null;
-    }
-  };
-
-  return (
-    <g key={key} transform={`translate(${x}, ${y})`}>
-      {/* Soft Shadow */}
-      <ellipse cx={0} cy={12} rx={11} ry={3.2} fill="rgba(40,20,60,0.18)" />
-      {renderEarsOrBody()}
-      {renderMoodFace()}
-      {renderHat()}
-    </g>
-  );
-};
-
-const renderPropSVG = (prop?: ComicPanel['prop']) => {
-  switch (prop) {
-    case 'muffin':
-      return (
-        <g transform="translate(68, 68)">
-          <polygon points="-6,4 6,4 8,-4 -8,-4" fill="#d99a5b" stroke="#3a2640" strokeWidth={1.3} />
-          <path d="M-9,-4 Q0,-14 9,-4 Z" fill="#ff9ebb" stroke="#3a2640" strokeWidth={1.3} />
-        </g>
-      );
-    case 'muffins_flying':
-      return (
-        <g>
-          {[
-            [22, 34],
-            [50, 26],
-            [78, 38],
-          ].map(([mx, my], i) => (
-            <g key={i} transform={`translate(${mx}, ${my}) rotate(${(i - 1) * 14})`}>
-              <polygon points="-5,3 5,3 6,-3 -6,-3" fill="#d99a5b" stroke="#3a2640" strokeWidth={1.2} />
-              <path d="M-7,-3 Q0,-10 7,-3 Z" fill="#ff9ebb" stroke="#3a2640" strokeWidth={1.2} />
-            </g>
-          ))}
-        </g>
-      );
-    case 'boat':
-      return (
-        <g transform="translate(56, 74)">
-          <path d="M-18,0 L18,0 L12,9 L-12,9 Z" fill="#a8643a" stroke="#3a2640" strokeWidth={1.4} />
-          <line x1={0} y1={0} x2={0} y2={-18} stroke="#3a2640" strokeWidth={1.6} />
-          <polygon points="0,-17 14,-7 0,-3" fill="#ffffff" stroke="#3a2640" strokeWidth={1.2} />
-        </g>
-      );
-    case 'teacup':
-      return (
-        <g transform="translate(52, 71)">
-          <path d="M-7,-3 L7,-3 L5,5 L-5,5 Z" fill="#ffffff" stroke="#3a2640" strokeWidth={1.3} />
-          <path d="M-2,-7 Q0,-11 -2,-14 M2,-7 Q4,-11 2,-14" fill="none" stroke="#d9c6ff" strokeWidth={1.3} />
-        </g>
-      );
-    case 'ice':
-      return (
-        <g>
-          <polygon points="10,74 90,74 82,86 18,86" fill="#ccf4ff" opacity={0.85} stroke="#82d4f5" strokeWidth={1.4} />
-          <line x1={26} y1={78} x2={38} y2={82} stroke="#ffffff" strokeWidth={1.4} />
-          <line x1={58} y1={77} x2={72} y2={82} stroke="#ffffff" strokeWidth={1.4} />
-        </g>
-      );
-    case 'gem':
-      return (
-        <g transform="translate(52, 42)">
-          <polygon points="0,-8 7,0 0,8 -7,0" fill="#ffd23f" stroke="#3a2640" strokeWidth={1.3} />
-        </g>
-      );
-    case 'lantern':
-      return (
-        <g transform="translate(76, 56)">
-          <rect x={-5} y={-7} width={10} height={13} rx={2.5} fill="#ffd23f" stroke="#3a2640" strokeWidth={1.4} />
-          <circle cx={0} cy={0} r={11} fill="rgba(255,210,63,0.22)" />
-        </g>
-      );
-    case 'kite':
-      return (
-        <g>
-          <path d="M40,54 Q54,42 68,26" fill="none" stroke="#3a2640" strokeWidth={1.1} />
-          <polygon points="68,16 76,26 68,36 60,26" fill="#ff7aa8" stroke="#3a2640" strokeWidth={1.3} />
-        </g>
-      );
-    case 'note':
-      return (
-        <g fill="#ff7aa8" fontSize="12" fontWeight="900">
-          <text x={20} y={34}>♪</text>
-          <text x={74} y={29}>♫</text>
-        </g>
-      );
-    case 'snow':
-      return (
-        <g fill="#ffffff" opacity={0.9}>
-          <circle cx={20} cy={22} r={2} />
-          <circle cx={45} cy={18} r={1.8} />
-          <circle cx={75} cy={26} r={2.2} />
-          <circle cx={85} cy={45} r={1.6} />
-        </g>
-      );
-    case 'honey':
-      return (
-        <g transform="translate(54, 70)">
-          <rect x={-6} y={-6} width={12} height={12} rx={3} fill="#ffb703" stroke="#3a2640" strokeWidth={1.3} />
-          <rect x={-5} y={-8} width={10} height={3} rx={1} fill="#ffffff" stroke="#3a2640" strokeWidth={1.1} />
-        </g>
-      );
-    default:
-      return null;
-  }
-};
-
-export const ComicStripRenderer: React.FC<ComicStripRendererProps> = ({ comic, compact = false }) => {
   return (
     <div
-      className="rounded-2xl border-2 border-[#3a2640]/85 dark:border-[#b794f4]/60 p-3 sm:p-4 shadow-sm"
-      style={{ backgroundColor: comic.accentColor }}
+      className="relative rounded-2xl p-3.5 sm:p-4 border border-[#3a2640]/25 dark:border-[#d9a441]/45 shadow-[0_14px_30px_-10px_rgba(34,18,52,0.34),inset_0_1px_0_rgba(255,255,255,0.75)] transition-transform duration-200"
+      style={{
+        background: `linear-gradient(145deg, ${comic.accentColor} 0%, #fdfaf3 100%)`,
+      }}
     >
-      {/* Strip Title Banner */}
-      <div className="flex flex-wrap items-baseline justify-between gap-2 pb-2 mb-2.5 border-b border-[#3a2640]/15 text-[#3a2640]">
-        <div>
-          <span className="text-[10px] font-black uppercase tracking-wider opacity-70">{comic.series}</span>
-          <h4 className="text-sm sm:text-base font-black leading-tight">{comic.title}</h4>
+      {/* Strip Title Banner with tactile gilded rule */}
+      <div className="flex flex-wrap items-baseline justify-between gap-2 pb-2.5 mb-3 border-b border-[#3a2640]/15 text-[#2c1c32]">
+        <div className="min-w-0">
+          <div className="text-[10.5px] font-bold uppercase tracking-[0.14em] text-[#6d4e66]">
+            {comic.series} · 3D Diorama Strip
+          </div>
+          <h4 className="font-display text-base sm:text-lg font-extrabold leading-tight tracking-tight text-[#25152b]">
+            {comic.title}
+          </h4>
         </div>
-        <span className="text-[11px] font-bold opacity-75">Art by {comic.author}</span>
+        <span className="text-[11px] font-semibold text-[#5e4459]">
+          Sculpted by {comic.author}
+        </span>
       </div>
 
-      {/* Multi-Panel Strip Grid */}
-      <div className={`grid gap-2.5 ${compact ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-1 md:grid-cols-3'}`}>
+      {/* Multi-Panel 3D Diorama Grid */}
+      <div className={`grid gap-3 ${compact ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-1 md:grid-cols-3'}`}>
         {comic.panels.map((panel, pIdx) => {
-          const theme = BG_THEMES[panel.bg];
-          const skyGradId = `sky-${comic.id}-${panel.id}-${pIdx}`;
+          const snapshot = panelSnapshots[pIdx];
+          const clickable = Boolean(onInspectPanel);
           return (
             <div
               key={panel.id}
-              className="flex flex-col bg-white rounded-xl border-2 border-[#3a2640] overflow-hidden shadow-xs"
+              role={clickable ? 'button' : undefined}
+              tabIndex={clickable ? 0 : undefined}
+              onClick={clickable ? () => onInspectPanel?.(comic, pIdx) : undefined}
+              onKeyDown={
+                clickable
+                  ? (e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onInspectPanel?.(comic, pIdx);
+                      }
+                    }
+                  : undefined
+              }
+              title={clickable ? 'Open interactive 3D comic panel viewer' : undefined}
+              className={`group flex flex-col rounded-xl overflow-hidden border border-[#2d1c36]/80 bg-[#fffdf8] shadow-[0_10px_22px_-8px_rgba(28,14,42,0.42),inset_0_1px_0_rgba(255,255,255,0.9)] transition-all duration-200 ${
+                clickable
+                  ? 'cursor-pointer hover:-translate-y-1 hover:shadow-[0_18px_30px_-10px_rgba(28,14,42,0.52)] hover:border-[#d9a441] focus-visible:outline-2 focus-visible:outline-[#d9487d]'
+                  : ''
+              }`}
             >
-              {/* Illustrated Cartoon Frame */}
-              <div className="relative aspect-4/3 w-full">
-                <svg viewBox="0 0 100 88" className="w-full h-full block">
-                  <defs>
-                    <linearGradient id={skyGradId} x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor={theme.skyTop} />
-                      <stop offset="100%" stopColor={theme.skyBot} />
-                    </linearGradient>
-                  </defs>
-                  {/* Sky */}
-                  <rect x={0} y={0} width={100} height={88} fill={`url(#${skyGradId})`} />
-
-                  {/* Ambient Biome Silhouettes */}
-                  {(panel.bg === 'moonroad' || panel.bg === 'glowdeep') && (
-                    <g fill="#ffffff" opacity={0.7}>
-                      <circle cx={14} cy={14} r={1.1} />
-                      <circle cx={82} cy={12} r={1.3} />
-                      <circle cx={60} cy={18} r={0.9} />
-                      {panel.bg === 'moonroad' && <circle cx={84} cy={18} r={7} fill="#fff3b0" opacity={0.9} />}
-                    </g>
-                  )}
-                  {panel.bg === 'sky' && (
-                    <g fill="#ffffff" opacity={0.85}>
-                      <ellipse cx={22} cy={22} rx={12} ry={5} />
-                      <ellipse cx={78} cy={18} rx={10} ry={4.5} />
-                    </g>
-                  )}
-
-                  {/* Ground / Floor */}
-                  <path
-                    d="M0,62 Q28,57 54,62 T100,60 L100,88 L0,88 Z"
-                    fill={theme.ground}
+              {/* Rendered 3D Diorama Stage Frame */}
+              <div
+                className="relative aspect-4/3 w-full overflow-hidden"
+                style={{ background: BIOME_BACKDROP[panel.bg] }}
+              >
+                {snapshot ? (
+                  <img
+                    src={snapshot}
+                    alt={`${comic.title} panel ${pIdx + 1}: ${panel.speech || panel.caption || panel.bg}`}
+                    className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
+                    draggable={false}
                   />
-                  <path
-                    d="M0,62 Q28,57 54,62 T100,60"
-                    fill="none"
-                    stroke={theme.detail}
-                    strokeWidth={1.6}
-                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center p-3 text-center text-xs font-bold text-white/90">
+                    {panel.caption || `Panel ${pIdx + 1}`}
+                  </div>
+                )}
 
-                  {/* Props & Characters */}
-                  {renderPropSVG(panel.prop)}
-                  {panel.characters.map((ch, cIdx) => renderCharacterSVG(ch, `${ch.name}-${cIdx}`))}
-
-                  {/* Sound Effect Comic Starburst */}
-                  {panel.sfx && (
-                    <g transform="translate(76, 20) rotate(-8)">
-                      <polygon
-                        points="0,-10 4,-4 12,-6 7,0 13,5 4,5 2,11 -3,5 -12,7 -7,0 -11,-6 -3,-4"
-                        fill="#ffd23f"
-                        stroke="#3a2640"
-                        strokeWidth={1.1}
-                      />
-                      <text
-                        x={0}
-                        y={2.5}
-                        textAnchor="middle"
-                        fontSize="6.5"
-                        fontWeight="900"
-                        fill="#3a2640"
-                      >
-                        {panel.sfx}
-                      </text>
-                    </g>
-                  )}
-                </svg>
-
-                {/* Caption Pill on top left if present */}
+                {/* Subtle top vignette for crisp caption legibility */}
                 {panel.caption && (
-                  <div className="absolute top-1.5 left-1.5 bg-[#fff8dc] border border-[#3a2640] text-[#3a2640] px-1.5 py-0.5 rounded text-[9px] font-black leading-tight shadow-xs">
+                  <div className="absolute top-2 left-2 max-w-[82%] bg-[#fff8e0]/95 border border-[#3a2244]/85 text-[#2d1b34] px-2 py-0.5 rounded-md text-[9.5px] font-extrabold leading-tight shadow-[0_2px_6px_rgba(0,0,0,0.22)]">
                     {panel.caption}
+                  </div>
+                )}
+
+                {/* Quiet interactive 3D affordance on hover */}
+                {clickable && (
+                  <div className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-[#1a1128]/78 text-[#fff6da] text-[9px] font-bold tracking-wide opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                    View 3D
                   </div>
                 )}
               </div>
 
-              {/* Speech Bubble Box */}
-              {panel.speech && (
-                <div className="bg-[#fffef8] border-t-2 border-[#3a2640] px-2.5 py-2 text-[11px] sm:text-xs font-extrabold text-[#2b1c30] leading-snug min-h-[46px] flex items-center">
-                  <span>“{panel.speech}”</span>
+              {/* Layered Speech & Dialogue Box */}
+              {(panel.speech || panel.reply) && (
+                <div className="bg-[#fffef9] border-t border-[#2d1c36]/80 px-3 py-2.5 text-[11px] sm:text-xs font-bold text-[#291a2f] leading-snug min-h-[52px] flex flex-col justify-center gap-1">
+                  {panel.speech && (
+                    <p>
+                      {panel.speaker && (
+                        <span className="font-black text-[#a83160] mr-1">{panel.speaker}:</span>
+                      )}
+                      <span>“{panel.speech}”</span>
+                    </p>
+                  )}
+                  {panel.reply && (
+                    <p className="text-[#4c3454]">
+                      {panel.replySpeaker && (
+                        <span className="font-black text-[#3b5e96] mr-1">{panel.replySpeaker}:</span>
+                      )}
+                      <span>“{panel.reply}”</span>
+                    </p>
+                  )}
                 </div>
               )}
             </div>

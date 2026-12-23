@@ -895,6 +895,62 @@ export function renderTerrainLayer(
           ctx.beginPath();
           ctx.roundRect(sx + 8 + h2 * 16, sy + 10 + h1 * 18, 7, 4.5, 2);
           ctx.fill();
+        } else if ((b === 9 || b === 10) && h1 < 0.44 && W.DK[i] === 0) {
+          // Honeycomb Hills & Wildflower Terraces: golden amber flecks & honey wildflowers
+          ctx.fillStyle = h2 > 0.62 ? '#ffca3a' : h2 > 0.3 ? '#ff8f4a' : '#fff0a6';
+          ctx.beginPath();
+          ctx.arc(sx + 8 + h2 * 24, sy + 8 + h1 * 24, b === 10 ? 2.6 : 2.1, 0, Math.PI * 2);
+          ctx.fill();
+        } else if ((b === 11 || b === 12) && h1 < 0.38 && W.DK[i] === 0) {
+          // Tidepool Lagoon & Coral Shallows: tidal shimmer & coral shell flecks
+          ctx.strokeStyle = b === 11 ? 'rgba(130, 245, 238, 0.55)' : 'rgba(255, 160, 185, 0.5)';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(sx + 10 + h2 * 20, sy + 10 + h1 * 20, 4.5 + h2 * 2, 0, Math.PI * 1.3);
+          ctx.stroke();
+        } else if ((b === 13 || b === 14) && h1 < 0.32 && W.DK[i] === 0) {
+          // Hot Spring Terraces & Cinder Cradle: turquoise mineral pools or glowing embers
+          const tw = 0.5 + 0.5 * Math.sin(t * 2.5 + h2 * 9);
+          ctx.fillStyle = b === 13 ? `rgba(74, 224, 230, ${0.42 + tw * 0.25})` : `rgba(255, 118, 56, ${0.38 + tw * 0.32})`;
+          ctx.beginPath();
+          ctx.ellipse(sx + 10 + h2 * 20, sy + 10 + h1 * 20, b === 13 ? 7 : 3.2, b === 13 ? 4.5 : 2.2, h2, 0, Math.PI * 2);
+          ctx.fill();
+        } else if ((b === 15 || b === 16) && h1 < 0.38 && W.DK[i] === 0) {
+          // Lily Marsh & Mirror Fens: lily pads & jade mirror ripples
+          ctx.fillStyle = 'rgba(54, 178, 114, 0.62)';
+          ctx.beginPath();
+          ctx.arc(sx + 12 + h2 * 18, sy + 12 + h1 * 18, 4.2, 0.2, Math.PI * 1.85);
+          ctx.fill();
+          if (h2 > 0.6) {
+            ctx.fillStyle = '#ffa8cc';
+            ctx.beginPath();
+            ctx.arc(sx + 13 + h2 * 18, sy + 11 + h1 * 18, 1.8, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        } else if (b === 17 && h1 < 0.42 && W.DK[i] === 0) {
+          // Crystal Ice Caves: prismatic cyan-violet glints
+          const tw = 0.35 + 0.55 * Math.sin(t * 3.4 + h2 * 12);
+          ctx.globalAlpha = Math.max(0.15, tw);
+          ctx.fillStyle = h2 > 0.5 ? '#75ebff' : '#c799ff';
+          ctx.beginPath();
+          ctx.arc(sx + 6 + h2 * 26, sy + 6 + h1 * 26, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+        } else if ((b === 18 || b === 19) && h1 < 0.4 && W.DK[i] === 0) {
+          // Bellwood Floor & Chime Canopy: dappled emerald moss & sunlit leaf flecks
+          ctx.fillStyle = h2 > 0.5 ? 'rgba(130, 224, 148, 0.28)' : 'rgba(255, 232, 138, 0.26)';
+          ctx.beginPath();
+          ctx.ellipse(sx + 10 + h2 * 20, sy + 10 + h1 * 20, 8, 5, h1 * 2, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (b === 20 && h1 < 0.36 && W.DK[i] === 0) {
+          // Dawn Spire: radiant golden-ivory shimmer
+          const tw = 0.4 + 0.45 * Math.sin(t * 2.2 + h2 * 8);
+          ctx.globalAlpha = tw;
+          ctx.fillStyle = h2 > 0.5 ? '#ffe680' : '#fff7e0';
+          ctx.beginPath();
+          ctx.arc(sx + 8 + h2 * 24, sy + 8 + h1 * 24, 2.1, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = 1;
         }
       }
 

@@ -267,6 +267,7 @@ export interface World3DSyncState {
     phase: 'spark' | 'closeup' | 'ribbons' | 'spin' | 'wings' | 'pose';
     progress: number;
   };
+  merfolkUnlocked?: boolean;
   merfolkTransform?: {
     phase: 'bubbles' | 'closeup' | 'currents' | 'spin' | 'tail' | 'pose';
     progress: number;
@@ -452,12 +453,25 @@ function sampleSurfaceMacroTileH(ix: number, iz: number, B: Uint8Array): number 
   if (b === 0) return -0.82;
   if (b === 1) return -0.19;
   if (b === 2) return 0.19;
-  if (b === 3) return 0.50;
-  if (b === 4) return 0.32;
-  if (b === 5) return 0.62;
-  if (b === 6) return 0.88;
-  if (b === 7) return 1.04;
-  return 2.48; // b === 8 Mountain massif
+  if (b === 3) return 0.50; // Meadow
+  if (b === 4) return 0.32; // Whisper Woods
+  if (b === 5) return 0.62; // Blossom Grove
+  if (b === 6) return 0.88; // Sunlit Dunes
+  if (b === 7) return 1.04; // Frostpeak Tundra
+  if (b === 8) return 2.48; // Pebble Peaks massif
+  if (b === 9) return 0.84; // Honeycomb Hills
+  if (b === 10) return 0.68; // Wildflower Terraces
+  if (b === 11) return 0.14; // Tidepool Lagoon
+  if (b === 12) return 0.22; // Coral Shallows
+  if (b === 13) return 0.72; // Hot Spring Terraces
+  if (b === 14) return 1.38; // Cinder Cradle
+  if (b === 15) return 0.24; // Lily Marsh
+  if (b === 16) return 0.20; // Mirror Fens
+  if (b === 17) return 1.12; // Crystal Ice Caves
+  if (b === 18) return 0.48; // Bellwood Floor
+  if (b === 19) return 1.06; // Chime Canopy
+  if (b === 20) return 1.28; // Dawn Spire
+  return 0.50;
 }
 
 function sampleSurfaceFilteredMacro(tx: number, tz: number, B: Uint8Array): number {
@@ -591,137 +605,144 @@ function computeExactRawSurfaceTerrainH(tx: number, tz: number, B: Uint8Array): 
   const isl = WORLD_ANCHORS.islands;
   const tws = WORLD_ANCHORS.towns;
 
-  // 1. Lantern Isle Central Heart Valley
+  // 1. Lantern Isle Central Heart Valley (scaled for 600x600)
   const dCenterValley = Math.hypot(tx - isl.lanternIsle.tx, tz - isl.lanternIsle.ty);
-  const centerValleyMask = 1 - smoothstep01(10.0, 25.0, dCenterValley);
+  const centerValleyMask = 1 - smoothstep01(16.0, 34.0, dCenterValley);
   h = h * (1 - centerValleyMask * 0.72) + 0.39 * (centerValleyMask * 0.72);
 
   // 2. Rolling Meadow & Blossom Hills
   const rollingHills =
-    (fbm(tx * 0.042, tz * 0.042, 41) - 0.42) * 1.15 +
-    Math.sin(tx * 0.13 + tz * 0.085) * Math.cos(tz * 0.12 - tx * 0.075) * 0.22;
+    (fbm(tx * 0.036, tz * 0.036, 41) - 0.42) * 1.28 +
+    Math.sin(tx * 0.11 + tz * 0.075) * Math.cos(tz * 0.10 - tx * 0.068) * 0.24;
   if (b === 3 || b === 5) {
-    h += Math.max(-0.15, rollingHills * 1.05) * (1 - centerValleyMask * 0.84);
+    h += Math.max(-0.15, rollingHills * 1.08) * (1 - centerValleyMask * 0.84);
   }
 
-  // 3. Honeycomb Hills: iconic rolling golden clover hills & hilltop mill ridge
+  // 3. Honeycomb Hills & Wildflower Terraces: sweeping golden clover hills & terraced amphitheaters
   const dHoney = Math.hypot(tx - isl.honeycombHills.tx, tz - isl.honeycombHills.ty);
-  if (dHoney < 26) {
-    const honeyMask = 1 - smoothstep01(13.5, 25.0, dHoney);
+  if (dHoney < 52 || b === 9 || b === 10) {
+    const honeyMask = dHoney < 52 ? 1 - smoothstep01(24.0, 50.0, dHoney) : 0.45;
     const hillUndul =
-      0.86 +
-      0.66 * (Math.sin(tx * 0.17) * Math.cos(tz * 0.15) * 0.5 + 0.5) +
-      0.52 * vn(tx * 0.11, tz * 0.11, 42);
-    h += honeyMask * hillUndul;
+      0.72 +
+      0.78 * (Math.sin(tx * 0.11) * Math.cos(tz * 0.10) * 0.5 + 0.5) +
+      0.56 * vn(tx * 0.08, tz * 0.08, 42);
+    const terraceStep = b === 10 ? Math.sin(hillUndul * Math.PI * 2.2) * 0.12 : 0;
+    h += honeyMask * (hillUndul + terraceStep);
   }
 
   // 4. Whisper Woods & Mossgate Sheltered Valley
   if (b === 4) {
     const dMoss = Math.hypot(tx - tws.mossgate.tx, tz - tws.mossgate.ty);
-    const mossHollow = 1 - smoothstep01(7.5, 21.0, dMoss);
-    const forestHollow = (fbm(tx * 0.055, tz * 0.055, 43) - 0.55) * 0.48;
+    const mossHollow = 1 - smoothstep01(10.0, 28.0, dMoss);
+    const forestHollow = (fbm(tx * 0.048, tz * 0.048, 43) - 0.55) * 0.54;
     h = h * 0.68 + 0.27 * 0.32 + forestHollow - mossHollow * 0.14;
   }
 
-  // 5. Mirror Fens Wetland Valley
+  // 5. Mirror Fens & Lily Marsh Wetland Valley
   const dFens = Math.hypot(tx - isl.mirrorFens.tx, tz - isl.mirrorFens.ty);
-  if (dFens < 23) {
-    const fenBasin = 1 - smoothstep01(4.8, 13.0, dFens);
-    const fenBank = smoothstep01(9.5, 14.2, dFens) * (1 - smoothstep01(14.2, 20.5, dFens));
-    h = h * (1 - fenBasin * 0.78) + 0.22 * (fenBasin * 0.78) + fenBank * 0.42;
+  if (dFens < 48 || b === 15 || b === 16) {
+    const fenBasin = dFens < 48 ? 1 - smoothstep01(10.0, 29.0, dFens) : 0.55;
+    const fenBank = dFens < 48 ? smoothstep01(20.0, 31.0, dFens) * (1 - smoothstep01(31.0, 44.0, dFens)) : 0;
+    h = h * (1 - fenBasin * 0.78) + 0.21 * (fenBasin * 0.78) + fenBank * 0.52;
   }
 
   // 6. Sunlit Dunes Slot Canyons & Terraced Sandstone Mesas
-  if (b === 6 && tz < isl.cinderCradle.ty - 32) {
+  if (b === 6 && tz < isl.cinderCradle.ty - 64) {
     const ox = tws.oasisRest.tx;
     const oz = tws.oasisRest.ty;
-    const canyonWiggle = (vn(tx * 0.085, tz * 0.085, 44) - 0.5) * 4.5;
-    const dCan1 = distToSegment(tx, tz, ox - 16, oz - 16, ox + 22, oz + 20) + canyonWiggle;
-    const dCan2 = distToSegment(tx, tz, ox, oz, ox + 24, oz - 14) + canyonWiggle * 0.75;
+    const canyonWiggle = (vn(tx * 0.072, tz * 0.072, 44) - 0.5) * 5.6;
+    const dCan1 = distToSegment(tx, tz, ox - 26, oz - 24, ox + 32, oz + 28) + canyonWiggle;
+    const dCan2 = distToSegment(tx, tz, ox, oz, ox + 34, oz - 22) + canyonWiggle * 0.75;
     const dCan = Math.min(dCan1, dCan2);
     const dOasis = Math.hypot(tx - ox, tz - oz);
-    const oasisBasin = 1 - smoothstep01(3.2, 8.6, dOasis);
+    const oasisBasin = 1 - smoothstep01(4.2, 12.0, dOasis);
 
-    if (dCan < 3.6 || oasisBasin > 0.35) {
-      const gorgeFactor = Math.max(1 - smoothstep01(1.4, 3.8, dCan), oasisBasin);
+    if (dCan < 4.4 || oasisBasin > 0.35) {
+      const gorgeFactor = Math.max(1 - smoothstep01(1.8, 4.8, dCan), oasisBasin);
       h = h * (1 - gorgeFactor * 0.85) + 0.28 * (gorgeFactor * 0.85);
     } else {
-      const mesaRise = smoothstep01(2.6, 7.6, dCan) * (1 - oasisBasin);
-      const rawMesa = h + mesaRise * (1.08 + 1.24 * fbm(tx * 0.085, tz * 0.085, 45));
+      const mesaRise = smoothstep01(3.2, 9.8, dCan) * (1 - oasisBasin);
+      const rawMesa = h + mesaRise * (1.18 + 1.38 * fbm(tx * 0.072, tz * 0.072, 45));
       h = rawMesa + Math.sin(rawMesa * Math.PI * 2.1) * 0.16;
     }
   }
 
   // 7. Pebble Peaks & Northern Frostholm Alpine Mountain Massif
   if (b === 8 || b === 7) {
-    const ridgeA = 1 - Math.abs(Math.sin(tx * 0.18 + Math.cos(tz * 0.15) * 1.45));
-    const ridgeB = 1 - Math.abs(Math.cos(tz * 0.22 - Math.sin(tx * 0.14) * 1.25));
+    const ridgeA = 1 - Math.abs(Math.sin(tx * 0.15 + Math.cos(tz * 0.13) * 1.45));
+    const ridgeB = 1 - Math.abs(Math.cos(tz * 0.19 - Math.sin(tx * 0.12) * 1.25));
     const alpineCrest = ridgeA * 0.62 + ridgeB * 0.38;
-    const detailPeak = fbm(tx * 0.085, tz * 0.085, 46);
+    const detailPeak = fbm(tx * 0.075, tz * 0.075, 46);
     if (b === 8) {
-      h += alpineCrest * 2.15 + detailPeak * 1.2;
+      h += alpineCrest * 2.25 + detailPeak * 1.28;
     } else {
-      h += alpineCrest * 0.82 + (detailPeak - 0.35) * 0.8;
+      h += alpineCrest * 0.88 + (detailPeak - 0.35) * 0.84;
     }
   }
 
-  // 8. Cinder Cradle Volcanic Peak & Geothermal Caldera
+  // 8. Cinder Cradle Volcanic Peak & Geothermal Hot Spring Terraces
   const dCinder = Math.hypot(tx - isl.cinderCradle.tx, tz - isl.cinderCradle.ty);
-  if (dCinder < 24) {
-    const dCrater = Math.hypot(tx - isl.cinderCradle.tx, tz - (isl.cinderCradle.ty - 7.5));
-    const cone = (1 - smoothstep01(3.0, 14.5, dCrater)) * 3.65;
-    const calderaBowl = (1 - smoothstep01(1.0, 3.8, dCrater)) * 2.35;
-    const southSlope = smoothstep01(isl.cinderCradle.ty - 5, isl.cinderCradle.ty + 6, tz) * 0.82;
-    h += Math.max(0, cone - calderaBowl - southSlope);
+  if (dCinder < 48) {
+    const dCrater = Math.hypot(tx - isl.cinderCradle.tx, tz - (isl.cinderCradle.ty - 14.0));
+    const cone = (1 - smoothstep01(5.2, 29.0, dCrater)) * 3.85;
+    const calderaBowl = (1 - smoothstep01(1.8, 7.2, dCrater)) * 2.45;
+    const southSlope = smoothstep01(isl.cinderCradle.ty - 10, isl.cinderCradle.ty + 14, tz) * 0.88;
+    let volc = Math.max(0, cone - calderaBowl - southSlope);
+    if (b === 13) {
+      // Stepped travertine hot spring shelves
+      volc = Math.floor(volc * 2.2) / 2.2 + Math.sin(volc * Math.PI * 2.2) * 0.08;
+    }
+    h += volc;
   }
 
-  // 9. Aurora Reach Glacial Massif
+  // 9. Aurora Reach Glacial Massif & Crystal Ice Caves
   const dAurora = Math.hypot(tx - isl.auroraReach.tx, tz - isl.auroraReach.ty);
-  if (dAurora < 24) {
-    const dPeakAu = Math.hypot(tx - isl.auroraReach.tx, tz - (isl.auroraReach.ty - 6));
-    const glacierRidge = 1 - Math.abs(Math.sin(tx * 0.24 - tz * 0.2));
-    h += (1 - smoothstep01(2.6, 15.5, dPeakAu)) * (1.95 + glacierRidge * 1.35);
+  if (dAurora < 50) {
+    const dPeakAu = Math.hypot(tx - isl.auroraReach.tx, tz - (isl.auroraReach.ty - 11));
+    const glacierRidge = 1 - Math.abs(Math.sin(tx * 0.17 - tz * 0.15));
+    const crystalStep = b === 17 ? 0.55 + glacierRidge * 0.85 : 0;
+    h += (1 - smoothstep01(5.0, 32.0, dPeakAu)) * (2.05 + glacierRidge * 1.45) + crystalStep * (1 - smoothstep01(18.0, 46.0, dAurora));
   }
 
   // 10. Chime Canopy Twin Wooded Valley Ridges
   const dChime = Math.hypot(tx - isl.chimeCanopy.tx, tz - isl.chimeCanopy.ty);
-  if (dChime < 22) {
+  if (dChime < 48) {
     const dxBell = Math.abs(tx - isl.chimeCanopy.tx);
-    const sideRidge = smoothstep01(3.0, 9.5, dxBell) * (1 - smoothstep01(9.5, 17.5, dxBell));
-    h += sideRidge * 1.38;
+    const sideRidge = smoothstep01(6.5, 19.0, dxBell) * (1 - smoothstep01(20.0, 37.0, dxBell));
+    h += sideRidge * 1.56 + (b === 19 ? 0.36 : 0);
   }
 
   // 11. Dawn Spire Eastern Mountain Peak
   const dDawn = Math.hypot(tx - isl.dawnSpire.tx, tz - isl.dawnSpire.ty);
-  if (dDawn < 22) {
-    const islandMask = 1 - smoothstep01(12.5, 20.5, dDawn);
+  if (dDawn < 46) {
+    const islandMask = 1 - smoothstep01(26.0, 43.0, dDawn);
     const eastAscent =
-      smoothstep01(isl.dawnSpire.tx - 16, isl.dawnSpire.tx + 2, tx) *
-      (1 - smoothstep01(isl.dawnSpire.tx + 4, isl.dawnSpire.tx + 14, tx) * 0.55);
-    const summitCrown = 1 - smoothstep01(2.2, 10.5, dDawn);
-    h += islandMask * (eastAscent * 2.35 + summitCrown * 1.25);
+      smoothstep01(isl.dawnSpire.tx - 32, isl.dawnSpire.tx + 4, tx) *
+      (1 - smoothstep01(isl.dawnSpire.tx + 8, isl.dawnSpire.tx + 28, tx) * 0.52);
+    const summitCrown = 1 - smoothstep01(4.5, 22.0, dDawn);
+    h += islandMask * (eastAscent * 2.55 + summitCrown * 1.38);
   }
 
-  // 12. Tidepool Atoll Gentle Knoll
+  // 12. Tidepool Atoll & Coral Shallows Gentle Coastal Knolls
   const dAtoll = Math.hypot(tx - isl.tidepoolAtoll.tx, tz - isl.tidepoolAtoll.ty);
-  if (dAtoll < 16) {
-    h += (1 - smoothstep01(3.0, 14.0, dAtoll)) * 0.52;
+  if (dAtoll < 44) {
+    h += (1 - smoothstep01(6.0, 34.0, dAtoll)) * (b === 11 ? 0.18 : 0.62);
   }
 
   // 13. Expanded Outer Islands: Sapphire Bluff, Maple Mist Isle, Starfall Shoals
   const dSapphire = Math.hypot(tx - isl.sapphireBluff.tx, tz - isl.sapphireBluff.ty);
-  if (dSapphire < 21) {
-    const bluffMask = 1 - smoothstep01(9.0, 18.5, dSapphire);
-    const cliffStep = Math.sin(bluffMask * Math.PI * 1.4) * 0.45;
-    h += bluffMask * 1.45 + cliffStep * 0.42;
+  if (dSapphire < 44) {
+    const bluffMask = 1 - smoothstep01(18.0, 39.0, dSapphire);
+    const cliffStep = Math.sin(bluffMask * Math.PI * 1.6) * 0.52;
+    h += bluffMask * 1.62 + cliffStep * 0.45;
   }
   const dMaple = Math.hypot(tx - isl.mapleMist.tx, tz - isl.mapleMist.ty);
-  if (dMaple < 20) {
-    h += (1 - smoothstep01(4.0, 16.5, dMaple)) * 0.96;
+  if (dMaple < 42) {
+    h += (1 - smoothstep01(8.0, 35.0, dMaple)) * 1.12;
   }
   const dStarfall = Math.hypot(tx - isl.starfallShoals.tx, tz - isl.starfallShoals.ty);
-  if (dStarfall < 21) {
-    h += (1 - smoothstep01(3.5, 17.5, dStarfall)) * 1.55;
+  if (dStarfall < 44) {
+    h += (1 - smoothstep01(7.0, 36.0, dStarfall)) * 1.72;
   }
 
   const microUndul =
@@ -983,6 +1004,12 @@ export class WorldRenderer3D {
   private chunkTileBiome = new Float32Array(64 * 64);
   private chunkTileRoad = new Float32Array(64 * 64);
   private bgColor = new THREE.Color('#66b5ea');
+  private biomeFogCol = new THREE.Color('#9ad5f8');
+  private biomeZenithCol = new THREE.Color('#3b90d9');
+  private biomeSunCol = new THREE.Color('#fff5d8');
+  private biomeRimCol = new THREE.Color('#d6f2ff');
+  private biomeFogDensitySmooth = 0.0023;
+  private lastBiomeAtmosTime = -1;
   private fog: THREE.FogExp2;
   private sunLight: THREE.DirectionalLight;
   private rimLight: THREE.DirectionalLight;
@@ -3452,7 +3479,20 @@ export class WorldRenderer3D {
     enrichVibrantColor(out, 0.25, -0.042);
     const nVar = (hash(x, z, 19) - 0.5) * 0.08;
     out.offsetHSL(0, 0, nVar);
-    const biomeCode = b === 2 ? 2 : b === 6 ? 5 : b === 7 ? 6 : b === 8 ? 7 : b === 4 ? 4 : 3;
+    const biomeCode =
+      b === 2 ? 2
+      : b === 4 ? 4
+      : b === 6 ? 5
+      : b === 7 ? 6
+      : b === 8 ? 7
+      : b === 9 || b === 10 ? 8
+      : b === 11 || b === 12 ? 9
+      : b === 13 || b === 14 ? 10
+      : b === 15 || b === 16 ? 11
+      : b === 17 ? 12
+      : b === 18 || b === 19 ? 13
+      : b === 20 ? 14
+      : 3;
     return { biomeCode, roadW: 0 };
   }
 
@@ -3476,7 +3516,7 @@ export class WorldRenderer3D {
         const tw = W.TW[idx];
         const g = b >= 2 ? 255 : b === 1 ? 128 : 0;
         const bByte = tw === 2 ? 255 : tw === 1 ? 140 : 0;
-        const aByte = Math.max(0, Math.min(255, Math.round((b / 8) * 255)));
+        const aByte = Math.max(0, Math.min(255, Math.round((b / 20) * 255)));
         const p4 = idx * 4;
         data[p4] = r;
         data[p4 + 1] = g;
@@ -4019,6 +4059,133 @@ export class WorldRenderer3D {
                   this.pushInstance('rocks', wx + 0.04, gy + 0.34, wz - 0.02, 0.36, 0.26, 0.36, h2 * 0.3, h1 * 3, 0, '#9291a8');
                 }
               }
+            } else if (b === 9 || b === 10) {
+              // Honeycomb Hills & Wildflower Terraces: golden amber clover carpet, marigold blooms & stacked honeycomb hives
+              if (nearFocusForGrass && h3 < 0.72) {
+                const gx = wx + (h1 - 0.5) * 0.72;
+                const gz = wz + (h2 - 0.5) * 0.72;
+                const ggy = localSlope < 0.14 ? gy : getTerrainHeight3D(gx, gz, 'surface', W.B, W.SB, W.iceMap);
+                const gs = (0.9 + h4 * 0.5) * 1.32;
+                this.pushInstance('grassBlades', gx, ggy - 0.02, gz, gs, gs * 1.05, gs, 0, h4 * 6.28, 0, h2 > 0.45 ? '#b9cc4f' : '#e0b848');
+              }
+              if (!dk && h1 < (b === 10 ? 0.17 : 0.12)) {
+                const fx = wx + (h2 - 0.5) * 0.52;
+                const fz = wz + (h4 - 0.5) * 0.52;
+                const fgy = localSlope < 0.14 ? gy : getTerrainHeight3D(fx, fz, 'surface', W.B, W.SB, W.iceMap);
+                const fs = (0.72 + h3 * 0.42) * 1.24;
+                const fCol = h2 > 0.66 ? '#ffca3a' : h2 > 0.33 ? '#ff8b4a' : '#fff0a6';
+                this.pushInstance('flowers', fx, fgy + 0.02, fz, fs, fs, fs, 0, h4 * 6.28, 0, fCol);
+              } else if (!dk && b === 9 && h4 > 0.945) {
+                // Golden honeycomb hive pillar with glowing nectar crown
+                this.pushInstance('boxes', wx, gy + 0.24, wz, 0.52, 0.48, 0.52, 0, h1 * 1.2, 0, '#e8a229');
+                this.pushInstance('boxes', wx, gy + 0.62, wz, 0.38, 0.32, 0.38, 0, h1 * 1.2 + 0.52, 0, '#f5c042');
+                this.pushInstance('glowSpheres', wx, gy + 0.88, wz, 0.24, 0.20, 0.24, 0, 0, 0, '#ffe88a');
+              }
+            } else if (b === 11 || b === 12) {
+              // Tidepool Lagoon & Coral Shallows: sea-oats, pink/peach/teal coral fans & tidepool stones
+              if (!dk && h3 < 0.28) {
+                const gx = wx + (h1 - 0.5) * 0.65;
+                const gz = wz + (h2 - 0.5) * 0.65;
+                const ggy = getTerrainHeight3D(gx, gz, 'surface', W.B, W.SB, W.iceMap);
+                this.pushInstance('grassBlades', gx, ggy - 0.02, gz, 1.15, 1.32, 1.15, 0, h4 * 6.28, 0, '#5ac4a8');
+              }
+              if (!dk && h1 < 0.095) {
+                const cCol = h2 > 0.66 ? '#ff7ea8' : h2 > 0.33 ? '#ff9d70' : '#3fd9cc';
+                this.pushInstance('cones', wx, gy, wz, 0.22, 0.52 + h4 * 0.28, 0.22, 0.24, h2 * 5, -0.18, cCol);
+                this.pushInstance('cones', wx + 0.14, gy, wz + 0.10, 0.18, 0.38, 0.18, -0.25, h1 * 4, 0.22, cCol);
+              } else if (!dk && h4 > 0.90) {
+                this.pushInstance('rocks', wx, gy + 0.04, wz, 0.50, 0.16, 0.44, 0, h2 * 4, 0, b === 11 ? '#57a8a4' : '#d9c9ba');
+              }
+            } else if (b === 13 || b === 14) {
+              // Hot Spring Terraces & Cinder Cradle: basalt spires, ember crystals & turquoise mineral discs
+              if (!dk && b === 13 && h1 < 0.085) {
+                this.pushInstance('lilyPads', wx, gy + 0.03, wz, 1.45 + h2 * 0.6, 0.6, 1.45 + h2 * 0.6, 0, h4 * 6, 0, '#3fd1d6');
+                this.pushInstance('glowSpheres', wx + 0.16, gy + 0.14, wz - 0.12, 0.20, 0.20, 0.20, 0, 0, 0, '#e8fbff');
+              }
+              if (!dk && h4 > 0.895) {
+                this.pushInstance('cones', wx, gy, wz, 0.30, 0.86 + h2 * 0.52, 0.30, 0.12, h1 * 4, -0.08, b === 14 ? '#362e3d' : '#584c5c');
+                if (h2 > 0.42) {
+                  this.pushInstance('glowSpheres', wx + 0.14, gy + 0.22, wz + 0.12, 0.22, 0.26, 0.22, 0, 0, 0, '#ff6d38');
+                }
+              } else if (!dk && b === 14 && h1 < 0.09) {
+                this.pushInstance('rocks', wx, gy + 0.08, wz, 0.56, 0.32, 0.48, h2 * 0.3, h1 * 4, 0, '#3a303e');
+                if (h3 > 0.55) {
+                  this.pushInstance('glowSpheres', wx, gy + 0.18, wz, 0.24, 0.12, 0.24, 0, 0, 0, '#ff9447');
+                }
+              }
+            } else if (b === 15 || b === 16) {
+              // Lily Marsh & Mirror Fens: tall emerald reeds, giant lily pads, lotus blooms & firefly orbs
+              if (nearFocusForGrass && h3 < 0.64) {
+                const gx = wx + (h1 - 0.5) * 0.72;
+                const gz = wz + (h2 - 0.5) * 0.72;
+                const ggy = localSlope < 0.14 ? gy : getTerrainHeight3D(gx, gz, 'surface', W.B, W.SB, W.iceMap);
+                const gs = (0.95 + h4 * 0.5) * 1.40;
+                this.pushInstance('grassBlades', gx, ggy - 0.02, gz, gs * 0.9, gs * 1.28, gs * 0.9, 0, h1 * 6.28, 0, b === 16 ? '#398f88' : '#35a66c');
+              }
+              if (!dk && h1 < 0.085) {
+                this.pushInstance('lilyPads', wx, gy + 0.03, wz, 1.15 + h4 * 0.4, 0.8, 1.15 + h4 * 0.4, 0, h2 * 6.28, 0, '#2ea86a');
+                if (h2 > 0.45) {
+                  this.pushInstance('flowers', wx + 0.06, gy + 0.07, wz - 0.04, 0.72, 0.72, 0.72, 0, h3 * 6, 0, '#ffa8cc');
+                }
+              } else if (!dk && h4 > 0.92) {
+                // Marsh firefly lantern orb
+                this.pushInstance('glowSpheres', wx, gy + 0.62 + h2 * 0.35, wz, 0.16, 0.16, 0.16, 0, 0, 0, '#d8ff8a');
+              } else if (!dk && h2 > 0.94) {
+                // Cattail reed stalk
+                this.pushInstance('trunks', wx, gy + 0.25, wz, 0.16, 0.85, 0.16, 0.05, h1 * 4, 0, '#6e472c');
+                this.pushInstance('toadstoolCaps', wx, gy + 0.68, wz, 0.24, 0.32, 0.24, 0, 0, 0, '#59331f');
+              }
+            } else if (b === 17) {
+              // Crystal Ice Caves: prismatic cyan/violet crystal spires & snow-frosted rocks
+              if (!dk && h3 < 0.22) {
+                const gx = wx + (h1 - 0.5) * 0.62;
+                const gz = wz + (h2 - 0.5) * 0.62;
+                const ggy = getTerrainHeight3D(gx, gz, 'surface', W.B, W.SB, W.iceMap);
+                this.pushInstance('grassBlades', gx, ggy - 0.02, gz, 1.0, 1.08, 1.0, 0, h4 * 6.28, 0, '#a6ecff');
+              }
+              if (!dk && h1 < 0.13) {
+                const crCol = h2 > 0.5 ? '#66e8ff' : '#c08eff';
+                this.pushInstance('cones', wx, gy, wz, 0.34, 1.18 + h4 * 0.68, 0.34, 0.16, h3 * 5, -0.14, crCol);
+                this.pushInstance('cones', wx + 0.22, gy, wz + 0.12, 0.24, 0.72 + h2 * 0.35, 0.24, -0.24, h1 * 4, 0.22, '#9cf5ff');
+                this.pushInstance('glowSpheres', wx, gy + 0.18, wz, 0.28, 0.20, 0.28, 0, 0, 0, crCol);
+              } else if (!dk && h4 > 0.90) {
+                this.pushInstance('rocks', wx, gy + 0.14, wz, 0.64, 0.42, 0.56, h1 * 0.3, h2 * 4, 0, '#96a8c9');
+              }
+            } else if (b === 18 || b === 19) {
+              // Bellwood Floor & Chime Canopy: cathedral emerald ferns, mossy logs & hanging chime bell posts
+              if (nearFocusForGrass && h3 < 0.68) {
+                const gx = wx + (h1 - 0.5) * 0.72;
+                const gz = wz + (h2 - 0.5) * 0.72;
+                const ggy = localSlope < 0.14 ? gy : getTerrainHeight3D(gx, gz, 'surface', W.B, W.SB, W.iceMap);
+                const gs = (1.0 + h4 * 0.55) * 1.36;
+                this.pushInstance('grassBlades', gx, ggy - 0.02, gz, gs * 1.1, gs * 1.18, gs * 1.1, 0, h1 * 6.28, 0, b === 19 ? '#62bd6b' : '#2d8f5e');
+              }
+              if (!dk && h4 < 0.055) {
+                // Hanging golden chime bell post
+                this.pushInstance('trunks', wx, gy + 0.42, wz, 0.18, 1.25, 0.18, 0, h2 * 3, 0, '#6e4c32');
+                this.pushInstance('glowSpheres', wx + 0.18, gy + 0.92, wz, 0.20, 0.26, 0.20, 0, 0, 0, '#ffe278');
+              } else if (!dk && h1 > 0.92) {
+                this.pushInstance('trunks', wx, gy + 0.14, wz, 0.78, 1.05, 0.78, Math.PI / 2, h2 * 3.14, 0, '#5a3a29');
+                this.pushInstance('canopies', wx + 0.12, gy + 0.22, wz, 0.36, 0.20, 0.32, 0, h1, 0, '#4bb872');
+              }
+            } else if (b === 20) {
+              // Dawn Spire: gilded ivory-marble sanctuary pillars & radiant golden blossom carpets
+              if (nearFocusForGrass && h3 < 0.52) {
+                const gx = wx + (h1 - 0.5) * 0.68;
+                const gz = wz + (h2 - 0.5) * 0.68;
+                const ggy = localSlope < 0.14 ? gy : getTerrainHeight3D(gx, gz, 'surface', W.B, W.SB, W.iceMap);
+                this.pushInstance('grassBlades', gx, ggy - 0.02, gz, 1.08, 1.14, 1.08, 0, h4 * 6.28, 0, h2 > 0.5 ? '#c7d96c' : '#e8cb68');
+              }
+              if (!dk && h1 < 0.085) {
+                const fx = wx + (h2 - 0.5) * 0.45;
+                const fz = wz + (h4 - 0.5) * 0.45;
+                const fgy = localSlope < 0.14 ? gy : getTerrainHeight3D(fx, fz, 'surface', W.B, W.SB, W.iceMap);
+                this.pushInstance('flowers', fx, fgy + 0.02, fz, 0.92, 0.92, 0.92, 0, h4 * 6.28, 0, h3 > 0.5 ? '#ffe680' : '#ffb8d4');
+              } else if (!dk && h4 > 0.955) {
+                // Sunlit ivory sanctuary pillar with golden finial
+                this.pushInstance('trunks', wx, gy + 0.52, wz, 0.34, 1.48, 0.34, 0, 0, 0, '#f2ead9');
+                this.pushInstance('glowSpheres', wx, gy + 1.32, wz, 0.24, 0.24, 0.24, 0, 0, 0, '#ffd859');
+              }
             }
           }
 
@@ -4037,7 +4204,19 @@ export class WorldRenderer3D {
             }
               const archStyle: TownArchStyle =
               nearTown?.arch ??
-              (b === 2 ? 'coastal' : b === 6 ? 'desert' : b === 7 || b === 8 ? 'nordic' : b === 5 ? 'blossom' : 'meadow');
+              (b === 2 || b === 11 || b === 12
+                ? 'coastal'
+                : b === 6
+                ? 'desert'
+                : b === 7 || b === 8 || b === 17
+                ? 'nordic'
+                : b === 5 || b === 20
+                ? 'blossom'
+                : b === 9 || b === 10
+                ? 'apiary'
+                : b === 13 || b === 14
+                ? 'volcanic'
+                : 'meadow');
             const pool = this.cottagePoolsByStyle[archStyle];
             const sIdx = cottageStyleIdx[archStyle];
             if (sIdx < pool.groups.length) {
@@ -4337,7 +4516,12 @@ export class WorldRenderer3D {
           if (b < 3 || W.TW[idx] !== 0) continue;
           const dk = W.DK[idx];
           const h1 = hash(x, z, 671);
-          const isForestTile = dk === 2 || dk === 4 || dk === 7 || (b === 4 && h1 < 0.26) || ((b === 3 || b === 5 || b === 8) && h1 < 0.085);
+          const isForestTile =
+            dk === 2 ||
+            dk === 4 ||
+            dk === 7 ||
+            ((b === 4 || b === 18 || b === 19) && h1 < 0.26) ||
+            ((b === 3 || b === 5 || b === 8 || b === 9 || b === 10 || b === 15 || b === 16 || b === 17 || b === 20) && h1 < 0.085);
           if (!isForestTile) continue;
           const wx = x + 0.5;
           const wz = z + 0.5;
@@ -4345,8 +4529,16 @@ export class WorldRenderer3D {
           const h2 = hash(x, z, 672);
           const sMul = 1.65 + h2 * 0.75;
           const treeCol =
-            dk === 4 || (b === 5 && h1 < 0.14)
+            dk === 4 || ((b === 5 || b === 20) && h1 < 0.14)
               ? wt.blossomShades[0]
+              : b === 9 || b === 10
+              ? '#c9a838'
+              : b === 15 || b === 16
+              ? '#2e7d6c'
+              : b === 17
+              ? '#78b8d6'
+              : b === 18 || b === 19
+              ? '#2f8254'
               : dk === 7 || b === 8
               ? wt.pineTiers[0].c
               : wt.oakShades[0];
@@ -5025,25 +5217,98 @@ export class WorldRenderer3D {
         _col2.lerp(_col4.set('#1d204a'), nightFactor * 0.82);
       }
 
-      this.shaderUniforms.uSkyZenith.value.copy(_col);
-      this.shaderUniforms.uSkyHorizon.value.copy(_col2);
+      // Dynamic per-biome atmosphere tinting (smoothly damped so entering every biome feels distinct!)
+      const pBx = Math.max(0, Math.min(N - 1, Math.floor(focusX)));
+      const pBz = Math.max(0, Math.min(N - 1, Math.floor(focusZ)));
+      const playerBiome = W.B[pBz * N + pBx];
+      const atmosDt = Math.min(0.08, Math.max(0.008, this.lastBiomeAtmosTime >= 0 ? t - this.lastBiomeAtmosTime : 0.016));
+      this.lastBiomeAtmosTime = t;
+      const isStorm = W.weatherId === 'drizzle' || W.weatherId === 'snowy';
+      const atmosSoften = (1 - nightFactor * 0.65) * (isStorm ? 0.55 : 1.0);
+
+      let targetFogDensity = isStorm ? 0.0052 : 0.0023;
+      if (playerBiome === 9 || playerBiome === 10) {
+        // Honeycomb Hills & Wildflower Terraces: warm golden-amber sunlit haze
+        _col.lerp(_col3.set('#5a98d6'), 0.28 * atmosSoften);
+        _col2.lerp(_col4.set('#ffe4a3'), 0.36 * atmosSoften);
+        targetFogDensity = isStorm ? 0.0052 : 0.0025;
+      } else if (playerBiome === 11 || playerBiome === 12) {
+        // Tidepool Lagoon & Coral Shallows: bright tropical aqua horizon
+        _col.lerp(_col3.set('#1f8ec7'), 0.35 * atmosSoften);
+        _col2.lerp(_col4.set('#9cf2ef'), 0.38 * atmosSoften);
+        targetFogDensity = isStorm ? 0.0048 : 0.0019;
+      } else if (playerBiome === 13 || playerBiome === 14) {
+        // Hot Spring Terraces & Cinder Cradle: dramatic warm ember dusk haze
+        _col.lerp(_col3.set('#6e3a59'), 0.42 * atmosSoften);
+        _col2.lerp(_col4.set('#ff9b6e'), 0.46 * atmosSoften);
+        targetFogDensity = isStorm ? 0.0058 : 0.0036;
+      } else if (playerBiome === 15 || playerBiome === 16) {
+        // Lily Marsh & Mirror Fens: misty jade-teal twilight reflection haze
+        _col.lerp(_col3.set('#2c6e73'), 0.38 * atmosSoften);
+        _col2.lerp(_col4.set('#a8e0cc'), 0.42 * atmosSoften);
+        targetFogDensity = isStorm ? 0.0058 : 0.0039;
+      } else if (playerBiome === 17) {
+        // Crystal Ice Caves: crisp aurora-cyan frost light
+        _col.lerp(_col3.set('#1f4e8c'), 0.40 * atmosSoften);
+        _col2.lerp(_col4.set('#bdf2ff'), 0.46 * atmosSoften);
+        targetFogDensity = isStorm ? 0.0054 : 0.0029;
+      } else if (playerBiome === 18 || playerBiome === 19) {
+        // Bellwood Floor & Chime Canopy: lush cathedral moss-emerald mist
+        _col.lerp(_col3.set('#2c6e5c'), 0.32 * atmosSoften);
+        _col2.lerp(_col4.set('#b8ebba'), 0.30 * atmosSoften);
+        targetFogDensity = isStorm ? 0.0055 : 0.0031;
+      } else if (playerBiome === 20) {
+        // Dawn Spire: radiant golden-rose sunrise altitude
+        _col.lerp(_col3.set('#5e66b8'), 0.32 * atmosSoften);
+        _col2.lerp(_col4.set('#ffd4a8'), 0.44 * atmosSoften);
+        targetFogDensity = isStorm ? 0.0046 : 0.0018;
+      } else if (playerBiome === 6) {
+        // Sunlit Dunes: warm golden desert dust haze
+        _col.lerp(_col3.set('#4c8ac7'), 0.20 * atmosSoften);
+        _col2.lerp(_col4.set('#f5d59c'), 0.34 * atmosSoften);
+        targetFogDensity = isStorm ? 0.0052 : 0.0028;
+      } else if (playerBiome === 7 || playerBiome === 8) {
+        // Frostpeak Tundra & Pebble Peaks: crisp high-alpine clarity
+        _col.lerp(_col3.set('#3f78b8'), 0.28 * atmosSoften);
+        _col2.lerp(_col4.set('#d2ecff'), 0.34 * atmosSoften);
+        targetFogDensity = isStorm ? 0.0054 : 0.0021;
+      }
+
+      const dampRate = t < 0.2 ? 60 : 1.45;
+      const alpha = 1 - Math.exp(-dampRate * atmosDt);
+      this.biomeZenithCol.lerp(_col, alpha);
+      this.biomeFogCol.lerp(_col2, alpha);
+      this.biomeFogDensitySmooth = THREE.MathUtils.damp(this.biomeFogDensitySmooth, targetFogDensity, dampRate, atmosDt);
+
+      this.shaderUniforms.uSkyZenith.value.copy(this.biomeZenithCol);
+      this.shaderUniforms.uSkyHorizon.value.copy(this.biomeFogCol);
       this.shaderUniforms.uSkyBottom.value.set(wt.surfaceBackdrop[0]);
 
-      this.bgColor.copy(_col2);
-      this.fog.color.copy(_col2);
-      const isStorm = W.weatherId === 'drizzle' || W.weatherId === 'snowy';
-      this.fog.density = isStorm ? 0.0052 : 0.0023;
+      this.bgColor.copy(this.biomeFogCol);
+      this.fog.color.copy(this.biomeFogCol);
+      this.fog.density = this.biomeFogDensitySmooth;
       this.renderer.toneMappingExposure = THREE.MathUtils.lerp(1.10, 1.04, nightFactor);
       this.scene.environmentIntensity = THREE.MathUtils.lerp(0.62, 0.42, nightFactor);
 
-      // Sun, Rim & Hemisphere light balance (sculpted AAA sunlit contrast)
-      this.sunLight.color.set('#fff5d8');
-      if (sunsetFactor > 0.01) this.sunLight.color.lerp(_col3.set('#ff9c54'), sunsetFactor * 0.72);
-      if (nightFactor > 0.01) this.sunLight.color.lerp(_col3.set('#a5c0ff'), nightFactor * 0.76);
-      this.shaderUniforms.uSunColor.value.copy(this.sunLight.color);
+      // Sun, Rim & Hemisphere light balance (sculpted AAA sunlit contrast + biome warmth)
+      _col3.set('#fff5d8');
+      if (playerBiome === 9 || playerBiome === 10 || playerBiome === 20) _col3.lerp(_col4.set('#ffe49e'), 0.45 * atmosSoften);
+      else if (playerBiome === 13 || playerBiome === 14) _col3.lerp(_col4.set('#ffad7a'), 0.50 * atmosSoften);
+      else if (playerBiome === 15 || playerBiome === 16) _col3.lerp(_col4.set('#d6ffeb'), 0.35 * atmosSoften);
+      else if (playerBiome === 17) _col3.lerp(_col4.set('#c4f0ff'), 0.48 * atmosSoften);
+      if (sunsetFactor > 0.01) _col3.lerp(_col4.set('#ff9c54'), sunsetFactor * 0.72);
+      if (nightFactor > 0.01) _col3.lerp(_col4.set('#a5c0ff'), nightFactor * 0.76);
+      this.biomeSunCol.lerp(_col3, alpha);
+      this.sunLight.color.copy(this.biomeSunCol);
+      this.shaderUniforms.uSunColor.value.copy(this.biomeSunCol);
       this.sunLight.intensity = THREE.MathUtils.lerp(1.86, 0.88, nightFactor);
 
-      this.rimLight.color.set(sunsetFactor > 0.25 ? '#ffc794' : nightFactor > 0.4 ? '#9ab4ff' : '#d6f2ff');
+      _col3.set(sunsetFactor > 0.25 ? '#ffc794' : nightFactor > 0.4 ? '#9ab4ff' : '#d6f2ff');
+      if (playerBiome === 17) _col3.lerp(_col4.set('#c29eff'), 0.45 * atmosSoften);
+      else if (playerBiome === 13 || playerBiome === 14) _col3.lerp(_col4.set('#ff946b'), 0.45 * atmosSoften);
+      else if (playerBiome === 20) _col3.lerp(_col4.set('#ffe09e'), 0.40 * atmosSoften);
+      this.biomeRimCol.lerp(_col3, alpha);
+      this.rimLight.color.copy(this.biomeRimCol);
       this.rimLight.intensity = THREE.MathUtils.lerp(0.46, 0.36, nightFactor);
 
       this.hemiLight.color.set('#ffffff');
@@ -6431,7 +6696,10 @@ export class WorldRenderer3D {
     const dreamOpacity = W.activeSpellTimers.dreamwalkTimer > 0 ? 0.68 + Math.sin(t * 7) * 0.12 : 1.0;
 
     const wt = W.winxTransform && !W.isTitleMode && !isHouse ? W.winxTransform : null;
-    const mt = !wt && W.merfolkTransform && !W.isTitleMode && !isHouse ? W.merfolkTransform : null;
+    const mt =
+      !wt && W.merfolkTransform && W.merfolkUnlocked !== false && !W.isTitleMode && !isHouse
+        ? W.merfolkTransform
+        : null;
     const activeTransform = Boolean(wt || mt);
     const isFirstPerson = !W.isTitleMode && camPresetActive === 'first_person' && !activeTransform;
     const fishingActive = Boolean(W.fishing?.active && !W.isTitleMode && !isHouse && !activeTransform);
@@ -6687,6 +6955,7 @@ export class WorldRenderer3D {
             wingRevealScale: wtEval ? wtEval.parts.wings : undefined,
             wingPartReveals: wtEval ? wtEval.parts : undefined,
             forceShowMerfolk: mtEval ? showMerfolkForTx : undefined,
+            merfolkUnlocked: Boolean(W.merfolkUnlocked),
             merfolkRevealScale: mtEval ? mtEval.parts.tail : undefined,
             merfolkPartReveals: mtEval ? mtEval.parts : undefined,
             merfolkStudioPreview: mtEval ? showMerfolkForTx : undefined,

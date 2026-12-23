@@ -309,7 +309,7 @@ export function applyTerrainShader(
   mat: THREE.MeshStandardMaterial,
   uniforms: SharedWorldShaderUniforms
 ): void {
-  mat.customProgramCacheKey = () => 'mochi_terrain_pbr_v10';
+  mat.customProgramCacheKey = () => 'mochi_terrain_pbr_v12';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = uniforms.uTime;
     shader.uniforms.uLayer = uniforms.uLayer;
@@ -471,6 +471,7 @@ export function applyTerrainShader(
         // Domain-warped multi-octave noises (skips expensive triplanar rock & micro noise on flat meadow pixels / mobile fast path)
         float nBroad = mochiNoise2(wp * 0.19);
         vec2 wpWarp = wp;
+        vec2 warp = vec2(0.0);
         float nMed = nBroad;
         float nFine = 0.5;
         float nMicro = 0.5;
@@ -479,7 +480,7 @@ export function applyTerrainShader(
           nFine = nMed;
           nMicro = nMed;
         } else {
-          vec2 warp = vec2(mochiNoise2(wp * 0.42), mochiNoise2(wp * 0.42 + vec2(9.4, -4.1))) - 0.5;
+          warp = vec2(mochiNoise2(wp * 0.42), mochiNoise2(wp * 0.42 + vec2(9.4, -4.1))) - 0.5;
           wpWarp = wp + warp * 0.65;
           nMed = mochiFbm2(wpWarp * 0.95);
           nFine = mochiNoise2(wp * 6.4);
@@ -516,7 +517,14 @@ export function applyTerrainShader(
           );
           float lushMask = smoothstep(2.55, 3.0, biomeCode) * (1.0 - smoothstep(4.2, 4.75, biomeCode));
           float snowMask = smoothstep(5.55, 6.0, biomeCode) * (1.0 - smoothstep(6.35, 6.85, biomeCode));
-          float mtnMask = smoothstep(6.5, 7.0, biomeCode);
+          float mtnMask = smoothstep(6.5, 7.0, biomeCode) * (1.0 - smoothstep(7.35, 7.85, biomeCode));
+          float honeyMask = smoothstep(7.55, 8.0, biomeCode) * (1.0 - smoothstep(8.35, 8.85, biomeCode));
+          float tideMask = smoothstep(8.55, 9.0, biomeCode) * (1.0 - smoothstep(9.35, 9.85, biomeCode));
+          float cinderMaskS = smoothstep(9.55, 10.0, biomeCode) * (1.0 - smoothstep(10.35, 10.85, biomeCode));
+          float fenMask = smoothstep(10.55, 11.0, biomeCode) * (1.0 - smoothstep(11.35, 11.85, biomeCode));
+          float iceCaveMask = smoothstep(11.55, 12.0, biomeCode) * (1.0 - smoothstep(12.35, 12.85, biomeCode));
+          float chimeMask = smoothstep(12.55, 13.0, biomeCode) * (1.0 - smoothstep(13.35, 13.85, biomeCode));
+          float dawnMask = smoothstep(13.55, 14.0, biomeCode);
 
           // 1. Chamfered Ashlar Cobblestone Streets & Sandy Verge Borders
           if (roadEdgeMask > 0.04) {
@@ -604,10 +612,76 @@ export function applyTerrainShader(
               diffuseColor.rgb = mix(diffuseColor.rgb * vec3(0.86, 0.93, 1.0), diffuseColor.rgb * 1.07, driftWave * 0.55) * mix(vec3(1.0), snowTint, snowMask * 0.75);
               diffuseColor.rgb += vec3(0.68, 0.88, 1.05) * glint * snowMask * 1.25;
             }
+            // 4b. Honeycomb Hills & Wildflower Terraces: golden amber clover sweeps & soft hex honeycomb glow
+            if (honeyMask > 0.04) {
+              vec2 hUv = wp * 1.15;
+              vec2 hCell = fract(hUv) - 0.5;
+              float hexGlow = smoothstep(0.46, 0.22, max(abs(hCell.x) * 0.866 + abs(hCell.y) * 0.5, abs(hCell.y)));
+              float honeyPatch = smoothstep(0.32, 0.82, nMed);
+              vec3 amberCol = mix(vec3(0.95, 0.72, 0.22), vec3(1.0, 0.88, 0.42), nBroad);
+              diffuseColor.rgb = mix(diffuseColor.rgb, amberCol, honeyMask * (0.20 + honeyPatch * 0.22));
+              diffuseColor.rgb += vec3(0.14, 0.09, 0.01) * hexGlow * honeyMask * honeyPatch * detailFade;
+            }
+
+            // 4c. Tidepool Lagoon & Coral Shallows: wet turquoise tidal shimmer & pink coral sand
+            if (tideMask > 0.04) {
+              float poolRipple = sin(wp.x * 3.8 + uTime * 1.1 + sin(wp.y * 3.1 - uTime * 0.8)) * 0.5 + 0.5;
+              float wetBand = smoothstep(0.35, 0.72, nMed);
+              vec3 coralTint = mix(vec3(0.24, 0.78, 0.76), vec3(1.0, 0.62, 0.72), smoothstep(0.48, 0.82, nBroad));
+              diffuseColor.rgb = mix(diffuseColor.rgb, coralTint, tideMask * (0.18 + wetBand * 0.20));
+              diffuseColor.rgb += vec3(0.10, 0.24, 0.28) * pow(max(poolRipple, 0.0001), 3.0) * tideMask * wetBand;
+            }
+
+            // 4d. Hot Spring Terraces & Cinder Cradle: stepped travertine rims, dark basalt & glowing ember fissures
+            if (cinderMaskS > 0.04) {
+              float travBand = 0.78 + 0.22 * sin(elev * 15.0 + triRock * 4.4);
+              float lavaCrack = pow(clamp(1.0 - abs(nMed - 0.50) * 7.2, 0.0001, 1.0), 2.8);
+              float emberPulse = 0.72 + 0.28 * sin(uTime * 2.4 + wp.x * 1.2 + wp.y);
+              float highPeak = smoothstep(1.05, 2.0, elev);
+              vec3 ashBasalt = mix(vec3(0.28, 0.16, 0.20), vec3(0.56, 0.30, 0.24), triRock) * travBand;
+              vec3 travSpring = vec3(0.92, 0.64, 0.42) * travBand;
+              diffuseColor.rgb = mix(diffuseColor.rgb, mix(travSpring, ashBasalt, highPeak), cinderMaskS * 0.46);
+              diffuseColor.rgb += vec3(1.0, 0.42, 0.16) * lavaCrack * cinderMaskS * (0.35 + highPeak * 0.75) * emberPulse;
+            }
+
+            // 4e. Lily Marsh & Mirror Fens: glossy mirror-wet moss & jade twilight ripples
+            if (fenMask > 0.04) {
+              float mirrorRip = sin(wp.x * 2.6 - uTime * 0.9 + cos(wp.y * 2.4 + uTime * 0.7)) * 0.5 + 0.5;
+              float wetFen = smoothstep(0.32, 0.75, 1.0 - nMed);
+              vec3 jadeCol = mix(vec3(0.20, 0.52, 0.46), vec3(0.42, 0.74, 0.58), nBroad);
+              diffuseColor.rgb = mix(diffuseColor.rgb, jadeCol, fenMask * 0.32);
+              diffuseColor.rgb += vec3(0.10, 0.24, 0.22) * pow(max(mirrorRip, 0.0001), 2.4) * fenMask * wetFen;
+            }
+
+            // 4f. Crystal Ice Caves: prismatic cyan-violet frost veins & crystal sparkle glints
+            if (iceCaveMask > 0.04) {
+              float vein = pow(clamp(1.0 - abs(triRock - 0.5) * 5.6, 0.0001, 1.0), 2.6);
+              float glintC = pow(max(mochiHash21(floor(wp * 14.0)), 0.0001), 12.0) * detailFade;
+              vec3 frostPrism = mix(vec3(0.54, 0.88, 1.0), vec3(0.76, 0.62, 1.0), nBroad);
+              diffuseColor.rgb = mix(diffuseColor.rgb, frostPrism, iceCaveMask * 0.30);
+              diffuseColor.rgb += mix(vec3(0.24, 0.68, 0.96), vec3(0.68, 0.46, 0.96), nMed) * vein * iceCaveMask * 0.42;
+              diffuseColor.rgb += vec3(0.72, 0.92, 1.05) * glintC * iceCaveMask * 1.15;
+            }
+
+            // 4g. Bellwood Floor & Chime Canopy: dappled emerald moss & warm golden sunlit leaf litter
+            if (chimeMask > 0.04) {
+              float sunDapple = smoothstep(0.48, 0.84, mochiNoise2(wp * 0.95 + vec2(uTime * 0.04, -uTime * 0.03)));
+              vec3 bellMoss = mix(vec3(0.32, 0.54, 0.36), vec3(0.66, 0.84, 0.42), nBroad);
+              diffuseColor.rgb = mix(diffuseColor.rgb, bellMoss, chimeMask * 0.28);
+              diffuseColor.rgb += vec3(0.14, 0.16, 0.05) * sunDapple * chimeMask * 0.55;
+            }
+
+            // 4h. Dawn Spire: warm ivory-gold pilgrimage marble veins & radiant sunrise grass
+            if (dawnMask > 0.04) {
+              float marbleVein = pow(clamp(1.0 - abs(triRock - 0.52) * 5.8, 0.0001, 1.0), 2.5);
+              vec3 ivoryGold = mix(vec3(0.98, 0.88, 0.56), vec3(1.0, 0.96, 0.82), nBroad);
+              diffuseColor.rgb = mix(diffuseColor.rgb, ivoryGold, dawnMask * 0.28);
+              diffuseColor.rgb += vec3(0.26, 0.20, 0.06) * marbleVein * dawnMask * 0.52;
+            }
           }
 
           // 5. Triplanar Alpine Granite Cliff Strata, Crevice AO & High-Peak Snow Caps
-          float nonDesert = 1.0 - desertMask;
+          float nonDesert = clamp(1.0 - desertMask - cinderMaskS * 0.65 - dawnMask * 0.55, 0.0, 1.0);
           float rockMix = clamp(
             smoothstep(0.08, 0.32, slope) * smoothstep(0.30, 0.85, elev) * nonDesert +
             mtnMask * (0.20 + smoothstep(0.06, 0.25, slope) * 0.45),

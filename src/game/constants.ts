@@ -937,6 +937,8 @@ export function resolveWingForm(look: {
   return resolveMerfolkForm(look);
 }
 
+export const MERFOLK_UNLOCK_CHAPTER = 6;
+
 export type MerfolkForm = 'female' | 'male';
 
 export interface MerfolkTailStyleOption {
