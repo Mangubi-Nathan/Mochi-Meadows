@@ -12,6 +12,11 @@ import {
   resolveOutfitParts,
   resolveHairColor,
   resolveHairStyleId,
+  resolveHairVolumeScale,
+  resolveHairFitGender,
+  resolveHairTexture,
+  getHairGradientDef,
+  resolveHairOmbrePos,
   resolveEyewearId,
   isHumanSpecies,
   isMaleHumanSpecies,
@@ -21,6 +26,13 @@ import {
   resolveWingForm,
   resolveMerfolkForm,
 } from './constants';
+import {
+  HairRig3D,
+  applyHairTexturePreset,
+  createHairRig3D,
+  resetHairRigBones,
+  updateHairRigPhysics,
+} from './hairRig3D';
 import {
   TransformHairDescriptor,
   buildTransformationHair,
@@ -42,6 +54,7 @@ import {
   CoatFinishKind,
   CompanionTexKind,
   FabricKind,
+  HairTextureKind,
   disposeAllMochiTextures,
   getCompanionTexture,
   getFabricMaps,
@@ -124,6 +137,7 @@ export interface MochiActorOptions {
     wings?: number;
   };
   forceShowMerfolk?: boolean; // force merfolk tail/outfit preview (Wardrobe / Creator)
+  useMerfolkTail?: boolean; // activate merfolk tail & surface dolphin-swim pose in Glowdeep canals
   merfolkUnlocked?: boolean; // true once Chapter 6 unlocks merfolk form & underwater breathing
   merfolkRevealScale?: number; // 0..1.25 scale override during dive transformation
   merfolkPartReveals?: {
@@ -215,7 +229,12 @@ const _outCol1 = new THREE.Color();
 const _outCol2 = new THREE.Color();
 const _outCol3 = new THREE.Color();
 const _hairCol = new THREE.Color();
+const _hairMidCol = new THREE.Color();
 const _hairTipCol = new THREE.Color();
+const _hairGradRootCol = new THREE.Color();
+const _hairGradMidCol = new THREE.Color();
+const _hairGradTipCol = new THREE.Color();
+const _hairBraidCol = new THREE.Color();
 const _hairAccCol = new THREE.Color();
 const _eyewearCol = new THREE.Color();
 const _jewelryCol = new THREE.Color();
@@ -337,9 +356,41 @@ function applyOutfitToonPBRShader(mat: THREE.Material, rimStrength = 0.24): void
  * shifted primary dielectric sheen + secondary hair-tinted warm bounce lobe,
  * deep root-to-tip ambient occlusion & sunlit translucent rim scatter.
  */
-function applyHairStrandShader(mat: THREE.Material): void {
-  mat.customProgramCacheKey = () => 'mochi_ue5_hair_kk_v1';
+interface HairShaderUniforms {
+  uGradMode: { value: number };
+  uOmbreStyle: { value: number };
+  uOmbrePos: { value: number };
+  uGradRoot: { value: THREE.Color };
+  uGradMid: { value: THREE.Color };
+  uGradTip: { value: THREE.Color };
+}
+
+function createHairShaderUniforms(): HairShaderUniforms {
+  return {
+    uGradMode: { value: 0 },
+    uOmbreStyle: { value: 0 },
+    uOmbrePos: { value: 0.52 },
+    uGradRoot: { value: new THREE.Color(0x6e473b) },
+    uGradMid: { value: new THREE.Color(0xb86d52) },
+    uGradTip: { value: new THREE.Color(0xf4d06f) },
+  };
+}
+
+function applyHairStrandShader(
+  mat: THREE.Material,
+  hairUniforms: HairShaderUniforms,
+  shadeMul = 1.0
+): void {
+  const shadeKey = Math.round(shadeMul * 100);
+  mat.customProgramCacheKey = () => `mochi_ue5_hair_kk_v6_${shadeKey}`;
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uGradMode = hairUniforms.uGradMode;
+    shader.uniforms.uOmbreStyle = hairUniforms.uOmbreStyle;
+    shader.uniforms.uOmbrePos = hairUniforms.uOmbrePos;
+    shader.uniforms.uGradRoot = hairUniforms.uGradRoot;
+    shader.uniforms.uGradMid = hairUniforms.uGradMid;
+    shader.uniforms.uGradTip = hairUniforms.uGradTip;
+    shader.uniforms.uShadeMul = { value: shadeMul };
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -351,9 +402,13 @@ function applyHairStrandShader(mat: THREE.Material): void {
         vMochiHairLocal = transformed;
         vMochiHairUv = uv;
         vMochiHairWorldN = normalize( mat3( modelMatrix ) * objectNormal );
-        vMochiHairKeyDirV = normalize( ( viewMatrix * vec4( 0.44, 0.76, 0.48, 0.0 ) ).xyz );
-        vMochiHairRimDirV = normalize( ( viewMatrix * vec4( -0.38, 0.55, -0.74, 0.0 ) ).xyz );
-        vec3 _hairFlowObj = vec3( 0.0, -1.0, 0.0 ) - objectNormal * dot( vec3( 0.0, -1.0, 0.0 ), objectNormal );
+        vMochiHairKeyDirV = normalize( ( viewMatrix * vec4( 0.42, 0.78, 0.46, 0.0 ) ).xyz );
+        vMochiHairRimDirV = normalize( ( viewMatrix * vec4( -0.36, 0.52, -0.76, 0.0 ) ).xyz );
+        vec3 _downObj = vec3( 0.0, -1.0, 0.0 );
+        vec3 _radialObj = transformed - vec3( 0.0, 0.44, 0.0 );
+        float _crownMix = smoothstep( 0.24, 0.48, transformed.y );
+        vec3 _flowRef = normalize( mix( _downObj, _radialObj, _crownMix * 0.42 ) );
+        vec3 _hairFlowObj = _flowRef - objectNormal * dot( _flowRef, objectNormal );
         if ( length( _hairFlowObj ) < 0.001 ) _hairFlowObj = vec3( 0.0, 0.0, -1.0 );
         _hairFlowObj = normalize( _hairFlowObj );
         vMochiHairTanV = normalize( ( modelViewMatrix * vec4( _hairFlowObj, 0.0 ) ).xyz );`
@@ -361,7 +416,64 @@ function applyHairStrandShader(mat: THREE.Material): void {
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        '#include <common>\nvarying vec3 vMochiHairLocal;\nvarying vec3 vMochiHairTanV;\nvarying vec3 vMochiHairWorldN;\nvarying vec3 vMochiHairKeyDirV;\nvarying vec3 vMochiHairRimDirV;\nvarying vec2 vMochiHairUv;'
+        `#include <common>
+        uniform float uGradMode;
+        uniform float uOmbreStyle;
+        uniform float uOmbrePos;
+        uniform float uShadeMul;
+        uniform vec3 uGradRoot;
+        uniform vec3 uGradMid;
+        uniform vec3 uGradTip;
+        varying vec3 vMochiHairLocal;
+        varying vec3 vMochiHairTanV;
+        varying vec3 vMochiHairWorldN;
+        varying vec3 vMochiHairKeyDirV;
+        varying vec3 vMochiHairRimDirV;
+        varying vec2 vMochiHairUv;`
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        if ( uGradMode > 0.5 && uOmbreStyle > 0.5 ) {
+          float hCrownY = smoothstep( 0.36, -0.34, vMochiHairLocal.y );
+          float hLong = clamp( hCrownY * 0.58 + vMochiHairUv.y * 0.42, 0.0, 1.0 );
+          float hStrandJit = sin( vMochiHairUv.x * 25.13 ) * 0.045;
+          float hT = clamp( hLong + hStrandJit, 0.0, 1.0 );
+          float hPos = clamp( uOmbrePos, 0.18, 0.82 );
+          float hStop = 0.0;
+          float hMask = 0.0;
+          if ( uOmbreStyle < 1.5 ) {
+            hStop = smoothstep( max( 0.02, hPos - 0.34 ), min( 0.99, hPos + 0.34 ), hT );
+            hMask = 1.0;
+          } else if ( uOmbreStyle < 2.5 ) {
+            hStop = smoothstep( max( 0.04, hPos - 0.08 ), min( 0.99, hPos + 0.10 ), hT );
+            hMask = 1.0;
+          } else if ( uOmbreStyle < 3.5 ) {
+            float hRootCut = hPos * 0.55;
+            hStop = smoothstep( max( 0.02, hRootCut - 0.08 ), min( 0.98, hRootCut + 0.42 ), hT );
+            hMask = 1.0;
+          } else if ( uOmbreStyle < 4.5 ) {
+            float hRibbonWave = sin( vMochiHairUv.x * 18.85 + vMochiHairLocal.x * 12.0 ) * 0.5 + 0.5;
+            float hRibbon = smoothstep( 0.28, 0.72, hRibbonWave );
+            float hLengthMask = smoothstep( max( 0.02, hPos - 0.36 ), min( 0.98, hPos + 0.28 ), hT );
+            hStop = clamp( hLengthMask * ( 0.45 + 0.55 * hRibbon ), 0.0, 1.0 );
+            hMask = clamp( 0.28 + 0.72 * max( hLengthMask * 0.86, hRibbon * hT ), 0.0, 1.0 );
+          } else if ( uOmbreStyle < 5.5 ) {
+            float hUnder = clamp( smoothstep( 0.18, -0.24, vMochiHairLocal.y ) * 0.72 + smoothstep( -0.02, -0.28, vMochiHairLocal.z ) * 0.28, 0.0, 1.0 );
+            hStop = smoothstep( max( 0.04, hPos - 0.30 ), min( 0.98, hPos + 0.26 ), hUnder );
+            hMask = 1.0;
+          } else {
+            float hDist = abs( hT - hPos );
+            float hBand = smoothstep( 0.26, 0.04, hDist );
+            float hEndGlow = smoothstep( 0.78, 1.0, hT ) * 0.42;
+            hStop = clamp( hBand * 0.84 + hEndGlow, 0.0, 1.0 );
+            hMask = 1.0;
+          }
+          vec3 hGrad = hStop < 0.5
+            ? mix( uGradRoot, uGradMid, smoothstep( 0.0, 0.5, hStop ) )
+            : mix( uGradMid, uGradTip, smoothstep( 0.5, 1.0, hStop ) );
+          diffuseColor.rgb = mix( diffuseColor.rgb, hGrad * uShadeMul, hMask );
+        }`
       )
       .replace(
         '#include <lights_fragment_end>',
@@ -372,46 +484,49 @@ function applyHairStrandShader(mat: THREE.Material): void {
           vec3 hWN = normalize( vMochiHairWorldN );
           float hNoV = saturate( dot( hN, hV ) );
           float hLum = dot( reflectedLight.directDiffuse, vec3( 0.299, 0.587, 0.114 ) );
-          float hLitGate = smoothstep( 0.02, 0.28, hLum );
+          float hLitGate = smoothstep( 0.03, 0.30, hLum );
           float hUp = clamp( hWN.y * 0.5 + 0.5, 0.0, 1.0 );
 
           // Orthogonalized hair strand tangent in view space
           vec3 hT = normalize( vMochiHairTanV - hN * dot( vMochiHairTanV, hN ) + vec3( 1e-4, 0.0, 0.0 ) );
-          // Organic fiber-bundle tangent shift (multi-frequency strand glint break-up, no uniform stripes)
+          // Soft silky salon sheen breakup (no harsh moire striping!)
           float hStrandShift =
-            sin( vMochiHairUv.x * 50.265 + vMochiHairUv.y * 3.1 ) * 0.055 +
-            cos( vMochiHairUv.x * 113.09 - vMochiHairUv.y * 4.7 ) * 0.028;
+            sin( vMochiHairUv.x * 25.13 + vMochiHairUv.y * 1.8 ) * 0.032 +
+            cos( vMochiHairUv.x * 50.26 ) * 0.015;
 
-          // World-anchored key light half-vector in view space so angel-ring sheen glides as character turns
           vec3 hKeyDirV = normalize( vMochiHairKeyDirV );
           vec3 hRimDirV = normalize( vMochiHairRimDirV );
           vec3 hHalf1 = normalize( hKeyDirV + hV );
           vec3 hHalf2 = normalize( hRimDirV + hV );
 
-          // Dual-lobe Marschner/Kajiya-Kay specular (shifted cuticle primary + colored internal secondary)
-          vec3 hT1 = normalize( hT + hN * ( hStrandShift - 0.12 ) );
-          vec3 hT2 = normalize( hT + hN * ( hStrandShift + 0.22 ) );
+          // Clean dual-band Kajiya-Kay glossy angel-ring highlight
+          vec3 hT1 = normalize( hT + hN * ( hStrandShift - 0.14 ) );
+          vec3 hT2 = normalize( hT + hN * ( hStrandShift + 0.18 ) );
           float hDot1 = dot( hT1, hHalf1 );
           float hDot2 = dot( hT2, hHalf1 );
           float hSin1 = sqrt( max( 0.0, 1.0 - hDot1 * hDot1 ) );
           float hSin2 = sqrt( max( 0.0, 1.0 - hDot2 * hDot2 ) );
           float hPrimary = pow( hSin1, 56.0 ) * ( 0.45 + 0.55 * hLitGate );
-          float hSecondary = pow( hSin2, 18.0 ) * ( 0.35 + 0.65 * hLitGate );
+          float hSecondary = pow( hSin2, 18.0 ) * ( 0.32 + 0.68 * hLitGate );
+          float hHaloMask = smoothstep( 0.08, 0.28, hUp ) * smoothstep( 0.99, 0.76, hUp );
 
-          // Backlit crown/tip translucency scatter
-          float hBack = pow( saturate( 1.0 - hNoV ), 2.2 ) * ( 0.25 + 0.75 * saturate( dot( hN, hHalf2 ) * 0.5 + 0.5 ) );
-          float hRootAO = mix( 0.62, 1.06, clamp( smoothstep( -0.32, 0.30, vMochiHairLocal.y ) * 0.55 + hUp * 0.45, 0.0, 1.0 ) );
+          // Soft sculpted root-to-tip ambient occlusion
+          float hRootAO = mix( 0.76, 1.05, clamp( smoothstep( -0.32, 0.28, vMochiHairLocal.y ) * 0.52 + hUp * 0.48, 0.0, 1.0 ) );
+          vec3 hCoolShade = vec3( 0.92, 0.90, 0.99 );
+          float hShadowMix = ( 1.0 - hLitGate ) * 0.26;
 
-          vec3 hSpecPrimary = mix( diffuseColor.rgb * 1.15 + vec3( 0.48 ), vec3( 1.0, 0.98, 0.95 ), 0.65 );
-          vec3 hSpecSecondary = mix( diffuseColor.rgb * 1.65 + vec3( 0.06 ), vec3( 1.0, 0.88, 0.80 ), 0.32 );
-          vec3 hRimCol = mix( diffuseColor.rgb * 1.45, vec3( 1.0, 0.94, 0.90 ), 0.45 );
+          // Gentle sunlit rim glow separating volumetric locks softly
+          float hBack = pow( saturate( 1.0 - hNoV ), 2.6 ) * ( 0.28 + 0.72 * saturate( dot( hN, hHalf2 ) * 0.5 + 0.5 ) );
+          vec3 hSpecPrimary = mix( diffuseColor.rgb * 1.15 + vec3( 0.46 ), vec3( 1.0, 0.98, 0.95 ), 0.62 );
+          vec3 hSpecSecondary = mix( diffuseColor.rgb * 1.55 + vec3( 0.05 ), vec3( 1.0, 0.92, 0.85 ), 0.28 );
+          vec3 hRimCol = mix( diffuseColor.rgb * 1.42, vec3( 1.0, 0.96, 0.92 ), 0.42 );
 
           reflectedLight.directDiffuse *= mix( 0.86, 1.08, hLitGate );
-          reflectedLight.indirectDiffuse *= hRootAO;
-          reflectedLight.indirectDiffuse += hRimCol * hBack * 0.22;
-          reflectedLight.directSpecular += hSpecPrimary * hPrimary * 0.48;
-          reflectedLight.directSpecular += hSpecSecondary * hSecondary * 0.30;
-          reflectedLight.indirectSpecular += hRimCol * pow( saturate( 1.0 - hNoV ), 3.4 ) * 0.22;
+          reflectedLight.indirectDiffuse *= hRootAO * mix( vec3( 1.0 ), hCoolShade, hShadowMix );
+          reflectedLight.indirectDiffuse += hRimCol * ( hBack * 0.18 );
+          reflectedLight.directSpecular += hSpecPrimary * hPrimary * ( 0.40 + 0.24 * hHaloMask );
+          reflectedLight.directSpecular += hSpecSecondary * hSecondary * 0.28;
+          reflectedLight.indirectSpecular += hRimCol * pow( saturate( 1.0 - hNoV ), 3.2 ) * 0.14;
         }`
       );
   };
@@ -673,6 +788,11 @@ export interface MochiRig {
   hairMat: THREE.MeshPhysicalMaterial;
   hairShadeMat: THREE.MeshPhysicalMaterial;
   hairTipMat: THREE.MeshPhysicalMaterial;
+  hairCardMat: THREE.MeshPhysicalMaterial;
+  hairCardShadeMat: THREE.MeshPhysicalMaterial;
+  hairCardTipMat: THREE.MeshPhysicalMaterial;
+  hairBraidHLMat: THREE.MeshPhysicalMaterial;
+  hairShaderUniforms: HairShaderUniforms;
   hairAccMat: THREE.MeshStandardMaterial;
   eyewearMat: THREE.MeshStandardMaterial;
   eyewearTintMat: THREE.MeshPhysicalMaterial;
@@ -736,12 +856,15 @@ export interface MochiRig {
   hairBunL?: THREE.Group;
   hairBunR?: THREE.Group;
   hairCrest?: THREE.Group;
+  hairRig: HairRig3D;
+  lastHairTex: string;
   hairBackAmp: number;
   hairTailAmp: number;
   hairHasDomeHat: boolean;
   hairHasCapHat: boolean;
   baseHairCol: THREE.Color;
   baseHairTipCol: THREE.Color;
+  baseHairBraidCol: THREE.Color;
   baseHairAccCol: THREE.Color;
   lastTransformHairKey: string;
   baseHatVisible: boolean;
@@ -836,6 +959,10 @@ export function disposeMochiRig(rig: MochiRig): void {
     rig.hairMat,
     rig.hairShadeMat,
     rig.hairTipMat,
+    rig.hairCardMat,
+    rig.hairCardShadeMat,
+    rig.hairCardTipMat,
+    rig.hairBraidHLMat,
     rig.hairAccMat,
     rig.eyewearMat,
     rig.eyewearTintMat,
@@ -971,43 +1098,113 @@ export function createMochiRig(): MochiRig {
     color: 0x6e473b,
     map: hairMaps.map,
     bumpMap: hairMaps.bumpMap,
-    bumpScale: 0.0068,
+    bumpScale: 0.0046,
     roughnessMap: hairMaps.roughnessMap,
-    roughness: 0.34,
+    roughness: 0.30,
     metalness: 0.04,
-    clearcoat: 0.24,
-    clearcoatRoughness: 0.24,
-    sheen: 0.52,
-    sheenRoughness: 0.36,
+    clearcoat: 0.32,
+    clearcoatRoughness: 0.20,
+    sheen: 0.48,
+    sheenRoughness: 0.34,
     sheenColor: new THREE.Color(0xfff5fa),
   });
   const hairShadeMat = new THREE.MeshPhysicalMaterial({
-    color: 0x5f3c32,
+    color: 0x5c3930,
     map: hairMaps.map,
     bumpMap: hairMaps.bumpMap,
-    bumpScale: 0.0072,
+    bumpScale: 0.0048,
     roughnessMap: hairMaps.roughnessMap,
-    roughness: 0.36,
+    roughness: 0.35,
     metalness: 0.03,
-    clearcoat: 0.22,
-    clearcoatRoughness: 0.26,
-    sheen: 0.48,
+    clearcoat: 0.24,
+    clearcoatRoughness: 0.24,
+    sheen: 0.38,
     sheenRoughness: 0.38,
-    sheenColor: new THREE.Color(0xf8eef4),
+    sheenColor: new THREE.Color(0xf4eaf4),
   });
   const hairTipMat = new THREE.MeshPhysicalMaterial({
     color: 0xff8fb8,
     map: hairMaps.map,
     bumpMap: hairMaps.bumpMap,
-    bumpScale: 0.0062,
+    bumpScale: 0.0044,
     roughnessMap: hairMaps.roughnessMap,
-    roughness: 0.30,
+    roughness: 0.26,
     metalness: 0.05,
-    clearcoat: 0.28,
-    clearcoatRoughness: 0.22,
-    sheen: 0.58,
+    clearcoat: 0.36,
+    clearcoatRoughness: 0.18,
+    sheen: 0.54,
     sheenRoughness: 0.32,
     sheenColor: new THREE.Color(0xfff5fa),
+  });
+  // Alpha-cutout DoubleSide feathered strand-card materials (true wispy see-through hair tips!)
+  const hairCardMat = new THREE.MeshPhysicalMaterial({
+    color: 0x6e473b,
+    map: hairMaps.cardMap,
+    bumpMap: hairMaps.bumpMap,
+    bumpScale: 0.0042,
+    roughnessMap: hairMaps.roughnessMap,
+    alphaTest: 0.30,
+    transparent: false,
+    depthWrite: true,
+    side: THREE.DoubleSide,
+    roughness: 0.30,
+    metalness: 0.04,
+    clearcoat: 0.30,
+    clearcoatRoughness: 0.20,
+    sheen: 0.52,
+    sheenRoughness: 0.34,
+    sheenColor: new THREE.Color(0xfff5fa),
+  });
+  const hairCardShadeMat = new THREE.MeshPhysicalMaterial({
+    color: 0x5c3930,
+    map: hairMaps.cardMap,
+    bumpMap: hairMaps.bumpMap,
+    bumpScale: 0.0044,
+    roughnessMap: hairMaps.roughnessMap,
+    alphaTest: 0.28,
+    transparent: false,
+    depthWrite: true,
+    side: THREE.DoubleSide,
+    roughness: 0.34,
+    metalness: 0.03,
+    clearcoat: 0.22,
+    clearcoatRoughness: 0.24,
+    sheen: 0.42,
+    sheenRoughness: 0.38,
+    sheenColor: new THREE.Color(0xf4eaf4),
+  });
+  const hairCardTipMat = new THREE.MeshPhysicalMaterial({
+    color: 0xff8fb8,
+    map: hairMaps.cardMap,
+    bumpMap: hairMaps.bumpMap,
+    bumpScale: 0.0040,
+    roughnessMap: hairMaps.roughnessMap,
+    alphaTest: 0.27,
+    transparent: false,
+    depthWrite: true,
+    side: THREE.DoubleSide,
+    roughness: 0.26,
+    metalness: 0.05,
+    clearcoat: 0.34,
+    clearcoatRoughness: 0.18,
+    sheen: 0.56,
+    sheenRoughness: 0.32,
+    sheenColor: new THREE.Color(0xfff5fa),
+  });
+  const braidMaps = getHairSurfaceMaps('braided');
+  const hairBraidHLMat = new THREE.MeshPhysicalMaterial({
+    color: 0xf4d06f,
+    map: braidMaps.map,
+    bumpMap: braidMaps.bumpMap,
+    bumpScale: 0.0085,
+    roughnessMap: braidMaps.roughnessMap,
+    roughness: 0.36,
+    metalness: 0.08,
+    clearcoat: 0.24,
+    clearcoatRoughness: 0.26,
+    sheen: 0.44,
+    sheenRoughness: 0.36,
+    sheenColor: new THREE.Color(0xfff5d8),
   });
   const hairAccMat = new THREE.MeshStandardMaterial({
     color: 0xff7aa8,
@@ -1066,9 +1263,15 @@ export function createMochiRig(): MochiRig {
   applyOutfitToonPBRShader(hairAccMat, 0.24);
   applyOutfitToonPBRShader(eyewearMat, 0.28);
   applyOutfitToonPBRShader(jewelryMat, 0.32);
-  applyHairStrandShader(hairMat);
-  applyHairStrandShader(hairShadeMat);
-  applyHairStrandShader(hairTipMat);
+  const hairShaderUniforms = createHairShaderUniforms();
+  const braidSolidUniforms = createHairShaderUniforms();
+  applyHairStrandShader(hairMat, hairShaderUniforms, 1.0);
+  applyHairStrandShader(hairShadeMat, hairShaderUniforms, 0.8);
+  applyHairStrandShader(hairTipMat, hairShaderUniforms, 1.04);
+  applyHairStrandShader(hairCardMat, hairShaderUniforms, 1.0);
+  applyHairStrandShader(hairCardShadeMat, hairShaderUniforms, 0.8);
+  applyHairStrandShader(hairCardTipMat, hairShaderUniforms, 1.04);
+  applyHairStrandShader(hairBraidHLMat, braidSolidUniforms, 1.0);
 
   const shadowMat = new THREE.MeshBasicMaterial({
     map: getSoftShadowTexture(),
@@ -1457,6 +1660,8 @@ export function createMochiRig(): MochiRig {
   headGroup.add(earGroup);
 
   const hairGroup = new THREE.Group();
+  const hairRig = createHairRig3D();
+  hairGroup.add(hairRig.root);
   headGroup.add(hairGroup);
 
   const hairAccGroup = new THREE.Group();
@@ -1730,6 +1935,10 @@ export function createMochiRig(): MochiRig {
     hairMat,
     hairShadeMat,
     hairTipMat,
+    hairCardMat,
+    hairCardShadeMat,
+    hairCardTipMat,
+    hairBraidHLMat,
     hairAccMat,
     eyewearMat,
     jewelryMat,
@@ -1814,6 +2023,11 @@ export function createMochiRig(): MochiRig {
     hairMat,
     hairShadeMat,
     hairTipMat,
+    hairCardMat,
+    hairCardShadeMat,
+    hairCardTipMat,
+    hairBraidHLMat,
+    hairShaderUniforms,
     hairAccMat,
     eyewearMat,
     eyewearTintMat,
@@ -1876,12 +2090,15 @@ export function createMochiRig(): MochiRig {
     hairBunL: undefined,
     hairBunR: undefined,
     hairCrest: undefined,
+    hairRig,
+    lastHairTex: 'silky',
     hairBackAmp: 1,
     hairTailAmp: 1,
     hairHasDomeHat: false,
     hairHasCapHat: false,
     baseHairCol: new THREE.Color(0x6e473b),
     baseHairTipCol: new THREE.Color(0xff8fb8),
+    baseHairBraidCol: new THREE.Color(0xf4d06f),
     baseHairAccCol: new THREE.Color(0xff7aa8),
     lastTransformHairKey: '',
     baseHatVisible: true,
@@ -3329,8 +3546,19 @@ function rebuildHatParts(rig: MochiRig, hat: string, hairId = 'none'): void {
   enableCharacterShadowReceiving(rig.hatGroup);
 }
 
-function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'none'): void {
-  clearGroup(rig.hairGroup);
+function rebuildHairParts(
+  rig: MochiRig,
+  hairId: string,
+  sp: string,
+  hatKey = 'none',
+  isFemaleHair = isFemaleHumanSpecies(sp),
+  hairVolScale = 1.0,
+  hairTex: HairTextureKind = 'silky',
+  hairBraidHL = 'none'
+): void {
+  const hr = rig.hairRig;
+  resetHairRigBones(hr);
+  hr.activeTexture = hairTex;
   rig.hairTailL = undefined;
   rig.hairTailR = undefined;
   rig.hairTailBack = undefined;
@@ -3349,15 +3577,23 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
   const isSlime = sp === 'slime';
   const isFrog = sp === 'frog';
   const isHuman = isHumanSpecies(sp);
-  const isFemaleHuman = isFemaleHumanSpecies(sp);
-  const hSX = isHuman ? (isFemaleHuman ? 0.895 : 0.925) : 1.0;
+  const isFemaleSkull = isFemaleHumanSpecies(sp);
+  const volScale = Math.max(0.84, Math.min(1.32, hairVolScale));
+  const volDelta = volScale - 1.0;
+  const volW = 1.0 + volDelta * 0.42;
+  const volD = 1.0 + volDelta * 0.68;
+  const volLift = volDelta * 0.018;
+  const hSX = isHuman ? (isFemaleSkull ? 0.895 : 0.925) : 1.0;
   const hFZ = isHuman ? 0.915 : 1.0;
   const hBZ = isHuman ? 0.99 : 1.0;
   const bangS = isHuman ? 0.95 : 1.0;
-  const mat = rig.hairMat;
-  const shade = rig.hairShadeMat;
+
+  // Smooth volumetric sculpted 3D materials mounted on the articulated hair rig (zero jagged cutouts!)
+  const capMat = rig.hairMat;
+  const capShade = rig.hairShadeMat;
   const tipMat = rig.hairTipMat;
   const bandMat = rig.accentMat;
+
   const hasCapHat = Boolean(
     hatKey &&
       hatKey !== 'none' &&
@@ -3378,6 +3614,8 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
     hatKey === 'froggy_hood' ||
     hatKey === 'pirate' ||
     hatKey === 'chef';
+  hr.hasDomeHat = isDomeHat;
+  hr.hasCapHat = hasCapHat;
   rig.hairHasDomeHat = isDomeHat;
   rig.hairHasCapHat = hasCapHat;
 
@@ -3388,1294 +3626,765 @@ function rebuildHairParts(rig: MochiRig, hairId: string, sp: string, hatKey = 'n
   );
   rig.hairGroup.position.set(0, isSlime ? -0.06 : isFrog ? -0.02 : isHuman ? 0.002 : 0.01, isHuman ? 0 : -0.01);
 
-  // Crown & back hair caps leave the entire face window cleanly open while framing the forehead naturally
-  const addCrownCap = (rotX = -0.06) => {
-    const capGeo = isHuman
-      ? isFemaleHuman
-        ? GEO.humanHairCapFemale
-        : GEO.humanHairCapMale
-      : GEO.hairCap;
-    const cap = new THREE.Mesh(capGeo, mat);
-    cap.rotation.x = isHuman ? 0 : rotX;
-    cap.scale.set(1.0, isHuman ? 1.0 : isDomeHat ? 0.96 : 1.0, 1.0);
+  const texVolumeBoost =
+    hairTex === 'coily' ? 1.14 : hairTex === 'curly' ? 1.08 : hairTex === 'wavy' ? 1.04 : hairTex === 'feathered' ? 1.03 : 1.0;
+
+  // Helper that mounts smooth closed sculpted 3D locks onto articulated hair rig bones
+  const addLock = (
+    parent: THREE.Group,
+    geo: THREE.BufferGeometry,
+    m: THREE.Material,
+    px: number,
+    py: number,
+    pz: number,
+    rx: number,
+    ry: number,
+    rz: number,
+    sx: number,
+    sy: number,
+    sz: number,
+    castShadow = true
+  ) => {
+    const mesh = new THREE.Mesh(geo, m);
+    mesh.position.set(px, py, pz);
+    mesh.rotation.set(rx, ry, rz);
+    mesh.scale.set(sx, sy, sz);
+    mesh.castShadow = castShadow;
+    parent.add(mesh);
+    return mesh;
+  };
+
+  const addCrownBase = (volume = 1.0, hasPart = true, backLen = 1.0) => {
+    const capGeo = isHuman ? (isFemaleSkull ? GEO.humanHairCapFemale : GEO.humanHairCapMale) : GEO.hairCap;
+    const cap = new THREE.Mesh(capGeo, capMat);
+    cap.rotation.x = isHuman ? 0 : -0.05;
+    cap.scale.set(
+      1.0 + volDelta * 0.05,
+      (isHuman ? 1.0 : isDomeHat ? 0.96 : 1.0) + volDelta * 0.06,
+      1.0 + volDelta * 0.05
+    );
     cap.castShadow = true;
-    rig.hairGroup.add(cap);
-  };
+    hr.crown.add(cap);
 
-  const addBackCap = (scaleY = 0.98) => {
-    const backGeo = isHuman
-      ? isFemaleHuman
-        ? GEO.humanHairBackCapFemale
-        : GEO.humanHairBackCapMale
-      : GEO.hairBackCap;
-    // Use harmonious base mat on human back shell so front & back read as ONE seamless sculpted volume
-    const back = new THREE.Mesh(backGeo, isHuman ? mat : shade);
+    const backGeo = isHuman ? (isFemaleSkull ? GEO.humanHairBackCapFemale : GEO.humanHairBackCapMale) : GEO.hairBackCap;
+    const back = new THREE.Mesh(backGeo, isHuman ? capMat : capShade);
     back.rotation.x = isHuman ? 0 : -0.04;
-    back.scale.set(1.0, isHuman ? 1.0 : scaleY, 1.0);
+    back.scale.set(
+      1.0 + volDelta * 0.05,
+      (isHuman ? (isFemaleHair ? Math.max(1.01, backLen) : Math.max(0.96, backLen)) : backLen) + volDelta * 0.04,
+      1.0 + volDelta * 0.06
+    );
     back.castShadow = true;
-    rig.hairGroup.add(back);
-  };
+    hr.crown.add(back);
 
-  const addAhogeWisp = (x = 0.02, rotY = 0.35, sc = 1.0) => {
     if (isDomeHat) return;
-    const wisp = new THREE.Mesh(GEO.hairAhoge, tipMat);
-    wisp.position.set(x, (hasCapHat ? 0.39 : 0.425) + (isHuman ? 0.02 : 0), 0.01 * hFZ);
-    wisp.rotation.set(0.08, rotY, -0.08);
-    wisp.scale.setScalar(sc * (hasCapHat ? 0.8 : 1.0) * (isHuman ? 0.9 : 1.0));
-    wisp.castShadow = true;
-    rig.hairGroup.add(wisp);
-  };
 
-  // Side locks hug the temples & cheeks softly with layered fine wispy strands
-  const addSideLocks = (lenScale = 0.95, sweepZ = 0.08) => {
-    for (const k of [-1, 1]) {
-      const sideGrp = new THREE.Group();
-      sideGrp.position.set(k * 0.388 * hSX, 0.14, 0.05 * hFZ);
-      const lock = new THREE.Mesh(GEO.hairLock, mat);
-      lock.position.set(0, -0.13 - (lenScale - 1) * 0.05, 0.01);
-      lock.rotation.set(sweepZ, 0, -k * 0.18);
-      lock.scale.set(0.92 * bangS, lenScale, 0.88 * bangS);
-      lock.castShadow = true;
-      sideGrp.add(lock);
+    // Snug dome-hugging sculpted crown sweeps that blend seamlessly into the hairline
+    const volBoost = Math.max(0, volume - 1.0) + Math.max(0, volDelta) * 0.45;
+    const partX = hasPart ? (isFemaleHair ? 0.014 : -0.032) : 0;
+    const apexY = (isHuman ? 0.422 : 0.412) + (isFemaleHair ? 0.006 : 0.0) + volBoost * 0.026 + volLift * 0.45;
+    const sweepGeo = GEO.humanCrownSweep;
+    const swS = (isHuman ? 0.96 : 1.02) * texVolumeBoost;
 
-      const innerWisp = new THREE.Mesh(GEO.hairWisp, tipMat);
-      innerWisp.position.set(-k * 0.032 * hSX, -0.12 - (lenScale - 1) * 0.045, 0.044);
-      innerWisp.rotation.set(sweepZ + 0.08, k * 0.18, -k * 0.1);
-      innerWisp.scale.set(0.95 * bangS, lenScale * 0.92, 0.92 * bangS);
-      sideGrp.add(innerWisp);
-
-      rig.hairGroup.add(sideGrp);
-      if (k < 0) rig.hairSideL = sideGrp;
-      else rig.hairSideR = sideGrp;
+    for (const side of [-1, 1] as const) {
+      addLock(hr.crown, sweepGeo, capMat, partX + side * 0.022, apexY, -0.004, 0.05, side * 0.54, side * 0.04, 1.08 * volW * swS, 0.94 * volD, 0.94 * volW);
+      addLock(hr.crown, sweepGeo, capShade, partX + side * 0.026, apexY - 0.006, -0.012, 0.02, side * 1.18, side * 0.03, 1.14 * volW * swS, 0.96 * volD, 0.90 * volW);
+      addLock(hr.crown, sweepGeo, capMat, partX + side * 0.024, apexY - 0.008, -0.018, -0.04, side * 1.86, 0, 1.16 * volW * swS, 0.98 * volD, 0.94 * volW);
+      addLock(hr.crown, sweepGeo, capShade, partX + side * 0.018, apexY - 0.010, -0.024, -0.08, side * 2.52, 0, 1.16 * volW * swS, 0.98 * volD, 0.98 * volW);
+      // Soft glossy highlight crest strand hugging the part curve
+      addLock(hr.crown, sweepGeo, tipMat, partX + side * 0.024, apexY + 0.009, 0.004, 0.06, side * 0.68, side * 0.05, 0.86 * volW, 0.92 * volD, 0.88 * volW, false);
     }
   };
 
-  // Forehead hairline bangs framing the upper brow cleanly with layered asymmetrical wispy tips
-  const addPartedBangs = (spreadX = 0.13, lenScale = 0.85) => {
-    for (const k of [-1, 1]) {
-      const bang = new THREE.Mesh(GEO.hairLock, mat);
-      bang.position.set(k * spreadX * hSX, 0.242, 0.335 * hFZ);
-      bang.rotation.set(-0.34, k * 0.2, k * 0.52);
-      bang.scale.set(0.95 * bangS, lenScale * (isHuman ? 0.94 : 1.0), 0.72 * bangS);
-      rig.hairGroup.add(bang);
+  const addFlyawayWisp = (x = 0.02, rotY = 0.35, sc = 1.0) => {
+    if (isDomeHat) return;
+    addLock(
+      hr.crest,
+      GEO.hairAhoge,
+      tipMat,
+      x,
+      (hasCapHat ? 0.38 : 0.408) + (isHuman ? 0.010 : 0) + volLift * 0.5,
+      0.01 * hFZ,
+      0.12,
+      rotY,
+      -0.14,
+      0.88 * sc * (hasCapHat ? 0.8 : 1.0),
+      0.86 * sc * (hasCapHat ? 0.8 : 1.0),
+      0.88 * sc,
+      false
+    );
+  };
 
-      const subBang = new THREE.Mesh(GEO.hairLock, shade);
-      subBang.position.set(k * (spreadX + 0.075) * hSX, 0.228, 0.308 * hFZ);
-      subBang.rotation.set(-0.28, k * 0.28, k * 0.38);
-      subBang.scale.set(0.7 * bangS, lenScale * 0.8, 0.58 * bangS);
-      rig.hairGroup.add(subBang);
+  // Articulated 3-zone sculpted bangs hugging the forehead contour snugly (zero floating visor gap!)
+  type BangMode = 'curtain' | 'straight' | 'swept_r' | 'swept_l' | 'spiky' | 'soft_part' | 'airy';
+  const addArticulatedBangs = (mode: BangMode, lenScale = 0.88) => {
+    const fitLenMul = isFemaleHair ? 1.05 : 0.90;
+    const fitBrowLift = isFemaleHair ? 0.0 : 0.010;
+    const xs =
+      mode === 'curtain'
+        ? [-0.215, -0.155, -0.095, -0.048, 0.048, 0.095, 0.155, 0.215]
+        : mode === 'straight'
+        ? [-0.21, -0.145, -0.085, -0.028, 0.028, 0.085, 0.145, 0.21]
+        : [-0.20, -0.135, -0.068, 0.0, 0.068, 0.135, 0.20];
 
-      const wispTip = new THREE.Mesh(GEO.hairWisp, tipMat);
-      wispTip.position.set(k * (spreadX * 0.52) * hSX, 0.248, 0.352 * hFZ);
-      wispTip.rotation.set(-0.36, k * 0.12, k * 0.34);
-      wispTip.scale.set(0.92 * bangS, lenScale * 0.86, 0.85 * bangS);
-      rig.hairGroup.add(wispTip);
+    const lockGeo = isHuman ? GEO.humanForeheadLock : GEO.hairLock;
+    for (let i = 0; i < xs.length; i++) {
+      const bx = xs[i] * (isFemaleHair ? 1.0 : 1.02) * (isHuman ? 0.98 : 1.04);
+      const sideSign = bx < 0 ? -1 : 1;
+      const absX = Math.abs(bx);
+      const targetBone = bx < -0.10 ? hr.bangL : bx > 0.10 ? hr.bangR : hr.bangC;
+      const by = (isHuman ? 0.285 : 0.278) + fitBrowLift - absX * 0.10;
+      const surfZ = isHuman
+        ? sampleHumanHeadSurfaceZ(absX, by, isFemaleSkull)
+        : Math.sqrt(Math.max(0.06, 0.405 * 0.405 - absX * absX * 0.82 - (by - 0.02) * (by - 0.02) * 0.65));
+      const tuck = isHuman ? 0.008 : 0.010;
+      const rotY = Math.atan2(bx * 0.95, Math.max(0.14, surfZ));
+
+      let rotZ = 0;
+      let localLen = lenScale * fitLenMul * (isHuman ? 0.86 : 0.92) * (0.90 + (absX > 0.12 ? 0.12 : 0));
+      let rotX = isHuman ? 0.02 : -0.18;
+      if (mode === 'curtain') {
+        rotZ = sideSign * ((isFemaleHair ? 0.19 : 0.22) + absX * 0.56);
+        localLen *= 0.94 + absX * 0.44;
+      } else if (mode === 'swept_r') {
+        rotZ = (isFemaleHair ? 0.22 : 0.26) + bx * 0.34;
+        localLen *= 0.88 + (bx + 0.18) * 0.24;
+      } else if (mode === 'swept_l') {
+        rotZ = -(isFemaleHair ? 0.22 : 0.26) + bx * 0.34;
+        localLen *= 0.88 + (0.18 - bx) * 0.24;
+      } else if (mode === 'spiky') {
+        rotZ = -bx * 0.54 + (i % 2 === 0 ? 0.08 : -0.08);
+        localLen *= 0.72 + (i % 2) * 0.14;
+        rotX = isHuman ? -0.04 : -0.24;
+      } else if (mode === 'soft_part') {
+        rotZ = sideSign * (0.16 + absX * 0.38);
+        localLen *= 0.88 + absX * 0.20;
+      } else if (mode === 'airy') {
+        rotZ = -bx * 0.36;
+        localLen *= 0.80 + (i % 2) * 0.12;
+      } else {
+        rotZ = -bx * 0.24;
+      }
+
+      const wMul = (mode === 'airy' ? 0.86 : mode === 'straight' ? 1.14 : 1.06) * volW * texVolumeBoost;
+      const m = i === Math.floor(xs.length / 2) ? tipMat : i % 3 === 1 ? capShade : capMat;
+      addLock(
+        targetBone,
+        lockGeo,
+        m,
+        bx,
+        by,
+        surfZ + tuck + (i % 2 === 0 ? 0.004 : 0),
+        rotX,
+        rotY,
+        rotZ,
+        wMul,
+        localLen,
+        0.92 * volD
+      );
+      if (i % 2 === 0 && mode !== 'spiky') {
+        addLock(
+          targetBone,
+          GEO.hairWisp,
+          i % 4 === 0 ? tipMat : capMat,
+          bx * 1.01,
+          by - 0.006,
+          surfZ + tuck + 0.024,
+          isHuman ? -0.32 : -0.28,
+          rotY + sideSign * 0.04,
+          rotZ * 1.08,
+          0.95 * wMul,
+          localLen * 0.84,
+          0.88 * volD,
+          false
+        );
+      }
     }
   };
 
-  // ==================== HUMAN PRECISION SKULL-ANCHORED SMOOTH HAIR SYSTEM ====================
-  // Seamless high-res sculpted dome + skull-hugging fringe & side drapes (zero choppy shards, zero floating gaps)
-  if (isHuman) {
-    const addHumanCrownLayers = (volume = 1.0, hasPart = true) => {
-      addCrownCap(0);
-      // Optional subtle sleek part-side crown lift only — never spiky floating ribbons!
-      if (!isDomeHat && volume > 1.05) {
-        const partOffset = isFemaleHuman ? 0.02 : -0.06;
-        for (const side of [-1, 1] as const) {
-          const arc = new THREE.Mesh(GEO.humanCrownSweep, side === 1 ? mat : shade);
-          arc.position.set(hasPart ? partOffset * 0.3 : 0, 0.392, 0.015);
-          arc.rotation.set(0.02, side * 0.32, side * 0.08);
-          arc.scale.set(1.22, 0.88 + (volume - 1.0) * 0.35, 0.86);
-          arc.castShadow = true;
-          rig.hairGroup.add(arc);
-        }
-      }
-    };
+  // Articulated 2-segment cheek-framing volumetric side locks
+  const addArticulatedSides = (lenScale = 0.96, hugIn = 0.12) => {
+    const fitLen = lenScale * (isFemaleHair ? 1.06 : 0.80);
+    const fitHug = hugIn * (isFemaleHair ? 1.12 : 0.72);
+    for (const k of [-1, 1] as const) {
+      const upper = k < 0 ? hr.sideLUpper : hr.sideRUpper;
+      const lower = k < 0 ? hr.sideLLower : hr.sideRLower;
+      const yRoot = isHuman ? 0.205 : 0.175;
+      const zFront = isHuman ? 0.072 : 0.058;
+      const surfX = isHuman
+        ? sampleHumanHeadSurfaceX(yRoot, zFront, isFemaleSkull) + 0.008 + Math.max(0, volDelta) * 0.014
+        : (0.388 + Math.max(0, volDelta) * 0.012) * hSX;
 
-    const addHumanBangsFan = (
-      mode: 'curtain' | 'straight' | 'swept_r' | 'swept_l' | 'spiky' | 'soft_part' | 'airy',
-      lenScale = 0.88
-    ) => {
-      // Smooth overlapping fringe ribbons anchored high along the natural hairline, finishing cleanly above the brows
-      const xs =
-        mode === 'curtain'
-          ? [-0.215, -0.155, -0.10, -0.055, 0.055, 0.10, 0.155, 0.215]
-          : [-0.20, -0.145, -0.09, -0.032, 0.032, 0.09, 0.145, 0.20];
-      for (let i = 0; i < xs.length; i++) {
-        const bx = xs[i];
-        const sideSign = bx < 0 ? -1 : 1;
-        const absX = Math.abs(bx);
-        const by = 0.304 - absX * 0.13;
-        const surfZ = sampleHumanHeadSurfaceZ(absX, by, isFemaleHuman);
-        // Compute local forehead normal so outer ribbon edges never clip into the curved brow
-        const surfZIn = sampleHumanHeadSurfaceZ(Math.max(0, absX - 0.045), by, isFemaleHuman);
-        const normLen = Math.hypot(bx, Math.max(0.08, surfZ)) || 1;
-        const nx = bx / normLen;
-        const nz = Math.max(0.08, surfZ) / normLen;
-        const baseZ = Math.max(surfZ, surfZIn - 0.008);
-        const stagger = (i % 2 === 0 ? 0.010 : 0.015) + absX * 0.045;
-        const useMat = i % 4 === 2 ? tipMat : i % 3 === 1 ? shade : mat;
-        const lock = new THREE.Mesh(GEO.humanForeheadLock, useMat);
-        lock.position.set(bx + nx * stagger * 0.6, by, baseZ + nz * stagger);
+      upper.position.set(k * surfX, yRoot, zFront);
+      lower.position.set(k * 0.008, -0.14 * fitLen, 0.002);
 
-        let rotZ = 0;
-        let localLen = lenScale * 0.78 * (0.86 + (absX > 0.13 ? 0.14 : 0));
-        if (mode === 'curtain') {
-          rotZ = sideSign * (0.16 + absX * 0.62);
-          localLen *= 0.90 + absX * 0.40;
-        } else if (mode === 'swept_r') {
-          rotZ = 0.22 + bx * 0.32;
-          localLen *= 0.86 + (bx + 0.18) * 0.22;
-        } else if (mode === 'swept_l') {
-          rotZ = -0.22 + bx * 0.32;
-          localLen *= 0.86 + (0.18 - bx) * 0.22;
-        } else if (mode === 'spiky') {
-          rotZ = -bx * 0.55 + (i % 2 === 0 ? 0.07 : -0.07);
-          localLen *= 0.72 + (i % 2) * 0.10;
-        } else if (mode === 'soft_part') {
-          rotZ = bx < 0.0 ? -0.18 - absX * 0.46 : 0.18 + absX * 0.46;
-          localLen *= 0.84 + absX * 0.22;
-        } else if (mode === 'airy') {
-          rotZ = -bx * 0.42;
-          localLen *= 0.74 + (i % 2) * 0.12;
-        } else {
-          rotZ = -bx * 0.34;
-        }
+      const sGeo = isHuman ? (k < 0 ? GEO.humanCheekFrameL : GEO.humanCheekFrame) : GEO.hairLock;
+      // Inner shadow backing lock
+      addLock(upper, sGeo, capShade, -k * 0.010, 0.005, -0.056, 0.04, k * 0.08, -k * (fitHug * 0.06), 1.08 * volW, fitLen * 0.94, 1.04 * volD * texVolumeBoost);
+      // Main cheek-framing sculpted lock
+      addLock(upper, sGeo, capMat, k * 0.002, 0.012, 0.006, 0.04, k * 0.14, -k * (fitHug * 0.12), 1.12 * volW, fitLen, 1.0 * volD * texVolumeBoost);
+      // Rear temple blend lock (eliminates side-view gap behind cheeks!)
+      addLock(upper, sGeo, capShade, -k * 0.014, 0.016, -0.118, 0.02, -k * 0.08, -k * (fitHug * 0.02), 1.16 * volW, fitLen * 0.98, 1.08 * volD * texVolumeBoost);
+      // Soft trailing lower highlight wisp
+      addLock(lower, GEO.hairWisp, tipMat, k * 0.014, 0.01, 0.026, 0.06, k * 0.22, -k * (fitHug * 0.14), 0.96 * volW, fitLen * 0.72, 0.92 * volD, false);
+    }
+  };
 
-        const rotY = Math.atan2(bx * 0.92, Math.max(0.14, surfZ));
-        lock.rotation.set(0.0, rotY, rotZ);
-        lock.scale.set(
-          (mode === 'airy' ? 0.94 : 1.12) * (isFemaleHuman ? 0.99 : 1.02),
-          localLen,
-          1.0
+  // Articulated 3-segment volumetric back waterfall (seamless lush fullness, zero horizontal seams!)
+  const addBackWaterfall = (lenScale = 1.0, spread = 1.0) => {
+    const fitLen = lenScale * (isFemaleHair ? 1.08 : 0.86);
+    const fitSpread = spread * (isFemaleHair ? 1.06 : 0.90);
+    hr.backUpper.position.set(0, isHuman ? 0.085 : 0.095, -0.358 * hBZ);
+    hr.backMid.position.set(0, -0.14 * fitLen, -0.008);
+    hr.backTip.position.set(0, -0.14 * fitLen, -0.006);
+
+    const strandGeo = isHuman ? GEO.humanBackCascade : GEO.hairTail;
+    const count = 7;
+    for (let i = 0; i < count; i++) {
+      const u = (i / (count - 1)) * 2 - 1;
+      const angle = u * 0.94 * fitSpread;
+      const x = Math.sin(angle) * (isHuman ? (isFemaleSkull ? 0.296 : 0.308) : 0.312);
+      const z = (1 - Math.cos(angle)) * 0.14 - Math.max(0, volDelta) * 0.014;
+      const useTip = Math.abs(u) < 0.35 || i % 3 === 1;
+      const matPick = useTip ? tipMat : i % 2 === 0 ? capMat : capShade;
+      addLock(
+        hr.backUpper,
+        strandGeo,
+        matPick,
+        x,
+        0.04 - Math.abs(u) * 0.025,
+        z,
+        -0.08 - (1 - Math.abs(u)) * 0.04,
+        angle * 0.44,
+        u * 0.08,
+        (isHuman ? 1.24 : 1.18) * volW * texVolumeBoost,
+        fitLen * (1.02 - Math.abs(u) * 0.10),
+        0.96 * volD
+      );
+    }
+    // Secondary trailing inner flow wisps riding mid/tip bones for soft wave-lag motion
+    for (let i = -1; i <= 1; i++) {
+      addLock(
+        hr.backMid,
+        GEO.hairWisp,
+        i === 0 ? tipMat : capShade,
+        i * 0.11,
+        0.0,
+        -0.018,
+        -0.08,
+        i * 0.16,
+        i * 0.06,
+        1.16 * volW,
+        fitLen * 0.68,
+        0.94 * volD,
+        false
+      );
+      if (fitLen >= 0.9) {
+        addLock(
+          hr.backTip,
+          GEO.hairWisp,
+          tipMat,
+          i * 0.08,
+          0.02,
+          -0.020,
+          -0.06,
+          i * 0.18,
+          i * 0.08,
+          0.98 * volW,
+          fitLen * 0.56,
+          0.90 * volD,
+          false
         );
-        lock.castShadow = true;
-        rig.hairGroup.add(lock);
       }
-    };
+    }
+  };
 
-    const addHumanTempleLocks = (lenScale = 0.96, hugIn = 0.12) => {
-      for (const k of [-1, 1] as const) {
-        const yRoot = 0.21;
-        const zFront = 0.072;
-        const surfX = sampleHumanHeadSurfaceX(yRoot, zFront, isFemaleHuman);
-        const sideGrp = new THREE.Group();
-        sideGrp.position.set(k * surfX, yRoot, zFront);
+  const addShortNapeCards = () => {
+    const fitLen = isFemaleHair ? 0.80 : 0.68;
+    for (let i = -2; i <= 2; i++) {
+      const u = i / 2;
+      const angle = u * 0.72;
+      const rx = isHuman ? (isFemaleSkull ? 0.352 : 0.365) : 0.376;
+      const rz = isHuman ? (isFemaleSkull ? 0.388 : 0.400) : 0.398;
+      addLock(
+        hr.crown,
+        GEO.hairWisp,
+        i === 0 ? tipMat : i % 2 === 0 ? capMat : capShade,
+        Math.sin(angle) * rx * 0.72,
+        0.01,
+        -Math.cos(angle) * rz,
+        -0.18,
+        Math.PI + angle * 0.38,
+        u * 0.10,
+        1.16 * volW * texVolumeBoost,
+        fitLen,
+        0.94 * volD
+      );
+    }
+  };
 
-        const cheekGeo = k < 0 ? GEO.humanCheekFrameL : GEO.humanCheekFrame;
-        const mainLock = new THREE.Mesh(cheekGeo, mat);
-        mainLock.rotation.set(0.02, k * 0.08, -k * (hugIn * 0.04));
-        mainLock.scale.set(0.95, lenScale, 0.90);
-        mainLock.castShadow = true;
-        sideGrp.add(mainLock);
+  // Articulated 3-segment sculpted volumetric ponytail chain
+  const addPonytailChain = (y: number, z: number, lenScale: number, width = 1.0, bandScale = 1.0) => {
+    const band = new THREE.Mesh(GEO.hairBand, bandMat);
+    band.position.set(0, y, z);
+    band.rotation.x = 0.48;
+    band.scale.setScalar(bandScale * bangS);
+    hr.crown.add(band);
 
-        const backLock = new THREE.Mesh(cheekGeo, mat);
-        backLock.position.set(k * 0.006, -0.01, -0.068);
-        backLock.rotation.set(0.02, k * 0.05, -k * (hugIn * 0.02));
-        backLock.scale.set(0.98, lenScale * 0.96, 1.0);
-        backLock.castShadow = true;
-        sideGrp.add(backLock);
+    hr.backUpper.position.set(0, y, z - 0.014);
+    hr.backMid.position.set(0, -0.14 * lenScale, -0.068);
+    hr.backTip.position.set(0, -0.14 * lenScale, -0.036);
 
-        rig.hairGroup.add(sideGrp);
-        if (k < 0) rig.hairSideL = sideGrp;
-        else rig.hairSideR = sideGrp;
-      }
-    };
+    const strandGeo = isHuman ? GEO.humanBackCascade : GEO.hairTail;
+    for (let s = -2; s <= 2; s++) {
+      const absS = Math.abs(s);
+      addLock(
+        hr.backUpper,
+        strandGeo,
+        s === 0 ? tipMat : absS === 1 ? capMat : capShade,
+        s * 0.044 * width,
+        0.01,
+        -0.016 - absS * 0.014,
+        -0.30 + absS * 0.04,
+        s * 0.22,
+        s * 0.08,
+        (1.08 - absS * 0.08) * width * volW * texVolumeBoost,
+        lenScale - absS * 0.08,
+        0.98 * volD
+      );
+    }
+    addLock(hr.backMid, GEO.hairWisp, tipMat, 0, 0.02, -0.024, -0.16, 0, 0, 1.04 * width * volW, lenScale * 0.72, 0.94 * volD, false);
+    addLock(hr.backTip, GEO.hairWisp, tipMat, 0, 0.04, -0.018, -0.08, 0, 0, 0.88 * width * volW, lenScale * 0.56, 0.88 * volD, false);
+    hr.tailAmp = 1.15;
+    rig.hairTailAmp = 1.15;
+  };
 
-    const addHumanNapeCurtain = (lenScale = 1.0, spread = 1.0, animateGroup = true) => {
-      const grp = new THREE.Group();
-      grp.position.set(0, 0.06, -0.355 * hBZ);
-      const count = 7;
-      for (let i = 0; i < count; i++) {
-        const u = (i / (count - 1)) * 2 - 1;
-        const angle = u * 0.95 * spread;
-        const x = Math.sin(angle) * (isFemaleHuman ? 0.285 : 0.295);
-        const z = (1 - Math.cos(angle)) * 0.135;
-        const strand = new THREE.Mesh(
-          GEO.humanBackCascade,
-          i % 2 === 0 ? (Math.abs(u) < 0.2 ? tipMat : mat) : mat
-        );
-        strand.position.set(x, 0.02 - Math.abs(u) * 0.03, z);
-        strand.rotation.set(-0.10 - (1 - Math.abs(u)) * 0.04, angle * 0.45, u * 0.08);
-        strand.scale.set(1.18, lenScale * (1.0 - Math.abs(u) * 0.10), 0.88);
-        strand.castShadow = true;
-        grp.add(strand);
-      }
-      rig.hairGroup.add(grp);
-      if (animateGroup) rig.hairTailBack = grp;
-      return grp;
-    };
-
-    const addHumanBackShortNape = () => {
-      for (let i = -2; i <= 2; i++) {
-        const u = i / 2;
-        const yRoot = -0.02;
-        const angle = u * 0.62;
-        const rx = isFemaleHuman ? 0.35 : 0.36;
-        const rz = isFemaleHuman ? 0.39 : 0.40;
-        const flick = new THREE.Mesh(GEO.humanForeheadLock, mat);
-        flick.position.set(Math.sin(angle) * rx * 0.72, yRoot + 0.03, -Math.cos(angle) * rz);
-        flick.rotation.set(0.0, Math.PI + angle, u * 0.08);
-        flick.scale.set(1.36, 0.78, 0.78);
-        flick.castShadow = true;
-        rig.hairGroup.add(flick);
-      }
-    };
-
-    // --- Assemble Every Human Hairstyle with Lush UE5 Layered Strands ---
-    if (hairId === 'spiky') {
-      addHumanCrownLayers(1.08, false);
-      addBackCap(0.96);
-      addHumanBackShortNape();
-      addHumanBangsFan('spiky', 0.88);
-      addHumanTempleLocks(0.58, 0.06);
-      if (!isDomeHat) {
-        const crownMul = hasCapHat ? 0.78 : 1.0;
-        const crestGrp = new THREE.Group();
-        crestGrp.position.set(0, 0.34, 0.0);
-        const spikes: [number, number, number, number, number, number, number][] = [
-          [0, 0.11, 0.14, 0.65, 0, 0, 1.15],
-          [-0.12, 0.09, 0.15, 0.58, -0.2, 0.45, 1.04],
-          [0.12, 0.09, 0.15, 0.58, 0.2, -0.45, 1.04],
-          [0, 0.12, -0.02, -0.14, 0, 0.1, 1.12],
-          [-0.18, 0.06, -0.05, 0.05, -0.35, 0.62, 0.96],
-          [0.18, 0.06, -0.05, 0.05, 0.35, -0.62, 0.96],
-          [-0.08, 0.07, -0.20, -0.58, -0.25, 0.22, 0.98],
-          [0.08, 0.07, -0.20, -0.58, 0.25, -0.22, 0.98],
-          [0, 0.06, -0.28, -0.82, 0, 0, 1.0],
-        ];
-        for (let i = 0; i < spikes.length; i++) {
-          const [sx, sy, sz, rx, ry, rz, sc] = spikes[i];
-          const spk = new THREE.Mesh(GEO.hairSpike, i % 3 === 0 ? tipMat : i % 2 === 0 ? mat : shade);
-          spk.position.set(sx, sy * crownMul, sz);
-          spk.rotation.set(rx, ry, rz);
-          spk.scale.set(1.08 * sc, 1.06 * sc * crownMul, 0.92 * sc);
-          spk.castShadow = true;
-          crestGrp.add(spk);
-        }
-        rig.hairGroup.add(crestGrp);
-        rig.hairCrest = crestGrp;
-      }
-    } else if (hairId === 'quiff') {
-      addHumanCrownLayers(1.12, true);
-      addBackCap(0.95);
-      addHumanBackShortNape();
-      addHumanBangsFan('swept_r', 0.80);
-      addHumanTempleLocks(0.56, 0.05);
-      if (!isDomeHat) {
-        const crestGrp = new THREE.Group();
-        crestGrp.position.set(0.01, 0.36, 0.16);
-        for (let i = -2; i <= 2; i++) {
-          const qWave = new THREE.Mesh(GEO.humanCrownSweep, i === 0 ? tipMat : i % 2 === 0 ? mat : shade);
-          qWave.position.set(i * 0.055, 0.035 - Math.abs(i) * 0.012, 0.04);
-          qWave.rotation.set(0.32 - Math.abs(i) * 0.04, 0.24 - i * 0.08, -0.14 + i * 0.05);
-          qWave.scale.set(0.94, 1.08, 0.88);
-          qWave.castShadow = true;
-          crestGrp.add(qWave);
-        }
-        rig.hairGroup.add(crestGrp);
-        rig.hairCrest = crestGrp;
-      }
-    } else if (hairId === 'curtains') {
-      addHumanCrownLayers(1.05, true);
-      addBackCap(0.98);
-      addHumanBackShortNape();
-      addHumanBangsFan('curtain', 1.02);
-      addHumanTempleLocks(0.82, 0.14);
-    } else if (hairId === 'tousled') {
-      addHumanCrownLayers(1.14, false);
-      addBackCap(0.97);
-      addHumanBackShortNape();
-      addAhogeWisp(0.02, 0.28, 0.95);
-      addHumanBangsFan('airy', 0.86);
-      addHumanTempleLocks(0.68, 0.09);
-      if (!isDomeHat) {
-        const crestGrp = new THREE.Group();
-        crestGrp.position.set(0, 0.34, 0.0);
-        const curls = 9;
-        for (let i = 0; i < curls; i++) {
-          const a = (i / curls) * Math.PI * 2;
-          const r = 0.12 + (i % 2) * 0.08;
-          const puff = new THREE.Mesh(GEO.hairSpike, i % 3 === 0 ? tipMat : i % 2 === 0 ? mat : shade);
-          puff.position.set(Math.sin(a) * r, 0.06 + (i % 2) * 0.025, Math.cos(a) * r * 0.96);
-          puff.rotation.set(Math.cos(a) * 0.72, a, -Math.sin(a) * 0.72);
-          puff.scale.set(1.12, 0.92, 0.94);
-          puff.castShadow = true;
-          crestGrp.add(puff);
-        }
-        rig.hairGroup.add(crestGrp);
-        rig.hairCrest = crestGrp;
-      }
-    } else if (hairId === 'undercut') {
-      addHumanCrownLayers(1.06, true);
-      addBackCap(0.96);
-      addHumanBangsFan('swept_l', 0.84);
-      addHumanTempleLocks(0.76, 0.10);
-      addHumanNapeCurtain(0.56, 0.78, true);
-      rig.hairBackAmp = 0.55;
-    } else if (hairId === 'pomp') {
-      addHumanCrownLayers(1.12, false);
-      addBackCap(0.96);
-      addHumanBackShortNape();
-      addHumanTempleLocks(0.55, 0.04);
-      if (!isDomeHat) {
-        const crestGrp = new THREE.Group();
-        crestGrp.position.set(0, 0.35, 0.14);
-        for (let i = -3; i <= 3; i++) {
-          const roll = new THREE.Mesh(GEO.humanCrownSweep, i === 0 ? tipMat : i % 2 === 0 ? mat : shade);
-          roll.position.set(i * 0.042, 0.065 - Math.abs(i) * 0.01, -0.02);
-          roll.rotation.set(0.46, -i * 0.08, i * 0.04);
-          roll.scale.set(0.96, 1.15, 0.96);
-          roll.castShadow = true;
-          crestGrp.add(roll);
-        }
-        rig.hairGroup.add(crestGrp);
-        rig.hairCrest = crestGrp;
-      }
-    } else if (hairId === 'bob') {
-      addHumanCrownLayers(1.04, true);
-      addBackCap(1.04);
-      addHumanBangsFan('straight', 0.84);
-      addHumanTempleLocks(0.92, 0.24);
-      addHumanNapeCurtain(0.64, 1.05, true);
-      rig.hairBackAmp = 0.42;
-    } else if (hairId === 'twintails') {
-      addHumanCrownLayers(1.02, true);
-      addBackCap(0.98);
-      addHumanBangsFan('soft_part', 0.84);
-      addHumanTempleLocks(0.76, 0.12);
-      addAhogeWisp(0.02, 0.38, 0.86);
-      for (const k of [-1, 1] as const) {
-        const xTie = sampleHumanHeadSurfaceX(0.16, -0.08, isFemaleHuman) + 0.018;
-        const band = new THREE.Mesh(GEO.hairBand, bandMat);
-        band.position.set(k * xTie, 0.17, -0.08);
-        band.rotation.y = (k * Math.PI) / 2;
-        band.scale.setScalar(0.94);
-        rig.hairGroup.add(band);
-
-        const tailGrp = new THREE.Group();
-        tailGrp.position.set(k * (xTie + 0.018), 0.17, -0.08);
-        for (let s = 0; s < 3; s++) {
-          const strand = new THREE.Mesh(GEO.humanBackCascade, s === 0 ? mat : s === 1 ? shade : tipMat);
-          strand.position.set(k * (0.04 + s * 0.028), -0.02 - s * 0.02, -s * 0.025);
-          strand.rotation.set(0.08 + s * 0.08, k * (0.25 + s * 0.35), k * (0.34 - s * 0.08));
-          strand.scale.set(0.96 - s * 0.14, 1.02 + s * 0.08, 0.92);
-          strand.castShadow = true;
-          tailGrp.add(strand);
-        }
-        rig.hairGroup.add(tailGrp);
-        if (k < 0) rig.hairTailL = tailGrp;
-        else rig.hairTailR = tailGrp;
-      }
-    } else if (hairId === 'ponytail') {
-      addHumanCrownLayers(1.02, true);
-      addBackCap(0.98);
-      addHumanBangsFan('airy', 0.84);
-      addHumanTempleLocks(0.74, 0.10);
+  // Articulated 2-segment volumetric twintail chains
+  const addTwinTailChains = (y: number, z: number, lenScale: number, flare: number) => {
+    const strandGeo = isHuman ? GEO.humanBackCascade : GEO.hairTail;
+    for (const k of [-1, 1] as const) {
+      const xTie = isHuman ? sampleHumanHeadSurfaceX(y, z, isFemaleSkull) + 0.022 : 0.392 * hSX;
       const band = new THREE.Mesh(GEO.hairBand, bandMat);
-      band.position.set(0, 0.22, -0.375);
-      band.rotation.x = 0.44;
-      band.scale.setScalar(0.98);
-      rig.hairGroup.add(band);
+      band.position.set(k * xTie, y, z);
+      band.rotation.y = (k * Math.PI) / 2;
+      band.scale.setScalar(0.94 * bangS);
+      hr.crown.add(band);
 
-      const tailGrp = new THREE.Group();
-      tailGrp.position.set(0, 0.22, -0.385);
-      for (let s = -2; s <= 2; s++) {
-        const strand = new THREE.Mesh(GEO.humanBackCascade, s === 0 ? tipMat : Math.abs(s) === 1 ? mat : shade);
-        strand.position.set(s * 0.04, 0.01, -0.02 - Math.abs(s) * 0.01);
-        strand.rotation.set(-0.28 + Math.abs(s) * 0.04, s * 0.22, s * 0.08);
-        strand.scale.set(0.98 - Math.abs(s) * 0.08, 1.08 - Math.abs(s) * 0.06, 0.96);
-        strand.castShadow = true;
-        tailGrp.add(strand);
-      }
-      rig.hairGroup.add(tailGrp);
-      rig.hairTailBack = tailGrp;
-    } else if (hairId === 'long_wavy') {
-      addHumanCrownLayers(1.04, true);
-      addBackCap(1.06);
-      addHumanBangsFan('curtain', 0.94);
-      addHumanTempleLocks(1.16, 0.10);
-      addHumanNapeCurtain(1.18, 1.12, true);
-    } else if (hairId === 'space_buns') {
-      addHumanCrownLayers(1.02, true);
-      addBackCap(0.98);
-      addHumanBangsFan('soft_part', 0.84);
-      addHumanTempleLocks(0.78, 0.11);
-      for (const k of [-1, 1] as const) {
-        const bunGrp = new THREE.Group();
-        bunGrp.position.set(k * (isDomeHat ? 0.36 : 0.29), isDomeHat ? 0.22 : 0.37, -0.11);
-        const bun = new THREE.Mesh(GEO.hairCurl, mat);
-        bun.scale.set(1.10, 1.05, 1.06);
-        bun.castShadow = true;
-        bunGrp.add(bun);
-        const swirl = new THREE.Mesh(GEO.hairSpiral, shade);
-        swirl.position.set(0, 0.055, 0);
-        swirl.rotation.x = Math.PI * 0.42;
-        swirl.scale.set(0.68, 0.34, 0.68);
-        bunGrp.add(swirl);
-        const wrap = new THREE.Mesh(GEO.hairBand, bandMat);
-        wrap.position.set(-k * 0.02, -0.055, 0);
-        wrap.rotation.set(Math.PI / 2, k * 0.35, 0);
-        wrap.scale.setScalar(1.18);
-        bunGrp.add(wrap);
-        rig.hairGroup.add(bunGrp);
-        if (k < 0) rig.hairBunL = bunGrp;
-        else rig.hairBunR = bunGrp;
-      }
-    } else if (hairId === 'braids') {
-      addHumanCrownLayers(1.02, true);
-      addBackCap(0.98);
-      addHumanBangsFan('soft_part', 0.84);
-      rig.hairTailAmp = 0.78;
-      for (const k of [-1, 1] as const) {
-        const xRoot = sampleHumanHeadSurfaceX(0.08, 0.04, isFemaleHuman) + 0.018;
-        const braidGrp = new THREE.Group();
-        braidGrp.position.set(k * xRoot, 0.08, 0.04);
-        const plaitA = new THREE.Mesh(GEO.hairPlaitBraid, mat);
-        plaitA.rotation.set(0.08, 0, k * 0.12);
-        plaitA.scale.set(1.02, 1.12, 1.0);
-        plaitA.castShadow = true;
-        braidGrp.add(plaitA);
-        const plaitB = new THREE.Mesh(GEO.hairPlaitBraid, shade);
-        plaitB.rotation.set(0.08, Math.PI * 0.65, k * 0.12);
-        plaitB.scale.set(0.96, 1.10, 0.96);
-        braidGrp.add(plaitB);
-        const tie = new THREE.Mesh(GEO.hairBand, bandMat);
-        tie.position.set(k * 0.058, -0.39, 0.04);
-        tie.rotation.x = Math.PI / 2;
-        tie.scale.setScalar(0.55);
-        braidGrp.add(tie);
-        const tip = new THREE.Mesh(GEO.hairWisp, tipMat);
-        tip.position.set(k * 0.062, -0.44, 0.045);
-        tip.scale.set(1.05, 0.72, 1.0);
-        braidGrp.add(tip);
-        rig.hairGroup.add(braidGrp);
-        if (k < 0) rig.hairTailL = braidGrp;
-        else rig.hairTailR = braidGrp;
-      }
-    } else if (hairId === 'hime') {
-      addHumanCrownLayers(1.04, false);
-      addBackCap(1.06);
-      addHumanBangsFan('straight', 0.86);
-      addHumanTempleLocks(0.92, 0.04);
-      addHumanNapeCurtain(1.26, 1.12, true);
-      rig.hairBackAmp = 0.82;
-    } else if (hairId === 'pixie_curl') {
-      addHumanCrownLayers(1.04, true);
-      addBackCap(0.96);
-      addHumanBackShortNape();
-      addHumanBangsFan('swept_l', 0.84);
-      addHumanTempleLocks(0.62, 0.12);
-      addAhogeWisp(0.02, 0.22, 0.85);
-    } else if (hairId === 'fluffy_afro') {
-      addCrownCap(-0.02);
-      const ringCount = 12;
-      for (let i = 0; i < ringCount; i++) {
-        const a = (i / ringCount) * Math.PI * 2;
-        if (Math.cos(a) > 0.42) continue;
-        const ringlet = new THREE.Mesh(GEO.hairCurlRinglet, i % 2 === 0 ? mat : shade);
-        ringlet.position.set(Math.sin(a) * 0.355, 0.22, Math.cos(a) * 0.34 - 0.04);
-        ringlet.rotation.set(0.12, a, 0);
-        ringlet.scale.set(1.18, 1.15, 1.18);
-        ringlet.castShadow = true;
-        rig.hairGroup.add(ringlet);
-      }
-      if (!isDomeHat) {
-        const crestGrp = new THREE.Group();
-        crestGrp.position.set(0, 0.34, -0.02);
-        const topCount = 8;
-        for (let i = 0; i < topCount; i++) {
-          const a = (i / topCount) * Math.PI * 2 + 0.35;
-          const puff = new THREE.Mesh(GEO.hairCurl, i % 3 === 0 ? tipMat : i % 2 === 0 ? shade : mat);
-          puff.position.set(Math.sin(a) * 0.21, hasCapHat ? 0.0 : 0.04, Math.cos(a) * 0.20 - 0.01);
-          puff.scale.setScalar(hasCapHat ? 0.90 : 1.08);
-          puff.castShadow = true;
-          crestGrp.add(puff);
-        }
-        rig.hairGroup.add(crestGrp);
-        rig.hairCrest = crestGrp;
-      }
-    } else if (hairId === 'prince_part') {
-      addHumanCrownLayers(1.06, true);
-      addBackCap(1.0);
-      addHumanBackShortNape();
-      addHumanBangsFan('swept_r', 0.94);
-      addHumanTempleLocks(0.76, 0.10);
-    } else if (hairId === 'twin_drills') {
-      addHumanCrownLayers(1.02, true);
-      addBackCap(0.98);
-      addHumanBangsFan('curtain', 0.86);
-      addHumanTempleLocks(0.68, 0.10);
-      for (const k of [-1, 1] as const) {
-        const xTie = sampleHumanHeadSurfaceX(0.16, -0.06, isFemaleHuman) + 0.02;
-        const band = new THREE.Mesh(GEO.hairBand, bandMat);
-        band.position.set(k * xTie, 0.15, -0.06);
-        band.rotation.y = (k * Math.PI) / 2;
-        rig.hairGroup.add(band);
+      const upper = k < 0 ? hr.tailLUpper : hr.tailRUpper;
+      const lower = k < 0 ? hr.tailLLower : hr.tailRLower;
+      upper.position.set(k * (xTie + 0.016), y, z);
+      lower.position.set(k * 0.056, -0.16 * lenScale, -0.016);
 
-        const drillGrp = new THREE.Group();
-        drillGrp.position.set(k * (xTie + 0.02), 0.15, -0.06);
-        const helix = new THREE.Mesh(GEO.hairSpiral, mat);
-        helix.position.set(k * 0.075, -0.04, -0.01);
-        helix.rotation.z = k * 0.20;
-        helix.scale.set(1.12, 1.12, 1.12);
-        helix.castShadow = true;
-        drillGrp.add(helix);
-        const innerCore = new THREE.Mesh(GEO.hairTail, shade);
-        innerCore.position.set(k * 0.075, -0.20, -0.01);
-        innerCore.rotation.z = k * 0.15;
-        innerCore.scale.set(0.68, 0.95, 0.68);
-        drillGrp.add(innerCore);
-        rig.hairGroup.add(drillGrp);
-        if (k < 0) rig.hairTailL = drillGrp;
-        else rig.hairTailR = drillGrp;
+      for (let s = 0; s < 4; s++) {
+        addLock(
+          upper,
+          strandGeo,
+          s === 3 ? tipMat : s === 1 ? capShade : capMat,
+          k * (0.032 + s * 0.022),
+          -0.01 - s * 0.016,
+          -s * 0.018,
+          0.08 + s * 0.06,
+          k * (0.22 + s * 0.28),
+          k * (flare - s * 0.06),
+          (1.0 - s * 0.10) * volW * texVolumeBoost,
+          lenScale + s * 0.04,
+          0.94 * volD
+        );
       }
-    } else if (hairId === 'messy_bun') {
-      addHumanCrownLayers(1.05, true);
-      addBackCap(0.98);
-      addHumanBangsFan('airy', 0.86);
-      addHumanTempleLocks(0.76, 0.12);
-      const bunGrp = new THREE.Group();
-      bunGrp.position.set(0, isDomeHat ? 0.22 : 0.37, isDomeHat ? -0.34 : -0.15);
-      const bun = new THREE.Mesh(GEO.hairCurl, mat);
-      bun.scale.set(1.26, 1.08, 1.14);
-      bun.castShadow = true;
-      bunGrp.add(bun);
-      const swirl = new THREE.Mesh(GEO.hairSpiral, shade);
-      swirl.position.set(0, 0.055, 0);
-      swirl.rotation.x = Math.PI * 0.45;
-      swirl.scale.set(0.80, 0.36, 0.80);
-      bunGrp.add(swirl);
-      const wrap = new THREE.Mesh(GEO.hairBand, bandMat);
-      wrap.rotation.x = Math.PI / 2;
-      wrap.position.y = -0.05;
-      wrap.scale.setScalar(1.22);
-      bunGrp.add(wrap);
-      rig.hairGroup.add(bunGrp);
-      rig.hairTailBack = bunGrp;
-      rig.hairBackAmp = 0.42;
-    } else if (hairId === 'braid_crown') {
-      addHumanCrownLayers(1.02, true);
-      addBackCap(1.0);
-      addHumanBangsFan('soft_part', 0.82);
-      addHumanTempleLocks(0.76, 0.10);
+      addLock(lower, GEO.hairWisp, tipMat, k * 0.034, 0.0, 0.0, 0.06, k * 0.24, k * (flare * 0.65), 0.92 * volW, lenScale * 0.66, 0.88 * volD, false);
+    }
+  };
+
+  // Plush sculpted coiled bun with clean swirl crest & delicate ribbon wrap (no sticking-out paper fins!)
+  const addTexturedBun = (targetBone: THREE.Group, x: number, y: number, z: number, sc: number, sideSign: number) => {
+    targetBone.position.set(x, y, z);
+    if (targetBone === hr.bunL) hr.bunLBaseY = y;
+    else if (targetBone === hr.bunR) hr.bunRBaseY = y;
+    const bunCore = new THREE.Mesh(GEO.hairCurl, capMat);
+    bunCore.scale.set(1.08 * sc, 1.02 * sc, 1.04 * sc);
+    bunCore.castShadow = true;
+    targetBone.add(bunCore);
+    const swirl = new THREE.Mesh(GEO.hairSpiral, capShade);
+    swirl.position.set(0, 0.045 * sc, 0);
+    swirl.rotation.x = Math.PI * 0.42;
+    swirl.scale.set(0.68 * sc, 0.34 * sc, 0.68 * sc);
+    targetBone.add(swirl);
+    const crest = new THREE.Mesh(GEO.hairCurlRinglet, tipMat);
+    crest.position.set(sideSign * 0.03 * sc, 0.06 * sc, -0.02 * sc);
+    crest.scale.setScalar(0.62 * sc);
+    targetBone.add(crest);
+    const wrap = new THREE.Mesh(GEO.hairBand, bandMat);
+    wrap.position.set(-sideSign * 0.016 * sc, -0.052 * sc, 0);
+    wrap.rotation.set(Math.PI / 2, sideSign * 0.35, 0);
+    wrap.scale.setScalar(1.16 * sc);
+    targetBone.add(wrap);
+  };
+
+  // ==================== BUILD ALL HAIRSTYLES WITH SCULPTED 3D RIG ====================
+  if (hairId === 'spiky') {
+    addCrownBase(1.06, false, 0.96);
+    addShortNapeCards();
+    addArticulatedBangs('spiky', 0.88);
+    addArticulatedSides(0.58, 0.06);
+    if (!isDomeHat) {
+      const crownMul = hasCapHat ? 0.78 : 1.0;
+      hr.crest.position.set(0, 0.352, 0.0);
+      hr.crestBaseY = 0.352;
+      const spikes: [number, number, number, number, number, number, number][] = [
+        [0, 0.05, 0.14, 0.56, 0, 0, 1.18],
+        [-0.12, 0.04, 0.15, 0.48, -0.25, 0.44, 1.08],
+        [0.12, 0.04, 0.15, 0.48, 0.25, -0.44, 1.08],
+        [0, 0.07, -0.02, -0.18, 0, 0.08, 1.18],
+        [-0.18, 0.02, -0.05, 0.06, -0.42, 0.62, 1.02],
+        [0.18, 0.02, -0.05, 0.06, 0.42, -0.62, 1.02],
+        [-0.09, 0.03, -0.19, -0.58, -0.26, 0.24, 1.04],
+        [0.09, 0.03, -0.19, -0.58, 0.26, -0.24, 1.04],
+        [0, 0.02, -0.27, -0.82, 0, 0, 1.08],
+      ];
+      for (let i = 0; i < spikes.length; i++) {
+        const [sx, sy, sz, rx, ry, rz, sc] = spikes[i];
+        addLock(hr.crest, GEO.hairSpike, i % 3 === 0 ? tipMat : i % 2 === 0 ? capMat : capShade, sx * hSX, sy * crownMul, sz, rx, ry, rz, 1.14 * sc, 1.12 * sc * crownMul, 1.04 * sc);
+      }
+    }
+  } else if (hairId === 'quiff') {
+    addCrownBase(1.12, true, 0.95);
+    addShortNapeCards();
+    addArticulatedBangs('swept_r', 0.80);
+    addArticulatedSides(0.56, 0.05);
+    if (!isDomeHat) {
+      hr.crest.position.set(0.01, 0.348, 0.14);
+      hr.crestBaseY = 0.348;
+      for (let i = -2; i <= 2; i++) {
+        addLock(hr.crest, GEO.hairSpike, i === 0 ? tipMat : i % 2 === 0 ? capMat : capShade, i * 0.052, 0.02 - Math.abs(i) * 0.012, 0.04, -0.36 - Math.abs(i) * 0.05, 0.22 - i * 0.08, -0.18 + i * 0.06, 1.16, 1.06 - Math.abs(i) * 0.06, 1.06);
+      }
+    }
+  } else if (hairId === 'curtains') {
+    addCrownBase(1.05, true, 0.98);
+    addShortNapeCards();
+    addArticulatedBangs('curtain', 1.02);
+    addArticulatedSides(0.84, 0.14);
+  } else if (hairId === 'tousled') {
+    addCrownBase(1.14, false, 0.97);
+    addShortNapeCards();
+    addFlyawayWisp(0.02, 0.28, 0.95);
+    addArticulatedBangs('airy', 0.86);
+    addArticulatedSides(0.68, 0.09);
+    if (!isDomeHat) {
+      hr.crest.position.set(0, 0.335, 0.0);
+      hr.crestBaseY = 0.335;
       for (let i = 0; i < 8; i++) {
         const a = (i / 8) * Math.PI * 2;
-        const arcSeg = new THREE.Mesh(GEO.hairPlaitBraid, i % 2 === 0 ? mat : shade);
-        arcSeg.position.set(Math.sin(a) * 0.34, isDomeHat ? 0.275 : 0.32, Math.cos(a) * 0.335 - 0.015);
-        arcSeg.rotation.set(Math.PI / 2, -a + Math.PI / 2, 0);
-        arcSeg.scale.set(0.84, 0.62, 0.84);
-        rig.hairGroup.add(arcSeg);
+        const r = 0.11 + (i % 2) * 0.07;
+        addLock(hr.crest, GEO.hairSpike, i % 3 === 0 ? tipMat : i % 2 === 0 ? capMat : capShade, Math.sin(a) * r, 0.03 + (i % 2) * 0.02, Math.cos(a) * r * 0.96, Math.cos(a) * 0.62, a, -Math.sin(a) * 0.62, 1.08, 0.88, 1.04);
       }
-    } else if (hairId === 'glam_waves') {
-      addHumanCrownLayers(1.06, true);
-      addBackCap(1.06);
-      addHumanBangsFan('swept_r', 0.96);
-      addHumanTempleLocks(1.22, 0.08);
-      addHumanNapeCurtain(1.28, 1.18, true);
-      rig.hairBackAmp = 1.0;
-    } else if (hairId === 'idol_ponytail') {
-      addHumanCrownLayers(1.04, true);
-      addBackCap(0.98);
-      addHumanBangsFan('curtain', 0.88);
-      addHumanTempleLocks(0.88, 0.11);
-      const highBand = new THREE.Mesh(GEO.hairBand, bandMat);
-      highBand.position.set(0, 0.29, -0.345);
-      highBand.rotation.x = 0.52;
-      highBand.scale.setScalar(1.12);
-      rig.hairGroup.add(highBand);
-      const cascade = new THREE.Group();
-      cascade.position.set(0, 0.29, -0.355);
-      for (let s = -2; s <= 2; s++) {
-        const strand = new THREE.Mesh(GEO.humanBackCascade, s === 0 ? tipMat : Math.abs(s) === 1 ? mat : shade);
-        strand.position.set(s * 0.045, 0.0, -0.02 - Math.abs(s) * 0.012);
-        strand.rotation.set(-0.36 + Math.abs(s) * 0.04, s * 0.20, s * 0.09);
-        strand.scale.set(1.06 - Math.abs(s) * 0.08, 1.24 - Math.abs(s) * 0.08, 1.0);
-        strand.castShadow = true;
-        cascade.add(strand);
-      }
-      rig.hairGroup.add(cascade);
-      rig.hairTailBack = cascade;
-      rig.hairTailAmp = 1.1;
-    } else if (hairId === 'sleek_curtain') {
-      addHumanCrownLayers(1.02, true);
-      addBackCap(1.05);
-      addHumanBangsFan('curtain', 1.04);
-      addHumanTempleLocks(1.18, 0.04);
-      addHumanNapeCurtain(1.22, 1.08, true);
-    } else {
-      // ribbon_halfup (default fallback)
-      addHumanCrownLayers(1.04, true);
-      addBackCap(1.02);
-      addHumanBangsFan('soft_part', 0.88);
-      addHumanTempleLocks(1.06, 0.09);
-      const halfTie = new THREE.Group();
-      halfTie.position.set(0, 0.16, -0.365);
-      const bowCenter = new THREE.Mesh(GEO.pom, bandMat);
-      bowCenter.scale.setScalar(0.62);
-      halfTie.add(bowCenter);
-      for (const k of [-1, 1]) {
-        const loop = new THREE.Mesh(GEO.wingPetal, bandMat);
-        loop.position.set(k * 0.085, 0.01, -0.02);
-        loop.rotation.z = k * 0.22;
-        loop.scale.set(0.66, 0.44, 0.34);
-        halfTie.add(loop);
-      }
-      for (let s = -2; s <= 2; s++) {
-        const flow = new THREE.Mesh(GEO.humanBackCascade, s === 0 ? tipMat : Math.abs(s) === 1 ? mat : shade);
-        flow.position.set(s * 0.06, -0.06, -0.02);
-        flow.rotation.set(-0.20, s * 0.15, s * 0.08);
-        flow.scale.set(0.98, 1.12 - Math.abs(s) * 0.06, 0.90);
-        flow.castShadow = true;
-        halfTie.add(flow);
-      }
-      rig.hairGroup.add(halfTie);
-      rig.hairTailBack = halfTie;
-    }
-
-    enableCharacterShadowReceiving(rig.hairGroup);
-    return;
-  }
-
-  // ==================== 1. MALE / SHORT STYLED CUTS (NON-HUMAN MOCHI SPECIES) ====================
-  if (hairId === 'spiky') {
-    addCrownCap(-0.04);
-    if (isDomeHat) {
-      for (const [sx, sy, sz, rx, rz] of [
-        [-0.2, 0.3, 0.27, 0.95, 0.55],
-        [0, 0.32, 0.29, 1.02, 0],
-        [0.2, 0.3, 0.27, 0.95, -0.55],
-        [-0.31, 0.24, -0.06, 0.15, 1.05],
-        [0.31, 0.24, -0.06, 0.15, -1.05],
-        [0, 0.26, -0.34, -0.95, 0],
-      ] as const) {
-        const s = new THREE.Mesh(GEO.hairSpike, mat);
-        s.position.set(sx * hSX, sy, sz * (sz >= 0 ? hFZ : hBZ));
-        s.rotation.set(rx, 0, rz);
-        s.scale.set(0.85 * bangS, 0.82, 0.72 * bangS);
-        rig.hairGroup.add(s);
-      }
-    } else {
-      const crownMul = hasCapHat ? 0.78 : 1.0;
-      const crestGrp = new THREE.Group();
-      crestGrp.position.set(0, 0.32, 0.02);
-      const spikeConfigs: [number, number, number, number, number, number][] = [
-        [0, 0.43 * crownMul + 0.06, 0.12, 0.42, 0, 0],
-        [-0.14, 0.4 * crownMul + 0.05, 0.15, 0.48, 0, 0.42],
-        [0.14, 0.4 * crownMul + 0.05, 0.15, 0.48, 0, -0.42],
-        [0, 0.43 * crownMul + 0.06, -0.06, -0.18, 0, 0.08],
-        [-0.23, 0.34, -0.04, 0.12, 0, 0.7],
-        [0.23, 0.34, -0.04, 0.12, 0, -0.7],
-        [0, 0.35, -0.24, -0.62, 0, 0],
-      ];
-      for (const [x, y, z, rx, ry, rz] of spikeConfigs) {
-        const s = new THREE.Mesh(GEO.hairSpike, mat);
-        s.position.set(x * hSX, y - 0.32, (z - 0.02) * (z >= 0 ? hFZ : hBZ));
-        s.rotation.set(rx, ry, rz);
-        s.scale.set(0.95 * bangS, 1.0 * crownMul, 0.78 * bangS);
-        s.castShadow = true;
-        crestGrp.add(s);
-      }
-      rig.hairGroup.add(crestGrp);
-      rig.hairCrest = crestGrp;
-    }
-    for (const k of [-1, 0, 1]) {
-      const b = new THREE.Mesh(GEO.hairSpike, shade);
-      b.position.set(k * 0.115 * hSX, 0.245, 0.33 * hFZ);
-      b.rotation.set(Math.PI - 0.36, 0, -k * 0.36);
-      b.scale.set(0.72 * bangS, 0.7, 0.52 * bangS);
-      rig.hairGroup.add(b);
-    }
-    addSideLocks(0.7, 0.1);
-  } else if (hairId === 'quiff') {
-    addCrownCap(-0.04);
-    const waveLift = isDomeHat ? 0.05 : hasCapHat ? 0.02 : 0;
-    const crestGrp = new THREE.Group();
-    crestGrp.position.set(0, 0.32, 0.22 * hFZ);
-    const swoop = new THREE.Mesh(GEO.hairLock, mat);
-    swoop.position.set(0.05 * hSX, 0.37 - waveLift - 0.32, 0.02);
-    swoop.rotation.set(0.55, 0.15, 1.15);
-    swoop.scale.set((isDomeHat ? 0.95 : 1.18) * bangS, isDomeHat ? 1.08 : 1.36, (isDomeHat ? 0.88 : 1.02) * bangS);
-    swoop.castShadow = true;
-    crestGrp.add(swoop);
-
-    const crest = new THREE.Mesh(GEO.hairCurl, mat);
-    crest.position.set(-0.07 * hSX, 0.36 - waveLift - 0.32, 0.01);
-    crest.scale.set(1.05 * bangS, isDomeHat ? 0.62 : 0.78, 0.95 * bangS);
-    crestGrp.add(crest);
-    rig.hairGroup.add(crestGrp);
-    if (!isDomeHat) rig.hairCrest = crestGrp;
-
-    const bangTip = new THREE.Mesh(GEO.hairSpike, shade);
-    bangTip.position.set(0.17 * hSX, 0.245, 0.325 * hFZ);
-    bangTip.rotation.set(Math.PI - 0.42, 0, -0.78);
-    bangTip.scale.set(0.72 * bangS, 0.75, 0.5 * bangS);
-    rig.hairGroup.add(bangTip);
-
-    addSideLocks(0.68, 0.08);
-  } else if (hairId === 'curtains') {
-    addCrownCap(-0.04);
-    addBackCap(0.95);
-    addPartedBangs(0.15, 0.96);
-    for (const k of [-1, 1]) {
-      const cheek = new THREE.Mesh(GEO.hairSpike, shade);
-      cheek.position.set(k * 0.31 * hSX, 0.18, 0.22 * hFZ);
-      cheek.rotation.set(2.85, 0, k * 0.32);
-      cheek.scale.set(0.78 * bangS, 0.85, 0.58 * bangS);
-      rig.hairGroup.add(cheek);
-    }
-    addSideLocks(0.88, 0.1);
-  } else if (hairId === 'tousled') {
-    addCrownCap(-0.04);
-    addAhogeWisp(0.03, 0.25, 1.05);
-    const crestGrp = new THREE.Group();
-    crestGrp.position.set(0, 0.32, 0);
-    const puffs: [number, number, number, number][] = isDomeHat
-      ? [
-          [-0.24, 0.28, 0.22, 0.82],
-          [0.24, 0.28, 0.22, 0.82],
-          [-0.31, 0.2, 0.04, 0.88],
-          [0.31, 0.2, 0.04, 0.88],
-          [-0.18, 0.28, -0.26, 0.9],
-          [0.18, 0.28, -0.26, 0.9],
-          [0, 0.26, -0.34, 0.92],
-        ]
-      : [
-          [0, 0.4, 0.12, 1.05],
-          [-0.17, 0.36, 0.16, 0.96],
-          [0.17, 0.36, 0.16, 0.96],
-          [-0.29, 0.24, 0.14, 0.88],
-          [0.29, 0.24, 0.14, 0.88],
-          [-0.16, 0.34, -0.22, 0.98],
-          [0.16, 0.34, -0.22, 0.98],
-          [0, 0.3, -0.32, 0.98],
-        ];
-    for (let i = 0; i < puffs.length; i++) {
-      const [px, py, pz, ps] = puffs[i];
-      const puff = new THREE.Mesh(i % 2 === 0 ? GEO.hairCurlRinglet : GEO.hairCurl, i % 2 === 0 ? mat : shade);
-      puff.position.set(px * hSX, py - 0.32 + (i % 2 === 0 ? 0.06 : 0), pz * (pz >= 0 ? hFZ : hBZ));
-      puff.rotation.set(i % 2 === 0 ? 0.35 : 0, i * 0.7, i % 2 === 0 ? (px < 0 ? 0.32 : -0.32) : 0);
-      puff.scale.setScalar(ps * (i % 2 === 0 ? 0.92 : 0.96) * (isHuman ? 0.88 : 1.0));
-      puff.castShadow = true;
-      crestGrp.add(puff);
-    }
-    rig.hairGroup.add(crestGrp);
-    if (!isDomeHat) rig.hairCrest = crestGrp;
-
-    for (const k of [-1, 0, 1]) {
-      const wisp = new THREE.Mesh(GEO.hairSpike, mat);
-      wisp.position.set(k * 0.105 * hSX, 0.245, 0.33 * hFZ);
-      wisp.rotation.set(Math.PI - 0.36, 0, -k * 0.3);
-      wisp.scale.set(0.65 * bangS, 0.64, 0.46 * bangS);
-      rig.hairGroup.add(wisp);
     }
   } else if (hairId === 'undercut') {
-    addCrownCap(-0.04);
-    const layerCount = 6;
-    for (let i = 0; i < layerCount; i++) {
-      const a = (i / layerCount) * Math.PI * 2;
-      if (isDomeHat && Math.abs(Math.cos(a)) > 0.3) continue;
-      const topLayer = new THREE.Mesh(GEO.hairSpike, i % 2 === 0 ? mat : shade);
-      topLayer.position.set(Math.sin(a) * 0.22 * hSX, isDomeHat ? 0.31 : 0.38, Math.cos(a) * 0.2 * hFZ);
-      topLayer.rotation.set(Math.cos(a) * 0.55, 0, -Math.sin(a) * 0.55);
-      topLayer.scale.set(0.9 * bangS, isDomeHat ? 0.72 : 0.92, 0.7 * bangS);
-      rig.hairGroup.add(topLayer);
-    }
-    addSideLocks(1.05, 0.12);
-    const napeTail = new THREE.Group();
-    napeTail.position.set(0, 0.04, -0.37 * hBZ);
-    for (const k of [-1, 0, 1]) {
-      const flick = new THREE.Mesh(GEO.hairSpike, shade);
-      flick.position.set(k * 0.12 * hSX, -0.06, -0.05);
-      flick.rotation.set(-2.3, 0, k * 0.25);
-      flick.scale.set(0.85 * bangS, 1.1, 0.62);
-      napeTail.add(flick);
-    }
-    rig.hairGroup.add(napeTail);
-    rig.hairTailBack = napeTail;
-    rig.hairBackAmp = 0.62;
+    addCrownBase(1.06, true, 0.96);
+    addArticulatedBangs('swept_l', 0.84);
+    addArticulatedSides(0.76, 0.10);
+    addBackWaterfall(0.58, 0.78);
+    hr.backAmp = 0.55;
+    rig.hairBackAmp = 0.55;
   } else if (hairId === 'pomp') {
-    addCrownCap(-0.04);
-    const pompScale = (isDomeHat ? 0.72 : hasCapHat ? 0.85 : 1.0) * (isHuman ? 0.88 : 1.0);
-    const crestGrp = new THREE.Group();
-    crestGrp.position.set(0, 0.34, 0.18 * hFZ);
-    const roll = new THREE.Mesh(GEO.hairLock, mat);
-    roll.position.set(0, (isDomeHat ? 0.35 : 0.4) - 0.34, (isDomeHat ? 0.26 : 0.19) * hFZ - 0.18 * hFZ);
-    roll.rotation.set(0.45, 0, Math.PI / 2);
-    roll.scale.set(1.32 * pompScale, 1.28 * bangS, 1.32 * pompScale);
-    roll.castShadow = true;
-    crestGrp.add(roll);
-
-    const crestFront = new THREE.Mesh(GEO.hairCurl, mat);
-    crestFront.position.set(0, (isDomeHat ? 0.34 : 0.38) - 0.34, 0.1 * hFZ);
-    crestFront.scale.set(1.12 * bangS, 0.8 * pompScale, 0.95);
-    crestGrp.add(crestFront);
-    rig.hairGroup.add(crestGrp);
-    if (!isDomeHat) rig.hairCrest = crestGrp;
-
-    addSideLocks(0.68, 0.04);
-
-  // ==================== 2. FEMALE & LONG / EXPRESSIVE CUTS ====================
+    addCrownBase(1.12, false, 0.96);
+    addShortNapeCards();
+    addArticulatedSides(0.55, 0.04);
+    if (!isDomeHat) {
+      hr.crest.position.set(0, 0.34, 0.13);
+      hr.crestBaseY = 0.34;
+      for (let i = -3; i <= 3; i++) {
+        addLock(hr.crest, GEO.hairSpike, i === 0 ? tipMat : i % 2 === 0 ? capMat : capShade, i * 0.042, 0.042 - Math.abs(i) * 0.010, 0.04, -0.44, -i * 0.08, i * 0.04, 1.16, 1.18 - Math.abs(i) * 0.05, 1.10);
+      }
+    }
   } else if (hairId === 'bob') {
-    addCrownCap(-0.04);
-    addBackCap(1.04);
-    addAhogeWisp(-0.02, -0.4, 0.88);
-    for (const bx of [-0.16, -0.055, 0.055, 0.16]) {
-      const bang = new THREE.Mesh(GEO.hairLock, mat);
-      bang.position.set(bx * hSX, 0.245, 0.33 * hFZ);
-      bang.rotation.set(-0.36, bx * 0.55, -bx * 0.42);
-      bang.scale.set(0.9 * bangS, 0.72, 0.64 * bangS);
-      rig.hairGroup.add(bang);
-    }
-    // Sculpted layered inward bob locks flanking temples/cheeks
-    for (const k of [-1, 1]) {
-      const sideGrp = new THREE.Group();
-      sideGrp.position.set(k * 0.382 * hSX, 0.15, 0.02);
-      const bobTail = new THREE.Mesh(GEO.hairTail, mat);
-      bobTail.position.set(0, -0.14, 0);
-      bobTail.rotation.set(0.12, 0, -k * 0.2);
-      bobTail.scale.set(1.02 * bangS, 0.68, 1.05 * bangS);
-      bobTail.castShadow = true;
-      sideGrp.add(bobTail);
-
-      const bobInward = new THREE.Mesh(GEO.hairWisp, shade);
-      bobInward.position.set(-k * 0.038 * hSX, -0.17, 0.042);
-      bobInward.rotation.set(0.18, k * 0.12, -k * 0.24);
-      bobInward.scale.set(1.15 * bangS, 1.05, 0.95);
-      sideGrp.add(bobInward);
-
-      rig.hairGroup.add(sideGrp);
-      if (k < 0) rig.hairSideL = sideGrp;
-      else rig.hairSideR = sideGrp;
-    }
+    addCrownBase(1.04, true, 1.04);
+    addArticulatedBangs('straight', 0.86);
+    addArticulatedSides(0.92, 0.24);
+    addBackWaterfall(0.68, 1.05);
+    hr.backAmp = 0.48;
+    rig.hairBackAmp = 0.48;
   } else if (hairId === 'twintails') {
-    addCrownCap(-0.04);
-    addPartedBangs(0.12, 0.78);
-    addAhogeWisp(0.02, 0.42, 0.9);
-    for (const k of [-1, 1]) {
-      const band = new THREE.Mesh(GEO.hairBand, bandMat);
-      band.position.set(k * 0.385 * hSX, 0.14, -0.08 * hBZ);
-      band.rotation.y = (k * Math.PI) / 2;
-      band.scale.setScalar(bangS);
-      rig.hairGroup.add(band);
-
-      const tailGrp = new THREE.Group();
-      tailGrp.position.set(k * 0.395 * hSX, 0.14, -0.09 * hBZ);
-      const upper = new THREE.Mesh(GEO.hairTail, mat);
-      upper.position.set(k * 0.1, -0.15, -0.03);
-      upper.rotation.set(0.12, 0, k * 0.42);
-      upper.scale.set(1.12 * bangS, 1.22, 1.06 * bangS);
-      upper.castShadow = true;
-      tailGrp.add(upper);
-
-      const secondary = new THREE.Mesh(GEO.hairTail, shade);
-      secondary.position.set(k * 0.16, -0.2, -0.07);
-      secondary.rotation.set(0.22, k * 0.2, k * 0.28);
-      secondary.scale.set(0.84 * bangS, 1.08, 0.85 * bangS);
-      tailGrp.add(secondary);
-
-      const tipRinglet = new THREE.Mesh(GEO.hairCurlRinglet, tipMat);
-      tipRinglet.position.set(k * 0.14, -0.16, 0.02);
-      tipRinglet.rotation.z = k * 0.32;
-      tipRinglet.scale.set(1.05 * bangS, 1.35, 1.05 * bangS);
-      tailGrp.add(tipRinglet);
-
-      rig.hairGroup.add(tailGrp);
-      if (k < 0) rig.hairTailL = tailGrp;
-      else rig.hairTailR = tailGrp;
-    }
-    addSideLocks(0.82, 0.1);
+    addCrownBase(1.02, true, 0.98);
+    addArticulatedBangs('soft_part', 0.84);
+    addArticulatedSides(0.76, 0.12);
+    addFlyawayWisp(0.02, 0.38, 0.88);
+    addTwinTailChains(0.17, -0.08 * hBZ, 1.08, 0.34);
   } else if (hairId === 'ponytail') {
-    addCrownCap(-0.04);
-    for (const bx of [-0.14, 0, 0.14]) {
-      const bang = new THREE.Mesh(GEO.hairLock, mat);
-      bang.position.set(bx * hSX, 0.245, 0.33 * hFZ);
-      bang.rotation.set(-0.36, bx * 0.42, -bx * 0.36);
-      bang.scale.set(0.88 * bangS, 0.7, 0.64 * bangS);
-      rig.hairGroup.add(bang);
-    }
-    addSideLocks(0.82, 0.1);
-
-    const band = new THREE.Mesh(GEO.hairBand, bandMat);
-    band.position.set(0, 0.24, -0.385 * hBZ);
-    band.rotation.x = 0.4;
-    band.scale.setScalar(bangS);
-    rig.hairGroup.add(band);
-
-    const tailGrp = new THREE.Group();
-    tailGrp.position.set(0, 0.24, -0.39 * hBZ);
-    const tailMain = new THREE.Mesh(GEO.hairTail, mat);
-    tailMain.position.set(0, -0.2, -0.13);
-    tailMain.rotation.x = -0.54;
-    tailMain.scale.set(1.24 * bangS, 1.32, 1.15 * bangS);
-    tailMain.castShadow = true;
-    tailGrp.add(tailMain);
-
-    const tailUnder = new THREE.Mesh(GEO.hairTail, shade);
-    tailUnder.position.set(0, -0.24, -0.17);
-    tailUnder.rotation.x = -0.44;
-    tailUnder.scale.set(0.95 * bangS, 1.18, 0.92 * bangS);
-    tailGrp.add(tailUnder);
-
-    rig.hairGroup.add(tailGrp);
-    rig.hairTailBack = tailGrp;
+    addCrownBase(1.02, true, 0.98);
+    addArticulatedBangs('airy', 0.84);
+    addArticulatedSides(0.74, 0.10);
+    addPonytailChain(0.22, -0.402 * hBZ, 1.08, 0.98, 0.98);
   } else if (hairId === 'long_wavy') {
-    addCrownCap(-0.04);
-    addBackCap(1.06);
-    addPartedBangs(0.14, 0.84);
-    addSideLocks(1.16, 0.1);
-
-    const waveGrp = new THREE.Group();
-    waveGrp.position.set(0, 0.04, -0.345 * hBZ);
-    for (const k of [-1, 0, 1]) {
-      const wave = new THREE.Mesh(GEO.hairTail, k === 0 ? mat : shade);
-      wave.position.set(k * 0.18 * hSX, -0.2, -0.03);
-      wave.rotation.set(-0.2, 0, k * 0.12);
-      wave.scale.set(1.22 * bangS, 1.42, 0.94 * bangS);
-      wave.castShadow = true;
-      waveGrp.add(wave);
-
-      const curlEnd = new THREE.Mesh(GEO.hairCurlRinglet, tipMat);
-      curlEnd.position.set(k * 0.2 * hSX, -0.28, -0.04);
-      curlEnd.rotation.set(-0.18, k * 0.4, k * 0.1);
-      curlEnd.scale.set(1.12 * bangS, 1.24, 1.12 * bangS);
-      waveGrp.add(curlEnd);
-    }
-    rig.hairGroup.add(waveGrp);
-    rig.hairTailBack = waveGrp;
+    addCrownBase(1.04, true, 1.06);
+    addArticulatedBangs('curtain', 0.94);
+    addArticulatedSides(1.16, 0.10);
+    addBackWaterfall(1.20, 1.12);
   } else if (hairId === 'space_buns') {
-    addCrownCap(-0.04);
-    addPartedBangs(0.14, 0.78);
-    const bunX = (isDomeHat ? 0.4 : 0.34) * hSX;
-    const bunY = isDomeHat ? 0.22 : 0.35;
-    const bunS = (isDomeHat ? 0.98 : 1.15) * (isHuman ? 0.9 : 1.0);
-    for (const k of [-1, 1]) {
-      const bunGrp = new THREE.Group();
-      bunGrp.position.set(k * bunX, bunY, -0.14 * hBZ);
-      const bun = new THREE.Mesh(GEO.hairCurl, mat);
-      bun.scale.set(1.12 * bunS, 1.08 * bunS, 1.08 * bunS);
-      bun.castShadow = true;
-      bunGrp.add(bun);
-
-      const swirl = new THREE.Mesh(GEO.hairSpiral, shade);
-      swirl.position.set(0, 0.06, 0);
-      swirl.rotation.x = Math.PI * 0.42;
-      swirl.scale.set(0.68 * bunS, 0.35 * bunS, 0.68 * bunS);
-      bunGrp.add(swirl);
-
-      const wrap = new THREE.Mesh(GEO.hairBand, bandMat);
-      wrap.position.set(k * -0.02, -0.06, 0);
-      wrap.rotation.set(Math.PI / 2, k * 0.38, 0);
-      wrap.scale.setScalar(1.22 * bunS);
-      bunGrp.add(wrap);
-      rig.hairGroup.add(bunGrp);
-      if (k < 0) rig.hairBunL = bunGrp;
-      else rig.hairBunR = bunGrp;
-    }
-    addSideLocks(0.88, 0.1);
+    addCrownBase(1.02, true, 0.98);
+    addArticulatedBangs('soft_part', 0.84);
+    addArticulatedSides(0.78, 0.11);
+    const bunX = (isDomeHat ? 0.375 : 0.312) * hSX;
+    const bunY = isDomeHat ? 0.23 : 0.382;
+    const bunZ = -0.118 * hBZ;
+    addTexturedBun(hr.bunL, -bunX, bunY, bunZ, 1.04, -1);
+    addTexturedBun(hr.bunR, bunX, bunY, bunZ, 1.04, 1);
   } else if (hairId === 'braids') {
-    addCrownCap(-0.04);
-    addBackCap(0.95);
-    addPartedBangs(0.14, 0.8);
+    addCrownBase(1.02, true, 0.98);
+    addArticulatedBangs('soft_part', 0.84);
+    hr.tailAmp = 0.82;
     rig.hairTailAmp = 0.82;
-    for (const k of [-1, 1]) {
-      const braidGrp = new THREE.Group();
-      braidGrp.position.set(k * 0.392 * hSX, 0.06, 0.02);
-
-      const plaitA = new THREE.Mesh(GEO.hairPlaitBraid, mat);
-      plaitA.position.set(k * 0.02, 0, 0.01);
+    for (const k of [-1, 1] as const) {
+      const xRoot = isHuman ? sampleHumanHeadSurfaceX(0.08, 0.04, isFemaleSkull) + 0.028 : 0.392 * hSX;
+      const upper = k < 0 ? hr.tailLUpper : hr.tailRUpper;
+      const lower = k < 0 ? hr.tailLLower : hr.tailRLower;
+      upper.position.set(k * xRoot, 0.08, 0.04);
+      lower.position.set(k * 0.032, -0.22, 0.015);
+      const plaitA = new THREE.Mesh(GEO.hairPlaitBraid, capMat);
       plaitA.rotation.set(0.08, 0, k * 0.12);
-      plaitA.scale.set(1.08 * bangS, 1.08, 1.05 * bangS);
+      plaitA.scale.set(1.02, 1.12, 1.0);
       plaitA.castShadow = true;
-      braidGrp.add(plaitA);
-
-      const plaitB = new THREE.Mesh(GEO.hairPlaitBraid, shade);
-      plaitB.position.set(k * 0.025, 0, 0.012);
+      upper.add(plaitA);
+      const plaitB = new THREE.Mesh(GEO.hairPlaitBraid, capShade);
       plaitB.rotation.set(0.08, Math.PI * 0.65, k * 0.12);
-      plaitB.scale.set(1.02 * bangS, 1.06, 1.0 * bangS);
-      braidGrp.add(plaitB);
-
+      plaitB.scale.set(0.96, 1.10, 0.96);
+      upper.add(plaitB);
       const tie = new THREE.Mesh(GEO.hairBand, bandMat);
-      tie.position.set(k * 0.062, -0.37, 0.04);
+      tie.position.set(k * 0.028, -0.17, 0.024);
       tie.rotation.x = Math.PI / 2;
-      tie.scale.setScalar(0.55 * bangS);
-      braidGrp.add(tie);
-
-      const tip = new THREE.Mesh(GEO.hairWisp, tipMat);
-      tip.position.set(k * 0.065, -0.42, 0.045);
-      tip.scale.set(1.05 * bangS, 0.72, 1.0 * bangS);
-      braidGrp.add(tip);
-
-      rig.hairGroup.add(braidGrp);
-      if (k < 0) rig.hairTailL = braidGrp;
-      else rig.hairTailR = braidGrp;
+      tie.scale.setScalar(0.55);
+      lower.add(tie);
+      // Soft tapered braided tail tuft
+      addLock(lower, GEO.hairWisp, tipMat, k * 0.030, -0.19, 0.028, 0.06, 0, k * 0.12, 0.92, 0.64, 0.92, false);
     }
   } else if (hairId === 'hime') {
-    addCrownCap(-0.04);
-    addBackCap(1.06);
-    for (const bx of [-0.17, -0.085, 0, 0.085, 0.17]) {
-      const bang = new THREE.Mesh(GEO.hairLock, mat);
-      bang.position.set(bx * hSX, 0.242, 0.33 * hFZ);
-      bang.rotation.set(-0.35, bx * 0.4, -bx * 0.15);
-      bang.scale.set(0.86 * bangS, 0.68, 0.62 * bangS);
-      rig.hairGroup.add(bang);
-    }
-    for (const k of [-1, 1]) {
-      const sideGrp = new THREE.Group();
-      sideGrp.position.set(k * 0.382 * hSX, 0.14, 0.05 * hFZ);
-      const himeLock = new THREE.Mesh(GEO.hairTail, mat);
-      himeLock.position.set(0, -0.18, 0);
-      himeLock.rotation.z = -k * 0.06;
-      himeLock.scale.set(0.92 * bangS, 0.9, 0.76 * bangS);
-      himeLock.castShadow = true;
-      sideGrp.add(himeLock);
-      rig.hairGroup.add(sideGrp);
-      if (k < 0) rig.hairSideL = sideGrp;
-      else rig.hairSideR = sideGrp;
-    }
-    const backVeil = new THREE.Group();
-    backVeil.position.set(0, 0.04, -0.345 * hBZ);
-    for (const k of [-1, 0, 1]) {
-      const veil = new THREE.Mesh(GEO.hairTail, k === 0 ? mat : shade);
-      veil.position.set(k * 0.19 * hSX, -0.2, -0.04);
-      veil.rotation.x = -0.18;
-      veil.scale.set(1.22 * bangS, 1.48, 0.78 * bangS);
-      backVeil.add(veil);
-    }
-    rig.hairGroup.add(backVeil);
-    rig.hairTailBack = backVeil;
-    rig.hairBackAmp = 0.86;
+    addCrownBase(1.04, false, 1.06);
+    addArticulatedBangs('straight', 0.88);
+    addArticulatedSides(0.94, 0.04);
+    addBackWaterfall(1.26, 1.12);
+    hr.backAmp = 0.84;
+    rig.hairBackAmp = 0.84;
   } else if (hairId === 'pixie_curl') {
-    addCrownCap(-0.04);
-    addAhogeWisp(0.02, 0.18, 0.95);
-    const sweep = new THREE.Mesh(GEO.hairLock, mat);
-    sweep.position.set(-0.06 * hSX, 0.245, 0.33 * hFZ);
-    sweep.rotation.set(-0.36, -0.18, -0.75);
-    sweep.scale.set(0.95 * bangS, 1.04, 0.68 * bangS);
-    rig.hairGroup.add(sweep);
-
-    for (const k of [-1, 1]) {
-      const sideGrp = new THREE.Group();
-      sideGrp.position.set(k * 0.382 * hSX, 0.12, 0.02);
-      const earCurl = new THREE.Mesh(GEO.hairCurl, shade);
-      earCurl.position.set(0, -0.08, 0);
-      earCurl.scale.set(0.76 * bangS, 0.98, 0.85 * bangS);
-      sideGrp.add(earCurl);
-      rig.hairGroup.add(sideGrp);
-      if (k < 0) rig.hairSideL = sideGrp;
-      else rig.hairSideR = sideGrp;
-    }
+    addCrownBase(1.04, true, 0.96);
+    addShortNapeCards();
+    addArticulatedBangs('swept_l', 0.84);
+    addArticulatedSides(0.62, 0.12);
+    addFlyawayWisp(0.02, 0.22, 0.85);
   } else if (hairId === 'fluffy_afro') {
-    const ringCount = 10;
+    addCrownBase(1.16, false, 1.02);
+    const ringCount = 14;
     for (let i = 0; i < ringCount; i++) {
       const a = (i / ringCount) * Math.PI * 2;
-      if (Math.cos(a) > 0.32) continue;
-      const ringlet = new THREE.Mesh(GEO.hairCurlRinglet, i % 2 === 0 ? mat : shade);
-      ringlet.position.set(Math.sin(a) * 0.37 * hSX, 0.24, (Math.cos(a) * 0.35 - 0.04) * hBZ);
+      if (Math.cos(a) > 0.44) continue;
+      const ringlet = new THREE.Mesh(GEO.hairCurlRinglet, i % 3 === 0 ? tipMat : i % 2 === 0 ? capMat : capShade);
+      ringlet.position.set(Math.sin(a) * 0.348 * hSX, 0.22, (Math.cos(a) * 0.338 - 0.04) * hBZ);
       ringlet.rotation.set(0.12, a, 0);
-      ringlet.scale.set(1.22 * bangS, 1.15, 1.22 * bangS);
+      ringlet.scale.set(1.22 * volW, 1.18 * volD, 1.22 * volW);
       ringlet.castShadow = true;
-      rig.hairGroup.add(ringlet);
+      hr.crown.add(ringlet);
     }
     if (!isDomeHat) {
-      const crestGrp = new THREE.Group();
-      crestGrp.position.set(0, 0.34, -0.02);
-      const topCount = 6;
-      for (let i = 0; i < topCount; i++) {
-        const a = (i / topCount) * Math.PI * 2 + 0.35;
-        const puff = new THREE.Mesh(GEO.hairCurl, i % 2 === 0 ? shade : mat);
-        puff.position.set(Math.sin(a) * 0.22 * hSX, (hasCapHat ? 0.34 : 0.37) - 0.34, Math.cos(a) * 0.2 * hBZ - 0.01);
-        puff.scale.setScalar((hasCapHat ? 0.92 : 1.1) * bangS);
+      hr.crest.position.set(0, 0.34, -0.02);
+      hr.crestBaseY = 0.34;
+      for (let i = 0; i < 9; i++) {
+        const a = (i / 9) * Math.PI * 2 + 0.35;
+        const puff = new THREE.Mesh(GEO.hairCurl, i % 3 === 0 ? tipMat : i % 2 === 0 ? capShade : capMat);
+        puff.position.set(Math.sin(a) * 0.20 * hSX, hasCapHat ? 0.0 : 0.04, Math.cos(a) * 0.19 * hBZ - 0.01);
+        puff.scale.setScalar((hasCapHat ? 0.90 : 1.10) * volW);
         puff.castShadow = true;
-        crestGrp.add(puff);
+        hr.crest.add(puff);
       }
-      rig.hairGroup.add(crestGrp);
-      rig.hairCrest = crestGrp;
-    } else {
-      addCrownCap(-0.04);
     }
   } else if (hairId === 'prince_part') {
-    addCrownCap(-0.04);
-    addBackCap(0.98);
-    addAhogeWisp(-0.02, -0.22, 0.88);
-    const swoosh = new THREE.Mesh(GEO.hairLock, mat);
-    swoosh.position.set(0.08 * hSX, 0.245, 0.33 * hFZ);
-    swoosh.rotation.set(-0.34, 0.22, 0.78);
-    swoosh.scale.set(1.06 * bangS, 1.18, 0.74 * bangS);
-    rig.hairGroup.add(swoosh);
-    addSideLocks(0.86, 0.1);
+    addCrownBase(1.06, true, 1.0);
+    addShortNapeCards();
+    addArticulatedBangs('swept_r', 0.94);
+    addArticulatedSides(0.76, 0.10);
   } else if (hairId === 'twin_drills') {
-    addCrownCap(-0.04);
-    addPartedBangs(0.14, 0.78);
-    addAhogeWisp(0.0, 0.3, 0.92);
-    for (const k of [-1, 1]) {
+    addCrownBase(1.02, true, 0.98);
+    addArticulatedBangs('curtain', 0.86);
+    addArticulatedSides(0.68, 0.10);
+    for (const k of [-1, 1] as const) {
+      const xTie = isHuman ? sampleHumanHeadSurfaceX(0.16, -0.06, isFemaleSkull) + 0.030 : 0.402 * hSX;
       const band = new THREE.Mesh(GEO.hairBand, bandMat);
-      band.position.set(k * 0.385 * hSX, 0.14, -0.06 * hBZ);
+      band.position.set(k * xTie, 0.15, -0.06 * hBZ);
       band.rotation.y = (k * Math.PI) / 2;
-      band.scale.setScalar(bangS);
-      rig.hairGroup.add(band);
-
-      const drillGrp = new THREE.Group();
-      drillGrp.position.set(k * 0.405 * hSX, 0.14, -0.06 * hBZ);
-
-      const helix = new THREE.Mesh(GEO.hairSpiral, mat);
-      helix.position.set(k * 0.09, -0.04, -0.02);
-      helix.rotation.z = k * 0.22;
-      helix.scale.set(1.18 * bangS, 1.12, 1.18 * bangS);
+      hr.crown.add(band);
+      const upper = k < 0 ? hr.tailLUpper : hr.tailRUpper;
+      const lower = k < 0 ? hr.tailLLower : hr.tailRLower;
+      upper.position.set(k * (xTie + 0.020), 0.15, -0.06 * hBZ);
+      lower.position.set(k * 0.068, -0.18, -0.01);
+      const helix = new THREE.Mesh(GEO.hairSpiral, capMat);
+      helix.position.set(k * 0.072, -0.04, -0.01);
+      helix.rotation.z = k * 0.20;
+      helix.scale.set(1.12, 1.12, 1.12);
       helix.castShadow = true;
-      drillGrp.add(helix);
-
-      const innerCore = new THREE.Mesh(GEO.hairTail, shade);
-      innerCore.position.set(k * 0.09, -0.2, -0.02);
-      innerCore.rotation.z = k * 0.16;
-      innerCore.scale.set(0.68 * bangS, 0.95, 0.68 * bangS);
-      drillGrp.add(innerCore);
-
-      rig.hairGroup.add(drillGrp);
-      if (k < 0) rig.hairTailL = drillGrp;
-      else rig.hairTailR = drillGrp;
+      upper.add(helix);
+      addLock(lower, GEO.hairWisp, tipMat, k * 0.01, -0.06, 0.0, 0.08, k * 0.35, k * 0.22, 0.95, 0.68, 0.92, false);
     }
-    addSideLocks(0.75, 0.08);
   } else if (hairId === 'messy_bun') {
-    addCrownCap(-0.04);
-    addBackCap(0.95);
-    addPartedBangs(0.13, 0.78);
-    addSideLocks(0.86, 0.12);
-    addAhogeWisp(-0.03, -0.35, 0.85);
-    const bunGrp = new THREE.Group();
-    bunGrp.position.set(0, isDomeHat ? 0.22 : 0.38, (isDomeHat ? -0.34 : -0.14) * hBZ);
-    const bun = new THREE.Mesh(GEO.hairCurl, mat);
-    bun.scale.set(1.32 * bangS, 1.12 * bangS, 1.18 * bangS);
-    bun.castShadow = true;
-    bunGrp.add(bun);
-    const swirl = new THREE.Mesh(GEO.hairSpiral, shade);
-    swirl.position.set(0, 0.06, 0);
-    swirl.rotation.x = Math.PI * 0.45;
-    swirl.scale.set(0.82 * bangS, 0.38 * bangS, 0.82 * bangS);
-    bunGrp.add(swirl);
-    const wrap = new THREE.Mesh(GEO.hairBand, bandMat);
-    wrap.rotation.x = Math.PI / 2;
-    wrap.position.y = -0.05;
-    wrap.scale.setScalar(1.3 * bangS);
-    bunGrp.add(wrap);
-    rig.hairGroup.add(bunGrp);
-    rig.hairTailBack = bunGrp;
-    rig.hairBackAmp = 0.45;
+    addCrownBase(1.05, true, 0.98);
+    addArticulatedBangs('airy', 0.86);
+    addArticulatedSides(0.76, 0.12);
+    addTexturedBun(hr.bunL, 0, isDomeHat ? 0.23 : 0.386, (isDomeHat ? -0.365 : -0.16) * hBZ, 1.18, 1);
   } else if (hairId === 'braid_crown') {
-    addCrownCap(-0.04);
-    addBackCap(1.0);
-    addPartedBangs(0.15, 0.76);
-    addSideLocks(0.82, 0.1);
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * Math.PI * 2;
-      const cz = Math.cos(a);
-      const arcSeg = new THREE.Mesh(GEO.hairPlaitBraid, i % 2 === 0 ? mat : shade);
-      arcSeg.position.set(
-        Math.sin(a) * 0.345 * hSX,
-        isDomeHat ? 0.275 : 0.315,
-        cz * 0.325 * (cz >= 0 ? hFZ : hBZ) - 0.02
-      );
+    addCrownBase(1.02, true, 1.0);
+    addArticulatedBangs('soft_part', 0.82);
+    addArticulatedSides(0.76, 0.10);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const arcSeg = new THREE.Mesh(GEO.hairPlaitBraid, i % 2 === 0 ? capMat : capShade);
+      arcSeg.position.set(Math.sin(a) * 0.358 * hSX, isDomeHat ? 0.290 : 0.338, Math.cos(a) * 0.354 * hBZ - 0.016);
       arcSeg.rotation.set(Math.PI / 2, -a + Math.PI / 2, 0);
-      arcSeg.scale.set(0.86 * bangS, 0.65, 0.86 * bangS);
-      rig.hairGroup.add(arcSeg);
+      arcSeg.scale.set(0.84, 0.62, 0.84);
+      hr.crown.add(arcSeg);
     }
   } else if (hairId === 'glam_waves') {
-    addCrownCap(-0.04);
-    addBackCap(1.06);
-    addAhogeWisp(0.03, 0.28, 0.92);
-    const waveBang = new THREE.Mesh(GEO.hairLock, mat);
-    waveBang.position.set(0.08 * hSX, 0.245, 0.33 * hFZ);
-    waveBang.rotation.set(-0.34, 0.22, 0.68);
-    waveBang.scale.set(1.1 * bangS, 1.18, 0.78 * bangS);
-    rig.hairGroup.add(waveBang);
-    addSideLocks(1.22, 0.08);
-    const cascadeGrp = new THREE.Group();
-    cascadeGrp.position.set(0, 0.05, -0.35 * hBZ);
-    for (const k of [-1, 0, 1]) {
-      const strand = new THREE.Mesh(GEO.hairTail, k === 0 ? mat : shade);
-      strand.position.set(k * 0.2 * hSX, -0.22, -0.02);
-      strand.rotation.set(-0.18, 0, k * 0.14);
-      strand.scale.set(1.28 * bangS, 1.48, 0.96 * bangS);
-      strand.castShadow = true;
-      cascadeGrp.add(strand);
-
-      const curl = new THREE.Mesh(GEO.hairCurlRinglet, tipMat);
-      curl.position.set(k * 0.22 * hSX, -0.29, -0.03);
-      curl.rotation.set(-0.14, k * 0.3, k * 0.12);
-      curl.scale.set(1.18 * bangS, 1.32, 1.18 * bangS);
-      cascadeGrp.add(curl);
-    }
-    rig.hairGroup.add(cascadeGrp);
-    rig.hairTailBack = cascadeGrp;
-    rig.hairBackAmp = 1.05;
+    addCrownBase(1.06, true, 1.06);
+    addArticulatedBangs('swept_r', 0.96);
+    addArticulatedSides(1.22, 0.08);
+    addBackWaterfall(1.28, 1.18);
   } else if (hairId === 'idol_ponytail') {
-    addCrownCap(-0.04);
-    addPartedBangs(0.14, 0.82);
-    addSideLocks(0.95, 0.09);
-    const highBand = new THREE.Mesh(GEO.hairBand, bandMat);
-    highBand.position.set(0, 0.28, -0.36 * hBZ);
-    highBand.rotation.x = 0.52;
-    highBand.scale.setScalar(1.18 * bangS);
-    rig.hairGroup.add(highBand);
-
-    const cascade = new THREE.Group();
-    cascade.position.set(0, 0.28, -0.37 * hBZ);
-    const topSweep = new THREE.Mesh(GEO.hairTail, mat);
-    topSweep.position.set(0, -0.22, -0.14);
-    topSweep.rotation.x = -0.58;
-    topSweep.scale.set(1.36 * bangS, 1.52, 1.2 * bangS);
-    topSweep.castShadow = true;
-    cascade.add(topSweep);
-
-    const tipSweep = new THREE.Mesh(GEO.hairTail, tipMat);
-    tipSweep.position.set(0, -0.32, -0.18);
-    tipSweep.rotation.x = -0.48;
-    tipSweep.scale.set(1.02 * bangS, 1.36, 0.98 * bangS);
-    cascade.add(tipSweep);
-    rig.hairGroup.add(cascade);
-    rig.hairTailBack = cascade;
-    rig.hairTailAmp = 1.15;
+    addCrownBase(1.04, true, 0.98);
+    addArticulatedBangs('curtain', 0.88);
+    addArticulatedSides(0.88, 0.11);
+    addPonytailChain(0.295, -0.382 * hBZ, 1.24, 1.12, 1.12);
   } else if (hairId === 'sleek_curtain') {
-    addCrownCap(-0.04);
-    addBackCap(1.05);
-    addPartedBangs(0.16, 1.02);
-    addSideLocks(1.18, 0.04);
-    const backSheet = new THREE.Group();
-    backSheet.position.set(0, 0.04, -0.35 * hBZ);
-    for (const k of [-1, 0, 1]) {
-      const sheet = new THREE.Mesh(GEO.hairTail, k === 0 ? mat : shade);
-      sheet.position.set(k * 0.16 * hSX, -0.2, -0.03);
-      sheet.rotation.x = -0.14;
-      sheet.scale.set(1.22 * bangS, 1.38, 0.68 * bangS);
-      backSheet.add(sheet);
-    }
-    rig.hairGroup.add(backSheet);
-    rig.hairTailBack = backSheet;
-  } else if (hairId === 'ribbon_halfup') {
-    addCrownCap(-0.04);
-    addBackCap(1.0);
-    addPartedBangs(0.14, 0.85);
-    addSideLocks(1.12, 0.08);
-    const halfTie = new THREE.Group();
-    halfTie.position.set(0, 0.18, -0.37 * hBZ);
+    addCrownBase(1.02, true, 1.05);
+    addArticulatedBangs('curtain', 1.04);
+    addArticulatedSides(1.18, 0.04);
+    addBackWaterfall(1.22, 1.08);
+  } else {
+    // ribbon_halfup (default)
+    addCrownBase(1.04, true, 1.02);
+    addArticulatedBangs('soft_part', 0.88);
+    addArticulatedSides(1.06, 0.09);
     const bowCenter = new THREE.Mesh(GEO.pom, bandMat);
-    bowCenter.scale.setScalar(0.62 * bangS);
-    halfTie.add(bowCenter);
+    bowCenter.position.set(0, 0.165, -0.39 * hBZ);
+    bowCenter.scale.setScalar(0.62);
+    hr.crown.add(bowCenter);
     for (const k of [-1, 1]) {
       const loop = new THREE.Mesh(GEO.wingPetal, bandMat);
-      loop.position.set(k * 0.09 * hSX, 0.01, -0.02);
+      loop.position.set(k * 0.085, 0.175, -0.41 * hBZ);
       loop.rotation.z = k * 0.22;
-      loop.scale.set(0.68 * bangS, 0.44, 0.34);
-      halfTie.add(loop);
+      loop.scale.set(0.66, 0.44, 0.34);
+      hr.crown.add(loop);
     }
-    const flowTail = new THREE.Mesh(GEO.hairTail, tipMat);
-    flowTail.position.set(0, -0.22, -0.06);
-    flowTail.rotation.x = -0.25;
-    flowTail.scale.set(1.16 * bangS, 1.28, 0.9 * bangS);
-    halfTie.add(flowTail);
-    rig.hairGroup.add(halfTie);
-    rig.hairTailBack = halfTie;
+    addPonytailChain(0.155, -0.39 * hBZ, 1.10, 1.06, 0.01);
   }
+
+  // ==================== 3D BRAIDED HIGHLIGHTS (MALE & FEMALE ADAPTED) ====================
+  if (hairBraidHL && hairBraidHL !== 'none' && !isDomeHat) {
+    const bMat = rig.hairBraidHLMat;
+    const cuffMat = rig.jewelryMat;
+    const fem = isFemaleHair;
+    const addBraidSeg = (
+      parent: THREE.Group,
+      px: number,
+      py: number,
+      pz: number,
+      rx: number,
+      ry: number,
+      rz: number,
+      sx: number,
+      sy: number,
+      sz: number
+    ) => {
+      const m = new THREE.Mesh(GEO.hairPlaitBraid, bMat);
+      m.position.set(px, py, pz);
+      m.rotation.set(rx, ry, rz);
+      m.scale.set(sx, sy, sz);
+      m.castShadow = true;
+      parent.add(m);
+      return m;
+    };
+    const addCuff = (parent: THREE.Group, px: number, py: number, pz: number, rz: number, sc: number) => {
+      const c = new THREE.Mesh(GEO.hairBand, cuffMat);
+      c.position.set(px, py, pz);
+      c.rotation.set(Math.PI / 2, 0, rz);
+      c.scale.setScalar(sc);
+      parent.add(c);
+    };
+
+    if (hairBraidHL === 'temple_pair') {
+      for (const k of [-1, 1] as const) {
+        const xAnchor = (isHuman ? sampleHumanHeadSurfaceX(0.18, 0.22, isFemaleSkull) + 0.014 : 0.305 * hSX) * (fem ? 1.02 : 0.99);
+        const yAnchor = isHuman ? 0.165 : 0.155;
+        const zAnchor = (isHuman ? 0.205 : 0.225) * hFZ;
+        const parent = k < 0 ? hr.sideLUpper : hr.sideRUpper;
+        if (parent.children.length === 1) {
+          parent.position.set(k * xAnchor, yAnchor, zAnchor);
+          const len = fem ? 0.92 : 0.64;
+          addBraidSeg(parent, 0, -0.095 * len, 0.010, 0.14, k * 0.28, k * 0.08, fem ? 0.54 : 0.46, len, fem ? 0.54 : 0.46);
+          addCuff(parent, k * 0.008, -0.225 * len, 0.020, k * 0.08, fem ? 0.32 : 0.28);
+          if (fem) {
+            addLock(parent, GEO.hairWisp, bMat, k * 0.010, -0.255 * len, 0.022, 0.12, k * 0.25, k * 0.08, 0.48, 0.48, 0.48, false);
+          }
+        } else {
+          const len = fem ? 0.92 : 0.64;
+          addBraidSeg(hr.crown, k * (xAnchor + 0.016), yAnchor - 0.07 * len, zAnchor + 0.014, 0.14, k * 0.28, k * 0.08, fem ? 0.54 : 0.46, len, fem ? 0.54 : 0.46);
+          addCuff(hr.crown, k * (xAnchor + 0.020), yAnchor - 0.20 * len, zAnchor + 0.024, k * 0.08, fem ? 0.32 : 0.28);
+          if (fem) {
+            addLock(hr.crown, GEO.hairWisp, bMat, k * (xAnchor + 0.022), yAnchor - 0.23 * len, zAnchor + 0.026, 0.12, k * 0.25, k * 0.08, 0.48, 0.48, 0.48, false);
+          }
+        }
+      }
+    } else if (hairBraidHL === 'side_accent') {
+      const k = fem ? 1 : -1;
+      const xR = (isHuman ? sampleHumanHeadSurfaceX(0.24, 0.12, isFemaleSkull) + 0.018 : 0.33 * hSX);
+      addBraidSeg(hr.crown, k * xR * 0.72, 0.285 + volLift * 0.4, 0.135 * hFZ, 0.85, k * 0.55, k * 0.95, 0.52, 0.68, 0.52);
+      addBraidSeg(hr.crown, k * (xR + 0.010), 0.135, 0.02 * hFZ, 0.18, k * 0.22, k * 0.10, fem ? 0.60 : 0.50, fem ? 1.02 : 0.72, fem ? 0.60 : 0.50);
+      addCuff(hr.crown, k * (xR + 0.018), fem ? -0.02 : 0.04, 0.03 * hFZ, k * 0.10, 0.36);
+      addCuff(hr.crown, k * (xR + 0.006), 0.21, 0.085 * hFZ, k * 0.55, 0.32);
+    } else if (hairBraidHL === 'crown_halo') {
+      const segs = fem ? 8 : 6;
+      const rX = (isHuman ? 0.340 : 0.362) * hSX * (1 + volDelta * 0.05);
+      const rZ = (isHuman ? 0.336 : 0.358) * hBZ * (1 + volDelta * 0.05);
+      const yH = (fem ? 0.336 : 0.322) + volLift * 0.45;
+      for (let i = 0; i < segs; i++) {
+        const a = fem ? (i / segs) * Math.PI * 2 : -1.2 + (i / (segs - 1)) * 2.4;
+        addBraidSeg(hr.crown, Math.sin(a) * rX, yH, Math.cos(a) * rZ - 0.014, Math.PI / 2, -a + Math.PI / 2, 0, fem ? 0.72 : 0.60, fem ? 0.56 : 0.52, fem ? 0.72 : 0.60);
+        if (i % 2 === 0) {
+          addCuff(hr.crown, Math.sin(a) * (rX + 0.006), yH + 0.006, Math.cos(a) * (rZ + 0.006) - 0.014, -a, 0.24);
+        }
+      }
+    } else if (hairBraidHL === 'viking_rows') {
+      const rows = fem ? 2 : 3;
+      for (const k of [-1, 1] as const) {
+        for (let r = 0; r < rows; r++) {
+          const yOff = 0.245 + r * (fem ? 0.062 : 0.052) + volLift * 0.35;
+          const xBase = (isHuman ? 0.308 : 0.330) * hSX - r * 0.052;
+          addBraidSeg(
+            hr.crown,
+            k * xBase,
+            yOff,
+            0.012 * hBZ - r * 0.015,
+            Math.PI / 2 - 0.26,
+            k * -0.18,
+            k * (0.28 + r * 0.14),
+            fem ? 0.50 : 0.54,
+            fem ? 0.84 : 0.92,
+            fem ? 0.50 : 0.54
+          );
+          if (r === 0) {
+            addCuff(hr.crown, k * (xBase - 0.004), yOff - 0.02, -0.14 * hBZ, 0, 0.30);
+          }
+        }
+      }
+    } else if (hairBraidHL === 'beaded_plaits') {
+      const dropLen = fem ? 1.12 : 0.76;
+      for (const k of [-1, 1] as const) {
+        const xRoot = (isHuman ? sampleHumanHeadSurfaceX(0.11, 0.08, isFemaleSkull) + 0.026 : 0.370 * hSX);
+        const yRoot = isHuman ? 0.145 : 0.135;
+        const zRoot = (fem ? 0.11 : 0.06) * hFZ;
+        addBraidSeg(hr.crown, k * xRoot, yRoot - 0.10 * dropLen, zRoot, 0.08, k * 0.18, k * 0.14, fem ? 0.62 : 0.54, dropLen, fem ? 0.62 : 0.54);
+        addCuff(hr.crown, k * (xRoot + 0.008), yRoot - 0.05 * dropLen, zRoot + 0.006, k * 0.14, 0.34);
+        addCuff(hr.crown, k * (xRoot + 0.018), yRoot - 0.15 * dropLen, zRoot + 0.012, k * 0.14, 0.32);
+        addCuff(hr.crown, k * (xRoot + 0.028), yRoot - 0.25 * dropLen, zRoot + 0.018, k * 0.14, 0.30);
+        addLock(hr.crown, GEO.hairWisp, bMat, k * (xRoot + 0.032), yRoot - 0.285 * dropLen, zRoot + 0.020, 0.08, k * 0.22, k * 0.14, fem ? 0.60 : 0.48, fem ? 0.54 : 0.42, 0.54, false);
+      }
+    }
+  }
+
   enableCharacterShadowReceiving(rig.hairGroup);
 }
 
@@ -6381,6 +6090,7 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     isGreeting = false,
     bobOffset = 0,
     isSwimming = false,
+    useMerfolkTail = false,
     isSprinting = false,
     isGliding = false,
     isDiving = false,
@@ -6409,7 +6119,7 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
   const lipStyle = look.lipStyle || 'none';
 
   // Zero-GC material color/finish caching (skips 20+ HSL conversions & copies when look is static)
-  const visualColorKey = `${sp}|${colHex}|${look.c2 || ''}|${look.ac || ''}|${look.hatCol || ''}|${patVal}|${look.patCol || ''}|${look.dye2 || ''}|${look.noseCol || ''}|${resolvedOut.col1}|${resolvedOut.col2}|${resolvedOut.col3 || ''}|${resolvedHairHex}|${look.hairTipCol || ''}|${look.hairAccCol || ''}|${look.eyewearCol || ''}|${look.jewelryCol || ''}|${look.lipCol || ''}|${lipStyle}|${look.browStyle || ''}|${look.eyeliner || ''}|${finishKey}|${Math.round(bloom * 100)}`;
+  const visualColorKey = `${sp}|${colHex}|${look.c2 || ''}|${look.ac || ''}|${look.hatCol || ''}|${patVal}|${look.patCol || ''}|${look.dye2 || ''}|${look.noseCol || ''}|${resolvedOut.col1}|${resolvedOut.col2}|${resolvedOut.col3 || ''}|${resolvedHairHex}|${look.hairMidCol || ''}|${look.hairTipCol || ''}|${look.hairGrad || ''}|${look.hairOmbre || ''}|${Math.round((look.hairOmbrePos ?? 0.52) * 100)}|${look.hairBraidHL || ''}|${look.hairBraidCol || ''}|${look.hairAccCol || ''}|${look.eyewearCol || ''}|${look.jewelryCol || ''}|${look.lipCol || ''}|${lipStyle}|${look.browStyle || ''}|${look.eyeliner || ''}|${finishKey}|${Math.round(bloom * 100)}`;
   if (rig.lastVisualColorKey !== visualColorKey) {
     rig.lastVisualColorKey = visualColorKey;
 
@@ -6513,12 +6223,101 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     _sheenCol.copy(rig.outfitSoftMat.color).lerp(STATIC_MAT.white.color, 0.68);
     rig.outfitSoftMat.sheenColor.copy(_sheenCol);
     rig.hairMat.color.copy(_hairCol);
-    rig.hairShadeMat.color.copy(_hairCol).multiplyScalar(0.8);
+    rig.hairShadeMat.color.copy(_hairCol).multiplyScalar(0.76);
     rig.hairTipMat.color.copy(_hairTipCol);
+    rig.hairCardMat.color.copy(_hairCol);
+    rig.hairCardShadeMat.color.copy(_hairCol).multiplyScalar(0.76);
+    rig.hairCardTipMat.color.copy(_hairTipCol);
+    _sheenCol.copy(_hairCol).lerp(STATIC_MAT.white.color, 0.62);
+    rig.hairMat.sheenColor.copy(_sheenCol);
+    rig.hairCardMat.sheenColor.copy(_sheenCol);
+    rig.hairCardTipMat.sheenColor.copy(_hairTipCol).lerp(STATIC_MAT.white.color, 0.56);
     rig.hairAccMat.color.copy(_hairAccCol);
     rig.baseHairCol.copy(_hairCol);
     rig.baseHairTipCol.copy(_hairTipCol);
     rig.baseHairAccCol.copy(_hairAccCol);
+
+    // Multi-tone gradient textures & ombre dyeing shader uniforms
+    const gradDef = getHairGradientDef(look.hairGrad);
+    const ombreStyle = look.hairOmbre && look.hairOmbre !== 'none' ? look.hairOmbre : gradDef ? 'classic' : 'none';
+    const ombreCode =
+      ombreStyle === 'classic'
+        ? 1
+        : ombreStyle === 'dip'
+        ? 2
+        : ombreStyle === 'roots'
+        ? 3
+        : ombreStyle === 'balayage'
+        ? 4
+        : ombreStyle === 'underdye'
+        ? 5
+        : ombreStyle === 'halo'
+        ? 6
+        : 0;
+    const ombrePosVal = resolveHairOmbrePos(look.hairOmbrePos);
+
+    if (gradDef) {
+      resolveCachedColor(gradDef.root, '#5d3448', _hairGradRootCol);
+      resolveCachedColor(gradDef.mid, '#ff85b3', _hairGradMidCol);
+      resolveCachedColor(gradDef.tip, '#ffe4ef', _hairGradTipCol);
+      if (bloom < 1) {
+        _hairGradRootCol.lerp(_hollowColA, 1 - bloom);
+        _hairGradMidCol.lerp(_hollowColB, 1 - bloom);
+        _hairGradTipCol.lerp(_hollowColB, 1 - bloom);
+      } else {
+        boostPlushColor(_hairGradRootCol, 0.14, -0.01);
+        boostPlushColor(_hairGradMidCol, 0.16, 0.0);
+        boostPlushColor(_hairGradTipCol, 0.14, 0.01);
+      }
+      // Keep card tip sheen & solid fallback synced with multi-tone tip
+      rig.hairTipMat.color.copy(_hairGradTipCol);
+      rig.hairCardTipMat.color.copy(_hairGradTipCol);
+      rig.hairCardTipMat.sheenColor.copy(_hairGradTipCol).lerp(STATIC_MAT.white.color, 0.56);
+    } else {
+      _hairGradRootCol.copy(_hairCol);
+      if (ombreStyle === 'roots') {
+        _hairGradRootCol.multiplyScalar(0.54);
+      }
+      if (look.hairTipCol) {
+        _hairGradTipCol.copy(_hairTipCol);
+      } else if (ombreCode > 0) {
+        // Auto-lift/shift tips when user picks an ombre mode without a custom tip dye
+        _hairGradTipCol.copy(_hairCol).lerp(STATIC_MAT.white.color, 0.42);
+      } else {
+        _hairGradTipCol.copy(_hairTipCol);
+      }
+      if (look.hairMidCol) {
+        resolveCachedColor(look.hairMidCol, '#c7934c', _hairMidCol);
+        if (bloom < 1) _hairMidCol.lerp(_hollowColB, 1 - bloom);
+        else boostPlushColor(_hairMidCol, 0.14, 0.0);
+        _hairGradMidCol.copy(_hairMidCol);
+      } else {
+        _hairGradMidCol.copy(_hairGradRootCol).lerp(_hairGradTipCol, 0.5);
+      }
+    }
+
+    rig.hairShaderUniforms.uGradMode.value = ombreCode > 0 ? 1 : 0;
+    rig.hairShaderUniforms.uOmbreStyle.value = ombreCode;
+    rig.hairShaderUniforms.uOmbrePos.value = ombrePosVal;
+    rig.hairShaderUniforms.uGradRoot.value.copy(_hairGradRootCol);
+    rig.hairShaderUniforms.uGradMid.value.copy(_hairGradMidCol);
+    rig.hairShaderUniforms.uGradTip.value.copy(_hairGradTipCol);
+
+    if (look.hairBraidCol) {
+      resolveCachedColor(look.hairBraidCol, '#f4d06f', _hairBraidCol);
+    } else if (gradDef) {
+      _hairBraidCol.copy(_hairGradTipCol);
+    } else if (look.hairTipCol) {
+      _hairBraidCol.copy(_hairTipCol);
+    } else {
+      _hairBraidCol.copy(_hairCol).lerp(STATIC_MAT.white.color, 0.52);
+    }
+    if (bloom < 1) _hairBraidCol.lerp(_hollowColB, 1 - bloom);
+    else boostPlushColor(_hairBraidCol, 0.16, 0.01);
+    rig.hairBraidHLMat.color.copy(_hairBraidCol);
+    rig.hairBraidHLMat.sheenColor.copy(_hairBraidCol).lerp(STATIC_MAT.white.color, 0.58);
+    rig.baseHairBraidCol.copy(_hairBraidCol);
+
     rig.lastTransformHairKey = '';
     rig.eyewearMat.color.copy(_eyewearCol);
     rig.eyewearTintMat.color.copy(_eyewearCol);
@@ -6656,6 +6455,15 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
   const bodyType: BodyTypeId = look.bodyType || 'balanced';
   const specKey = `${sp}|${patVal}|${bodyType}`;
   const hairId = resolveHairStyleId(look.hair);
+  const hairVolScale = resolveHairVolumeScale(look.hairVol);
+  const fallbackHairForm =
+    look.wingGender === 'male' || look.wingGender === 'female'
+      ? look.wingGender
+      : look.merfolkGender === 'male' || look.merfolkGender === 'female'
+      ? look.merfolkGender
+      : undefined;
+  const resolvedHairFit = resolveHairFitGender(look.hairFit, sp, hairId, fallbackHairForm);
+  const isFemaleHair = resolvedHairFit === 'female';
   const hatKey = look.hat || 'none';
   const eyewearId = resolveEyewearId(look);
   const hairAccId = look.hairAcc || 'none';
@@ -6676,18 +6484,23 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     hatKey === 'chef';
 
   const syncHatPlacement = () => {
+    const volLift = hasHairCrown ? Math.max(0, hairVolScale - 1.0) * 0.048 : 0;
+    const fitLift = hasHairCrown && isFemaleHair ? 0.006 : 0;
     const hairTopLift = hasHairCrown
-      ? isFullDomeHat
-        ? 0.015
-        : hairId === 'pomp' || hairId === 'fluffy_afro' || hairId === 'quiff'
-        ? 0.055
-        : hatKey === 'boba_hat' || hatKey === 'tea_saucer' || hatKey === 'cat_phones' || hatKey === 'bunny_band'
-        ? 0.042
-        : 0.028
+      ? (isFullDomeHat
+          ? 0.030
+          : hairId === 'pomp' || hairId === 'fluffy_afro' || hairId === 'quiff'
+          ? 0.068
+          : hatKey === 'boba_hat' || hatKey === 'tea_saucer' || hatKey === 'cat_phones' || hatKey === 'bunny_band'
+          ? 0.054
+          : 0.040) +
+        volLift +
+        fitLift
       : 0;
     rig.hatGroup.position.y = (isSlime ? 0.33 : isHuman ? 0.405 : 0.39) + hairTopLift;
-    const crownFit = hasHairCrown && isFullDomeHat ? (hairId === 'fluffy_afro' ? 1.07 : 1.03) : 1.0;
-    const hatScale = crownFit * (isHuman ? (isFemaleHuman ? 0.94 : 0.97) : 1.0);
+    const volCrownScale = hasHairCrown && isFullDomeHat ? 1 + (hairVolScale - 1.0) * 0.16 : 1.0;
+    const crownFit = (hasHairCrown && isFullDomeHat ? (hairId === 'fluffy_afro' ? 1.10 : 1.06) : 1.0) * volCrownScale;
+    const hatScale = crownFit * (isHuman ? (isFemaleHuman ? 0.96 : 0.99) : 1.02);
     rig.hatGroup.scale.setScalar(hatScale);
   };
 
@@ -6776,15 +6589,22 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     rebuildNeckAccParts(rig, neckAccId, sp, rig.torsoLenScale, rig.limbThickScale, rig.torsoBaseScale);
   }
 
-  const hairKey = `${hairId}|${sp}|${hatKey}`;
+  const resolvedHairTex: HairTextureKind = resolveHairTexture(look.hairTex, hairId);
+  if (rig.lastHairTex !== resolvedHairTex) {
+    rig.lastHairTex = resolvedHairTex;
+    rig.hairRig.activeTexture = resolvedHairTex;
+    applyHairTexturePreset(rig, resolvedHairTex);
+  }
+  const hairBraidHL = look.hairBraidHL || 'none';
+  const hairKey = `${hairId}|${sp}|${hatKey}|${isFemaleHair ? 'F' : 'M'}|${hairVolScale.toFixed(2)}|${resolvedHairTex}|${hairBraidHL}`;
   if (rig.lastHairKey !== hairKey) {
     rig.lastHairKey = hairKey;
     rig.lastTransformHairKey = '';
-    rebuildHairParts(rig, hairId, sp, hatKey);
+    rebuildHairParts(rig, hairId, sp, hatKey, isFemaleHair, hairVolScale, resolvedHairTex, hairBraidHL);
     syncHatPlacement();
   }
 
-  const hatFullKey = `${hatKey}|${hasHairCrown ? 1 : 0}|${isHuman ? (isFemaleHuman ? 'F' : 'M') : 'A'}`;
+  const hatFullKey = `${hatKey}|${hasHairCrown ? 1 : 0}|${isHuman ? (isFemaleHuman ? 'F' : 'M') : 'A'}|${isFemaleHair ? 'F' : 'M'}|${hairVolScale.toFixed(2)}`;
   if (rig.lastHatKey !== hatFullKey) {
     rig.lastHatKey = hatFullKey;
     rebuildHatParts(rig, hatKey, hairId);
@@ -7833,6 +7653,45 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
       tArmRZ = THREE.MathUtils.lerp(0.74 - scull * 0.22, 0.2 + Math.max(0, pullWave) * 0.96, swimActive);
       tElbowL = THREE.MathUtils.lerp(-0.4, -0.22 - Math.max(0, pullWave) * 0.54, swimActive);
       tElbowR = tElbowL;
+    } else if (useMerfolkTail) {
+      // Glowdeep Canal Mermaid Surface Glide: sleek horizontal dolphin-kick hovering at the luminous waterline
+      // (keeps head cleanly above water & tail fluke undulating above the canal bed)
+      const tailIdlePitch = 1.06 + bob * 0.04;
+      const tailGlidePitch = isSlime ? 0.56 : isSprinting ? 1.42 : 1.34;
+      tBodyPitch = THREE.MathUtils.lerp(tailIdlePitch, tailGlidePitch, swimActive);
+      tHipLiftY = THREE.MathUtils.lerp(0.0 + bob * 0.03, (isSlime ? 0.14 : 0.08) + Math.sin(sPh * 1.4) * 0.025, swimActive);
+
+      const wave = Math.sin(sPh * (isSprinting ? 1.35 : 1.05));
+      tBodyRoll = THREE.MathUtils.lerp(Math.sin(sPh * 0.5) * 0.045, wave * 0.08, swimActive) + ms.turnBank * 0.95;
+      tSpinePitch = THREE.MathUtils.lerp(-0.10, -0.14 + Math.sin(sPh * 1.1) * 0.05, swimActive);
+      tSpineYaw = swimActive * Math.sin(sPh * 0.7) * 0.12;
+      tHeadPitch = THREE.MathUtils.lerp(-0.62 + bob * 0.03, isSlime ? -0.45 : -0.96, swimActive);
+      tHeadYaw = headYaw * (1 - swimActive * 0.55);
+      tHeadRoll = -tBodyRoll * 0.35;
+
+      // Tuck hidden legs cleanly behind the tail silhouette
+      tLegLX = 0.08;
+      tLegRX = 0.08;
+      tLegLZ = 0;
+      tLegRZ = 0;
+      tKneeL = 0.06;
+      tKneeR = 0.06;
+      tFootL = 0.4;
+      tFootR = 0.4;
+
+      // Graceful mermaid breaststroke & relaxed sculling arms
+      const scull = Math.sin(sPh * 0.75);
+      const strokePh = sPh * 0.9;
+      const pull = Math.sin(strokePh);
+      const glide = Math.cos(strokePh);
+      tArmLX = THREE.MathUtils.lerp(-0.36, -1.28 - glide * 0.65, swimActive);
+      tArmRX = tArmLX;
+      tArmLY = THREE.MathUtils.lerp(0.10, -0.22 * Math.max(0, pull), swimActive);
+      tArmRY = -tArmLY;
+      tArmLZ = THREE.MathUtils.lerp(-0.78 + scull * 0.22, -0.24 - Math.max(0, pull) * 0.88, swimActive);
+      tArmRZ = THREE.MathUtils.lerp(0.78 - scull * 0.22, 0.24 + Math.max(0, pull) * 0.88, swimActive);
+      tElbowL = THREE.MathUtils.lerp(-0.38, -0.20 - Math.max(0, pull) * 0.48, swimActive);
+      tElbowR = tElbowL;
     } else {
       // Surface Water: True Waterline-Locked Transition (Head/Eyes cleanly above water <-> Skimming Freestyle Crawl)
       const crawlPitch = isSlime ? 0.45 : isSprinting ? 1.18 : 1.1;
@@ -8320,186 +8179,25 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     rig.outfitWingR.rotation.y = -fFlap;
   }
 
-  // Frame-rate independent second-order spring physics for hair (respecting lowDetail CPU budget)
-  if (
-    rig.hairTailL ||
-    rig.hairTailR ||
-    rig.hairTailBack ||
-    rig.hairSideL ||
-    rig.hairSideR ||
-    rig.hairBunL ||
-    rig.hairBunR ||
-    rig.hairCrest
-  ) {
-    const hs = rig.hairSpring;
-    const stepDt = dt;
-    const speedNorm = THREE.MathUtils.clamp(effMoveSpd, 0, 2.4);
-    const totalYaw = facingYaw + headYaw * 0.7;
-
-    if (!hs.initialized || rawDt < -0.02 || rawDt > 0.5 || Math.abs(jumpZ - hs.prevJumpZ) > 0.85) {
-      hs.pitch = THREE.MathUtils.clamp(speedNorm * 0.24, 0, 0.45);
-      hs.pitchVel = 0;
-      hs.roll = 0;
-      hs.rollVel = 0;
-      hs.bounce = 0;
-      hs.bounceVel = 0;
-      hs.initialized = true;
-      hs.prevTime = time;
-      hs.prevYaw = totalYaw;
-      hs.prevJumpZ = jumpZ;
-      hs.prevJumpVy = jumpVy;
-      hs.prevHop = hop;
-      hs.prevMoveSpeed = speedNorm;
-      hs.lastHairKey = hairKey;
-    } else {
-      if (hs.lastHairKey !== hairKey) {
-        hs.lastHairKey = hairKey;
-        hs.pitchVel *= 0.25;
-        hs.rollVel *= 0.25;
-        hs.bounceVel *= 0.25;
-      }
-
-      const hopVy = stepDt > 0.001 ? THREE.MathUtils.clamp((hop - hs.prevHop) / stepDt, -4.5, 4.5) : 0;
-      const effVy = isAirborne ? THREE.MathUtils.clamp(jumpVy, -10, 8) : hopVy;
-      const dVy = THREE.MathUtils.clamp(effVy - hs.prevJumpVy, -8, 12);
-      const dSpeed = THREE.MathUtils.clamp(speedNorm - hs.prevMoveSpeed, -1.6, 1.6);
-      let dYaw = ((totalYaw - hs.prevYaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
-      if (Math.abs(dYaw) > 1.2) dYaw = 0;
-
-      if (Math.abs(dVy) > 0.08) {
-        hs.bounceVel -= dVy * 0.36;
-        hs.pitchVel -= dVy * 0.28;
-      }
-      if (Math.abs(dSpeed) > 0.01) {
-        hs.pitchVel += dSpeed * 1.15;
-      }
-      if (Math.abs(dYaw) > 0.001) {
-        hs.rollVel += dYaw * 1.35;
-      }
-
-      const fallFloat = isAirborne && jumpVy < 0 ? Math.min(0.85, -jumpVy * 0.13) : 0;
-      const riseDrag = isAirborne && jumpVy > 0 ? Math.min(0.28, jumpVy * 0.045) : 0;
-      const swimDrag = isSwimming ? (isMoving ? 0.44 : 0.22) : 0;
-      const strideFlutter = isMoving ? Math.sin(time * (isSprinting ? 14 : 10) + bobOffset) * 0.045 : 0;
-      const idleBreeze = !isMoving && !isAirborne ? Math.sin(time * 2.1 + bobOffset) * 0.028 : 0;
-
-      const targetPitch = THREE.MathUtils.clamp(
-        speedNorm * 0.26 + fallFloat - riseDrag + swimDrag + strideFlutter + idleBreeze,
-        -0.16,
-        0.86
-      );
-      const strideSway = isMoving
-        ? Math.sin(time * (isSprinting ? 7.5 : 5.5) + bobOffset) * 0.075
-        : Math.sin(time * 1.6 + bobOffset) * 0.025;
-      const yawRate = stepDt > 0.001 ? THREE.MathUtils.clamp(dYaw / stepDt, -8, 8) : 0;
-      const targetRoll = THREE.MathUtils.clamp(strideSway + yawRate * 0.038, -0.35, 0.35);
-      const targetBounce = THREE.MathUtils.clamp(
-        (isAirborne ? THREE.MathUtils.clamp(-jumpVy * 0.048, -0.22, 0.36) : -hop * 0.32) +
-          (isSwimming ? Math.sin(time * 3.5 + bobOffset) * 0.04 : 0),
-        -0.25,
-        0.38
-      );
-
-      const subSteps = opts.lowDetail ? 1 : stepDt > 0.018 ? 3 : 2;
-      const h = stepDt / subSteps;
-      const pitchK = isSwimming ? 58 : 138;
-      const pitchC = isSwimming ? 11.2 : 13.6;
-      const rollK = isSwimming ? 54 : 112;
-      const rollC = isSwimming ? 10.6 : 12.2;
-      const bounceK = isSwimming ? 75 : 185;
-      const bounceC = isSwimming ? 12.0 : 14.8;
-
-      for (let s = 0; s < subSteps; s++) {
-        const pitchAcc = (targetPitch - hs.pitch) * pitchK - hs.pitchVel * pitchC;
-        hs.pitchVel += pitchAcc * h;
-        hs.pitch += hs.pitchVel * h;
-
-        const rollAcc = (targetRoll - hs.roll) * rollK - hs.rollVel * rollC;
-        hs.rollVel += rollAcc * h;
-        hs.roll += hs.rollVel * h;
-
-        const bounceAcc = (targetBounce - hs.bounce) * bounceK - hs.bounceVel * bounceC;
-        hs.bounceVel += bounceAcc * h;
-        hs.bounce += hs.bounceVel * h;
-      }
-
-      hs.pitch = THREE.MathUtils.clamp(hs.pitch, -0.26, 1.02);
-      hs.roll = THREE.MathUtils.clamp(hs.roll, -0.48, 0.48);
-      hs.bounce = THREE.MathUtils.clamp(hs.bounce, -0.34, 0.46);
-      hs.pitchVel = THREE.MathUtils.clamp(hs.pitchVel, -8, 8);
-      hs.rollVel = THREE.MathUtils.clamp(hs.rollVel, -7, 7);
-      hs.bounceVel = THREE.MathUtils.clamp(hs.bounceVel, -7, 7);
-
-      hs.prevTime = time;
-      hs.prevYaw = totalYaw;
-      hs.prevJumpZ = jumpZ;
-      hs.prevJumpVy = effVy;
-      hs.prevHop = hop;
-      hs.prevMoveSpeed = speedNorm;
-    }
-
-    const backAmp = rig.hairBackAmp;
-    const tailAmp = rig.hairTailAmp;
-
-    if (rig.hairTailBack) {
-      rig.hairTailBack.rotation.x = THREE.MathUtils.clamp(
-        (hs.pitch * 1.02 + hs.bounce * 0.72) * backAmp,
-        -0.16,
-        0.92
-      );
-      rig.hairTailBack.rotation.z = THREE.MathUtils.clamp(hs.roll * 0.85 * backAmp, -0.42, 0.42);
-    }
-
-    if (rig.hairTailL && rig.hairTailR) {
-      const flare = THREE.MathUtils.clamp(
-        (hs.pitch * 0.46 + hs.bounce * 0.62) * tailAmp,
-        -0.08,
-        0.58
-      );
-      const tailLagX = THREE.MathUtils.clamp((hs.pitch * 0.85 + hs.bounce * 0.32) * tailAmp, -0.14, 0.74);
-      const rollBias = hs.roll * 0.72 * tailAmp;
-      rig.hairTailL.rotation.x = tailLagX;
-      rig.hairTailR.rotation.x = tailLagX;
-      rig.hairTailL.rotation.z = THREE.MathUtils.clamp(-flare + rollBias, -0.68, 0.35);
-      rig.hairTailR.rotation.z = THREE.MathUtils.clamp(flare + rollBias, -0.35, 0.68);
-    }
-
-    if (rig.hairSideL || rig.hairSideR) {
-      const sideBack = THREE.MathUtils.clamp(hs.pitch * 0.42 + hs.bounce * 0.22, -0.04, 0.36);
-      const sideFlare = THREE.MathUtils.clamp(hs.pitch * 0.2 + hs.bounce * 0.24, -0.04, 0.24);
-      if (rig.hairSideL) {
-        rig.hairSideL.rotation.x = sideBack;
-        rig.hairSideL.rotation.z = -sideFlare + hs.roll * 0.26;
-      }
-      if (rig.hairSideR) {
-        rig.hairSideR.rotation.x = sideBack;
-        rig.hairSideR.rotation.z = sideFlare + hs.roll * 0.26;
-      }
-    }
-
-    if (rig.hairBunL || rig.hairBunR) {
-      const bunLift = THREE.MathUtils.clamp(hs.bounce * 0.12, -0.025, 0.032);
-      const bunTiltX = THREE.MathUtils.clamp(hs.pitch * 0.22, -0.06, 0.2);
-      const bunTiltZ = THREE.MathUtils.clamp(hs.bounce * 0.2, -0.1, 0.14);
-      const bunY = rig.hairHasDomeHat ? 0.22 : 0.35;
-      if (rig.hairBunL) {
-        rig.hairBunL.position.y = bunY + bunLift;
-        rig.hairBunL.rotation.set(bunTiltX, 0, -bunTiltZ + hs.roll * 0.16);
-      }
-      if (rig.hairBunR) {
-        rig.hairBunR.position.y = bunY + bunLift;
-        rig.hairBunR.rotation.set(bunTiltX, 0, bunTiltZ + hs.roll * 0.16);
-      }
-    }
-
-    if (rig.hairCrest && !rig.hairHasDomeHat) {
-      const crestLiftMax = rig.hairHasCapHat ? 0.012 : 0.032;
-      const crestPitch = THREE.MathUtils.clamp(-hs.pitch * 0.12 - hs.bounce * 0.08, -0.1, 0.05);
-      const crestBounceY = THREE.MathUtils.clamp(hs.bounce * 0.1, -0.02, crestLiftMax);
-      rig.hairCrest.rotation.set(crestPitch, 0, THREE.MathUtils.clamp(hs.roll * 0.14, -0.08, 0.08));
-      const baseCrestY = hairId === 'fluffy_afro' || hairId === 'pomp' ? 0.34 : 0.32;
-      rig.hairCrest.position.y = baseCrestY + crestBounceY;
-    }
+  // Dedicated multi-bone Hair Rig solver: cascaded root -> mid -> tip wave lag & texture-coupled stiffness
+  if (hairId !== 'none') {
+    updateHairRigPhysics(rig.hairRig, {
+      time,
+      dt,
+      rawDt,
+      effMoveSpd,
+      totalYaw: facingYaw + headYaw * 0.7,
+      jumpZ,
+      jumpVy,
+      hop,
+      bobOffset,
+      isMoving,
+      isSprinting,
+      isAirborne,
+      isSwimming,
+      lowDetail: opts.lowDetail,
+      hairKey,
+    });
   }
   rig.leftShoeGroup.position.copy(rig.leftFoot.position);
   rig.rightShoeGroup.position.copy(rig.rightFoot.position);
@@ -8892,9 +8590,11 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
   const txGlowBoost = opts.transformGlowBoost;
 
   const canUseMerfolkDive = opts.merfolkUnlocked !== false;
+  const isGlowTailActive = Boolean(useMerfolkTail && isSwimming && !isHousePoseMode);
   const showMerfolk =
     Boolean(rig.merfolk) &&
     (Boolean(opts.forceShowMerfolk) ||
+      isGlowTailActive ||
       (canUseMerfolkDive &&
         (Boolean(mpr) ||
           (isDiving && !isHousePoseMode) ||
@@ -8937,7 +8637,7 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     const mfForm = resolveMerfolkForm(look);
     const accentHex = look.merfolkGlowCol || look.merfolkTailCol2 || mfStyle.defaultGlow;
     const bandHex = look.merfolkOutfitCol2 || look.merfolkTailCol1 || mfStyle.defaultCol1;
-    activeTxHairKey = `merfolk|${mfStyle.id}|${mfForm}|${sp}|${accentHex}|${bandHex}`;
+    activeTxHairKey = `merfolk|${mfStyle.id}|${mfForm}|${sp}|${accentHex}|${bandHex}|${hairVolScale.toFixed(2)}`;
     activeTxHairDesc = {
       kind: 'merfolk',
       variant: mfStyle.id,
@@ -8950,7 +8650,7 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     const wForm = resolveWingForm(look);
     const accentHex = look.wingGlowCol || look.wingCol2 || wStyle.defaultGlow;
     const bandHex = look.wingOutfitCol2 || look.wingCol1 || wStyle.defaultCol1;
-    activeTxHairKey = `wing|${wStyle.id}|${wForm}|${sp}|${accentHex}|${bandHex}`;
+    activeTxHairKey = `wing|${wStyle.id}|${wForm}|${sp}|${accentHex}|${bandHex}|${hairVolScale.toFixed(2)}`;
     activeTxHairDesc = {
       kind: 'wing',
       variant: wStyle.id,
@@ -8963,22 +8663,76 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
   if (rig.lastTransformHairKey !== activeTxHairKey) {
     rig.lastTransformHairKey = activeTxHairKey;
     if (activeTxHairDesc) {
-      buildTransformationHair(rig, GEO, activeTxHairDesc, sp, isHuman);
+      buildTransformationHair(rig, GEO, activeTxHairDesc, sp, isHuman, hairVolScale);
       enableCharacterShadowReceiving(rig.hairGroup);
       // Harmonize ombre tips, ornaments & silk sheen with active wing/merfolk palette
       resolveCachedColor(activeTxHairDesc.accentHex, '#fff0c8', _hairTipCol);
       resolveCachedColor(activeTxHairDesc.bandHex, '#ffd23f', _hairAccCol);
       rig.hairTipMat.color.copy(rig.baseHairCol).lerp(_hairTipCol, 0.72);
+      rig.hairCardTipMat.color.copy(rig.hairTipMat.color);
       rig.hairAccMat.color.copy(_hairAccCol);
       rig.hairMat.sheenColor.copy(_hairTipCol).lerp(STATIC_MAT.white.color, 0.42);
+      rig.hairCardMat.sheenColor.copy(rig.hairMat.sheenColor);
+      rig.hairShaderUniforms.uGradMode.value = 1;
+      rig.hairShaderUniforms.uOmbreStyle.value = 1;
+      rig.hairShaderUniforms.uOmbrePos.value = 0.56;
+      rig.hairShaderUniforms.uGradRoot.value.copy(rig.baseHairCol);
+      rig.hairShaderUniforms.uGradMid.value.copy(rig.baseHairCol).lerp(_hairTipCol, 0.5);
+      rig.hairShaderUniforms.uGradTip.value.copy(_hairTipCol);
       rig.hatGroup.visible = false;
     } else {
       // Restore player's everyday hairstyle, colors & hat cleanly
       const baseHat = look.hat || 'none';
-      rebuildHairParts(rig, hairId, sp, baseHat);
+      rebuildHairParts(rig, hairId, sp, baseHat, isFemaleHair, hairVolScale, resolvedHairTex, hairBraidHL);
       rig.hairTipMat.color.copy(rig.baseHairTipCol);
+      rig.hairCardTipMat.color.copy(rig.baseHairTipCol);
       rig.hairAccMat.color.copy(rig.baseHairAccCol);
-      rig.hairMat.sheenColor.setHex(0xfff5fa);
+      rig.hairBraidHLMat.color.copy(rig.baseHairBraidCol);
+      rig.hairMat.sheenColor.copy(rig.baseHairCol).lerp(STATIC_MAT.white.color, 0.62);
+      rig.hairCardMat.sheenColor.copy(rig.hairMat.sheenColor);
+      const restoreGradDef = getHairGradientDef(look.hairGrad);
+      const restoreOmbre = look.hairOmbre && look.hairOmbre !== 'none' ? look.hairOmbre : restoreGradDef ? 'classic' : 'none';
+      const restoreCode =
+        restoreOmbre === 'classic'
+          ? 1
+          : restoreOmbre === 'dip'
+          ? 2
+          : restoreOmbre === 'roots'
+          ? 3
+          : restoreOmbre === 'balayage'
+          ? 4
+          : restoreOmbre === 'underdye'
+          ? 5
+          : restoreOmbre === 'halo'
+          ? 6
+          : 0;
+      rig.hairShaderUniforms.uGradMode.value = restoreCode > 0 ? 1 : 0;
+      rig.hairShaderUniforms.uOmbreStyle.value = restoreCode;
+      rig.hairShaderUniforms.uOmbrePos.value = resolveHairOmbrePos(look.hairOmbrePos);
+      if (restoreGradDef) {
+        resolveCachedColor(restoreGradDef.root, '#5d3448', _hairGradRootCol);
+        resolveCachedColor(restoreGradDef.mid, '#ff85b3', _hairGradMidCol);
+        resolveCachedColor(restoreGradDef.tip, '#ffe4ef', _hairGradTipCol);
+        boostPlushColor(_hairGradRootCol, 0.14, -0.01);
+        boostPlushColor(_hairGradMidCol, 0.16, 0.0);
+        boostPlushColor(_hairGradTipCol, 0.14, 0.01);
+      } else {
+        _hairGradRootCol.copy(rig.baseHairCol);
+        if (restoreOmbre === 'roots') _hairGradRootCol.multiplyScalar(0.54);
+        if (look.hairTipCol) _hairGradTipCol.copy(rig.baseHairTipCol);
+        else if (restoreCode > 0) _hairGradTipCol.copy(rig.baseHairCol).lerp(STATIC_MAT.white.color, 0.42);
+        else _hairGradTipCol.copy(rig.baseHairTipCol);
+        if (look.hairMidCol) {
+          resolveCachedColor(look.hairMidCol, '#c7934c', _hairMidCol);
+          boostPlushColor(_hairMidCol, 0.14, 0.0);
+          _hairGradMidCol.copy(_hairMidCol);
+        } else {
+          _hairGradMidCol.copy(_hairGradRootCol).lerp(_hairGradTipCol, 0.5);
+        }
+      }
+      rig.hairShaderUniforms.uGradRoot.value.copy(_hairGradRootCol);
+      rig.hairShaderUniforms.uGradMid.value.copy(_hairGradMidCol);
+      rig.hairShaderUniforms.uGradTip.value.copy(_hairGradTipCol);
       rig.hatGroup.visible = true;
     }
   }
@@ -9079,9 +8833,9 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
       studioPose: opts.merfolkPose,
       revealScale: opts.merfolkRevealScale,
       partReveals: mpr,
-      transformGlowBoost: txGlowBoost,
+      transformGlowBoost: isGlowTailActive ? Math.max(txGlowBoost ?? 0, 0.32) : txGlowBoost,
     });
-    if (showMerfolk && (!mpr || mpr.tail > 0.12) && liftOffset > 0 && !isHousePoseMode) {
+    if (showMerfolk && (!mpr || mpr.tail > 0.12) && liftOffset > 0 && !isHousePoseMode && !isGlowTailActive) {
       rig.bodyPivot.position.y += liftOffset * Math.min(1, mpr ? mpr.tail : 1);
     }
   }

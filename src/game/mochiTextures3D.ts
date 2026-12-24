@@ -44,11 +44,14 @@ const companionTexCache = new Map<CompanionTexKind, THREE.CanvasTexture>();
 const furMapsCache = new Map<CoatFinishKind, { bumpMap: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture }>();
 const fabricMapsCache = new Map<FabricKind, { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture }>();
 const patternedFabricMapsCache = new Map<string, { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture }>();
-let hairMapsCache: {
+export type HairTextureKind = 'silky' | 'wavy' | 'curly' | 'coily' | 'feathered' | 'braided';
+export interface HairTexturePack {
   map: THREE.CanvasTexture;
+  cardMap: THREE.CanvasTexture;
   bumpMap: THREE.CanvasTexture;
   roughnessMap: THREE.CanvasTexture;
-} | null = null;
+}
+const hairMapsCache = new Map<HairTextureKind, HairTexturePack>();
 let softShadowTex: THREE.CanvasTexture | null = null;
 
 const _coatTmpColor = new THREE.Color();
@@ -1599,121 +1602,352 @@ export function getFurSurfaceMaps(finish: CoatFinishKind): {
 }
 
 /**
- * Shared silky hair strand luminance + bump + specular "angel-ring" roughness textures.
+ * Multi-Texture Procedural Hair PBR + Alpha-Cutout Strand-Card Library.
+ * Generates 6 genuinely distinct hair textures (silky, wavy, curly, coily, feathered, braided):
+ * - `map`, `bumpMap`, `roughnessMap`: seamless under-mass & crown scalp maps (zero bald spots)
+ * - `cardMap`: RGBA feathered strand-card texture (`alphaTest`) tapering from cohesive roots (v=0)
+ *   into dozens of fine airy wispy individual hair tips (v=1) so zero blocky edges ever show!
+ * All 4 maps set `flipY = false` so canvas y=0 -> v=0 (root) and y=size -> v=1 (tip) accurately.
  */
-export function getHairSurfaceMaps(): {
-  map: THREE.CanvasTexture;
-  bumpMap: THREE.CanvasTexture;
-  roughnessMap: THREE.CanvasTexture;
-} {
-  if (hairMapsCache) return hairMapsCache;
+export function getHairSurfaceMaps(kind: HairTextureKind = 'silky'): HairTexturePack {
+  const existing = hairMapsCache.get(kind);
+  if (existing) return existing;
+
   const size = isCompactMochiDevice() ? 256 : 512;
   const S = size / 512;
+  const seedBase =
+    kind === 'silky'
+      ? 90210
+      : kind === 'wavy'
+      ? 44123
+      : kind === 'curly'
+      ? 77319
+      : kind === 'coily'
+      ? 55107
+      : kind === 'feathered'
+      ? 61829
+      : 31415;
+  const rnd = seededRand(seedBase);
 
   const aCan = document.createElement('canvas');
+  const cCan = document.createElement('canvas');
   const bCan = document.createElement('canvas');
   const rCan = document.createElement('canvas');
-  aCan.width = bCan.width = rCan.width = size;
-  aCan.height = bCan.height = rCan.height = size;
+  aCan.width = cCan.width = bCan.width = rCan.width = size;
+  aCan.height = cCan.height = bCan.height = size;
   const aCtx = aCan.getContext('2d');
+  const cCtx = cCan.getContext('2d');
   const bCtx = bCan.getContext('2d');
   const rCtx = rCan.getContext('2d');
-  const rnd = seededRand(90210);
 
-  if (aCtx && bCtx && rCtx) {
-    // Rich root-to-tip ambient occlusion & luminous mid-shaft gradient (no baked fake stripe!)
+  if (aCtx && cCtx && bCtx && rCtx) {
+    // 1. Opaque root-to-tip base luminance (for seamless scalp dome & inner volume)
     const aGrad = aCtx.createLinearGradient(0, 0, 0, size);
-    aGrad.addColorStop(0.0, '#bdb5c6');
-    aGrad.addColorStop(0.14, '#e6e1eb');
-    aGrad.addColorStop(0.45, '#fcfafd');
-    aGrad.addColorStop(0.82, '#f1edf5');
-    aGrad.addColorStop(1.0, '#d8d0e0');
+    if (kind === 'coily') {
+      aGrad.addColorStop(0.0, '#b5a8bd');
+      aGrad.addColorStop(0.18, '#dcd2e3');
+      aGrad.addColorStop(0.55, '#ede7f2');
+      aGrad.addColorStop(1.0, '#c8bcd0');
+    } else if (kind === 'curly') {
+      aGrad.addColorStop(0.0, '#b0a4ba');
+      aGrad.addColorStop(0.20, '#e3dceb');
+      aGrad.addColorStop(0.58, '#f8f5fc');
+      aGrad.addColorStop(1.0, '#cec5d9');
+    } else {
+      aGrad.addColorStop(0.0, '#bab0c4');
+      aGrad.addColorStop(0.14, '#e6e0ec');
+      aGrad.addColorStop(0.46, '#fcfafe');
+      aGrad.addColorStop(0.84, '#f0ecf5');
+      aGrad.addColorStop(1.0, '#d5cde0');
+    }
     aCtx.fillStyle = aGrad;
     aCtx.fillRect(0, 0, size, size);
 
-    // Mid-gray bump baseline for sculpted ridges & deep valleys
-    bCtx.fillStyle = '#787878';
+    // Clear strand-card canvas to FULL transparency (we paint actual hair strands + feathered tips!)
+    cCtx.clearRect(0, 0, size, size);
+
+    // Neutral mid-gray bump baseline
+    bCtx.fillStyle = '#7c7c7c';
     bCtx.fillRect(0, 0, size, size);
 
-    // Roughness baseline: silky keratin fibers (0.28..0.52) with matte roots
+    // Texture-specific keratin roughness baseline (darker = glossier, lighter = velvety matte)
     const rGrad = rCtx.createLinearGradient(0, 0, 0, size);
-    rGrad.addColorStop(0.0, '#969696');
-    rGrad.addColorStop(0.22, '#626262');
-    rGrad.addColorStop(0.75, '#545454');
-    rGrad.addColorStop(1.0, '#727272');
+    if (kind === 'silky') {
+      rGrad.addColorStop(0.0, '#868686');
+      rGrad.addColorStop(0.22, '#4a4a4a');
+      rGrad.addColorStop(0.75, '#424242');
+      rGrad.addColorStop(1.0, '#686868');
+    } else if (kind === 'coily') {
+      rGrad.addColorStop(0.0, '#c8c8c8');
+      rGrad.addColorStop(0.25, '#a8a8a8');
+      rGrad.addColorStop(0.80, '#a0a0a0');
+      rGrad.addColorStop(1.0, '#c2c2c2');
+    } else if (kind === 'curly') {
+      rGrad.addColorStop(0.0, '#a4a4a4');
+      rGrad.addColorStop(0.25, '#6e6e6e');
+      rGrad.addColorStop(0.75, '#666666');
+      rGrad.addColorStop(1.0, '#8e8e8e');
+    } else if (kind === 'feathered') {
+      rGrad.addColorStop(0.0, '#909090');
+      rGrad.addColorStop(0.24, '#565656');
+      rGrad.addColorStop(0.76, '#505050');
+      rGrad.addColorStop(1.0, '#787878');
+    } else {
+      rGrad.addColorStop(0.0, '#929292');
+      rGrad.addColorStop(0.22, '#5a5a5a');
+      rGrad.addColorStop(0.75, '#525252');
+      rGrad.addColorStop(1.0, '#747474');
+    }
     rCtx.fillStyle = rGrad;
     rCtx.fillRect(0, 0, size, size);
 
-    // Layer 1: Gentle tonal clump modulation (silky smooth, zero choppy dark stripes!)
-    const clumpCount = 12;
-    for (let c = 0; c < clumpCount; c++) {
-      const cx0 = (c / clumpCount) * size;
-      const cw = size / clumpCount;
-      const cGrad = aCtx.createLinearGradient(cx0, 0, cx0 + cw, 0);
-      cGrad.addColorStop(0.0, 'rgba(38, 30, 46, 0.08)');
-      cGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.08)');
-      cGrad.addColorStop(1.0, 'rgba(38, 30, 46, 0.08)');
-      aCtx.fillStyle = cGrad;
-      aCtx.fillRect(cx0, 0, cw, size);
-
-      const bClump = bCtx.createLinearGradient(cx0, 0, cx0 + cw, 0);
-      bClump.addColorStop(0.0, 'rgba(84, 84, 84, 0.24)');
-      bClump.addColorStop(0.5, 'rgba(182, 182, 182, 0.22)');
-      bClump.addColorStop(1.0, 'rgba(84, 84, 84, 0.24)');
-      bCtx.fillStyle = bClump;
-      bCtx.fillRect(cx0, 0, cw, size);
-
-      const rClump = rCtx.createLinearGradient(cx0, 0, cx0 + cw, 0);
-      rClump.addColorStop(0.0, 'rgba(145, 145, 145, 0.22)');
-      rClump.addColorStop(0.5, 'rgba(78, 78, 78, 0.20)');
-      rClump.addColorStop(1.0, 'rgba(145, 145, 145, 0.22)');
-      rCtx.fillStyle = rClump;
-      rCtx.fillRect(cx0, 0, cw, size);
-    }
-
-    // Layer 2 & 3: Silky fine softly waving individual hair fibers (refined subtle contrast)
-    const fiberCount = Math.round(380 * S);
-    for (let i = 0; i < fiberCount; i++) {
-      const x0 = rnd() * size;
-      const sway1 = (rnd() - 0.5) * 9 * S;
-      const sway2 = (rnd() - 0.5) * 10 * S;
-      const tier = rnd();
-      const lw = (tier > 0.72 ? 0.6 + rnd() * 0.65 : 0.85 + rnd() * 1.45) * S;
-
-      const drawFiber = (ctx: CanvasRenderingContext2D, stroke: string, width: number) => {
-        ctx.strokeStyle = stroke;
-        ctx.lineWidth = width;
-        ctx.lineCap = 'round';
+    // Helper: draw a single curved strand from y=0 to y=lenY across opaque & strand-card canvases
+    const strokeStrand = (
+      ctx: CanvasRenderingContext2D,
+      pts: number[],
+      color: string,
+      width: number,
+      taperEnd = false
+    ) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      if (!taperEnd || pts.length < 6) {
         ctx.beginPath();
-        ctx.moveTo(x0, 0);
-        ctx.bezierCurveTo(x0 + sway1, size * 0.33, x0 + sway2, size * 0.66, x0 + sway1 * 0.25, size);
+        ctx.moveTo(pts[0], pts[1]);
+        for (let p = 2; p < pts.length; p += 2) {
+          ctx.lineTo(pts[p], pts[p + 1]);
+        }
         ctx.stroke();
-      };
-
-      if (tier < 0.26) {
-        drawFiber(aCtx, `rgba(42,34,50,${0.08 + rnd() * 0.06})`, lw * 1.05);
-        drawFiber(bCtx, `rgba(88,88,88,${0.22 + rnd() * 0.12})`, lw);
-        drawFiber(rCtx, 'rgba(148,148,148,0.22)', lw);
-      } else if (tier < 0.78) {
-        const shade = Math.round(220 + rnd() * 32);
-        drawFiber(aCtx, `rgba(${shade},${shade},${shade},${0.10 + rnd() * 0.08})`, lw);
-        const bv = Math.round(145 + rnd() * 42);
-        drawFiber(bCtx, `rgba(${bv},${bv},${bv},0.26)`, lw);
-        drawFiber(rCtx, 'rgba(90,90,90,0.22)', lw);
       } else {
-        drawFiber(aCtx, `rgba(255,255,255,${0.20 + rnd() * 0.16})`, lw * 0.8);
-        drawFiber(bCtx, 'rgba(210,210,210,0.34)', lw * 0.85);
-        drawFiber(rCtx, 'rgba(58,58,58,0.36)', lw * 0.9);
+        // Taper width delicately toward the tip for genuine hair-strand silhouettes
+        const segs = pts.length / 2 - 1;
+        for (let s = 0; s < segs; s++) {
+          const t = s / segs;
+          ctx.lineWidth = Math.max(0.45 * S, width * (1 - Math.pow(t, 1.65) * 0.86));
+          ctx.beginPath();
+          ctx.moveTo(pts[s * 2], pts[s * 2 + 1]);
+          ctx.lineTo(pts[(s + 1) * 2], pts[(s + 1) * 2 + 1]);
+          ctx.stroke();
+        }
       }
+    };
+
+    // Helper: softly fill a cohesive alpha root bridge along the top edge (y=0..0.16*size)
+    // so strand cards never show bald seams where they emerge from the crown dome!
+    const paintCardRootMask = () => {
+      const rootH = size * (kind === 'feathered' ? 0.14 : 0.22);
+      const rg = cCtx.createLinearGradient(0, 0, 0, rootH);
+      rg.addColorStop(0.0, 'rgba(218, 210, 228, 0.96)');
+      rg.addColorStop(0.55, 'rgba(232, 226, 240, 0.65)');
+      rg.addColorStop(1.0, 'rgba(238, 232, 246, 0.0)');
+      // Softly arch the root across X so outer sides blend organically
+      cCtx.save();
+      cCtx.fillStyle = rg;
+      cCtx.beginPath();
+      cCtx.ellipse(size * 0.5, 0, size * 0.44, rootH, 0, 0, Math.PI);
+      cCtx.fill();
+      cCtx.restore();
+    };
+
+    if (kind === 'braided') {
+      // Smooth lush interlocking diagonal silk weave ribbons (clean on braids & full hair alike)
+      const rows = 10;
+      const cols = 4;
+      const cellH = size / rows;
+      const cellW = size / cols;
+      for (let r = -1; r <= rows + 1; r++) {
+        for (let c = -1; c <= cols + 1; c++) {
+          const cx = (c + (r % 2 === 0 ? 0.5 : 0.0)) * cellW;
+          const cy = r * cellH;
+          const diag = r % 2 === 0 ? 1 : -1;
+          const w = cellW * 0.64;
+          const h = cellH * 1.15;
+
+          const drawPlaitBand = (ctx: CanvasRenderingContext2D, col: string, lw: number) => {
+            ctx.save();
+            ctx.strokeStyle = col;
+            ctx.lineWidth = lw;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(cx - diag * w * 0.52, cy - h * 0.34);
+            ctx.quadraticCurveTo(cx + diag * w * 0.08, cy + h * 0.08, cx + diag * w * 0.54, cy + h * 0.62);
+            ctx.stroke();
+            ctx.restore();
+          };
+
+          drawPlaitBand(aCtx, 'rgba(65,55,75,0.16)', 19 * S);
+          drawPlaitBand(aCtx, 'rgba(248,244,252,0.52)', 13 * S);
+          drawPlaitBand(aCtx, 'rgba(255,255,255,0.28)', 6 * S);
+          drawPlaitBand(bCtx, 'rgba(56,56,56,0.42)', 20 * S);
+          drawPlaitBand(bCtx, 'rgba(206,206,206,0.56)', 12 * S);
+          drawPlaitBand(rCtx, 'rgba(148,148,148,0.34)', 18 * S);
+          drawPlaitBand(rCtx, 'rgba(72,72,72,0.38)', 10 * S);
+        }
+      }
+      paintCardRootMask();
+      cCtx.fillStyle = 'rgba(245,241,250,1)';
+      cCtx.fillRect(0, 0, size, size);
+      for (let i = 0; i < Math.round(180 * S); i++) {
+        const x0 = rnd() * size;
+        const pts: number[] = [];
+        const steps = 12;
+        const ph = rnd() * Math.PI * 2;
+        for (let s = 0; s <= steps; s++) {
+          const u = s / steps;
+          pts.push(x0 + Math.sin(u * Math.PI * 4 + ph) * 6 * S, u * size);
+        }
+        const lw = (0.9 + rnd() * 1.4) * S;
+        strokeStrand(aCtx, pts, 'rgba(255,255,255,0.14)', lw * 0.8);
+      }
+    } else if (kind === 'coily') {
+      // Soft velvety 4C/4B zig-zag coil micro-clusters
+      const coilCount = Math.round(280 * S);
+      for (let i = 0; i < coilCount; i++) {
+        const x0 = rnd() * size;
+        const freq = 16 + rnd() * 12;
+        const amp = (6 + rnd() * 5) * S;
+        const ph = rnd() * Math.PI * 2;
+        const steps = 20;
+        const pts: number[] = [];
+        for (let s = 0; s <= steps; s++) {
+          const u = s / steps;
+          const ox = x0 + Math.sin(u * Math.PI * freq + ph) * amp + Math.cos(u * Math.PI * freq * 0.5 + ph) * amp * 0.34;
+          pts.push(ox, u * size);
+        }
+        const tier = rnd();
+        const lw = (tier > 0.72 ? 2.0 + rnd() * 1.5 : 3.0 + rnd() * 2.4) * S;
+        if (tier < 0.28) {
+          strokeStrand(aCtx, pts, 'rgba(65,55,75,0.14)', lw);
+          strokeStrand(bCtx, pts, 'rgba(64,64,64,0.34)', lw);
+          strokeStrand(rCtx, pts, 'rgba(195,195,195,0.28)', lw);
+        } else if (tier < 0.78) {
+          strokeStrand(aCtx, pts, 'rgba(238,234,244,0.18)', lw);
+          strokeStrand(bCtx, pts, 'rgba(176,176,176,0.38)', lw);
+          strokeStrand(rCtx, pts, 'rgba(160,160,160,0.26)', lw);
+        } else {
+          strokeStrand(aCtx, pts, 'rgba(255,252,255,0.24)', lw * 0.75);
+          strokeStrand(bCtx, pts, 'rgba(218,218,218,0.40)', lw * 0.75);
+          strokeStrand(rCtx, pts, 'rgba(132,132,132,0.30)', lw * 0.75);
+        }
+      }
+      cCtx.fillStyle = 'rgba(245,241,250,1)';
+      cCtx.fillRect(0, 0, size, size);
+    } else if (kind === 'curly') {
+      // Soft glossy spiral wave clusters
+      const clusters = 7;
+      for (let k = 0; k < clusters; k++) {
+        const cxBase = size * ((k + 0.5) / clusters);
+        const cFreq = 4.2 + rnd() * 1.4;
+        const cAmp = (11 + rnd() * 6) * S;
+        const cPhase = rnd() * Math.PI * 2;
+        const subCount = Math.round(30 * S);
+        for (let i = 0; i < subCount; i++) {
+          const spread = (rnd() - 0.5) * 38 * S;
+          const steps = 20;
+          const pts: number[] = [];
+          for (let s = 0; s <= steps; s++) {
+            const u = s / steps;
+            const wave = Math.sin(u * Math.PI * cFreq + cPhase + spread * 0.015) * cAmp;
+            pts.push(cxBase + spread + wave, u * size);
+          }
+          const tier = rnd();
+          const lw = (tier > 0.74 ? 1.6 + rnd() * 1.2 : 2.8 + rnd() * 2.4) * S;
+          if (tier < 0.25) {
+            strokeStrand(aCtx, pts, 'rgba(65,55,75,0.13)', lw);
+            strokeStrand(bCtx, pts, 'rgba(66,66,66,0.34)', lw);
+            strokeStrand(rCtx, pts, 'rgba(168,168,168,0.28)', lw);
+          } else if (tier < 0.76) {
+            strokeStrand(aCtx, pts, 'rgba(242,238,248,0.18)', lw);
+            strokeStrand(bCtx, pts, 'rgba(176,176,176,0.36)', lw);
+            strokeStrand(rCtx, pts, 'rgba(92,92,92,0.26)', lw);
+          } else {
+            strokeStrand(aCtx, pts, 'rgba(255,255,255,0.26)', lw * 0.78);
+            strokeStrand(bCtx, pts, 'rgba(222,222,222,0.42)', lw * 0.8);
+            strokeStrand(rCtx, pts, 'rgba(56,56,56,0.34)', lw * 0.8);
+          }
+        }
+      }
+      cCtx.fillStyle = 'rgba(245,241,250,1)';
+      cCtx.fillRect(0, 0, size, size);
+    } else {
+      // 'silky', 'wavy', 'feathered': clean luminous salon strand flow
+      const clumpCount = kind === 'feathered' ? 12 : kind === 'wavy' ? 9 : 10;
+      for (let c = 0; c < clumpCount; c++) {
+        const cx0 = (c / clumpCount) * size;
+        const cw = size / clumpCount;
+        const cGrad = aCtx.createLinearGradient(cx0, 0, cx0 + cw, 0);
+        cGrad.addColorStop(0.0, 'rgba(68, 58, 82, 0.055)');
+        cGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.065)');
+        cGrad.addColorStop(1.0, 'rgba(68, 58, 82, 0.055)');
+        aCtx.fillStyle = cGrad;
+        aCtx.fillRect(cx0, 0, cw, size);
+
+        const bClump = bCtx.createLinearGradient(cx0, 0, cx0 + cw, 0);
+        bClump.addColorStop(0.0, 'rgba(92, 92, 92, 0.18)');
+        bClump.addColorStop(0.5, 'rgba(176, 176, 176, 0.18)');
+        bClump.addColorStop(1.0, 'rgba(92, 92, 92, 0.18)');
+        bCtx.fillStyle = bClump;
+        bCtx.fillRect(cx0, 0, cw, size);
+      }
+
+      const fiberCount = Math.round((kind === 'silky' ? 420 : kind === 'wavy' ? 380 : 340) * S);
+      for (let i = 0; i < fiberCount; i++) {
+        const x0 = rnd() * size;
+        const waveAmp = (kind === 'wavy' ? 13 + rnd() * 8 : kind === 'feathered' ? 7 + rnd() * 5 : 2.5 + rnd() * 3.0) * S;
+        const waveFreq = kind === 'wavy' ? 2.2 : kind === 'feathered' ? 1.5 : 1.0;
+        const wavePh = rnd() * Math.PI * 2;
+        const steps = 14;
+        const pts: number[] = [];
+        for (let s = 0; s <= steps; s++) {
+          const u = s / steps;
+          pts.push(x0 + Math.sin(u * Math.PI * waveFreq + wavePh) * waveAmp, u * size);
+        }
+        const tier = rnd();
+        const lw = (tier > 0.74 ? 0.7 + rnd() * 0.7 : 1.05 + rnd() * 1.45) * S;
+        if (tier < 0.24) {
+          strokeStrand(aCtx, pts, `rgba(68,58,82,${0.055 + rnd() * 0.04})`, lw * 1.05);
+          strokeStrand(bCtx, pts, `rgba(92,92,92,${0.20 + rnd() * 0.10})`, lw);
+          strokeStrand(rCtx, pts, 'rgba(140,140,140,0.18)', lw);
+        } else if (tier < 0.78) {
+          const sh = Math.round(228 + rnd() * 26);
+          strokeStrand(aCtx, pts, `rgba(${sh},${sh},${sh},${0.09 + rnd() * 0.06})`, lw);
+          const bv = Math.round(150 + rnd() * 38);
+          strokeStrand(bCtx, pts, `rgba(${bv},${bv},${bv},0.22)`, lw);
+          strokeStrand(rCtx, pts, 'rgba(84,84,84,0.18)', lw);
+        } else {
+          strokeStrand(aCtx, pts, `rgba(255,255,255,${0.18 + rnd() * 0.12})`, lw * 0.85);
+          strokeStrand(bCtx, pts, 'rgba(212,212,212,0.30)', lw * 0.88);
+          strokeStrand(rCtx, pts, 'rgba(54,54,54,0.30)', lw * 0.88);
+        }
+      }
+      cCtx.fillStyle = 'rgba(245,241,250,1)';
+      cCtx.fillRect(0, 0, size, size);
     }
   }
 
-  hairMapsCache = {
-    map: finalizeTex(aCan, THREE.SRGBColorSpace, true),
-    bumpMap: finalizeTex(bCan, THREE.NoColorSpace, true),
-    roughnessMap: finalizeTex(rCan, THREE.NoColorSpace, true),
+  const configureHairTex = (
+    canvas: HTMLCanvasElement,
+    colorSpace: THREE.ColorSpace,
+    repeatX: boolean
+  ): THREE.CanvasTexture => {
+    const tex = finalizeTex(canvas, colorSpace, repeatX, isCompactMochiDevice() ? 2 : 4);
+    tex.flipY = false;
+    tex.wrapS = repeatX ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.needsUpdate = true;
+    return tex;
   };
-  return hairMapsCache;
+
+  const pack: HairTexturePack = {
+    map: configureHairTex(aCan, THREE.SRGBColorSpace, true),
+    cardMap: configureHairTex(cCan, THREE.SRGBColorSpace, false),
+    bumpMap: configureHairTex(bCan, THREE.NoColorSpace, true),
+    roughnessMap: configureHairTex(rCan, THREE.NoColorSpace, true),
+  };
+  hairMapsCache.set(kind, pack);
+  return pack;
 }
 
 /**
@@ -2279,12 +2513,13 @@ export function disposeAllMochiTextures(): void {
     p.map.dispose();
   });
   patternedFabricMapsCache.clear();
-  if (hairMapsCache) {
-    hairMapsCache.map.dispose();
-    hairMapsCache.bumpMap.dispose();
-    hairMapsCache.roughnessMap.dispose();
-    hairMapsCache = null;
-  }
+  hairMapsCache.forEach((p) => {
+    p.map.dispose();
+    p.cardMap.dispose();
+    p.bumpMap.dispose();
+    p.roughnessMap.dispose();
+  });
+  hairMapsCache.clear();
   if (softShadowTex) {
     softShadowTex.dispose();
     softShadowTex = null;

@@ -1310,6 +1310,162 @@ export function resolveHairStyleId(hair?: string): string {
   return HAIR_STYLE_ALIASES[hair] || hair;
 }
 
+export type HairVolumeId = 'sleek' | 'natural' | 'full' | 'lush';
+export type HairFitId = 'auto' | 'male' | 'female';
+
+export const HAIR_VOLUME_OPTIONS: readonly [HairVolumeId, string][] = [
+  ['sleek', 'Sleek'],
+  ['natural', 'Natural'],
+  ['full', 'Full'],
+  ['lush', 'Lush'],
+];
+
+export const HAIR_FIT_OPTIONS: readonly [HairFitId, string][] = [
+  ['auto', 'Auto'],
+  ['male', 'Male Fit'],
+  ['female', 'Female Fit'],
+];
+
+export function resolveHairVolumeScale(vol?: string): number {
+  switch (vol) {
+    case 'sleek':
+      return 0.9;
+    case 'full':
+      return 1.12;
+    case 'lush':
+      return 1.24;
+    default:
+      return 1.0;
+  }
+}
+
+export function resolveHairFitGender(
+  hairFit: string | undefined,
+  sp: string | undefined,
+  hairId?: string,
+  fallbackForm?: 'male' | 'female'
+): 'male' | 'female' {
+  if (hairFit === 'male') return 'male';
+  if (hairFit === 'female') return 'female';
+  if (sp === 'human_f') return 'female';
+  if (sp === 'human_m') return 'male';
+  if (fallbackForm === 'male' || fallbackForm === 'female') return fallbackForm;
+  const resolvedId = resolveHairStyleId(hairId);
+  const opt = HAIR_OPTIONS.find((h) => h.id === resolvedId);
+  if (opt?.style === 'female') return 'female';
+  if (opt?.style === 'male') return 'male';
+  return 'female';
+}
+
+export type HairTextureId = 'auto' | 'silky' | 'wavy' | 'curly' | 'coily' | 'feathered' | 'braided';
+export type ResolvedHairTextureId = Exclude<HairTextureId, 'auto'>;
+
+export const HAIR_TEXTURE_OPTIONS: readonly [HairTextureId, string][] = [
+  ['auto', 'Auto'],
+  ['silky', 'Silky'],
+  ['wavy', 'Wavy'],
+  ['curly', 'Curly'],
+  ['coily', 'Coily'],
+  ['feathered', 'Feathered'],
+  ['braided', 'Braided'],
+];
+
+export function resolveHairTexture(hairTex: string | undefined, hairId?: string): ResolvedHairTextureId {
+  if (
+    hairTex === 'silky' ||
+    hairTex === 'wavy' ||
+    hairTex === 'curly' ||
+    hairTex === 'coily' ||
+    hairTex === 'feathered' ||
+    hairTex === 'braided'
+  ) {
+    return hairTex;
+  }
+  const id = resolveHairStyleId(hairId);
+  if (id === 'fluffy_afro') return 'coily';
+  if (id === 'twin_drills' || id === 'tousled' || id === 'pixie_curl') return 'curly';
+  if (id === 'braids' || id === 'braid_crown') return 'braided';
+  if (id === 'long_wavy' || id === 'glam_waves' || id === 'curtains') return 'wavy';
+  if (id === 'spiky' || id === 'quiff' || id === 'pomp' || id === 'undercut' || id === 'idol_ponytail') return 'feathered';
+  return 'silky';
+}
+
+export type HairGradientId =
+  | 'none'
+  | 'sunset'
+  | 'sakura'
+  | 'ocean'
+  | 'aurora'
+  | 'ember'
+  | 'cotton'
+  | 'champagne'
+  | 'prism';
+
+export interface HairGradientDef {
+  id: HairGradientId;
+  label: string;
+  root: string;
+  mid: string;
+  tip: string;
+}
+
+export const HAIR_GRADIENT_OPTIONS: readonly HairGradientDef[] = [
+  { id: 'none', label: 'Custom', root: '', mid: '', tip: '' },
+  { id: 'sunset', label: 'Sunset Glow', root: '#8c2d3a', mid: '#ff6e5a', tip: '#ffd166' },
+  { id: 'sakura', label: 'Sakura Mist', root: '#5d3448', mid: '#ff85b3', tip: '#ffe4ef' },
+  { id: 'ocean', label: 'Ocean Tide', root: '#1a365d', mid: '#2596be', tip: '#8ef6e4' },
+  { id: 'aurora', label: 'Aurora Veil', root: '#2e2466', mid: '#7f5af0', tip: '#52f2c4' },
+  { id: 'ember', label: 'Ember Ash', root: '#261b1c', mid: '#c83e2b', tip: '#ffa238' },
+  { id: 'cotton', label: 'Cotton Candy', root: '#6c9eff', mid: '#cf82ff', tip: '#ff9ec4' },
+  { id: 'champagne', label: 'Honey Gold', root: '#553626', mid: '#c7934c', tip: '#f9e5a8' },
+  { id: 'prism', label: 'Prism Opal', root: '#ff7aa8', mid: '#b784ff', tip: '#6fd6ff' },
+];
+
+export function getHairGradientDef(id?: string): HairGradientDef | null {
+  if (!id || id === 'none') return null;
+  return HAIR_GRADIENT_OPTIONS.find((g) => g.id === id) || null;
+}
+
+export type HairOmbreId = 'none' | 'classic' | 'dip' | 'roots' | 'balayage' | 'underdye' | 'halo';
+
+export const HAIR_OMBRE_OPTIONS: readonly [HairOmbreId, string, string][] = [
+  ['none', 'Solid', 'Even tone'],
+  ['classic', 'Classic Ombré', 'Smooth fade'],
+  ['dip', 'Dip Dye', 'Crisp ends'],
+  ['roots', 'Shadow Roots', 'Deep crown'],
+  ['balayage', 'Balayage', 'Painted streaks'],
+  ['underdye', 'Peekaboo', 'Inner nape glow'],
+  ['halo', 'Halo Band', 'Mid-crown ring'],
+];
+
+export function resolveHairOmbrePos(pos?: number): number {
+  if (typeof pos !== 'number' || !Number.isFinite(pos)) return 0.52;
+  return Math.max(0.2, Math.min(0.8, pos));
+}
+
+export type HairBraidHighlightId =
+  | 'none'
+  | 'temple_pair'
+  | 'side_accent'
+  | 'crown_halo'
+  | 'viking_rows'
+  | 'beaded_plaits';
+
+export const HAIR_BRAID_HL_OPTIONS: readonly [HairBraidHighlightId, string, string][] = [
+  ['none', 'None', 'No braids'],
+  ['temple_pair', 'Temple Braids', 'Face framing'],
+  ['side_accent', 'Side Plait', 'Asymmetric'],
+  ['crown_halo', 'Halo Braid', 'Woven arch'],
+  ['viking_rows', 'Warrior Rows', 'Swept ridges'],
+  ['beaded_plaits', 'Beaded Plaits', 'Cuffed wisps'],
+];
+
+export const BRAID_HIGHLIGHT_PALETTE = [
+  '#f4d06f', '#ffe8a8', '#ff9ebb', '#c284ff',
+  '#70d2ff', '#7ce8cf', '#ff8c66', '#e8edf5',
+  '#d94862', '#8c5a3c', '#2596be', '#1f192b',
+] as const;
+
 export const MAKEUP_PALETTE = [
   '#ff7aa8', '#e64980', '#d94862', '#a62c53',
   '#ff9ebb', '#ff9e7d', '#ffd23f', '#c284ff',

@@ -18,6 +18,17 @@ import {
   OUTFIT_COLOR_PALETTE,
   HAIR_OPTIONS,
   HAIR_COLOR_PALETTE,
+  HAIR_VOLUME_OPTIONS,
+  HAIR_FIT_OPTIONS,
+  HAIR_TEXTURE_OPTIONS,
+  HAIR_GRADIENT_OPTIONS,
+  HAIR_OMBRE_OPTIONS,
+  HAIR_BRAID_HL_OPTIONS,
+  BRAID_HIGHLIGHT_PALETTE,
+  resolveHairColor,
+  resolveHairFitGender,
+  resolveHairTexture,
+  resolveHairOmbrePos,
   AURA_OPTIONS,
   COMPANIONS_LIST,
   WING_STYLE_OPTIONS,
@@ -103,6 +114,13 @@ const CAMERA_OPTIONS: { id: StudioCameraPreset; label: string }[] = [
   { id: 'face', label: 'Face' },
   { id: 'back', label: 'Back' },
   { id: 'companion', label: 'Pet' },
+];
+
+const HAIR_CAMERA_OPTIONS: { id: StudioCameraPreset; label: string }[] = [
+  { id: 'three_quarter', label: 'Full' },
+  { id: 'face', label: 'Front' },
+  { id: 'hair_side', label: 'Side' },
+  { id: 'hair_back', label: 'Back' },
 ];
 
 function pickRandom<T>(list: readonly T[]): T {
@@ -205,6 +223,16 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
       size: size[0] as PlayerLook['size'],
       hair: hairOpt.id,
       hairCol: pickRandom(HAIR_COLOR_PALETTE),
+      hairTipCol: Math.random() < 0.35 ? pickRandom(HAIR_COLOR_PALETTE) : '',
+      hairVol: pickRandom(['sleek', 'natural', 'natural', 'full', 'lush'] as const),
+      hairFit: 'auto',
+      hairTex: 'auto',
+      hairGrad: Math.random() < 0.3 ? pickRandom(HAIR_GRADIENT_OPTIONS).id : 'none',
+      hairOmbre: Math.random() < 0.35 ? pickRandom(['classic', 'dip', 'balayage', 'halo'] as const) : 'none',
+      hairOmbrePos: 0.52,
+      hairMidCol: '',
+      hairBraidHL: Math.random() < 0.25 ? pickRandom(['temple_pair', 'side_accent', 'crown_halo', 'viking_rows', 'beaded_plaits'] as const) : 'none',
+      hairBraidCol: '',
       eyes: eye[0],
       eyeCol,
       mouth: mouth[0],
@@ -247,6 +275,14 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
 
   const filteredHairs = HAIR_OPTIONS.filter((h) => hairFilter === 'all' || h.style === hairFilter);
   const filteredOutfits = OUTFIT_PRESETS.filter((o) => outfitFilter === 'all' || o.category === outfitFilter);
+  const fallbackHairForm =
+    look.wingGender === 'male' || look.wingGender === 'female'
+      ? look.wingGender
+      : look.merfolkGender === 'male' || look.merfolkGender === 'female'
+      ? look.merfolkGender
+      : undefined;
+  const activeHairFit = resolveHairFitGender(look.hairFit, look.sp, look.hair, fallbackHairForm);
+  const activeCameraOptions = activeTab === 'face_hair' ? HAIR_CAMERA_OPTIONS : CAMERA_OPTIONS;
 
   const previewLook: PlayerLook = {
     ...look,
@@ -324,7 +360,7 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
             }}
           >
             <div className="pointer-events-auto flex items-center gap-1 p-1 rounded-xl bg-black/45 border border-white/12">
-              {CAMERA_OPTIONS.map((opt) => (
+              {activeCameraOptions.map((opt) => (
                 <button
                   key={opt.id}
                   type="button"
@@ -733,8 +769,8 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
                         [
                           ['all', 'All'],
                           ['unisex', 'Unisex'],
-                          ['male', 'Short'],
-                          ['female', 'Long'],
+                          ['male', 'Male'],
+                          ['female', 'Female'],
                         ] as ['all' | PieceStyle, string][]
                       ).map(([fId, fLabel]) => (
                         <button
@@ -771,35 +807,373 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
                   </div>
                 </section>
 
+                <section className="pt-4 border-t border-[var(--bd)]/45 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <div className="flex items-baseline justify-between mb-2">
+                      <h2 className="text-sm font-semibold">Volume</h2>
+                      <span className="text-[11px]" style={{ color: 'var(--fg-muted)' }}>
+                        Sculpted fullness
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {HAIR_VOLUME_OPTIONS.map(([id, label]) => {
+                        const active = (look.hairVol || 'natural') === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => applyPatch({ hairVol: id })}
+                            className={`px-2.5 py-2 min-h-[40px] rounded-lg text-xs font-semibold border transition-colors cursor-pointer truncate ${
+                              active ? 'border-[#c89b3c] bg-[#c89b3c]/18' : 'border-[var(--bd)]/65 hover:border-[var(--bd)]'
+                            }`}
+                            style={active ? { color: 'var(--fg)' } : { background: 'var(--season-card-bg)', color: 'var(--fg)' }}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="flex items-baseline justify-between mb-2">
+                      <h2 className="text-sm font-semibold">Hair Fit</h2>
+                      <span className="text-[11px]" style={{ color: 'var(--fg-muted)' }}>
+                        {activeHairFit === 'female' ? 'Female shape' : 'Male shape'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {HAIR_FIT_OPTIONS.map(([id, label]) => {
+                        const active = (look.hairFit || 'auto') === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => applyPatch({ hairFit: id })}
+                            className={`px-2 py-2 min-h-[40px] rounded-lg text-xs font-semibold border transition-colors cursor-pointer truncate ${
+                              active ? 'border-[#c89b3c] bg-[#c89b3c]/18' : 'border-[var(--bd)]/65 hover:border-[var(--bd)]'
+                            }`}
+                            style={active ? { color: 'var(--fg)' } : { background: 'var(--season-card-bg)', color: 'var(--fg)' }}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </section>
+
                 <section className="pt-4 border-t border-[var(--bd)]/45">
                   <div className="flex items-baseline justify-between mb-2">
-                    <h2 className="text-sm font-semibold">Hair Color</h2>
-                    <label className="flex items-center gap-1.5 text-xs cursor-pointer" style={{ color: 'var(--fg-muted)' }}>
-                      Custom
-                      <input
-                        type="color"
-                        value={look.hairCol || '#6e473b'}
-                        onChange={(e) => onUpdateLook({ hairCol: e.target.value })}
-                        className="w-6 h-6 rounded border border-[var(--bd)] bg-transparent cursor-pointer"
-                      />
-                    </label>
+                    <h2 className="text-sm font-semibold">Hair Texture</h2>
+                    <span className="text-[11px] capitalize" style={{ color: 'var(--fg-muted)' }}>
+                      {resolveHairTexture(look.hairTex, look.hair)} strand feel
+                    </span>
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    {HAIR_COLOR_PALETTE.map((hex) => {
-                      const active = (look.hairCol || '').toLowerCase() === hex.toLowerCase();
+                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
+                    {HAIR_TEXTURE_OPTIONS.map(([id, label]) => {
+                      const active = (look.hairTex || 'auto') === id;
                       return (
                         <button
-                          key={hex}
+                          key={id}
                           type="button"
-                          aria-label={`Hair color ${hex}`}
-                          onClick={() => applyPatch({ hairCol: hex })}
-                          className={`w-8 h-8 rounded-lg border-2 transition-transform cursor-pointer ${
-                            active ? 'border-[#c89b3c] scale-110 shadow-sm' : 'border-black/15 hover:scale-105'
+                          onClick={() => applyPatch({ hairTex: id })}
+                          className={`px-2.5 py-2 min-h-[38px] rounded-lg text-xs font-semibold border transition-colors cursor-pointer truncate ${
+                            active ? 'border-[#c89b3c] bg-[#c89b3c]/18' : 'border-[var(--bd)]/65 hover:border-[var(--bd)]'
                           }`}
-                          style={{ backgroundColor: hex }}
-                        />
+                          style={active ? { color: 'var(--fg)' } : { background: 'var(--season-card-bg)', color: 'var(--fg)' }}
+                        >
+                          {label}
+                        </button>
                       );
                     })}
+                  </div>
+                </section>
+
+                <section className="pt-4 border-t border-[var(--bd)]/45 space-y-4">
+                  <div>
+                    <div className="flex items-baseline justify-between mb-2">
+                      <h2 className="text-sm font-semibold">Hair Color</h2>
+                      <label className="flex items-center gap-1.5 text-xs cursor-pointer" style={{ color: 'var(--fg-muted)' }}>
+                        Custom
+                        <input
+                          type="color"
+                          value={look.hairCol || '#6e473b'}
+                          onChange={(e) => onUpdateLook({ hairCol: e.target.value })}
+                          className="w-6 h-6 rounded border border-[var(--bd)] bg-transparent cursor-pointer"
+                        />
+                      </label>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {HAIR_COLOR_PALETTE.map((hex) => {
+                        const active = (look.hairCol || '').toLowerCase() === hex.toLowerCase();
+                        return (
+                          <button
+                            key={hex}
+                            type="button"
+                            aria-label={`Hair color ${hex}`}
+                            onClick={() => applyPatch({ hairCol: hex })}
+                            className={`w-8 h-8 rounded-lg border-2 transition-transform cursor-pointer ${
+                              active ? 'border-[#c89b3c] scale-110 shadow-sm' : 'border-black/15 hover:scale-105'
+                            }`}
+                            style={{ backgroundColor: hex }}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex items-baseline justify-between mb-2">
+                      <h2 className="text-sm font-semibold">Tips &amp; Highlights</h2>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => applyPatch({ hairTipCol: '' })}
+                          className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${
+                            !look.hairTipCol ? 'border-[#c89b3c] bg-[#c89b3c]/18' : 'border-[var(--bd)]/65 hover:border-[var(--bd)]'
+                          }`}
+                          style={!look.hairTipCol ? { color: 'var(--fg)' } : { background: 'var(--season-card-bg)', color: 'var(--fg-muted)' }}
+                        >
+                          Match
+                        </button>
+                        <label className="flex items-center gap-1.5 text-xs cursor-pointer" style={{ color: 'var(--fg-muted)' }}>
+                          Custom
+                          <input
+                            type="color"
+                            value={look.hairTipCol || resolveHairColor(look.hairCol, look.col)}
+                            onChange={(e) => onUpdateLook({ hairTipCol: e.target.value })}
+                            className="w-6 h-6 rounded border border-[var(--bd)] bg-transparent cursor-pointer"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {HAIR_COLOR_PALETTE.map((hex) => {
+                        const active = (look.hairTipCol || '').toLowerCase() === hex.toLowerCase();
+                        return (
+                          <button
+                            key={hex}
+                            type="button"
+                            aria-label={`Hair highlight ${hex}`}
+                            onClick={() => applyPatch({ hairTipCol: hex })}
+                            className={`w-7 h-7 rounded-lg border-2 transition-transform cursor-pointer ${
+                              active ? 'border-[#c89b3c] scale-110 shadow-sm' : 'border-black/15 hover:scale-105'
+                            }`}
+                            style={{ backgroundColor: hex }}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Mid-Tone Dye (for custom 3-tone ombre blends) */}
+                  {(!look.hairGrad || look.hairGrad === 'none') && look.hairOmbre && look.hairOmbre !== 'none' && (
+                    <div>
+                      <div className="flex items-baseline justify-between mb-2">
+                        <h2 className="text-sm font-semibold">Mid-Tone Blend</h2>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => applyPatch({ hairMidCol: '' })}
+                            className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${
+                              !look.hairMidCol ? 'border-[#c89b3c] bg-[#c89b3c]/18' : 'border-[var(--bd)]/65 hover:border-[var(--bd)]'
+                            }`}
+                            style={!look.hairMidCol ? { color: 'var(--fg)' } : { background: 'var(--season-card-bg)', color: 'var(--fg-muted)' }}
+                          >
+                            Auto
+                          </button>
+                          <label className="flex items-center gap-1.5 text-xs cursor-pointer" style={{ color: 'var(--fg-muted)' }}>
+                            Custom
+                            <input
+                              type="color"
+                              value={look.hairMidCol || look.hairTipCol || resolveHairColor(look.hairCol, look.col)}
+                              onChange={(e) => onUpdateLook({ hairMidCol: e.target.value })}
+                              className="w-6 h-6 rounded border border-[var(--bd)] bg-transparent cursor-pointer"
+                            />
+                          </label>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {HAIR_COLOR_PALETTE.map((hex) => {
+                          const active = (look.hairMidCol || '').toLowerCase() === hex.toLowerCase();
+                          return (
+                            <button
+                              key={hex}
+                              type="button"
+                              aria-label={`Hair mid-tone ${hex}`}
+                              onClick={() => applyPatch({ hairMidCol: hex })}
+                              className={`w-7 h-7 rounded-lg border-2 transition-transform cursor-pointer ${
+                                active ? 'border-[#c89b3c] scale-110 shadow-sm' : 'border-black/15 hover:scale-105'
+                              }`}
+                              style={{ backgroundColor: hex }}
+                            />
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Multi-Tone Gradient Presets */}
+                  <div className="pt-3 border-t border-[var(--bd)]/35">
+                    <div className="flex items-baseline justify-between mb-2">
+                      <h2 className="text-sm font-semibold">Multi-Tone Gradients</h2>
+                      <span className="text-[11px]" style={{ color: 'var(--fg-muted)' }}>
+                        3-stop color flow
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {HAIR_GRADIENT_OPTIONS.map((g) => {
+                        const active = (look.hairGrad || 'none') === g.id;
+                        const bgStyle =
+                          g.id === 'none'
+                            ? `linear-gradient(90deg, ${resolveHairColor(look.hairCol, look.col)}, ${look.hairTipCol || resolveHairColor(look.hairCol, look.col)})`
+                            : `linear-gradient(90deg, ${g.root}, ${g.mid}, ${g.tip})`;
+                        return (
+                          <button
+                            key={g.id}
+                            type="button"
+                            onClick={() => {
+                              const nextOmbre =
+                                g.id !== 'none' && (!look.hairOmbre || look.hairOmbre === 'none')
+                                  ? 'classic'
+                                  : look.hairOmbre;
+                              applyPatch({ hairGrad: g.id, hairOmbre: nextOmbre });
+                            }}
+                            className={`p-1.5 rounded-lg border text-left transition-colors cursor-pointer ${
+                              active ? 'border-[#c89b3c] bg-[#c89b3c]/18' : 'border-[var(--bd)]/65 hover:border-[var(--bd)]'
+                            }`}
+                            style={active ? { color: 'var(--fg)' } : { background: 'var(--season-card-bg)', color: 'var(--fg)' }}
+                          >
+                            <div className="h-3 w-full rounded-md mb-1 border border-black/10" style={{ background: bgStyle }} />
+                            <div className="text-[11px] font-semibold truncate">{g.label}</div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Ombré Dyeing Modes + Blend Position */}
+                  <div className="pt-3 border-t border-[var(--bd)]/35 space-y-2.5">
+                    <div className="flex items-baseline justify-between">
+                      <h2 className="text-sm font-semibold">Ombré Dyeing</h2>
+                      <span className="text-[11px]" style={{ color: 'var(--fg-muted)' }}>
+                        Fade style
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                      {HAIR_OMBRE_OPTIONS.map(([id, label, sub]) => {
+                        const active = (look.hairOmbre || 'none') === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => applyPatch({ hairOmbre: id })}
+                            className={`px-2.5 py-1.5 min-h-[42px] rounded-lg border text-left transition-colors cursor-pointer ${
+                              active ? 'border-[#c89b3c] bg-[#c89b3c]/18' : 'border-[var(--bd)]/65 hover:border-[var(--bd)]'
+                            }`}
+                            style={active ? { color: 'var(--fg)' } : { background: 'var(--season-card-bg)', color: 'var(--fg)' }}
+                          >
+                            <div className="text-[11px] font-semibold truncate">{label}</div>
+                            <div className="text-[10px] truncate" style={{ color: 'var(--fg-muted)' }}>
+                              {sub}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {(look.hairOmbre && look.hairOmbre !== 'none') || (look.hairGrad && look.hairGrad !== 'none') ? (
+                      <div className="flex items-center gap-3 pt-1">
+                        <span className="text-[11px] font-semibold shrink-0">Blend Height</span>
+                        <input
+                          type="range"
+                          min={0.2}
+                          max={0.8}
+                          step={0.02}
+                          value={resolveHairOmbrePos(look.hairOmbrePos)}
+                          onChange={(e) => onUpdateLook({ hairOmbrePos: parseFloat(e.target.value) })}
+                          className="flex-1 accent-[#c89b3c] cursor-pointer"
+                        />
+                        <span className="text-[11px] font-semibold tabular-nums w-9 text-right" style={{ color: 'var(--fg-muted)' }}>
+                          {Math.round(resolveHairOmbrePos(look.hairOmbrePos) * 100)}%
+                        </span>
+                      </div>
+                    ) : null}
+                  </div>
+
+                  {/* Braided Highlights (Male & Female Adapted) */}
+                  <div className="pt-3 border-t border-[var(--bd)]/35 space-y-2.5">
+                    <div className="flex items-baseline justify-between">
+                      <h2 className="text-sm font-semibold">Braided Highlights</h2>
+                      <span className="text-[11px]" style={{ color: 'var(--fg-muted)' }}>
+                        {activeHairFit === 'female' ? 'Female placement' : 'Male placement'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                      {HAIR_BRAID_HL_OPTIONS.map(([id, label, sub]) => {
+                        const active = (look.hairBraidHL || 'none') === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => applyPatch({ hairBraidHL: id })}
+                            className={`px-2.5 py-1.5 min-h-[42px] rounded-lg border text-left transition-colors cursor-pointer ${
+                              active ? 'border-[#c89b3c] bg-[#c89b3c]/18' : 'border-[var(--bd)]/65 hover:border-[var(--bd)]'
+                            }`}
+                            style={active ? { color: 'var(--fg)' } : { background: 'var(--season-card-bg)', color: 'var(--fg)' }}
+                          >
+                            <div className="text-[11px] font-semibold truncate">{label}</div>
+                            <div className="text-[10px] truncate" style={{ color: 'var(--fg-muted)' }}>
+                              {sub}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {look.hairBraidHL && look.hairBraidHL !== 'none' && (
+                      <div>
+                        <div className="flex items-baseline justify-between mb-1.5">
+                          <span className="text-xs font-semibold">Braid Color</span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => applyPatch({ hairBraidCol: '' })}
+                              className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${
+                                !look.hairBraidCol ? 'border-[#c89b3c] bg-[#c89b3c]/18' : 'border-[var(--bd)]/65 hover:border-[var(--bd)]'
+                              }`}
+                              style={!look.hairBraidCol ? { color: 'var(--fg)' } : { background: 'var(--season-card-bg)', color: 'var(--fg-muted)' }}
+                            >
+                              Auto
+                            </button>
+                            <label className="flex items-center gap-1.5 text-xs cursor-pointer" style={{ color: 'var(--fg-muted)' }}>
+                              Custom
+                              <input
+                                type="color"
+                                value={look.hairBraidCol || look.hairTipCol || '#f4d06f'}
+                                onChange={(e) => onUpdateLook({ hairBraidCol: e.target.value })}
+                                className="w-6 h-6 rounded border border-[var(--bd)] bg-transparent cursor-pointer"
+                              />
+                            </label>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {BRAID_HIGHLIGHT_PALETTE.map((hex) => {
+                            const active = (look.hairBraidCol || '').toLowerCase() === hex.toLowerCase();
+                            return (
+                              <button
+                                key={hex}
+                                type="button"
+                                aria-label={`Braid highlight ${hex}`}
+                                onClick={() => applyPatch({ hairBraidCol: hex })}
+                                className={`w-7 h-7 rounded-lg border-2 transition-transform cursor-pointer ${
+                                  active ? 'border-[#c89b3c] scale-110 shadow-sm' : 'border-black/15 hover:scale-105'
+                                }`}
+                                style={{ backgroundColor: hex }}
+                              />
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </section>
 

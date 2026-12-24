@@ -36,7 +36,17 @@ import {
   resolveOutfitParts,
   HAIR_OPTIONS,
   HAIR_COLOR_PALETTE,
+  HAIR_VOLUME_OPTIONS,
+  HAIR_FIT_OPTIONS,
+  HAIR_TEXTURE_OPTIONS,
+  HAIR_GRADIENT_OPTIONS,
+  HAIR_OMBRE_OPTIONS,
+  HAIR_BRAID_HL_OPTIONS,
+  BRAID_HIGHLIGHT_PALETTE,
   resolveHairColor,
+  resolveHairFitGender,
+  resolveHairTexture,
+  resolveHairOmbrePos,
   MAKEUP_PALETTE,
   EYESHADOW_OPTIONS,
   EYELINER_OPTIONS,
@@ -214,6 +224,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
   );
   const [cameraPreset, setCameraPreset] = useState<StudioCameraPreset>('three_quarter');
   const [presetTrigger, setPresetTrigger] = useState(0);
+  const [previewExpanded, setPreviewExpanded] = useState(false);
   const [undoDepth, setUndoDepth] = useState(0);
   const [savedSlots, setSavedSlots] = useState<SavedLookSlot[]>(loadSavedLookSlots);
   const [customDesigns, setCustomDesigns] = useState<CustomGarmentDesign[]>(loadCustomDesigns);
@@ -542,8 +553,10 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
     <div className="fixed inset-0 z-40 flex items-center justify-center p-modal-safe bg-[#0b0e18]/92 pointer-events-auto wardrobe-backdrop-enter">
       <div
         id="wardrobe-modal"
-        className={`relative w-full max-w-5xl storybook-modal rounded-xl sm:rounded-2xl flex flex-col wardrobe-modal-enter overflow-hidden ${
-          isCompact ? 'p-2 sm:p-2.5 max-h-[97dvh] gap-1.5' : 'p-3.5 sm:p-5 max-h-[95dvh] gap-2.5 sm:gap-3'
+        className={`relative w-full max-w-[1320px] storybook-modal rounded-xl sm:rounded-2xl flex flex-col wardrobe-modal-enter overflow-hidden ${
+          isCompact
+            ? 'p-2 sm:p-2.5 h-[97dvh] max-h-[97dvh] gap-1.5'
+            : 'p-3 sm:p-4 h-[94dvh] max-h-[94dvh] gap-2 sm:gap-2.5'
         }`}
       >
         {/* Header Bar */}
@@ -587,21 +600,44 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
           </div>
         </div>
 
-        {/* Responsive Content: 3D Turntable Studio & Customization Tabs */}
-        <div className={`flex-1 min-h-0 flex overflow-hidden ${useSidePreview ? 'flex-row gap-2.5' : 'flex-col gap-2 sm:gap-3'}`}>
-          {/* Left Column: Interactive 3D Character Studio */}
+        {/* Responsive Content: Large 3D Turntable Studio & Customization Tabs */}
+        <div
+          className={`flex-1 min-h-0 flex overflow-hidden ${
+            previewExpanded
+              ? 'flex-col gap-2'
+              : useSidePreview
+              ? 'flex-row gap-3'
+              : 'flex-col gap-2'
+          }`}
+        >
+          {/* Left / Top Column: Expansive Interactive 3D Character Studio */}
           <div
-            className={`flex flex-col shrink-0 storybook-well rounded-xl overflow-y-auto overscroll-contain ${
-              useSidePreview
+            className={`flex flex-col shrink-0 storybook-well rounded-xl overflow-hidden ${
+              previewExpanded
+                ? 'flex-1 w-full min-h-0 p-2.5 gap-2'
+                : useSidePreview
                 ? isCompact
-                  ? 'w-52 sm:w-60 p-2 gap-1.5'
-                  : 'w-72 p-2.5 gap-2 lg:overflow-visible'
+                  ? 'w-[42%] min-w-[210px] max-w-[330px] h-full p-2 gap-1.5'
+                  : 'w-[42%] lg:w-[44%] min-w-[300px] max-w-[520px] h-full p-2.5 gap-2'
                 : isCompact
-                ? 'p-2 gap-1.5 max-h-[34dvh]'
-                : 'p-2.5 gap-2'
+                ? 'w-full p-1.5 gap-1.5'
+                : 'w-full p-2 gap-1.5'
             }`}
           >
-            <div className={`flex items-stretch ${useSidePreview ? 'flex-col gap-2' : 'flex-row gap-2'}`}>
+            {/* Interactive 3D Canvas Stage */}
+            <div
+              className={`relative rounded-xl border border-[var(--bd)]/75 overflow-hidden shadow-inner ${
+                previewExpanded
+                  ? 'flex-1 min-h-[240px] w-full'
+                  : useSidePreview
+                  ? isCompact
+                    ? 'flex-1 min-h-[150px] w-full'
+                    : 'flex-1 min-h-[260px] w-full'
+                  : isCompact
+                  ? 'w-full h-[36dvh] min-h-[185px] max-h-[280px]'
+                  : 'w-full h-[38dvh] min-h-[225px] max-h-[340px]'
+              }`}
+            >
               <MochiStudioPreview3D
                 look={look}
                 emote={studioEmote}
@@ -622,47 +658,135 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                 merfolkPartReveals={merfolkUnlocked ? previewMerfolkParts : undefined}
                 transformGlowBoost={previewTxGlow}
                 merfolkPose={merfolkUnlocked && (showMerfolkPreview || activeTab === 'merfolk' || previewMerfolkActive) ? merfolkPose : 'auto'}
-                className={`rounded-xl border border-[var(--bd)]/75 shadow-inner shrink-0 ${
-                  useSidePreview
-                    ? isCompact
-                      ? 'w-full h-32 sm:h-36'
-                      : 'w-full h-52'
-                    : isCompact
-                    ? 'w-24 h-24 sm:w-28 sm:h-28'
-                    : 'w-32 h-32 sm:w-40 sm:h-40'
-                }`}
+                className="w-full h-full"
               />
 
-              <div className="flex-1 flex flex-col gap-1.5 min-w-0">
-                {/* Camera Presets */}
-                <div className="grid grid-cols-3 sm:grid-cols-6 gap-1">
+              {/* Top Overlay: Quiet Nameplate & Expand Toggle (solid rgba, zero backdrop-blur) */}
+              <div className="pointer-events-none absolute top-2 left-2 right-2 flex items-start justify-between gap-2">
+                <div
+                  className="px-2.5 py-1 rounded-lg max-w-[65%]"
+                  style={{
+                    background: 'rgba(13, 16, 28, 0.72)',
+                    border: '1px solid rgba(255, 255, 255, 0.16)',
+                  }}
+                >
+                  <div className="text-xs font-display font-bold text-white leading-tight truncate">
+                    {look.name || 'Mochi'}
+                  </div>
+                  <div className="text-[10px] font-semibold text-white/80 leading-tight truncate">
+                    {(() => {
+                      const activePreset = OUTFIT_PRESETS.find(
+                        (p) =>
+                          p.top === resolvedOutfit.top &&
+                          p.bottom === resolvedOutfit.bottom &&
+                          p.layer === resolvedOutfit.layer &&
+                          p.shoes === resolvedOutfit.shoes
+                      );
+                      if (activePreset) return activePreset.label.replace(/^[^a-zA-Z]+ /, '');
+                      const topLabel = OUTFIT_TOP_OPTIONS.find((o) => o.id === resolvedOutfit.top)?.label.replace(/^[^a-zA-Z]+ /, '');
+                      const botLabel = OUTFIT_BOTTOM_OPTIONS.find((o) => o.id === resolvedOutfit.bottom)?.label.replace(/^[^a-zA-Z]+ /, '');
+                      const parts = [resolvedOutfit.top !== 'none' ? topLabel : null, resolvedOutfit.bottom !== 'none' ? botLabel : null].filter(Boolean);
+                      return parts.length > 0 ? parts.join(' + ') : 'Custom Look';
+                    })()}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    audio.noteSpeech?.(previewExpanded ? 66 : 78);
+                    setPreviewExpanded((v) => !v);
+                  }}
+                  title={previewExpanded ? 'Return to styling panel' : 'Expand 3D character preview'}
+                  className="pointer-events-auto px-2.5 py-1.5 rounded-lg text-[10px] sm:text-[11px] font-bold text-white hover:text-[#f0cf7b] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  style={{
+                    background: 'rgba(13, 16, 28, 0.78)',
+                    border: '1px solid rgba(255, 255, 255, 0.2)',
+                  }}
+                >
+                  {previewExpanded ? '⤡ Style' : '⤢ Inspect'}
+                </button>
+              </div>
+
+              {/* Bottom Overlay: Quick Lighting Mood Swatches & Interaction Hint */}
+              <div
+                className="pointer-events-none absolute inset-x-0 bottom-0 px-2 pb-1.5 pt-4 flex items-center justify-between gap-2"
+                style={{
+                  background: 'linear-gradient(to top, rgba(11, 14, 24, 0.65), transparent)',
+                }}
+              >
+                <div className="pointer-events-auto flex items-center gap-1">
                   {(
                     [
-                      ['front', 'Front'],
-                      ['three_quarter', '3/4'],
-                      ['side', 'Side'],
-                      ['back', 'Back'],
-                      ['face', 'Face'],
-                      ['companion', 'Buddy'],
+                      ['day', '☀️', 'Daylight Stage'],
+                      ['dawn', '🌅', 'Golden Hour Stage'],
+                      ['starlight', '🌙', 'Starlight Stage'],
+                      ['boutique', '💖', 'Boutique Velvet'],
+                      ['sakura', '🌸', 'Sakura Stage'],
                     ] as const
-                  ).map(([key, label]) => (
+                  ).map(([mood, icon, title]) => (
                     <button
-                      key={key}
-                      onClick={() => selectCamera(key)}
-                      className={`py-1 rounded-md border text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
-                        cameraPreset === key
-                          ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] border-[#f0cf7b] text-[#14110a]'
-                          : 'storybook-card hover:border-[#e6c36e] text-[var(--fg)]'
+                      key={mood}
+                      type="button"
+                      onClick={() => {
+                        setLightingMood(mood);
+                        applyLook({ studioBackdrop: mood }, false);
+                      }}
+                      title={title}
+                      className={`w-6 h-6 rounded-md text-[11px] flex items-center justify-center transition-transform cursor-pointer active:scale-90 ${
+                        lightingMood === mood
+                          ? 'bg-[#e6c36e] text-[#14110a] ring-1 ring-white/80'
+                          : 'bg-[#0d101c]/75 text-white hover:bg-[#1e243a]'
                       }`}
                     >
-                      {label}
+                      {icon}
                     </button>
                   ))}
                 </div>
 
-                {/* Emote & Pose Switcher (automatically swaps to Underwater or Flight Poses when active) */}
+                <span className="hidden sm:inline text-[9.5px] font-semibold text-white/80 tracking-wide whitespace-nowrap">
+                  Drag · Scroll · Double-click reset
+                </span>
+              </div>
+            </div>
+
+            {/* Compact Docked Studio Controls (keeps canvas large & unobstructed) */}
+            <div className="flex flex-col gap-1.5 shrink-0">
+              {/* Camera Presets */}
+              <div className="flex flex-wrap gap-1">
+                {(
+                  [
+                    ['three_quarter', 'Full'],
+                    ['front', 'Front'],
+                    ['side', 'Side'],
+                    ['back', 'Back'],
+                    ['face', 'Face'],
+                    ['hair_side', 'Hair'],
+                    ['hair_back', 'Hair Back'],
+                    ['outfit', 'Outfit'],
+                    ['shoes', 'Shoes'],
+                    ['companion', 'Buddy'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => selectCamera(key)}
+                    className={`flex-1 min-w-[42px] py-1 px-1.5 rounded-md border text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      cameraPreset === key
+                        ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] border-[#f0cf7b] text-[#14110a]'
+                        : 'storybook-card hover:border-[#e6c36e] text-[var(--fg)]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Emote / Flight / Underwater Pose Row + Random / Reset */}
+              <div className="flex items-center gap-1">
                 {merfolkUnlocked && (showMerfolkPreview || activeTab === 'merfolk' || previewMerfolkActive) ? (
-                  <div className="grid grid-cols-5 gap-1" role="group" aria-label="Underwater preview pose">
+                  <div className="flex-1 grid grid-cols-5 gap-1" role="group" aria-label="Underwater preview pose">
                     {(
                       [
                         ['float', 'Float'],
@@ -691,7 +815,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                     ))}
                   </div>
                 ) : showWingsPreview || activeTab === 'wings' || previewWinxActive ? (
-                  <div className="grid grid-cols-5 gap-1" role="group" aria-label="Flight preview pose">
+                  <div className="flex-1 grid grid-cols-5 gap-1" role="group" aria-label="Flight preview pose">
                     {(
                       [
                         ['hover', 'Hover'],
@@ -723,7 +847,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                     ))}
                   </div>
                 ) : (
-                  <div className="grid grid-cols-5 gap-1">
+                  <div className="flex-1 grid grid-cols-5 gap-1">
                     {(
                       [
                         ['idle', 'Idle'],
@@ -735,6 +859,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                     ).map(([key, label]) => (
                       <button
                         key={key}
+                        type="button"
                         onClick={() => setStudioEmote(key)}
                         title={`Preview ${key}`}
                         className={`py-1 px-0.5 rounded-md border text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap truncate ${
@@ -749,108 +874,64 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                   </div>
                 )}
 
-                {/* Studio Stage Lighting + Randomize + Reset */}
-                <div className="flex flex-wrap gap-1">
-                  {(
-                    [
-                      ['day', '☀️', 'Daylight Stage'],
-                      ['dawn', '🌅', 'Golden Hour Stage'],
-                      ['starlight', '🌙', 'Starlight Stage'],
-                      ['boutique', '💖', 'Boutique Velvet'],
-                      ['sakura', '🌸', 'Sakura Stage'],
-                    ] as const
-                  ).map(([mood, icon, title]) => (
-                    <button
-                      key={mood}
-                      onClick={() => {
-                        setLightingMood(mood);
-                        applyLook({ studioBackdrop: mood }, false);
-                      }}
-                      title={title}
-                      className={`min-h-[34px] px-2 py-1 rounded-lg border text-xs font-bold transition-colors cursor-pointer ${
-                        lightingMood === mood
-                          ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] border-[#f0cf7b] text-[#14110a]'
-                          : 'storybook-card hover:border-[#e6c36e]'
-                      }`}
-                    >
-                      {icon}
-                    </button>
-                  ))}
-                  <button
-                    onClick={handleRandomize}
-                    className="flex-1 min-h-[34px] py-1 px-2 rounded-lg storybook-card hover:border-[#e6c36e] text-[var(--fg)] text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    🎲 Random
-                  </button>
-                  <button
-                    onClick={handleResetLook}
-                    title="Reset character look to default"
-                    className="min-h-[34px] py-1 px-2 rounded-lg storybook-card hover:border-[#e6c36e] text-[var(--fg)] text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    ↺
-                  </button>
-                </div>
-
-                {/* Name Input */}
-                <input
-                  type="text"
-                  value={look.name}
-                  onChange={(e) => applyLook({ name: e.target.value.slice(0, 12) }, false)}
-                  placeholder="Mochi Name"
-                  maxLength={12}
-                  className="text-center w-full font-display font-bold text-xs storybook-card focus:border-[#e6c36e] rounded-lg px-2.5 py-1.5 text-[var(--fg)] outline-none"
-                />
-
-                {/* Active Outfit Readout */}
-                <div className="w-full rounded-lg storybook-card px-2 py-1 text-[10px] font-semibold text-[var(--fg)]/80 truncate text-center">
-                  {(() => {
-                    const activePreset = OUTFIT_PRESETS.find(
-                      (p) =>
-                        p.top === resolvedOutfit.top &&
-                        p.bottom === resolvedOutfit.bottom &&
-                        p.layer === resolvedOutfit.layer &&
-                        p.shoes === resolvedOutfit.shoes
-                    );
-                    if (activePreset) return activePreset.label;
-                    const topLabel = OUTFIT_TOP_OPTIONS.find((o) => o.id === resolvedOutfit.top)?.label.replace(/^[^a-zA-Z]+ /, '');
-                    const botLabel = OUTFIT_BOTTOM_OPTIONS.find((o) => o.id === resolvedOutfit.bottom)?.label.replace(/^[^a-zA-Z]+ /, '');
-                    const parts = [resolvedOutfit.top !== 'none' ? topLabel : null, resolvedOutfit.bottom !== 'none' ? botLabel : null].filter(Boolean);
-                    return parts.length > 0 ? parts.join(' + ') : 'Custom Mix Outfit';
-                  })()}
-                </div>
-              </div>
-            </div>
-
-            {/* Saved Preset Looks Bar */}
-            <div className="storybook-card rounded-xl p-2 space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
-                  Saved Looks ({savedSlots.length}/8)
-                </span>
                 <button
-                  onClick={handleSaveSlot}
-                  className="px-2 py-0.5 rounded-md bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] text-[10px] font-bold cursor-pointer hover:brightness-105 whitespace-nowrap"
+                  type="button"
+                  onClick={handleRandomize}
+                  title="Randomize character look"
+                  className="py-1 px-2 rounded-md storybook-card hover:border-[#e6c36e] text-[var(--fg)] text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  Save Look
+                  🎲
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetLook}
+                  title="Reset character look to default"
+                  className="py-1 px-2 rounded-md storybook-card hover:border-[#e6c36e] text-[var(--fg)] text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  ↺
                 </button>
               </div>
-              {savedSlots.length > 0 ? (
-                <div className="flex flex-wrap gap-1">
+
+              {/* Compact Name + Saved Looks Row (shown on desktop or expanded view to keep mobile canvas tall) */}
+              {(previewExpanded || !isCompact) && (
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={look.name}
+                    onChange={(e) => applyLook({ name: e.target.value.slice(0, 12) }, false)}
+                    placeholder="Mochi Name"
+                    maxLength={12}
+                    className="flex-1 min-w-0 font-display font-bold text-[11px] storybook-card focus:border-[#e6c36e] rounded-md px-2 py-1 text-[var(--fg)] outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSaveSlot}
+                    className="px-2 py-1 rounded-md bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] text-[10px] font-bold cursor-pointer hover:brightness-105 whitespace-nowrap shrink-0"
+                  >
+                    + Save ({savedSlots.length}/8)
+                  </button>
+                </div>
+              )}
+
+              {savedSlots.length > 0 && (previewExpanded || useSidePreview) && (
+                <div className="flex items-center gap-1 overflow-x-auto scrollbar-none pb-0.5">
                   {savedSlots.map((slot) => (
                     <div
                       key={slot.id}
-                      className="inline-flex items-center rounded-md storybook-well overflow-hidden max-w-full"
+                      className="inline-flex items-center rounded-md storybook-card overflow-hidden shrink-0"
                     >
                       <button
+                        type="button"
                         onClick={() => applyLook(slot.look)}
-                        className="px-2 py-0.5 text-[10px] font-bold text-[var(--fg)] hover:text-[#c89b3c] dark:hover:text-[#e6c36e] truncate max-w-28 cursor-pointer"
+                        className="px-2 py-0.5 text-[10px] font-bold text-[var(--fg)] hover:text-[#c89b3c] dark:hover:text-[#e6c36e] truncate max-w-24 cursor-pointer"
                         title={`Load ${slot.label}`}
                       >
                         {slot.label}
                       </button>
                       <button
+                        type="button"
                         onClick={() => handleDeleteSlot(slot.id)}
-                        className="px-1.5 py-0.5 text-[10px] font-bold text-[#c89b3c] dark:text-[#e6c36e] hover:bg-black/15 cursor-pointer"
+                        className="px-1 py-0.5 text-[10px] font-bold text-[#c89b3c] dark:text-[#e6c36e] hover:bg-black/15 cursor-pointer"
                         title="Delete saved look"
                       >
                         ×
@@ -858,16 +939,13 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                     </div>
                   ))}
                 </div>
-              ) : (
-                <p className="text-[10px] font-medium opacity-70">
-                  Drag 3D preview to inspect every angle &amp; save favorite outfits here.
-                </p>
               )}
             </div>
           </div>
 
           {/* Right Column: Category Tabs & Scrollable Content */}
-          <div className="flex-1 min-h-0 flex flex-col gap-2.5 overflow-hidden">
+          {!previewExpanded && (
+          <div className="flex-1 min-h-0 flex flex-col gap-2 overflow-hidden">
             {/* Segmented Navigation Tabs */}
             <div className="flex storybook-well p-1 rounded-xl gap-1 w-full overflow-x-auto touch-pan-x select-none scrollbar-none shrink-0">
               {[
@@ -895,6 +973,10 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                         selectCamera('companion');
                       } else if (nextTab === 'face') {
                         selectCamera('face');
+                      } else if (nextTab === 'hair') {
+                        selectCamera('hair_side');
+                      } else if (nextTab === 'outfits' || nextTab === 'studio') {
+                        selectCamera('outfit');
                       } else if (nextTab === 'wings') {
                         setShowWingsPreview(true);
                         selectCamera('back');
@@ -905,7 +987,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                           setShowMerfolkPreview(false);
                         }
                         selectCamera('three_quarter');
-                      } else if (cameraPreset === 'companion') {
+                      } else if (cameraPreset === 'companion' || cameraPreset === 'shoes' || cameraPreset === 'face' || cameraPreset === 'hair_side' || cameraPreset === 'hair_back') {
                         selectCamera('three_quarter');
                       }
                     }}
@@ -1253,6 +1335,101 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div className="storybook-card rounded-2xl p-3">
                       <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e] mb-2">
+                        Volume &amp; Fullness
+                      </div>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {HAIR_VOLUME_OPTIONS.map(([id, label]) => {
+                          const active = (look.hairVol || 'natural') === id;
+                          return (
+                            <button
+                              key={id}
+                              onClick={() => applyLook({ hairVol: id })}
+                              className={`min-h-[34px] px-2 py-1 rounded-xl border text-[11px] font-black transition-all cursor-pointer truncate ${
+                                active
+                                  ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                                  : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="storybook-card rounded-2xl p-3">
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
+                          Hair Fit
+                        </span>
+                        <span className="text-[10px] font-bold text-[#7c6184] dark:text-[#b8a5c4]">
+                          {resolveHairFitGender(
+                            look.hairFit,
+                            look.sp,
+                            look.hair,
+                            look.wingGender === 'male' || look.wingGender === 'female'
+                              ? look.wingGender
+                              : look.merfolkGender === 'male' || look.merfolkGender === 'female'
+                              ? look.merfolkGender
+                              : undefined
+                          ) === 'female'
+                            ? 'Female shape'
+                            : 'Male shape'}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {HAIR_FIT_OPTIONS.map(([id, label]) => {
+                          const active = (look.hairFit || 'auto') === id;
+                          return (
+                            <button
+                              key={id}
+                              onClick={() => applyLook({ hairFit: id })}
+                              className={`min-h-[34px] px-2 py-1 rounded-xl border text-[11px] font-black transition-all cursor-pointer truncate ${
+                                active
+                                  ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                                  : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="storybook-card rounded-2xl p-3">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
+                        Hair Texture
+                      </span>
+                      <span className="text-[10px] font-bold capitalize text-[#7c6184] dark:text-[#b8a5c4]">
+                        {resolveHairTexture(look.hairTex, look.hair)} strand feel
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5">
+                      {HAIR_TEXTURE_OPTIONS.map(([id, label]) => {
+                        const active = (look.hairTex || 'auto') === id;
+                        return (
+                          <button
+                            key={id}
+                            onClick={() => applyLook({ hairTex: id })}
+                            className={`min-h-[34px] px-2 py-1 rounded-xl border text-[11px] font-black transition-all cursor-pointer truncate ${
+                              active
+                                ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                                : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="storybook-card rounded-2xl p-3">
+                      <div className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e] mb-2">
                         Root Hair Dye
                       </div>
                       <div className="flex flex-wrap gap-1.5 items-center">
@@ -1322,6 +1499,212 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                         />
                       </div>
                     </div>
+                  </div>
+
+                  {/* Multi-Tone Gradients */}
+                  <div className="storybook-card rounded-2xl p-3">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
+                        Multi-Tone Gradients
+                      </span>
+                      <span className="text-[10px] font-bold text-[#7c6184] dark:text-[#b8a5c4]">
+                        3-stop color flow
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
+                      {HAIR_GRADIENT_OPTIONS.map((g) => {
+                        const active = (look.hairGrad || 'none') === g.id;
+                        const bgStyle =
+                          g.id === 'none'
+                            ? `linear-gradient(90deg, ${resolveHairColor(look.hairCol, look.col)}, ${look.hairTipCol || resolveHairColor(look.hairCol, look.col)})`
+                            : `linear-gradient(90deg, ${g.root}, ${g.mid}, ${g.tip})`;
+                        return (
+                          <button
+                            key={g.id}
+                            onClick={() => {
+                              const nextOmbre =
+                                g.id !== 'none' && (!look.hairOmbre || look.hairOmbre === 'none')
+                                  ? 'classic'
+                                  : look.hairOmbre;
+                              applyLook({ hairGrad: g.id, hairOmbre: nextOmbre });
+                            }}
+                            className={`p-1.5 rounded-xl border text-left transition-all cursor-pointer ${
+                              active
+                                ? 'bg-linear-to-b from-[#d9b35f]/25 to-[#b58932]/20 border-[#f0cf7b]'
+                                : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] hover:border-[#e6c36e]'
+                            }`}
+                          >
+                            <div className="h-2.5 w-full rounded-md mb-1 border border-black/10" style={{ background: bgStyle }} />
+                            <div className="text-[10px] font-black truncate text-[var(--fg)]">{g.label}</div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Ombré Dyeing + Mid-Tone + Blend Height */}
+                  <div className="storybook-card rounded-2xl p-3 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
+                        Ombré Dyeing
+                      </span>
+                      <span className="text-[10px] font-bold text-[#7c6184] dark:text-[#b8a5c4]">
+                        Fade placement
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                      {HAIR_OMBRE_OPTIONS.map(([id, label, sub]) => {
+                        const active = (look.hairOmbre || 'none') === id;
+                        return (
+                          <button
+                            key={id}
+                            onClick={() => applyLook({ hairOmbre: id })}
+                            className={`px-2 py-1.5 rounded-xl border text-left transition-all cursor-pointer ${
+                              active
+                                ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                                : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
+                            }`}
+                          >
+                            <div className="text-[10px] font-black truncate">{label}</div>
+                            <div className={`text-[9px] truncate ${active ? 'text-[#2b200a]' : 'text-[#7c6184] dark:text-[#b8a5c4]'}`}>
+                              {sub}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {(look.hairOmbre && look.hairOmbre !== 'none') || (look.hairGrad && look.hairGrad !== 'none') ? (
+                      <div className="flex items-center gap-3">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e] shrink-0">
+                          Blend
+                        </span>
+                        <input
+                          type="range"
+                          min={0.2}
+                          max={0.8}
+                          step={0.02}
+                          value={resolveHairOmbrePos(look.hairOmbrePos)}
+                          onChange={(e) => applyLook({ hairOmbrePos: parseFloat(e.target.value) }, false)}
+                          className="flex-1 accent-[#d9b35f] cursor-pointer"
+                        />
+                        <span className="text-[10px] font-black tabular-nums w-8 text-right text-[var(--fg)]">
+                          {Math.round(resolveHairOmbrePos(look.hairOmbrePos) * 100)}%
+                        </span>
+                      </div>
+                    ) : null}
+                    {(!look.hairGrad || look.hairGrad === 'none') && look.hairOmbre && look.hairOmbre !== 'none' && (
+                      <div className="pt-1 border-t border-[#d6c299]/40 dark:border-[#3e4866]/70">
+                        <div className="text-[10px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e] mb-1.5">
+                          Mid-Tone Blend
+                        </div>
+                        <div className="flex flex-wrap gap-1.5 items-center">
+                          <button
+                            onClick={() => applyLook({ hairMidCol: '' })}
+                            className={`px-2 py-0.5 rounded-xl border text-[10px] font-black cursor-pointer ${
+                              !look.hairMidCol
+                                ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                                : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
+                            }`}
+                          >
+                            Auto
+                          </button>
+                          {HAIR_COLOR_PALETTE.map((c) => (
+                            <button
+                              key={c}
+                              onClick={() => applyLook({ hairMidCol: c })}
+                              className={`w-5 h-5 rounded-full border-2 transition-transform cursor-pointer ${
+                                look.hairMidCol === c ? 'scale-115 border-[#14110a] dark:border-[#f0cf7b]' : 'border-[var(--bd)]'
+                              }`}
+                              style={{ backgroundColor: c }}
+                              title={c}
+                            />
+                          ))}
+                          <input
+                            type="color"
+                            value={look.hairMidCol || look.hairTipCol || resolveHairColor(look.hairCol, look.col)}
+                            onChange={(e) => applyLook({ hairMidCol: e.target.value }, false)}
+                            className="w-5 h-5 rounded-full border border-[var(--bd)] cursor-pointer bg-transparent"
+                            title="Custom Mid-Tone Color"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Braided Highlights */}
+                  <div className="storybook-card rounded-2xl p-3 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-[#9c7830] dark:text-[#e6c36e]">
+                        Braided Highlights
+                      </span>
+                      <span className="text-[10px] font-bold text-[#7c6184] dark:text-[#b8a5c4]">
+                        {resolveHairFitGender(
+                          look.hairFit,
+                          look.sp,
+                          look.hair,
+                          look.wingGender === 'male' || look.wingGender === 'female'
+                            ? look.wingGender
+                            : look.merfolkGender === 'male' || look.merfolkGender === 'female'
+                            ? look.merfolkGender
+                            : undefined
+                        ) === 'female'
+                          ? 'Female placement'
+                          : 'Male placement'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                      {HAIR_BRAID_HL_OPTIONS.map(([id, label, sub]) => {
+                        const active = (look.hairBraidHL || 'none') === id;
+                        return (
+                          <button
+                            key={id}
+                            onClick={() => applyLook({ hairBraidHL: id })}
+                            className={`px-2 py-1.5 rounded-xl border text-left transition-all cursor-pointer ${
+                              active
+                                ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                                : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
+                            }`}
+                          >
+                            <div className="text-[10px] font-black truncate">{label}</div>
+                            <div className={`text-[9px] truncate ${active ? 'text-[#2b200a]' : 'text-[#7c6184] dark:text-[#b8a5c4]'}`}>
+                              {sub}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {look.hairBraidHL && look.hairBraidHL !== 'none' && (
+                      <div className="flex flex-wrap gap-1.5 items-center pt-1 border-t border-[#d6c299]/40 dark:border-[#3e4866]/70">
+                        <button
+                          onClick={() => applyLook({ hairBraidCol: '' })}
+                          className={`px-2 py-0.5 rounded-xl border text-[10px] font-black cursor-pointer ${
+                            !look.hairBraidCol
+                              ? 'bg-linear-to-b from-[#d9b35f] to-[#b58932] text-[#14110a] border-[#f0cf7b]'
+                              : 'bg-[#fffaf2] dark:bg-[#1a1f31] border-[#d6c299]/55 dark:border-[#3e4866] text-[var(--fg)] hover:border-[#e6c36e]'
+                          }`}
+                        >
+                          Auto
+                        </button>
+                        {BRAID_HIGHLIGHT_PALETTE.map((c) => (
+                          <button
+                            key={c}
+                            onClick={() => applyLook({ hairBraidCol: c })}
+                            className={`w-5 h-5 rounded-full border-2 transition-transform cursor-pointer ${
+                              look.hairBraidCol === c ? 'scale-115 border-[#14110a] dark:border-[#f0cf7b]' : 'border-[var(--bd)]'
+                            }`}
+                            style={{ backgroundColor: c }}
+                            title={c}
+                          />
+                        ))}
+                        <input
+                          type="color"
+                          value={look.hairBraidCol || look.hairTipCol || '#f4d06f'}
+                          onChange={(e) => applyLook({ hairBraidCol: e.target.value }, false)}
+                          className="w-5 h-5 rounded-full border border-[var(--bd)] cursor-pointer bg-transparent"
+                          title="Custom Braid Highlight Color"
+                        />
+                      </div>
+                    )}
                   </div>
 
                   {/* Hair Clips, Tiaras & Ribbons */}
@@ -4140,6 +4523,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
               })()}
             </div>
           </div>
+          )}
         </div>
 
         {/* Sticky Done Footer */}
@@ -4158,7 +4542,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
           look={look}
           destinationLabel="Studio Preview"
           onPhaseChange={(phase, p) => {
-            const ev = evaluateWingTransform(p);
+            const ev = evaluateWingTransform(p, resolveWingForm(look));
             setPreviewWingScale(ev.parts.wings);
             setPreviewWingParts(ev.parts);
             setPreviewTxGlow(ev.glowBoost);
@@ -4187,7 +4571,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
         <MerfolkTransformOverlay
           look={look}
           onPhaseChange={(phase, p) => {
-            const ev = evaluateMerfolkTransform(p);
+            const ev = evaluateMerfolkTransform(p, resolveMerfolkForm(look));
             setPreviewMerfolkScale(ev.parts.tail);
             setPreviewMerfolkParts(ev.parts);
             setPreviewTxGlow(ev.glowBoost);

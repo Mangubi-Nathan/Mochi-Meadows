@@ -3438,6 +3438,124 @@ class AudioManager {
   }
 
   /**
+   * Extravagant anime Magical Girl / Magical Boy transformation synthesizer cues
+   * tuned to each of the 7 choreography sub-beats.
+   */
+  public playAnimeTransformBeat(
+    kind: 'wing' | 'merfolk',
+    form: 'female' | 'male',
+    subBeat: 'awaken' | 'eyes' | 'lower' | 'body' | 'hair' | 'burst' | 'finisher'
+  ) {
+    this.init();
+    const nodes = this.getRunningLiveNodes();
+    if (!nodes) return;
+    const { ctx, dryBus, fxGain } = nodes;
+    const now = ctx.currentTime + 0.008;
+    const isMale = form === 'male';
+    const isMer = kind === 'merfolk';
+
+    // Subtle rising shimmer whoosh helper
+    const playSweep = (f0: number, f1: number, dur: number, peak: number) => {
+      if (!this.noiseBuffer) return;
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = isMale ? 2.1 : 1.4;
+      bp.frequency.setValueAtTime(f0, now);
+      bp.frequency.exponentialRampToValueAtTime(f1, now + dur);
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.0001, now);
+      ng.gain.linearRampToValueAtTime(peak, now + dur * 0.42);
+      ng.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      src.connect(bp);
+      bp.connect(ng);
+      ng.connect(fxGain);
+      src.start(now);
+      src.stop(now + dur + 0.04);
+    };
+
+    // Sub-bass heroic drop / thump for anime impact cuts
+    const playImpact = (f0: number, f1: number, dur: number, peak: number) => {
+      try {
+        const osc = ctx.createOscillator();
+        const og = ctx.createGain();
+        osc.type = isMale ? 'triangle' : 'sine';
+        osc.frequency.setValueAtTime(f0, now);
+        osc.frequency.exponentialRampToValueAtTime(f1, now + dur);
+        og.gain.setValueAtTime(peak, now);
+        og.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+        osc.connect(og);
+        og.connect(dryBus);
+        osc.start(now);
+        osc.stop(now + dur + 0.04);
+      } catch {
+        // ignore audio edge case
+      }
+    };
+
+    if (subBeat === 'awaken') {
+      playSweep(isMale ? 280 : 520, isMale ? 1400 : 2200, 0.48, 0.055);
+      if (isMer) {
+        this.playBubblePop(ctx, dryBus, now, 300, 780, 0.12, 0.05);
+        this.playBubblePop(ctx, dryBus, now + 0.11, 410, 980, 0.11, 0.045);
+      }
+      if (isMale) {
+        playImpact(140, 56, 0.34, 0.09);
+        [52, 59, 64].forEach((m, i) => this.harpWith(nodes, m, now + i * 0.06, 0.95, 0.062));
+      } else {
+        [72, 76, 79].forEach((m, i) => this.harpWith(nodes, m, now + i * 0.055, 0.95, 0.058));
+      }
+    } else if (subBeat === 'eyes') {
+      // Crisp glint ping on macro eye close-up
+      this.bellWith(nodes, isMale ? 71 : 84, now, 0.9, 0.072);
+      this.bellWith(nodes, isMale ? 78 : 91, now + 0.06, 0.85, 0.058);
+      if (isMer) this.playBubblePop(ctx, dryBus, now + 0.12, 540, 1280, 0.1, 0.04);
+    } else if (subBeat === 'lower') {
+      playSweep(380, 1750, 0.56, 0.052);
+      const notes = isMale ? [55, 62, 67, 71, 74] : [69, 73, 76, 81, 85];
+      notes.forEach((m, i) => this.harpWith(nodes, m, now + i * 0.068, 0.92, 0.056));
+    } else if (subBeat === 'body') {
+      playSweep(480, 2400, 0.62, 0.062);
+      if (isMale) {
+        playImpact(120, 48, 0.28, 0.08);
+        [59, 66, 71, 74, 78].forEach((m, i) => this.bellWith(nodes, m, now + i * 0.052, 0.88, 0.055));
+      } else {
+        [74, 78, 81, 85, 90].forEach((m, i) => this.bellWith(nodes, m, now + i * 0.052, 0.88, 0.052));
+      }
+    } else if (subBeat === 'hair') {
+      // Radiant shimmering ascend for new 3D transformation hairstyle & crown!
+      const notes = isMale ? [64, 71, 76, 83] : [79, 83, 86, 91, 95];
+      notes.forEach((m, i) => this.bellWith(nodes, m, now + i * 0.048, 1.05, 0.058));
+      playSweep(640, 3200, 0.45, 0.055);
+    } else if (subBeat === 'burst') {
+      // Explosive anime metamorphosis climax chord!
+      playImpact(isMale ? 165 : 130, isMale ? 42 : 54, 0.55, isMale ? 0.14 : 0.09);
+      playSweep(isMale ? 320 : 520, isMale ? 3800 : 4200, 0.72, 0.075);
+      const chord = isMale
+        ? isMer
+          ? [48, 55, 60, 67, 72, 79, 84]
+          : [50, 57, 62, 69, 74, 81, 86]
+        : isMer
+        ? [64, 71, 76, 80, 83, 88, 95]
+        : [67, 74, 79, 83, 86, 91, 98];
+      chord.forEach((m, i) => {
+        this.bellWith(nodes, m, now + i * 0.036, 1.55, isMale && i < 2 ? 0.08 : 0.072);
+        this.harpWith(nodes, m - (isMale ? 0 : 12), now + i * 0.036, 1.35, 0.055);
+      });
+      if (isMer) {
+        [0.02, 0.09, 0.17, 0.25].forEach((dt, i) => {
+          this.playBubblePop(ctx, dryBus, now + dt, 340 + i * 120, 960 + i * 190, 0.12, 0.048);
+        });
+      }
+    } else if (subBeat === 'finisher') {
+      // Clean sparkling anime hero-pose resolution chime
+      const endNotes = isMale ? [74, 81, 86] : [86, 91, 98];
+      endNotes.forEach((m, i) => this.bellWith(nodes, m, now + i * 0.055, 1.4, 0.068));
+    }
+  }
+
+  /**
    * Deep watery plunge transition when diving beneath the ocean surface.
    */
   public playMerfolkPlunge() {

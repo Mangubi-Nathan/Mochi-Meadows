@@ -91,7 +91,16 @@ export interface PlayerLook {
   merfolkTransformOn?: boolean;
   hair?: string;
   hairCol?: string;
+  hairMidCol?: string;
   hairTipCol?: string;
+  hairGrad?: 'none' | 'sunset' | 'sakura' | 'ocean' | 'aurora' | 'ember' | 'cotton' | 'champagne' | 'prism';
+  hairOmbre?: 'none' | 'classic' | 'dip' | 'roots' | 'balayage' | 'underdye' | 'halo';
+  hairOmbrePos?: number;
+  hairBraidHL?: 'none' | 'temple_pair' | 'side_accent' | 'crown_halo' | 'viking_rows' | 'beaded_plaits';
+  hairBraidCol?: string;
+  hairVol?: 'sleek' | 'natural' | 'full' | 'lush';
+  hairFit?: 'auto' | 'male' | 'female';
+  hairTex?: 'auto' | 'silky' | 'wavy' | 'curly' | 'coily' | 'feathered' | 'braided';
   hairAcc?: string;
   hairAccCol?: string;
   eyewear?: string;

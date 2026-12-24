@@ -3,7 +3,11 @@ import { PlayerLook } from '../game/engine';
 import { getMerfolkTailStyleDef, resolveMerfolkForm } from '../game/constants';
 import { getMerfolkStyleLore } from '../game/transformationLore';
 import { audio } from '../game/audio';
-import { getMerfolkPhaseFromProgress } from '../game/transformSequence';
+import {
+  TransformSubBeat,
+  evaluateMerfolkTransform,
+  getMerfolkPhaseFromProgress,
+} from '../game/transformSequence';
 
 export type MerfolkPhase = 'bubbles' | 'closeup' | 'currents' | 'spin' | 'tail' | 'pose';
 
@@ -15,13 +19,24 @@ interface MerfolkTransformOverlayProps {
   onSkip: () => void;
 }
 
-const PHASE_SUBTITLES: Record<MerfolkPhase, string> = {
-  bubbles: 'Tidal Surge',
-  closeup: 'Pearl Focus',
-  currents: 'Tail Forging',
-  spin: 'Whirlpool & Armor',
-  tail: 'Fluke Awakens!',
-  pose: 'Dive Deep',
+const FEMALE_SUB_LABELS: Record<TransformSubBeat, string> = {
+  awaken: 'Pearl Tide Surge',
+  eyes: 'Siren Gaze',
+  lower: 'Tail Scales Bloom',
+  body: 'Whirlpool Elegance',
+  hair: 'Coral Crown & Hair',
+  burst: 'Fluke Awakens!',
+  finisher: 'Dive Deep!',
+};
+
+const MALE_SUB_LABELS: Record<TransformSubBeat, string> = {
+  awaken: 'Abyssal Surge',
+  eyes: 'Trench Sovereign Gaze',
+  lower: 'Leviathan Tail Forged',
+  body: 'Tidal Armor Lock',
+  hair: 'Sea Crest & Hair',
+  burst: 'Fluke Unleashed!',
+  finisher: 'Rule the Deep!',
 };
 
 interface BubbleParticle {
@@ -40,7 +55,6 @@ interface BubbleParticle {
   tint: 'glow' | 'col1' | 'col2' | 'white';
   isMote: boolean;
   depth: number;
-  life: number;
 }
 
 interface RippleRing {
@@ -70,25 +84,30 @@ function hexToRgba(hex: string, alpha: number): string {
 
 export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = ({
   look,
-  durationMs = 3450,
+  durationMs = 5800,
   onPhaseChange,
   onComplete,
   onSkip,
 }) => {
   const form = resolveMerfolkForm(look);
+  const isMale = form === 'male';
   const styleDef = getMerfolkTailStyleDef(look.merfolkTailStyle);
   const styleLore = getMerfolkStyleLore(look.merfolkTailStyle);
   const col1 = look.merfolkTailCol1 || styleDef.defaultCol1;
   const col2 = look.merfolkTailCol2 || styleDef.defaultCol2;
   const glow = look.merfolkGlowCol || styleDef.defaultGlow;
-  const titleLabel = form === 'male' ? 'Merman Transformation' : 'Mermaid Transformation';
+  const titleLabel = isMale ? 'Merman Transformation' : 'Mermaid Transformation';
+  const chantLine = isMale
+    ? 'Abyssal Sovereign — Rise!'
+    : 'Pearl Tide — Awaken!';
 
   const [progress, setProgress] = useState(0);
   const [phase, setPhase] = useState<MerfolkPhase>('bubbles');
+  const [subBeat, setSubBeat] = useState<TransformSubBeat>('awaken');
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const finishedRef = useRef(false);
-  const lastPhaseRef = useRef<MerfolkPhase | null>(null);
+  const lastSubBeatRef = useRef<TransformSubBeat | null>(null);
   const onPhaseRef = useRef(onPhaseChange);
   const onCompleteRef = useRef(onComplete);
   onPhaseRef.current = onPhaseChange;
@@ -117,15 +136,14 @@ export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = (
     const cy = () => height * 0.48;
     const minDim = () => Math.min(width, height);
 
-    // Seed physically rich swirling bubbles + shimmering caustic motes
     const particles: BubbleParticle[] = [];
     const tintOrder: BubbleParticle['tint'][] = ['glow', 'col1', 'col2', 'white'];
     const bubbleCount = width < 640 ? 78 : 118;
-    const moteCount = width < 640 ? 24 : 38;
+    const moteCount = width < 640 ? 28 : 44;
 
     const spawnParticle = (isMote: boolean, initial: boolean, index: number): BubbleParticle => {
       const depth = 0.45 + Math.random() * 0.85;
-      const baseR = isMote ? 1.6 + Math.random() * 2.8 : (4 + Math.random() * 14) * depth;
+      const baseR = isMote ? 1.8 + Math.random() * 2.8 : (4 + Math.random() * 14) * depth;
       const angle = Math.random() * Math.PI * 2;
       const spread = initial ? (0.14 + Math.random() * 0.56) * Math.max(width, height) : 0;
       return {
@@ -144,17 +162,23 @@ export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = (
         tint: tintOrder[index % tintOrder.length],
         isMote,
         depth,
-        life: 0,
       };
     };
 
     for (let i = 0; i < bubbleCount; i++) particles.push(spawnParticle(false, true, i));
     for (let i = 0; i < moteCount; i++) particles.push(spawnParticle(true, true, i + 1));
 
+    const speedLines = Array.from({ length: isMale ? 44 : 34 }, (_, i) => ({
+      angle: (i / (isMale ? 44 : 34)) * Math.PI * 2,
+      innerFrac: 0.36 + (i % 5) * 0.045,
+      thick: isMale ? 1.6 + (i % 3) * 1.4 : 1.2 + (i % 3) * 1.6,
+      speed: 0.7 + (i % 4) * 0.32,
+    }));
+
     const ripples: RippleRing[] = [];
     let tailBurstFired = false;
 
-    const pushRipple = (maxR: number, color: string, lineWidth: number, alpha = 0.72) => {
+    const pushRipple = (maxR: number, color: string, lineWidth: number, alpha = 0.76) => {
       ripples.push({ radius: 18, maxRadius: maxR, alpha, lineWidth, color });
     };
 
@@ -162,9 +186,8 @@ export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = (
     let prevTime = start;
     let raf = 0;
 
-    // Gentle audio submerge begins smoothly as the transformation overlay opens
     try {
-      audio.setUnderwaterAudio(true, Math.max(1.2, durationMs / 1000 * 0.72));
+      audio.setUnderwaterAudio(true, Math.max(1.2, (durationMs / 1000) * 0.72));
     } catch {
       // ignore audio unavailability
     }
@@ -183,65 +206,70 @@ export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = (
       const elapsedSec = (now - start) / 1000;
       const p = Math.min(1, Math.max(0, (now - start) / durationMs));
       const nextPhase = getMerfolkPhaseFromProgress(p);
+      const ev = evaluateMerfolkTransform(p, form);
 
       setProgress(p);
-      if (nextPhase !== lastPhaseRef.current) {
-        lastPhaseRef.current = nextPhase;
-        setPhase(nextPhase);
+      setPhase(nextPhase);
+      if (ev.subBeat !== lastSubBeatRef.current) {
+        lastSubBeatRef.current = ev.subBeat;
+        setSubBeat(ev.subBeat);
         try {
-          audio.playMerfolkBeat(nextPhase);
+          audio.playAnimeTransformBeat('merfolk', form, ev.subBeat);
         } catch {
           // ignore
         }
-        if (nextPhase === 'bubbles') {
-          pushRipple(minDim() * 0.56, glow, 3.2, 0.65);
-        } else if (nextPhase === 'closeup') {
-          pushRipple(minDim() * 0.44, col1, 2.8, 0.6);
-        } else if (nextPhase === 'currents') {
-          pushRipple(minDim() * 0.62, glow, 3.4, 0.72);
+        if (ev.subBeat === 'awaken') {
+          pushRipple(minDim() * 0.58, glow, 3.2, 0.7);
+        } else if (ev.subBeat === 'eyes') {
+          pushRipple(minDim() * 0.44, col1, 2.8, 0.65);
+        } else if (ev.subBeat === 'lower') {
+          pushRipple(minDim() * 0.64, glow, 3.4, 0.76);
           pushRipple(minDim() * 0.42, col2, 2.2, 0.58);
-        } else if (nextPhase === 'spin') {
-          pushRipple(minDim() * 0.54, glow, 3.6, 0.76);
-        } else if (nextPhase === 'tail') {
-          pushRipple(minDim() * 0.92, '#ffffff', 5.2, 0.9);
-          pushRipple(minDim() * 0.74, glow, 4.0, 0.85);
-          pushRipple(minDim() * 0.56, col1, 3.2, 0.76);
+        } else if (ev.subBeat === 'body') {
+          pushRipple(minDim() * 0.58, glow, 3.8, 0.8);
+        } else if (ev.subBeat === 'hair') {
+          pushRipple(minDim() * 0.48, '#ffffff', 3.4, 0.78);
+        } else if (ev.subBeat === 'burst') {
+          pushRipple(minDim() * 0.96, '#ffffff', 5.6, 0.94);
+          pushRipple(minDim() * 0.78, glow, 4.4, 0.88);
+          pushRipple(minDim() * 0.58, col1, 3.4, 0.78);
         }
       }
       onPhaseRef.current?.(nextPhase, p);
 
-      // Update swirling vortex particle physics
       const centerX = cx();
       const centerY = cy();
-      const targetRingR = minDim() * (nextPhase === 'spin' ? 0.21 : nextPhase === 'currents' ? 0.28 : 0.34);
-
+      const targetRingR = minDim() * (ev.subBeat === 'body' ? 0.2 : ev.subBeat === 'lower' ? 0.28 : 0.34);
       const swirlStrength =
-        nextPhase === 'bubbles'
-          ? 240
-          : nextPhase === 'closeup'
-          ? 420
-          : nextPhase === 'currents'
-          ? 880
-          : nextPhase === 'spin'
-          ? 1420
-          : nextPhase === 'tail'
-          ? 640
+        ev.subBeat === 'awaken'
+          ? 280
+          : ev.subBeat === 'eyes'
+          ? 440
+          : ev.subBeat === 'lower'
+          ? 920
+          : ev.subBeat === 'body'
+          ? 1520
+          : ev.subBeat === 'hair'
+          ? 980
+          : ev.subBeat === 'burst'
+          ? 700
           : 260;
-
       const radialPull =
-        nextPhase === 'bubbles'
+        ev.subBeat === 'awaken'
           ? 0.4
-          : nextPhase === 'closeup'
+          : ev.subBeat === 'eyes'
           ? 1.5
-          : nextPhase === 'currents'
+          : ev.subBeat === 'lower'
           ? 2.8
-          : nextPhase === 'spin'
-          ? 4.6
-          : nextPhase === 'tail'
-          ? -1.2
+          : ev.subBeat === 'body'
+          ? 4.8
+          : ev.subBeat === 'hair'
+          ? 3.2
+          : ev.subBeat === 'burst'
+          ? -1.4
           : -0.3;
 
-      if (nextPhase === 'tail' && !tailBurstFired) {
+      if (ev.subBeat === 'burst' && !tailBurstFired) {
         tailBurstFired = true;
         for (const pt of particles) {
           const dx = pt.x - centerX;
@@ -249,35 +277,55 @@ export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = (
           const dist = Math.max(12, Math.hypot(dx, dy));
           const nx = dx / dist;
           const ny = dy / dist;
-          const impulse = (pt.isMote ? 560 : 420 + Math.random() * 260) * pt.depth;
+          const impulse = (pt.isMote ? 600 : 460 + Math.random() * 260) * pt.depth;
           pt.vx += nx * impulse - ny * 180;
           pt.vy += ny * impulse + nx * 180;
-          if (!pt.isMote) {
-            pt.r = pt.baseR * 1.38;
-          }
+          if (!pt.isMote) pt.r = pt.baseR * 1.4;
         }
       }
 
-      const drag = Math.exp(-(nextPhase === 'spin' ? 2.1 : 1.55) * dt);
+      const drag = Math.exp(-(ev.subBeat === 'body' ? 2.15 : 1.55) * dt);
 
       if (ctx) {
         ctx.clearRect(0, 0, width, height);
 
-        // Soft caustic glow halo orbiting center
-        const haloR = minDim() * (0.28 + Math.sin(elapsedSec * 2.8) * 0.03 + (nextPhase === 'tail' ? 0.14 : 0));
-        const haloGrad = ctx.createRadialGradient(centerX, centerY, haloR * 0.08, centerX, centerY, haloR);
-        haloGrad.addColorStop(0, hexToRgba(glow, nextPhase === 'spin' || nextPhase === 'tail' ? 0.28 : 0.14));
-        haloGrad.addColorStop(0.55, hexToRgba(col1, 0.12));
-        haloGrad.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = haloGrad;
-        ctx.beginPath();
-        ctx.arc(centerX, centerY, haloR, 0, Math.PI * 2);
-        ctx.fill();
+        // Anime radial water/energy speed-lines on peak beats (center clear!)
+        const speedStrength =
+          ev.subBeat === 'burst'
+            ? 0.88 * (1 - (p - 0.695) / 0.16)
+            : ev.subBeat === 'body'
+            ? 0.56
+            : ev.subBeat === 'hair'
+            ? 0.42
+            : 0;
+        if (speedStrength > 0.02) {
+          const maxR = Math.hypot(width, height) * 0.65;
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          for (let i = 0; i < speedLines.length; i++) {
+            const ln = speedLines[i];
+            const ang = ln.angle + elapsedSec * (isMale ? -0.58 : 0.34) * ln.speed;
+            const pulse = 0.55 + 0.45 * Math.sin(elapsedSec * 16 * ln.speed + i * 2.0);
+            const r0 = maxR * (ln.innerFrac - speedStrength * 0.05);
+            const r1 = maxR * 1.1;
+            const px = -Math.sin(ang) * ln.thick * 2.2 * pulse;
+            const py = Math.cos(ang) * ln.thick * 2.2 * pulse;
+            ctx.fillStyle = i % 3 === 0 ? '#ffffff' : glow;
+            ctx.globalAlpha = speedStrength * 0.44 * pulse;
+            ctx.beginPath();
+            ctx.moveTo(centerX + Math.cos(ang) * r0, centerY + Math.sin(ang) * r0);
+            ctx.lineTo(centerX + Math.cos(ang) * r1 + px, centerY + Math.sin(ang) * r1 + py);
+            ctx.lineTo(centerX + Math.cos(ang) * r1 - px, centerY + Math.sin(ang) * r1 - py);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.restore();
+        }
 
         // Expanding caustic ripple rings
         for (let i = ripples.length - 1; i >= 0; i--) {
           const rp = ripples[i];
-          rp.radius += (rp.maxRadius - rp.radius) * Math.min(1, dt * 4.4) + 85 * dt;
+          rp.radius += (rp.maxRadius - rp.radius) * Math.min(1, dt * 4.5) + 88 * dt;
           const norm = rp.radius / rp.maxRadius;
           const a = rp.alpha * Math.max(0, 1 - norm);
           if (a <= 0.015 || norm >= 1.05) {
@@ -293,35 +341,29 @@ export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = (
           ctx.restore();
         }
 
-        // Integrate & draw bubbles + caustic stardust motes
-        const fadeOut = p > 0.9 ? Math.max(0, (1 - p) / 0.1) : 1;
+        const fadeOut = p > 0.91 ? Math.max(0, (1 - p) / 0.09) : 1;
         const fadeIn = p < 0.06 ? p / 0.06 : 1;
         const globalAlpha = fadeIn * (0.28 + 0.72 * fadeOut);
 
         for (let i = 0; i < particles.length; i++) {
           const pt = particles[i];
-          pt.life += dt;
           const dx = pt.x - centerX;
           const dy = pt.y - centerY;
           const dist = Math.max(24, Math.hypot(dx, dy));
           const rx = dx / dist;
           const ry = dy / dist;
-          // Tangential swirl unit vector (counter-clockwise whirlpool)
-          const tx = -ry;
-          const ty = rx;
+          const tx = isMale ? ry : -ry;
+          const ty = isMale ? -rx : rx;
 
           const falloff = Math.min(1.5, 220 / (dist + 60));
           const swirlForce = swirlStrength * falloff * pt.orbitBias;
           pt.vx += tx * swirlForce * dt;
           pt.vy += ty * swirlForce * dt;
 
-          // Pull smoothly toward orbiting ring during currents/spin, let expand on tail reveal
           const desiredR = targetRingR * pt.orbitBias;
           const radialDelta = dist - desiredR;
           pt.vx -= rx * radialDelta * radialPull * dt;
           pt.vy -= ry * radialDelta * radialPull * dt;
-
-          // Upward buoyancy & organic sinusoidal side wobble
           pt.vy -= pt.buoyancy * dt;
           pt.vx += Math.sin(elapsedSec * pt.wobbleFreq + pt.wobblePhase) * pt.wobbleAmp * dt;
 
@@ -329,12 +371,9 @@ export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = (
           pt.vy *= drag;
           pt.x += pt.vx * dt;
           pt.y += pt.vy * dt;
-
-          // Relax post-burst bubble puff back toward base radius
           pt.r += (pt.baseR - pt.r) * Math.min(1, dt * 4.5);
 
-          // Wrap stray bubbles gently back in from bottom/edges when not bursting out
-          if (p < 0.78) {
+          if (p < 0.76) {
             if (pt.y < -40) {
               pt.y = height + 24;
               pt.x = Math.random() * width;
@@ -354,7 +393,6 @@ export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = (
             continue;
           }
 
-          // Velocity-aligned subtle squash/stretch for fast-swirling bubbles
           const speed = Math.hypot(pt.vx, pt.vy);
           const stretch = Math.min(1.28, 1 + speed / 1450);
           const squash = 1 / Math.sqrt(stretch);
@@ -365,7 +403,6 @@ export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = (
           ctx.rotate(moveAng);
           ctx.scale(stretch, squash);
 
-          // Glossy translucent iridescent bubble fill
           const bGrad = ctx.createRadialGradient(-pt.r * 0.32, -pt.r * 0.34, pt.r * 0.08, 0, 0, pt.r);
           bGrad.addColorStop(0, `rgba(255,255,255,${Math.min(0.9, a * 0.95)})`);
           bGrad.addColorStop(0.28, colorForTint(pt.tint, a * 0.34));
@@ -375,22 +412,13 @@ export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = (
           ctx.beginPath();
           ctx.arc(0, 0, pt.r, 0, Math.PI * 2);
           ctx.fill();
-
-          // Crisp rim
           ctx.strokeStyle = `rgba(255,255,255,${a * 0.62})`;
           ctx.lineWidth = Math.max(0.85, pt.r * 0.085);
           ctx.stroke();
-
-          // Specular crescent highlight + secondary micro reflection dot
           ctx.fillStyle = `rgba(255,255,255,${Math.min(0.95, a * 0.95)})`;
           ctx.beginPath();
           ctx.ellipse(-pt.r * 0.33, -pt.r * 0.33, pt.r * 0.24, pt.r * 0.13, -0.65, 0, Math.PI * 2);
           ctx.fill();
-          if (pt.r >= 7) {
-            ctx.beginPath();
-            ctx.arc(pt.r * 0.3, pt.r * 0.34, pt.r * 0.09, 0, Math.PI * 2);
-            ctx.fill();
-          }
           ctx.restore();
         }
       }
@@ -408,7 +436,7 @@ export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = (
       cancelAnimationFrame(raf);
       window.removeEventListener('resize', resize);
     };
-  }, [col1, col2, durationMs, glow]);
+  }, [col1, col2, durationMs, form, glow, isMale]);
 
   const handleSkip = () => {
     if (finishedRef.current) return;
@@ -416,132 +444,98 @@ export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = (
     onSkip();
   };
 
-  const curtainAlpha = phase === 'bubbles' ? Math.sin((progress / 0.14) * Math.PI) * 0.44 : 0;
-  const flashAlpha =
-    phase === 'tail'
-      ? Math.max(0, 1 - ((progress - 0.72) / 0.17) * 1.65) * 0.42
-      : phase === 'pose'
-      ? Math.max(0, (1 - (progress - 0.89) / 0.11) * 0.12)
-      : 0;
-  const currentOpacity =
-    phase === 'currents'
-      ? Math.min(0.62, (progress - 0.3) / 0.08)
-      : phase === 'spin'
-      ? Math.max(0.18, 0.62 - ((progress - 0.56) / 0.16) * 0.44)
-      : 0;
-  const sigilOpacity =
-    phase === 'spin' ? Math.sin(((progress - 0.56) / 0.16) * Math.PI) * 0.46 : phase === 'tail' ? 0.26 : 0;
-  const titleVisible = progress >= 0.12 && progress <= 0.96;
+  const ev = evaluateMerfolkTransform(progress, form);
+  const subLabel = isMale ? MALE_SUB_LABELS[subBeat] : FEMALE_SUB_LABELS[subBeat];
+  const flashAlpha = Math.min(0.66, ev.cutFlash * 0.6);
+  const sigilOpacity = subBeat === 'body' || subBeat === 'hair' ? 0.46 : subBeat === 'burst' ? 0.32 : 0;
+  const titleVisible = progress >= 0.05 && progress <= 0.97;
+  const showLetterbox = progress > 0.02 && progress < 0.96;
 
   return (
     <div
       className="fixed inset-0 z-[120] pointer-events-none overflow-hidden select-none"
       aria-live="polite"
       style={{
-        background: `radial-gradient(circle at 50% 48%, transparent 38%, ${col1}3c 78%, #07213e8c 100%)`,
+        background: `radial-gradient(circle at 50% 48%, transparent 40%, ${col1}32 78%, #07213e7a 100%)`,
       }}
     >
-      {/* Beat 1: Tidal Curtain Sweep */}
-      {curtainAlpha > 0.01 && (
-        <div
-          className="absolute inset-0"
-          style={{
-            opacity: curtainAlpha,
-            background: `linear-gradient(180deg, transparent 0%, ${col1}85 52%, ${col2}a8 100%)`,
-          }}
-        />
-      )}
+      {/* Dramatic Anime Widescreen Cinema Letterbox Bars */}
+      <div
+        className="absolute top-0 left-0 right-0 h-[5.5vh] max-h-11 bg-black/82 transition-transform duration-300"
+        style={{
+          transform: showLetterbox ? 'translateY(0)' : 'translateY(-100%)',
+          borderBottom: `1px solid ${glow}66`,
+        }}
+      />
+      <div
+        className="absolute bottom-0 left-0 right-0 h-[5.5vh] max-h-11 bg-black/82 transition-transform duration-300"
+        style={{
+          transform: showLetterbox ? 'translateY(0)' : 'translateY(100%)',
+          borderTop: `1px solid ${glow}66`,
+        }}
+      />
 
-      {/* Beat 2: Unobstructed Pearl Iris Focus Ring */}
-      {phase === 'closeup' && (
+      {/* Macro Pearl Focus Ring / Abyssal Crest */}
+      {subBeat === 'eyes' && (
         <div className="absolute inset-0 flex items-center justify-center">
           <div
-            className="w-[70vmin] h-[70vmin] rounded-full border-2"
+            className={`w-[68vmin] h-[68vmin] ${isMale ? 'rotate-45 rounded-xl' : 'rounded-full'} border-2`}
             style={{
               borderColor: glow,
               boxShadow: `0 0 38px ${glow}99, inset 0 0 28px ${col1}55`,
-              transform: `scale(${1.18 - ((progress - 0.14) / 0.16) * 0.2})`,
-              opacity: Math.sin(((progress - 0.14) / 0.16) * Math.PI) * 0.72,
+              transform: `scale(${1.2 - ((progress - 0.11) / 0.12) * 0.22}) ${isMale ? 'rotate(45deg)' : ''}`,
+              opacity: Math.sin(((progress - 0.11) / 0.12) * Math.PI) * 0.78,
             }}
           />
         </div>
       )}
 
-      {/* Beat 3: Double-Helix Ocean Current Ribbons */}
-      {currentOpacity > 0.01 && (
-        <svg
-          className="absolute inset-0 w-full h-full"
-          viewBox="0 0 1000 600"
-          preserveAspectRatio="none"
-          style={{ opacity: currentOpacity }}
-        >
-          <defs>
-            <linearGradient id="merRibA" x1="0%" y1="100%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor={col1} stopOpacity="0.1" />
-              <stop offset="48%" stopColor={col1} stopOpacity="0.92" />
-              <stop offset="100%" stopColor={glow} stopOpacity="0.24" />
-            </linearGradient>
-            <linearGradient id="merRibB" x1="100%" y1="100%" x2="0%" y2="0%">
-              <stop offset="0%" stopColor={col2} stopOpacity="0.1" />
-              <stop offset="50%" stopColor={glow} stopOpacity="0.92" />
-              <stop offset="100%" stopColor={col2} stopOpacity="0.24" />
-            </linearGradient>
-          </defs>
-          <path
-            d={`M 140 620 C ${340 + Math.sin(progress * 26) * 100} 450, ${660 - Math.sin(progress * 24) * 100} 340, ${500 + Math.cos(progress * 20) * 140} 160 C ${360 + Math.sin(progress * 22) * 80} 70, 620 20, 520 -40`}
-            fill="none"
-            stroke="url(#merRibA)"
-            strokeWidth="26"
-            strokeLinecap="round"
-            strokeDasharray="1150"
-            strokeDashoffset={Math.max(0, 1150 - (progress - 0.34) * 4500)}
-          />
-          <path
-            d={`M 860 620 C ${660 - Math.sin(progress * 24) * 100} 450, ${340 + Math.cos(progress * 24) * 100} 320, ${500 - Math.cos(progress * 22) * 140} 150 C ${640 - Math.sin(progress * 20) * 80} 60, 380 20, 480 -40`}
-            fill="none"
-            stroke="url(#merRibB)"
-            strokeWidth="18"
-            strokeLinecap="round"
-            strokeDasharray="1150"
-            strokeDashoffset={Math.max(0, 1150 - (progress - 0.34) * 4700)}
-          />
-        </svg>
-      )}
-
-      {/* Beat 4: Whirlpool Compass Sigil */}
+      {/* Whirlpool Compass / Trident Crest Sigil */}
       {sigilOpacity > 0.01 && (
         <div className="absolute inset-0 flex items-center justify-center" style={{ opacity: sigilOpacity }}>
           <svg
             viewBox="0 0 320 320"
-            className="w-[74vmin] h-[74vmin]"
-            style={{ transform: `rotate(${progress * 340}deg) scale(${0.86 + sigilOpacity * 0.2})` }}
+            className="w-[80vmin] h-[80vmin]"
+            style={{
+              transform: `rotate(${progress * (isMale ? -520 : 420)}deg) scale(${0.86 + (phase === 'tail' ? 0.26 : 0)})`,
+              filter: `drop-shadow(0 0 18px ${glow})`,
+            }}
           >
-            <circle cx="160" cy="160" r="138" fill="none" stroke={glow} strokeWidth="3" strokeDasharray="14 10" />
-            <circle cx="160" cy="160" r="108" fill="none" stroke={col1} strokeWidth="2.5" opacity="0.88" />
+            <circle cx="160" cy="160" r="142" fill="none" stroke={glow} strokeWidth="3.2" strokeDasharray={isMale ? '22 8' : '14 10'} />
+            <circle cx="160" cy="160" r="110" fill="none" stroke={col1} strokeWidth="2.5" opacity="0.9" />
             <circle cx="160" cy="160" r="78" fill="none" stroke={col2} strokeWidth="2" strokeDasharray="8 6" opacity="0.82" />
-            {Array.from({ length: 8 }, (_, idx) => {
-              const a = (idx / 8) * Math.PI * 2;
+            {Array.from({ length: isMale ? 12 : 8 }, (_, idx) => {
+              const a = (idx / (isMale ? 12 : 8)) * Math.PI * 2;
               return (
                 <line
                   key={idx}
-                  x1={160 + Math.cos(a) * 42}
-                  y1={160 + Math.sin(a) * 42}
-                  x2={160 + Math.cos(a) * 136}
-                  y2={160 + Math.sin(a) * 136}
+                  x1={160 + Math.cos(a) * 44}
+                  y1={160 + Math.sin(a) * 44}
+                  x2={160 + Math.cos(a) * 140}
+                  y2={160 + Math.sin(a) * 140}
                   stroke={idx % 2 === 0 ? glow : '#ffffff'}
                   strokeWidth={idx % 2 === 0 ? '2.5' : '1.4'}
-                  opacity="0.72"
+                  opacity="0.78"
                 />
               );
             })}
+            {isMale && (
+              <polygon
+                points="160,22 276,220 44,220"
+                fill="none"
+                stroke="#ffffff"
+                strokeOpacity="0.72"
+                strokeWidth="2.2"
+              />
+            )}
           </svg>
         </div>
       )}
 
-      {/* Full-viewport Canvas 2D Swirling Bubble Physics & Caustic Ripples */}
+      {/* Full-viewport Canvas 2D Swirling Bubbles, Speed-Lines & Caustic Ripples */}
       <canvas ref={canvasRef} className="absolute inset-0 w-full h-full pointer-events-none" />
 
-      {/* Aqua flash on tail reveal */}
+      {/* Dramatic Cut-Flash Bloom */}
       {flashAlpha > 0.01 && (
         <div
           className="absolute inset-0"
@@ -552,47 +546,49 @@ export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = (
         />
       )}
 
-      {/* Top Title & Phase label (keeps lower-center tail reveal clear) */}
+      {/* Top Anime Title & Chant Banner */}
       {titleVisible && (
-        <div className="absolute top-[max(1rem,env(safe-area-inset-top))] sm:top-8 left-1/2 -translate-x-1/2 flex flex-col items-center justify-center text-center px-4 w-full max-w-lg gap-1">
+        <div className="absolute top-[max(1.25rem,env(safe-area-inset-top))] sm:top-9 left-1/2 -translate-x-1/2 flex flex-col items-center justify-center text-center px-4 w-full max-w-xl gap-1">
           <div
-            className="text-[10px] sm:text-xs font-black uppercase tracking-[0.24em] px-3 py-0.5 rounded-lg border text-white"
+            className="text-[10px] sm:text-xs font-black uppercase tracking-[0.26em] px-3.5 py-0.5 rounded border text-white"
             style={{
-              backgroundColor: 'rgba(6, 26, 48, 0.72)',
+              backgroundColor: isMale ? 'rgba(4, 22, 46, 0.86)' : 'rgba(6, 26, 48, 0.8)',
               borderColor: glow,
-              boxShadow: `0 0 14px ${glow}55`,
+              boxShadow: `0 0 16px ${glow}66`,
             }}
           >
-            {PHASE_SUBTITLES[phase]}
+            {subLabel}
           </div>
           <div
             className="font-display text-xl sm:text-3xl md:text-4xl font-extrabold tracking-tight text-white"
             style={{
-              textShadow: `0 0 22px ${glow}, 0 4px 16px rgba(4, 24, 48, 0.9)`,
-              transform: `scale(${phase === 'tail' || phase === 'pose' ? 1.05 : 1})`,
+              textShadow: `0 0 24px ${glow}, 0 4px 16px rgba(4, 24, 48, 0.92)`,
+              transform: `scale(${subBeat === 'burst' || subBeat === 'finisher' ? 1.07 : 1})`,
               transition: 'transform 160ms cubic-bezier(0.16, 1, 0.3, 1)',
             }}
           >
             {titleLabel}
           </div>
           <div
-            className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-cyan-100/95"
-            style={{ textShadow: '0 2px 8px rgba(4, 24, 48, 0.9)' }}
+            className="text-[11px] sm:text-xs font-extrabold uppercase tracking-widest text-cyan-100"
+            style={{ textShadow: `0 0 10px ${glow}, 0 2px 8px rgba(4, 24, 48, 0.95)` }}
           >
-            {styleDef.label} · {styleLore.originRealm}
+            {subBeat === 'awaken' || subBeat === 'eyes' || subBeat === 'finisher'
+              ? chantLine
+              : `${styleDef.label} · ${styleLore.originRealm}`}
           </div>
         </div>
       )}
 
       {/* Bottom Progress Bar & Skip Button */}
-      <div className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] sm:bottom-7 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 w-[min(320px,84vw)]">
-        <div className="w-full h-1.5 rounded-full bg-black/45 overflow-hidden border border-white/25">
+      <div className="absolute bottom-[max(1.1rem,env(safe-area-inset-bottom))] sm:bottom-8 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 w-[min(340px,84vw)]">
+        <div className="w-full h-1.5 rounded-full bg-black/55 overflow-hidden border border-white/25">
           <div
             className="h-full rounded-full"
             style={{
               width: `${Math.round(progress * 100)}%`,
               background: `linear-gradient(90deg, ${col1}, ${glow}, ${col2})`,
-              boxShadow: `0 0 10px ${glow}`,
+              boxShadow: `0 0 12px ${glow}`,
             }}
           />
         </div>
@@ -601,8 +597,8 @@ export const MerfolkTransformOverlay: React.FC<MerfolkTransformOverlayProps> = (
           onClick={handleSkip}
           className="pointer-events-auto px-4 py-1.5 rounded-lg text-xs font-bold text-white/95 hover:text-white cursor-pointer transition-colors"
           style={{
-            background: 'rgba(6, 26, 48, 0.65)',
-            border: '1px solid rgba(255, 255, 255, 0.3)',
+            background: 'rgba(6, 26, 48, 0.72)',
+            border: '1px solid rgba(255, 255, 255, 0.32)',
           }}
         >
           Skip Transformation

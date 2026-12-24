@@ -49,7 +49,12 @@ import {
   resolveHouseElevation,
 } from './houseInterior3D';
 import type { SeasonId, WeatherId } from './constants';
-import { getWingStyleDef, getMerfolkTailStyleDef } from './constants';
+import {
+  getWingStyleDef,
+  getMerfolkTailStyleDef,
+  resolveWingForm,
+  resolveMerfolkForm,
+} from './constants';
 import { evaluateWingTransform, evaluateMerfolkTransform } from './transformSequence';
 import { SEASON_THEMES, getSeasonalBiomeColor } from './seasons';
 import { getSeasonalSpellVariant } from './seasonalSpells';
@@ -1208,6 +1213,19 @@ export class WorldRenderer3D {
   private txShockwaveMat!: THREE.MeshBasicMaterial;
   private txMotes: THREE.Mesh[] = [];
   private txMoteMats: THREE.MeshBasicMaterial[] = [];
+  private txBackdropMesh!: THREE.Mesh;
+  private txBackdropMat!: THREE.ShaderMaterial;
+  private txAstrolabeGroup!: THREE.Group;
+  private txAstrolabeRings: THREE.Mesh[] = [];
+  private txAstrolabeMats: THREE.MeshBasicMaterial[] = [];
+  private txBackBurstGroup!: THREE.Group;
+  private txBackBurstBlades: THREE.Mesh[] = [];
+  private txBackBurstMat!: THREE.MeshBasicMaterial;
+  private txCocoonMesh!: THREE.Mesh;
+  private txCocoonMat!: THREE.MeshBasicMaterial;
+  private txShards: THREE.Mesh[] = [];
+  private txShardMats: THREE.MeshBasicMaterial[] = [];
+  private txCamRoll = 0;
 
   // Camera smooth state
   private camPos = new THREE.Vector3();
@@ -1235,6 +1253,7 @@ export class WorldRenderer3D {
   private playerSmoothYaw = 0;
   private playerHeadTurn = 0;
   private playerTurnRate = 0;
+  private playerGlowTailReveal = 0;
   private currentLayer: WorldLayer3D = 'surface';
   private contextLost = false;
   private disposed = false;
@@ -2033,6 +2052,163 @@ export class WorldRenderer3D {
       this.ownedMats.push(mMat);
     }
 
+    // 3D Anime Pocket-Dimension Backdrop Dome (swirling aurora nebula, radiating speed-rays & stars)
+    const txBackdropGeo = new THREE.SphereGeometry(28, 36, 24);
+    this.txBackdropMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      transparent: true,
+      depthWrite: false,
+      uniforms: {
+        uTime: { value: 0 },
+        uAlpha: { value: 0 },
+        uCol1: { value: new THREE.Color('#ff8ad8') },
+        uCol2: { value: new THREE.Color('#6b3fa0') },
+        uGlow: { value: new THREE.Color('#fff2b2') },
+        uIsMale: { value: 0 },
+        uIsMerfolk: { value: 0 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec3 vDir;
+        void main() {
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform float uAlpha;
+        uniform vec3 uCol1;
+        uniform vec3 uCol2;
+        uniform vec3 uGlow;
+        uniform float uIsMale;
+        uniform float uIsMerfolk;
+        varying vec3 vDir;
+        void main() {
+          float y = clamp(vDir.y * 0.5 + 0.5, 0.0, 1.0);
+          float az = atan(vDir.z, vDir.x);
+          // Deep velvet zenith -> luminous horizon -> rich accent nadir
+          vec3 darkBase = mix(vec3(0.08, 0.04, 0.16), vec3(0.02, 0.07, 0.18), max(uIsMale, uIsMerfolk));
+          vec3 baseGrad = mix(uCol2 * 0.58, darkBase, smoothstep(0.18, 0.92, y));
+          float horizonBand = exp(-pow((y - 0.48) * 3.4, 2.0));
+          baseGrad = mix(baseGrad, uCol1 * 0.95, horizonBand * 0.62);
+
+          // Swirling anime ribbon aura waves
+          float waveA = sin(az * (uIsMale > 0.5 ? 6.0 : 5.0) + uTime * 1.45 + y * 5.0) * 0.5 + 0.5;
+          float waveB = cos(az * 9.0 - uTime * 1.85 - y * 6.0) * 0.5 + 0.5;
+          float ribbon = smoothstep(0.58, 0.96, waveA * 0.6 + waveB * 0.4) * (1.0 - abs(y - 0.52) * 1.55);
+          baseGrad += mix(uCol1, uGlow, 0.55) * max(0.0, ribbon) * (uIsMerfolk > 0.5 ? 0.58 : 0.48);
+
+          // Dramatic radial anime starburst rays / god-rays sweeping around the dome
+          float rayFreq = uIsMale > 0.5 ? 18.0 : 14.0;
+          float ray = pow(max(0.0, cos(az * rayFreq + uTime * (uIsMale > 0.5 ? 0.9 : -0.55))), uIsMale > 0.5 ? 10.0 : 6.0);
+          float rayFade = smoothstep(0.05, 0.45, y) * (1.0 - smoothstep(0.72, 1.0, y));
+          baseGrad += uGlow * ray * rayFade * 0.44;
+
+          // Sparkling celestial stars / ocean caustic motes
+          vec2 sg = vec2(az * 14.0, y * 22.0);
+          float sc = fract(sin(dot(floor(sg), vec2(127.1, 311.7))) * 43758.5453);
+          vec2 sf = fract(sg) - 0.5;
+          float twinkle = 0.5 + 0.5 * sin(uTime * 4.2 + sc * 31.4);
+          float star = smoothstep(0.16, 0.02, length(sf)) * step(0.84, sc) * twinkle;
+          baseGrad += mix(vec3(1.0), uGlow, 0.45) * star * 1.15;
+
+          gl_FragColor = vec4(baseGrad, uAlpha * 0.92);
+        }
+      `,
+    });
+    this.txBackdropMesh = new THREE.Mesh(txBackdropGeo, this.txBackdropMat);
+    this.txBackdropMesh.renderOrder = -10;
+    this.txStageGroup.add(this.txBackdropMesh);
+
+    // Triple Counter-Rotating 3D Celestial Astrolabe Rings (Sailor Moon / Saint Seiya vibe!)
+    this.txAstrolabeGroup = new THREE.Group();
+    this.txAstrolabeGroup.position.y = 0.96;
+    this.txStageGroup.add(this.txAstrolabeGroup);
+
+    const astroSpecs = [
+      { r: 1.56, tube: 0.026, rx: Math.PI * 0.24, rz: 0.25 },
+      { r: 1.92, tube: 0.022, rx: -Math.PI * 0.31, rz: -0.35 },
+      { r: 2.34, tube: 0.018, rx: Math.PI * 0.14, rz: 0.62 },
+    ];
+    const astroGeos: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < astroSpecs.length; i++) {
+      const sp = astroSpecs[i];
+      const ag = new THREE.TorusGeometry(sp.r, sp.tube, 8, 56);
+      const am = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const ring = new THREE.Mesh(ag, am);
+      ring.rotation.set(sp.rx, 0, sp.rz);
+      // Small diamond jewel nodes orbiting each astrolabe ring
+      const nodeGeo = new THREE.OctahedronGeometry(0.068, 0);
+      for (let k = 0; k < 4; k++) {
+        const na = (k / 4) * Math.PI * 2;
+        const node = new THREE.Mesh(nodeGeo, am);
+        node.position.set(Math.cos(na) * sp.r, Math.sin(na) * sp.r, 0);
+        ring.add(node);
+      }
+      this.txAstrolabeGroup.add(ring);
+      this.txAstrolabeRings.push(ring);
+      this.txAstrolabeMats.push(am);
+      astroGeos.push(ag, nodeGeo);
+      this.ownedMats.push(am);
+    }
+
+    // 8-Blade Radiating Back-Halo Starburst fanning behind hero on reveal burst!
+    this.txBackBurstGroup = new THREE.Group();
+    this.txBackBurstGroup.position.set(0, 1.05, 0);
+    this.txStageGroup.add(this.txBackBurstGroup);
+    const txBladeGeo = new THREE.ConeGeometry(0.14, 1.95, 4);
+    txBladeGeo.translate(0, 1.25, 0);
+    this.txBackBurstMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    for (let i = 0; i < 8; i++) {
+      const blade = new THREE.Mesh(txBladeGeo, this.txBackBurstMat);
+      blade.rotation.z = (i / 8) * Math.PI * 2;
+      this.txBackBurstGroup.add(blade);
+      this.txBackBurstBlades.push(blade);
+    }
+
+    // Translucent Prism/Pearl Cocoon Sphere (swells during spin, shatters on burst!)
+    const txCocoonGeo = new THREE.SphereGeometry(1.12, 24, 18);
+    this.txCocoonMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.txCocoonMesh = new THREE.Mesh(txCocoonGeo, this.txCocoonMat);
+    this.txCocoonMesh.position.y = 0.96;
+    this.txStageGroup.add(this.txCocoonMesh);
+
+    // 24 Sculpted Radial Shatter Shards (crystals / petals / star diamonds exploding on reveal!)
+    const txShardGeo = new THREE.OctahedronGeometry(0.088, 0);
+    for (let i = 0; i < 24; i++) {
+      const sm = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const shard = new THREE.Mesh(txShardGeo, sm);
+      this.txStageGroup.add(shard);
+      this.txShards.push(shard);
+      this.txShardMats.push(sm);
+      this.ownedMats.push(sm);
+    }
+
     this.ownedGeos.push(
       txSigilOuterGeo,
       txSigilInnerGeo,
@@ -2046,7 +2222,12 @@ export class WorldRenderer3D {
       txHelixBGeo,
       txPillarGeo,
       txShockGeo,
-      txMoteGeo
+      txMoteGeo,
+      txBackdropGeo,
+      txBladeGeo,
+      txCocoonGeo,
+      txShardGeo,
+      ...astroGeos
     );
     this.ownedMats.push(
       this.txSigilOuterMat,
@@ -2057,7 +2238,10 @@ export class WorldRenderer3D {
       this.txHelixAMat,
       this.txHelixBMat,
       this.txPillarMat,
-      this.txShockwaveMat
+      this.txShockwaveMat,
+      this.txBackdropMat,
+      this.txBackBurstMat,
+      this.txCocoonMat
     );
 
     for (let i = 0; i < 64; i++) {
@@ -5968,6 +6152,20 @@ export class WorldRenderer3D {
           this.lastStepRippleTime = t;
           this.spawnStepRipple(px, 0.04, pz, 0.46, 0.95, 0xc8f4ff);
         }
+      } else if (layer === 'glowdeep' && inWater && zWorld >= -0.25 && zWorld <= 0.25) {
+        if (W.player.isMoving) {
+          const interval = W.player.isSprinting ? 0.11 : 0.16;
+          if (t - this.lastStepRippleTime >= interval) {
+            this.lastStepRippleTime = t;
+            const tailSweep = Math.sin(t * 9.0) * 0.26;
+            const rx = px - Math.sin(this.playerSmoothYaw) * 0.72 + Math.cos(this.playerSmoothYaw) * tailSweep;
+            const rz = pz - Math.cos(this.playerSmoothYaw) * 0.72 - Math.sin(this.playerSmoothYaw) * tailSweep;
+            this.spawnStepRipple(rx, -0.015, rz, W.player.isSprinting ? 0.96 : 0.68, 0.95, 0x64f5c1);
+          }
+        } else if (t - this.lastStepRippleTime >= 0.52) {
+          this.lastStepRippleTime = t;
+          this.spawnStepRipple(px, -0.015, pz, 0.54, 1.05, 0x4cf2ff);
+        }
       } else if (layer === 'dive' && W.player.isMoving && t - this.lastStepRippleTime >= (W.player.isSprinting ? 0.18 : 0.28)) {
         this.lastStepRippleTime = t;
         this.spawnStepRipple(px, Math.max(0.08, pY + zWorld + 0.15), pz, W.player.isSprinting ? 0.68 : 0.48, 0.72, 0x9cf4ff);
@@ -6589,7 +6787,12 @@ export class WorldRenderer3D {
         const prog = Math.max(0.02, Math.min(1, mr.t / mr.m));
         const easeOut = 1 - (1 - prog) * (1 - prog);
         const rgy = getActorGroundY3D(mr.x, mr.y, layer, W.B, W.SB, W.iceMap);
-        const ringY = layer === 'surface' && rgy < 0 ? 0.045 + easeOut * 0.04 : rgy + 0.14 + easeOut * 0.08;
+        const ringY =
+          layer === 'surface' && rgy < 0
+            ? 0.045 + easeOut * 0.04
+            : layer === 'glowdeep' && rgy < -0.1
+            ? -0.012 + easeOut * 0.04
+            : rgy + 0.14 + easeOut * 0.08;
         mesh.position.set(mr.x / T, ringY, mr.y / T);
         mesh.scale.setScalar(Math.max(0.05, (mr.r / T) * easeOut));
         const rm = mesh.material as THREE.MeshBasicMaterial;
@@ -6912,8 +7115,10 @@ export class WorldRenderer3D {
                 ? 1.55
                 : 1.0
               : 0;
-          const wtEval = wt ? evaluateWingTransform(wt.progress) : null;
-          const mtEval = mt ? evaluateMerfolkTransform(mt.progress) : null;
+          const wtForm = resolveWingForm(W.playerLook);
+          const mtForm = resolveMerfolkForm(W.playerLook);
+          const wtEval = wt ? evaluateWingTransform(wt.progress, wtForm) : null;
+          const mtEval = mt ? evaluateMerfolkTransform(mt.progress, mtForm) : null;
           const txLift = wtEval ? wtEval.lift : mtEval ? mtEval.lift : 0;
           const txSpin = wtEval ? wtEval.spinYaw : mtEval ? mtEval.spinYaw : 0;
           const txEmote = wtEval ? wtEval.emote : mtEval ? mtEval.emote : undefined;
@@ -6924,6 +7129,12 @@ export class WorldRenderer3D {
           const anyTx = Boolean(wtEval || mtEval);
           const showWingsForTx = Boolean(wtEval && wtEval.parts.wings > 0.01);
           const showMerfolkForTx = Boolean(mtEval && (mtEval.parts.tail > 0.01 || mtEval.parts.outfit > 0.01 || mtEval.parts.bracers > 0.01));
+          const glowTailWanted = !anyTx && layer === 'glowdeep' && Boolean(W.player.swim) && !isHouse;
+          if (glowTailWanted) {
+            this.playerGlowTailReveal = THREE.MathUtils.damp(this.playerGlowTailReveal, 1.0, 9.5, dt);
+          } else if (!mtEval) {
+            this.playerGlowTailReveal = 0;
+          }
           updateMochiRig(this.playerRig, {
             look: W.playerLook,
             time: t,
@@ -6934,6 +7145,7 @@ export class WorldRenderer3D {
             scale: 0.92,
             opacity: dreamOpacity,
             isSwimming: anyTx ? false : Boolean(W.player.swim),
+            useMerfolkTail: glowTailWanted,
             isDiving: anyTx ? false : Boolean(W.player.dive) || Boolean(W.player.isDivingPose),
             isGliding: anyTx ? false : Boolean(W.player.isGliding),
             isWingFlapping: wtEval ? wtEval.phase === 'wings' || wtEval.phase === 'pose' : mtEval ? false : Boolean(W.player.isWingFlapping),
@@ -6955,8 +7167,8 @@ export class WorldRenderer3D {
             wingRevealScale: wtEval ? wtEval.parts.wings : undefined,
             wingPartReveals: wtEval ? wtEval.parts : undefined,
             forceShowMerfolk: mtEval ? showMerfolkForTx : undefined,
-            merfolkUnlocked: Boolean(W.merfolkUnlocked),
-            merfolkRevealScale: mtEval ? mtEval.parts.tail : undefined,
+            merfolkUnlocked: Boolean(W.merfolkUnlocked) || glowTailWanted,
+            merfolkRevealScale: mtEval ? mtEval.parts.tail : glowTailWanted ? Math.max(0.18, this.playerGlowTailReveal) : undefined,
             merfolkPartReveals: mtEval ? mtEval.parts : undefined,
             merfolkStudioPreview: mtEval ? showMerfolkForTx : undefined,
             transformGlowBoost: anyTx ? txGlowBoost : undefined,
@@ -7012,7 +7224,11 @@ export class WorldRenderer3D {
     let spellFlashDecay = spellCastAge < 0.85 ? Math.pow(1 - spellCastAge / 0.85, 1.85) : 0;
     let txMagicColor = W.spellCastColor || '#ffd23f';
     if ((wt || mt) && !W.isTitleMode) {
-      const txEval = wt ? evaluateWingTransform(wt.progress) : evaluateMerfolkTransform(mt!.progress);
+      const txForm = wt ? resolveWingForm(W.playerLook) : resolveMerfolkForm(W.playerLook);
+      const isMaleTx = txForm === 'male';
+      const txEval = wt
+        ? evaluateWingTransform(wt.progress, txForm)
+        : evaluateMerfolkTransform(mt!.progress, txForm);
       const px = W.player.x / T;
       const pz = W.player.y / T;
       let col1Hex: string;
@@ -7033,82 +7249,158 @@ export class WorldRenderer3D {
       this.txStageGroup.visible = true;
       this.txStageGroup.position.set(px, pY + txEval.lift * 0.25, pz);
 
-      const sigilScale = 0.78 + txEval.runeAlpha * 0.34 + (txEval.shockwave > 0 ? txEval.shockwave * 0.38 : 0);
+      // Pocket-dimension anime nebula backdrop dome centered on hero
+      this.txBackdropMesh.visible = txEval.backdropAlpha > 0.01;
+      this.txBackdropMat.uniforms.uTime.value = t;
+      this.txBackdropMat.uniforms.uAlpha.value = txEval.backdropAlpha;
+      this.txBackdropMat.uniforms.uCol1.value.set(col1Hex);
+      this.txBackdropMat.uniforms.uCol2.value.set(col2Hex);
+      this.txBackdropMat.uniforms.uGlow.value.set(glowHex);
+      this.txBackdropMat.uniforms.uIsMale.value = isMaleTx ? 1.0 : 0.0;
+      this.txBackdropMat.uniforms.uIsMerfolk.value = mt ? 1.0 : 0.0;
+
+      const sigilScale = 0.85 + txEval.runeAlpha * 0.48 + (txEval.shockwave > 0 ? txEval.shockwave * 0.55 : 0);
       this.txSigilGroup.scale.setScalar(sigilScale);
-      this.txSigilGroup.rotation.y = t * (mt ? -0.95 : 1.15);
-      this.txSigilStar.rotation.y = -t * 2.1;
+      this.txSigilGroup.rotation.y = t * (mt ? -1.15 : isMaleTx ? 1.45 : 1.18);
+      this.txSigilStar.rotation.y = -t * (isMaleTx ? 2.6 : 2.1);
       this.txSigilOuterMat.color.set(glowHex);
-      this.txSigilOuterMat.opacity = txEval.runeAlpha * 0.88;
+      this.txSigilOuterMat.opacity = txEval.runeAlpha * 0.92;
       this.txSigilInnerMat.color.set(col1Hex);
-      this.txSigilInnerMat.opacity = txEval.runeAlpha * 0.72;
+      this.txSigilInnerMat.opacity = txEval.runeAlpha * 0.8;
       this.txSigilDiskMat.color.set(col2Hex);
-      this.txSigilDiskMat.opacity = txEval.runeAlpha * 0.16;
+      this.txSigilDiskMat.opacity = txEval.runeAlpha * 0.24;
+
+      // Triple counter-rotating tilted 3D astrolabe rings
+      this.txAstrolabeGroup.visible = txEval.astrolabeAlpha > 0.02;
+      this.txAstrolabeGroup.position.y = txEval.lift * 0.72 + 0.98;
+      const astroScale = 0.78 + txEval.astrolabeAlpha * 0.34 + txEval.shockwave * 0.65;
+      this.txAstrolabeGroup.scale.setScalar(astroScale);
+      for (let i = 0; i < this.txAstrolabeRings.length; i++) {
+        const ring = this.txAstrolabeRings[i];
+        const dir = i % 2 === 0 ? 1 : -1;
+        const speed = (isMaleTx ? 2.6 : 2.0) + i * 0.65 + (txEval.subBeat === 'body' ? 1.8 : 0);
+        ring.rotation.y = t * speed * dir;
+        ring.rotation.x += 0;
+        const mat = this.txAstrolabeMats[i];
+        mat.color.set(i === 0 ? glowHex : i === 1 ? col1Hex : isMaleTx ? '#ffe48f' : col2Hex);
+        mat.opacity = txEval.astrolabeAlpha * (i === 0 ? 0.85 : i === 1 ? 0.72 : 0.62);
+      }
 
       // Sweeping morph ring follows exact transformed body zone!
       this.txMorphRingGroup.visible = txEval.ringAlpha > 0.02;
       this.txMorphRingGroup.position.y = txEval.lift * 0.75 + txEval.ringY;
-      this.txMorphRingGroup.rotation.y = t * (mt ? -4.2 : 4.2);
-      const mrPulse = 0.92 + Math.sin(t * 14) * 0.08 + txEval.glowBoost * 0.16;
+      this.txMorphRingGroup.rotation.y = t * (mt ? -4.8 : isMaleTx ? 5.2 : 4.4);
+      const mrPulse = 0.94 + Math.sin(t * 15) * 0.09 + txEval.glowBoost * 0.18;
       this.txMorphRingGroup.scale.set(mrPulse, 1, mrPulse);
       this.txMorphRingMat.color.set(glowHex);
-      this.txMorphRingMat.opacity = txEval.ringAlpha * 0.95;
+      this.txMorphRingMat.opacity = txEval.ringAlpha * 0.98;
       this.txMorphInnerMat.color.set(col1Hex);
-      this.txMorphInnerMat.opacity = txEval.ringAlpha * 0.48;
+      this.txMorphInnerMat.opacity = txEval.ringAlpha * 0.54;
 
-      // Twin spiral ribbons wrapping around the character
+      // Twin spiral ribbons wrapping around the character (cinches tight on spin!)
       this.txHelixGroup.visible = txEval.helixAlpha > 0.02;
       this.txHelixGroup.position.y = txEval.lift * 0.65;
-      this.txHelixGroup.rotation.y = t * (mt ? -3.4 : 3.8);
-      const hScale = 0.86 + Math.sin(t * 6) * 0.08;
-      this.txHelixGroup.scale.set(hScale, 1 + txEval.helixAlpha * 0.14, hScale);
+      this.txHelixGroup.rotation.y = t * (mt ? -3.8 : isMaleTx ? 4.8 : 4.0);
+      const hTight = txEval.subBeat === 'body' ? 0.78 : txEval.subBeat === 'burst' ? 1.26 : 0.9;
+      const hScale = hTight + Math.sin(t * 7) * 0.07;
+      this.txHelixGroup.scale.set(hScale, 1 + txEval.helixAlpha * 0.2, hScale);
       this.txHelixAMat.color.set(col1Hex);
-      this.txHelixAMat.opacity = txEval.helixAlpha * 0.78;
+      this.txHelixAMat.opacity = txEval.helixAlpha * 0.84;
       this.txHelixBMat.color.set(glowHex);
-      this.txHelixBMat.opacity = txEval.helixAlpha * 0.82;
+      this.txHelixBMat.opacity = txEval.helixAlpha * 0.88;
+
+      // Radiant Back-Halo Starburst fanning behind hero on reveal burst!
+      this.txBackBurstGroup.visible = txEval.haloBurst > 0.02;
+      if (this.txBackBurstGroup.visible) {
+        this.txBackBurstGroup.position.set(0, txEval.lift * 0.82 + 1.05, 0);
+        // Orient starburst halo flat facing the camera
+        this.txBackBurstGroup.rotation.set(0, this.playerSmoothYaw, t * (isMaleTx ? 0.95 : -0.68));
+        const bScale = 0.6 + txEval.haloBurst * (isMaleTx ? 1.18 : 1.08);
+        this.txBackBurstGroup.scale.set(bScale, bScale, 1);
+        this.txBackBurstMat.color.set(glowHex);
+        this.txBackBurstMat.opacity = txEval.haloBurst * 0.78;
+        for (let i = 0; i < this.txBackBurstBlades.length; i++) {
+          const bl = this.txBackBurstBlades[i];
+          const pulse = (i % 2 === 0 ? 1.12 : 0.84) + Math.sin(t * 10 + i) * 0.1;
+          bl.scale.set(isMaleTx ? 1.2 : 0.9, pulse, isMaleTx ? 1.0 : 0.8);
+        }
+      }
+
+      // Prism/Pearl Cocoon Sphere swelling before shatter reveal
+      this.txCocoonMesh.visible = txEval.cocoonAlpha > 0.02;
+      if (this.txCocoonMesh.visible) {
+        this.txCocoonMesh.position.y = txEval.lift * 0.82 + 0.96;
+        const cScale = 0.72 + txEval.cocoonAlpha * 0.56 + txEval.shardBurst * 1.45;
+        this.txCocoonMesh.scale.setScalar(cScale);
+        this.txCocoonMat.color.set(col1Hex);
+        this.txCocoonMat.opacity = txEval.cocoonAlpha * 0.34;
+      }
+
+      // 24 radial shatter shards bursting outward on reveal snap!
+      const showShards = txEval.shardBurst > 0.01 && txEval.shardBurst < 0.99;
+      for (let i = 0; i < this.txShards.length; i++) {
+        const sh = this.txShards[i];
+        sh.visible = showShards;
+        if (!showShards) continue;
+        const phi = (i / this.txShards.length) * Math.PI * 2 + (i % 3) * 0.35;
+        const elev = ((i % 5) - 2) * 0.34;
+        const dist = 0.55 + Math.pow(txEval.shardBurst, 0.78) * (3.6 + (i % 4) * 0.72);
+        sh.position.set(
+          Math.cos(phi) * Math.cos(elev) * dist,
+          txEval.lift * 0.8 + 0.98 + Math.sin(elev) * dist + txEval.shardBurst * 0.5,
+          Math.sin(phi) * Math.cos(elev) * dist
+        );
+        sh.rotation.set(t * 6.5 + i, t * 5.2 - i, i * 0.8);
+        const sSc = (1 - txEval.shardBurst * 0.55) * (isMaleTx ? 1.15 : 1.0) * (0.85 + (i % 3) * 0.32);
+        sh.scale.set(isMaleTx ? sSc * 0.65 : sSc * 1.15, sSc * 1.7, sSc * 0.5);
+        const sm = this.txShardMats[i];
+        sm.color.set(i % 3 === 0 ? '#ffffff' : i % 3 === 1 ? glowHex : col1Hex);
+        sm.opacity = (1 - txEval.shardBurst) * 0.95;
+      }
 
       // Vertical radiant pillar
       this.txPillarMesh.visible = txEval.pillarAlpha > 0.02;
       this.txPillarMat.color.set(glowHex);
-      this.txPillarMat.opacity = txEval.pillarAlpha * 0.24;
-      const pRad = 0.78 + txEval.shockwave * 0.75;
+      this.txPillarMat.opacity = txEval.pillarAlpha * 0.3;
+      const pRad = 0.82 + txEval.shockwave * 0.95;
       this.txPillarMesh.scale.set(pRad, 1, pRad);
 
       // Burst shockwave ring when wings blossom / fluke awakens
       this.txShockwaveMesh.visible = txEval.shockwave > 0.01 && txEval.shockwave < 0.99;
       if (this.txShockwaveMesh.visible) {
-        const swScale = 0.45 + txEval.shockwave * 3.85;
-        this.txShockwaveMesh.position.y = txEval.lift * 0.75 + 0.82;
+        const swScale = 0.52 + txEval.shockwave * 4.85;
+        this.txShockwaveMesh.position.y = txEval.lift * 0.78 + 0.88;
         this.txShockwaveMesh.scale.setScalar(swScale);
         this.txShockwaveMat.color.set(glowHex);
-        this.txShockwaveMat.opacity = (1 - txEval.shockwave) * 0.92;
+        this.txShockwaveMat.opacity = (1 - txEval.shockwave) * 0.96;
       }
 
       // Orbiting elemental motes rising in a corkscrew vortex
       const pNorm = wt ? wt.progress : mt!.progress;
-      const moteAlpha = pNorm < 0.08 ? pNorm / 0.08 : pNorm > 0.9 ? (1 - pNorm) / 0.1 : 1;
+      const moteAlpha = pNorm < 0.08 ? pNorm / 0.08 : pNorm > 0.92 ? (1 - pNorm) / 0.08 : 1;
       for (let i = 0; i < this.txMotes.length; i++) {
-        const ang = t * (mt ? -2.8 : 3.2) + (i / this.txMotes.length) * Math.PI * 2;
-        const cycle = (t * (mt ? 0.85 : 1.05) + i / this.txMotes.length) % 1;
-        const rad = 0.65 + (i % 3) * 0.26 + txEval.shockwave * 1.4;
+        const ang = t * (mt ? -3.2 : isMaleTx ? 4.0 : 3.4) + (i / this.txMotes.length) * Math.PI * 2;
+        const cycle = (t * (mt ? 0.92 : 1.18) + i / this.txMotes.length) % 1;
+        const rad = 0.65 + (i % 3) * 0.28 + txEval.shockwave * 1.65;
         const mote = this.txMotes[i];
         mote.position.set(
           Math.cos(ang) * rad,
-          txEval.lift * 0.4 + 0.12 + cycle * 2.05,
+          txEval.lift * 0.4 + 0.12 + cycle * 2.25,
           Math.sin(ang) * rad
         );
-        mote.rotation.set(t * 2.4 + i, t * 3.1, i);
-        const sc = 0.65 + Math.sin(cycle * Math.PI) * 0.75 + txEval.glowBoost * 0.25;
+        mote.rotation.set(t * 2.8 + i, t * 3.4, i);
+        const sc = 0.7 + Math.sin(cycle * Math.PI) * 0.85 + txEval.glowBoost * 0.26;
         mote.scale.setScalar(sc);
         const mMat = this.txMoteMats[i];
         mMat.color.set(i % 3 === 0 ? '#ffffff' : i % 3 === 1 ? glowHex : col1Hex);
-        mMat.opacity = moteAlpha * Math.sin(cycle * Math.PI) * 0.92;
+        mMat.opacity = moteAlpha * Math.sin(cycle * Math.PI) * 0.96;
       }
 
-      // Dramatic dynamic point light illuminating the transforming hero & ground
-      this.spellCastLight.position.set(px, pY + txEval.lift + 1.05, pz);
+      // Dramatic dynamic anime lighting illuminating hair sheen, scales & armor bevels
+      this.spellCastLight.position.set(px, pY + txEval.lift + 1.25, pz);
       this.spellCastLight.color.set(glowHex);
-      this.spellCastLight.intensity = 1.9 + txEval.glowBoost * 2.4 + (txEval.shockwave > 0 ? (1 - txEval.shockwave) * 2.6 : 0);
-      spellFlashDecay = Math.min(0.65, txEval.glowBoost * 0.22 + (txEval.shockwave > 0 ? (1 - txEval.shockwave) * 0.42 : 0));
+      this.spellCastLight.intensity = 2.6 + txEval.glowBoost * 2.8 + (txEval.shockwave > 0 ? (1 - txEval.shockwave) * 3.4 : 0);
+      spellFlashDecay = Math.min(0.75, txEval.cutFlash * 0.48 + txEval.glowBoost * 0.22 + (txEval.shockwave > 0 ? (1 - txEval.shockwave) * 0.42 : 0));
       txMagicColor = glowHex;
     } else {
       this.txStageGroup.visible = false;
@@ -7648,6 +7940,7 @@ export class WorldRenderer3D {
         scale: 0.9,
         opacity: Math.max(0.05, gh.alpha * 0.7),
         isSwimming: Boolean(W.player.swim),
+        useMerfolkTail: layer === 'glowdeep' && Boolean(W.player.swim),
         isDiving: Boolean(W.player.dive) || Boolean(W.player.isDivingPose),
         isGliding: Boolean(W.player.isGliding),
         isWingFlapping: Boolean(W.player.isWingFlapping),
@@ -7703,52 +7996,60 @@ export class WorldRenderer3D {
       dampPosLambda = 6;
       dampTargetLambda = 6;
     } else if (wt) {
-      // Cinematic 6-beat wing transformation orbit framing every forming piece!
+      // Full-3D Anime Magical Girl / Magical Boy Wing Transformation Camera Cuts!
       const p = wt.progress;
-      const wtEvalCam = evaluateWingTransform(p);
+      const wtForm = resolveWingForm(W.playerLook);
+      const isMaleCam = wtForm === 'male';
+      const wtEvalCam = evaluateWingTransform(p, wtForm);
       const baseFrontYaw = this.playerSmoothYaw;
       const aspectPull = this.camera.aspect < 1 ? THREE.MathUtils.clamp(1 / Math.max(0.56, this.camera.aspect), 1.0, 1.48) : 1.0;
       let camOrbitYaw = baseFrontYaw;
       let camDist = 3.9;
-      let camElev = 0.22;
+      let camElev = 0.2;
       let lookYOff = 1.02;
 
-      if (wt.phase === 'spark') {
-        camOrbitYaw = baseFrontYaw + 0.42 - p * 1.6;
-        camDist = 4.2;
-        camElev = 0.28;
-        lookYOff = 1.02;
-      } else if (wt.phase === 'closeup') {
-        camOrbitYaw = baseFrontYaw + 0.14 * Math.sin((p - 0.14) * 14);
-        camDist = 2.15;
-        camElev = 0.1;
-        lookYOff = 1.24;
-      } else if (wt.phase === 'ribbons') {
-        // Low-to-mid tracking tilt following the morph ring up boots -> legs -> torso!
-        const u = (p - 0.3) / 0.26;
-        camOrbitYaw = baseFrontYaw + u * Math.PI * 1.1;
-        camDist = 3.05 + u * 0.35;
-        camElev = 0.04 + u * 0.18;
-        lookYOff = 0.45 + u * 0.62;
-      } else if (wt.phase === 'spin') {
-        const u = (p - 0.56) / 0.16;
-        camOrbitYaw = baseFrontYaw + Math.PI * 1.1 + u * Math.PI * 0.85;
-        camDist = 3.55 + u * 0.45;
-        camElev = 0.22;
-        lookYOff = 1.14;
-      } else if (wt.phase === 'wings') {
-        const u = (p - 0.72) / 0.17;
-        // Swing smoothly to dramatic 3/4 rear so sculpted 3D wings snap open center-stage!
-        camOrbitYaw = baseFrontYaw + Math.PI * 0.84 - u * 0.22;
-        camDist = 4.05 + u * 0.5;
-        camElev = 0.22;
+      if (wtEvalCam.camCut === 'hero_wide') {
+        const u = p / 0.11;
+        camOrbitYaw = baseFrontYaw + (isMaleCam ? -0.58 + u * 0.72 : 0.48 - u * 0.62);
+        camDist = 4.6 - u * 0.85;
+        camElev = isMaleCam ? -0.04 + u * 0.14 : 0.28 - u * 0.08;
+        lookYOff = 1.04;
+      } else if (wtEvalCam.camCut === 'eye_macro') {
+        const u = (p - 0.11) / 0.12;
+        camOrbitYaw = baseFrontYaw + Math.sin(u * Math.PI) * (isMaleCam ? -0.18 : 0.16);
+        camDist = 1.82;
+        camElev = 0.04;
+        lookYOff = 1.32;
+      } else if (wtEvalCam.camCut === 'low_track') {
+        const u = (p - 0.23) / 0.18;
+        camOrbitYaw = baseFrontYaw + (isMaleCam ? -0.45 - u * Math.PI * 0.95 : 0.45 + u * Math.PI * 1.05);
+        camDist = 2.85 + u * 0.35;
+        camElev = isMaleCam ? -0.08 + u * 0.16 : 0.02 + u * 0.14;
+        lookYOff = 0.38 + u * 0.66;
+      } else if (wtEvalCam.camCut === 'orbit_fast') {
+        const u = (p - 0.41) / 0.15;
+        camOrbitYaw = baseFrontYaw + (isMaleCam ? -Math.PI * 1.4 - u * Math.PI * 1.1 : Math.PI * 1.5 + u * Math.PI * 1.25);
+        camDist = 3.35 + u * 0.42;
+        camElev = isMaleCam ? 0.18 : 0.24;
+        lookYOff = 1.06;
+      } else if (wtEvalCam.camCut === 'hair_orbit') {
+        const u = (p - 0.56) / 0.135;
+        camOrbitYaw = baseFrontYaw + (isMaleCam ? -0.45 + u * 0.92 : 0.52 - u * 1.04);
+        camDist = 2.02;
+        camElev = 0.14;
+        lookYOff = 1.34;
+      } else if (wtEvalCam.camCut === 'rear_burst') {
+        const u = (p - 0.695) / 0.155;
+        camOrbitYaw = baseFrontYaw + Math.PI * (isMaleCam ? -0.82 : 0.84) + (isMaleCam ? 0.26 : -0.26) * u;
+        camDist = 3.8 + u * 0.95;
+        camElev = isMaleCam ? 0.06 + u * 0.14 : 0.22;
         lookYOff = 1.12;
       } else {
-        const u = (p - 0.89) / 0.11;
-        camOrbitYaw = baseFrontYaw + Math.PI * 0.62 - u * 0.28;
-        camDist = 4.55;
-        camElev = 0.26;
-        lookYOff = 1.14;
+        const u = (p - 0.85) / 0.15;
+        camOrbitYaw = baseFrontYaw + (isMaleCam ? -0.32 + u * 0.18 : 0.32 - u * 0.18);
+        camDist = 4.65 - u * 0.25;
+        camElev = isMaleCam ? 0.08 : 0.2;
+        lookYOff = 1.08;
       }
 
       camDist *= aspectPull;
@@ -7758,14 +8059,17 @@ export class WorldRenderer3D {
       desiredTargetX = focusX;
       desiredTargetY = playerFeetY + wtEvalCam.lift + lookYOff;
       desiredTargetZ = focusZ;
-      targetFov = wt.phase === 'closeup' ? 45 : wt.phase === 'wings' ? 56 : 50;
-      targetNear = 0.18;
-      dampPosLambda = 11.5;
-      dampTargetLambda = 14.5;
+      targetFov = THREE.MathUtils.clamp(50 + wtEvalCam.fovOffset, 38, 68);
+      targetNear = 0.16;
+      dampPosLambda = wtEvalCam.cutSnap ? 36 : 12.5;
+      dampTargetLambda = wtEvalCam.cutSnap ? 42 : 16;
+      this.txCamRoll = THREE.MathUtils.damp(this.txCamRoll, wtEvalCam.camRoll, 11, dt);
     } else if (mt) {
-      // Dedicated Cinematic 6-beat Merfolk (Mermaid & Merman) transformation choreography!
+      // Full-3D Anime Magical Girl / Magical Boy Merfolk Transformation Camera Cuts!
       const p = mt.progress;
-      const mtEvalCam = evaluateMerfolkTransform(p);
+      const mtForm = resolveMerfolkForm(W.playerLook);
+      const isMaleCam = mtForm === 'male';
+      const mtEvalCam = evaluateMerfolkTransform(p, mtForm);
       const baseFrontYaw = this.playerSmoothYaw;
       const aspectPull = this.camera.aspect < 1 ? THREE.MathUtils.clamp(1 / Math.max(0.56, this.camera.aspect), 1.0, 1.52) : 1.0;
       let camOrbitYaw = baseFrontYaw;
@@ -7773,43 +8077,48 @@ export class WorldRenderer3D {
       let camElev = 0.2;
       let lookYOff = 0.9;
 
-      if (mt.phase === 'bubbles') {
-        camOrbitYaw = baseFrontYaw - 0.42 + p * 1.4;
-        camDist = 4.0;
-        camElev = 0.26;
-        lookYOff = 0.94;
-      } else if (mt.phase === 'closeup') {
-        camOrbitYaw = baseFrontYaw - 0.14 * Math.sin((p - 0.14) * 14);
-        camDist = 2.15;
-        camElev = 0.1;
-        lookYOff = 1.24;
-      } else if (mt.phase === 'currents') {
-        // Track downward along the forming scaled tail from hips to fluke!
-        const u = (p - 0.3) / 0.26;
-        camOrbitYaw = baseFrontYaw - u * Math.PI * 0.95;
-        camDist = 3.15 + u * 0.45;
-        camElev = 0.18 - u * 0.16;
-        lookYOff = 0.85 - u * 0.32;
-      } else if (mt.phase === 'spin') {
-        // Rise back up during whirlpool spin as bodice/armor & bracers lock on!
-        const u = (p - 0.56) / 0.16;
-        camOrbitYaw = baseFrontYaw - Math.PI * 0.95 - u * Math.PI * 0.9;
-        camDist = 3.4 + u * 0.4;
-        camElev = 0.12 + u * 0.14;
-        lookYOff = 0.72 + u * 0.38;
-      } else if (mt.phase === 'tail') {
-        // Dramatic low sweeping hero shot showcasing the full undulating tail & fluke!
-        const u = (p - 0.72) / 0.17;
-        camOrbitYaw = baseFrontYaw + 0.58 - u * 0.36;
-        camDist = 4.2 + u * 0.45;
-        camElev = 0.08 + u * 0.12;
-        lookYOff = 0.68 + u * 0.16;
+      if (mtEvalCam.camCut === 'hero_wide') {
+        const u = p / 0.11;
+        camOrbitYaw = baseFrontYaw + (isMaleCam ? 0.56 - u * 0.72 : -0.48 + u * 0.62);
+        camDist = 4.5 - u * 0.8;
+        camElev = isMaleCam ? -0.02 + u * 0.14 : 0.24 - u * 0.08;
+        lookYOff = 0.96;
+      } else if (mtEvalCam.camCut === 'eye_macro') {
+        const u = (p - 0.11) / 0.12;
+        camOrbitYaw = baseFrontYaw + Math.sin(u * Math.PI) * (isMaleCam ? 0.16 : -0.14);
+        camDist = 1.82;
+        camElev = 0.04;
+        lookYOff = 1.32;
+      } else if (mtEvalCam.camCut === 'low_track') {
+        const u = (p - 0.23) / 0.18;
+        camOrbitYaw = baseFrontYaw + (isMaleCam ? 0.42 + u * Math.PI * 0.92 : -0.42 - u * Math.PI * 0.98);
+        camDist = 3.05 + u * 0.45;
+        camElev = 0.18 - u * 0.2;
+        lookYOff = 0.92 - u * 0.44;
+      } else if (mtEvalCam.camCut === 'orbit_fast') {
+        const u = (p - 0.41) / 0.15;
+        camOrbitYaw = baseFrontYaw + (isMaleCam ? Math.PI * 1.34 + u * Math.PI * 1.15 : -Math.PI * 1.4 - u * Math.PI * 1.25);
+        camDist = 3.35 + u * 0.45;
+        camElev = 0.1 + u * 0.16;
+        lookYOff = 0.72 + u * 0.36;
+      } else if (mtEvalCam.camCut === 'hair_orbit') {
+        const u = (p - 0.56) / 0.135;
+        camOrbitYaw = baseFrontYaw + (isMaleCam ? 0.45 - u * 0.9 : -0.5 + u * 1.0);
+        camDist = 2.02;
+        camElev = 0.14;
+        lookYOff = 1.32;
+      } else if (mtEvalCam.camCut === 'rear_burst') {
+        const u = (p - 0.695) / 0.155;
+        camOrbitYaw = baseFrontYaw + (isMaleCam ? -0.78 + u * 0.48 : 0.78 - u * 0.48);
+        camDist = 4.05 + u * 0.8;
+        camElev = 0.04 + u * 0.14;
+        lookYOff = 0.72 + u * 0.18;
       } else {
-        const u = (p - 0.89) / 0.11;
-        camOrbitYaw = baseFrontYaw + 0.22 + u * 0.18;
-        camDist = 4.55;
-        camElev = 0.18;
-        lookYOff = 0.78;
+        const u = (p - 0.85) / 0.15;
+        camOrbitYaw = baseFrontYaw + (isMaleCam ? -0.26 + u * 0.18 : 0.28 - u * 0.18);
+        camDist = 4.65 - u * 0.2;
+        camElev = isMaleCam ? 0.08 : 0.16;
+        lookYOff = 0.82;
       }
 
       camDist *= aspectPull;
@@ -7819,10 +8128,11 @@ export class WorldRenderer3D {
       desiredTargetX = focusX;
       desiredTargetY = playerFeetY + mtEvalCam.lift + lookYOff;
       desiredTargetZ = focusZ;
-      targetFov = mt.phase === 'closeup' ? 45 : mt.phase === 'tail' ? 56 : 51;
-      targetNear = 0.18;
-      dampPosLambda = 11.5;
-      dampTargetLambda = 14.5;
+      targetFov = THREE.MathUtils.clamp(50 + mtEvalCam.fovOffset, 38, 68);
+      targetNear = 0.16;
+      dampPosLambda = mtEvalCam.cutSnap ? 36 : 12.5;
+      dampTargetLambda = mtEvalCam.cutSnap ? 42 : 16;
+      this.txCamRoll = THREE.MathUtils.damp(this.txCamRoll, mtEvalCam.camRoll, 11, dt);
     } else if (isHouse && this.houseInspect) {
       const hi = this.houseInspect;
       const baseYaw = Math.atan2(hi.normalX, hi.normalZ);
@@ -8141,6 +8451,12 @@ export class WorldRenderer3D {
 
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camTarget);
+    if (!wt && !mt) {
+      this.txCamRoll = THREE.MathUtils.damp(this.txCamRoll, 0, 12, dt);
+    }
+    if (Math.abs(this.txCamRoll) > 0.0005) {
+      this.camera.rotateZ(this.txCamRoll);
+    }
     if (W.cameraShake && (W.cameraShake.x !== 0 || W.cameraShake.y !== 0)) {
       const sx = (W.cameraShake.x / T) * 0.72;
       const sy = (W.cameraShake.y / T) * 0.56;
@@ -8149,6 +8465,9 @@ export class WorldRenderer3D {
       this.camera.position.add(_v3).add(_v3b);
       _v3Dir.copy(this.camTarget).add(_v3).add(_v3b);
       this.camera.lookAt(_v3Dir);
+      if (Math.abs(this.txCamRoll) > 0.0005) {
+        this.camera.rotateZ(this.txCamRoll);
+      }
     }
     if (
       this.composer &&

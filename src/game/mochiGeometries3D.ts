@@ -111,8 +111,8 @@ function createSculptedFaceShellGeometry(): THREE.BufferGeometry {
 }
 
 function createSculptedHairCapGeometry(): THREE.BufferGeometry {
-  // Sleeker sculpted crown hair cap leaving full forehead, eyebrows & eyes cleanly open
-  const g = new THREE.SphereGeometry(HEAD_RADIUS, 48, 28, 0, Math.PI * 2, 0, Math.PI * 0.48);
+  // Smooth, voluminous salon-sculpted 3D crown hair dome with natural part & gentle sweeping waves
+  const g = new THREE.SphereGeometry(HEAD_RADIUS, 64, 36, 0, Math.PI * 2, 0, Math.PI * 0.52);
   const pos = g.attributes.position;
   const v = new THREE.Vector3();
   for (let i = 0; i < pos.count; i++) {
@@ -122,11 +122,11 @@ function createSculptedHairCapGeometry(): THREE.BufferGeometry {
     const ny = v.y / r0;
     const nz = v.z / r0;
 
-    // Lift the front hairline smoothly above the brows while keeping sides/back hugging the temples & nape
-    const frontMask = smoothstep01((nz - 0.08) / 0.56);
+    // Arch front hairline smoothly above the brows while wrapping generously around temples & back
+    const frontMask = smoothstep01((nz - 0.08) / 0.52);
     const rimFade = 1 - smoothstep01((ny - 0.28) / 0.46);
-    const centerLift = Math.exp(-Math.pow(nx / 0.72, 2)) * 0.46;
-    const sideLift = smoothstep01((Math.abs(nx) - 0.35) / 0.55) * 0.14;
+    const centerLift = Math.exp(-Math.pow(nx / 0.72, 2)) * 0.42;
+    const sideLift = smoothstep01((Math.abs(nx) - 0.35) / 0.55) * 0.12;
     const liftAngle = frontMask * rimFade * (centerLift + sideLift);
     if (liftAngle > 0.0001) {
       const baseTheta = Math.asin(THREE.MathUtils.clamp(ny, -1, 1));
@@ -138,15 +138,19 @@ function createSculptedHairCapGeometry(): THREE.BufferGeometry {
       v.set(v.x * horizScale, adjustedY, v.z * horizScale);
     }
 
-    const partDip = Math.exp(-Math.pow((nx - 0.06) / 0.085, 2)) * Math.max(0, ny - 0.36) * 0.038;
+    // Refined sculpted part line + lush asymmetric crown fullness (zero radial pumpkin grooves!)
+    const partX = 0.04;
+    const partDip = Math.exp(-Math.pow((nx - partX) / 0.11, 2)) * smoothstep01((ny - 0.30) / 0.45) * 0.017;
+    const sideSwell =
+      smoothstep01((ny - 0.10) / 0.62) *
+      (0.022 + Math.exp(-Math.pow((Math.abs(nx) - 0.38) / 0.34, 2)) * 0.019);
     const az = Math.atan2(nx, nz);
-    const lockFlute =
-      (Math.cos(az * 12) * 0.012 + Math.abs(Math.sin(az * 6)) * 0.005) *
-      Math.max(0, 0.82 - ny);
+    const softWave =
+      (Math.cos(az * 5) * 0.0045 + Math.sin(az * 3 + 0.6) * 0.003) *
+      smoothstep01((0.90 - ny) / 0.55);
 
-    const edgeT = THREE.MathUtils.clamp((0.92 - ny) / 0.8, 0, 1);
-    const frontTaper = 1 - frontMask * rimFade * 0.38;
-    const extraVol = Math.max(0.012, (0.016 + Math.sin(edgeT * Math.PI) * 0.012 - partDip + lockFlute) * frontTaper);
+    const frontTaper = 1 - frontMask * rimFade * 0.58;
+    const extraVol = Math.max(0.012, (0.036 + sideSwell - partDip + softWave) * frontTaper);
     sculptChibiHeadVertex(v, extraVol, false);
     pos.setXYZ(i, v.x, v.y, v.z);
   }
@@ -155,15 +159,15 @@ function createSculptedHairCapGeometry(): THREE.BufferGeometry {
 }
 
 function createSculptedBackHairGeometry(): THREE.BufferGeometry {
-  // Structured anime back hair shell stopping cleanly at the temples/ears so the whole face stays open
+  // Lush smooth 3D back hair shell curving gently into the nape with subtle broad wave flow
   const g = new THREE.SphereGeometry(
     HEAD_RADIUS,
-    48,
-    26,
-    Math.PI * 0.91,
-    Math.PI * 1.18,
-    Math.PI * 0.14,
-    Math.PI * 0.72
+    60,
+    34,
+    Math.PI * 0.88,
+    Math.PI * 1.24,
+    Math.PI * 0.12,
+    Math.PI * 0.74
   );
   const pos = g.attributes.position;
   const v = new THREE.Vector3();
@@ -174,9 +178,12 @@ function createSculptedBackHairGeometry(): THREE.BufferGeometry {
     const ny = v.y / r0;
     const nz = v.z / r0;
     const az = Math.atan2(nx, -nz);
-    const flute = (Math.cos(az * 12) * 0.016 + Math.cos(az * 24) * 0.004) * Math.max(0, 0.56 - ny);
-    const napeTaper = ny < -0.22 ? (ny + 0.22) * 0.032 : 0;
-    sculptChibiHeadVertex(v, 0.020 + flute + napeTaper, false);
+    const softWave =
+      (Math.cos(az * 5) * 0.0055 + Math.cos(az * 9) * 0.0025) *
+      smoothstep01((0.72 - ny) / 0.62);
+    const occiputFull = Math.exp(-Math.pow((ny - 0.18) / 0.46, 2)) * 0.025;
+    const napeFlare = ny < -0.16 ? smoothstep01((-ny - 0.16) / 0.55) * 0.015 : 0;
+    sculptChibiHeadVertex(v, Math.max(0.028, 0.038 + occiputFull + softWave + napeFlare), false);
     pos.setXYZ(i, v.x, v.y, v.z);
   }
   g.computeVertexNormals();
@@ -358,8 +365,8 @@ function createSculptedHumanFaceShellGeometry(isFemale: boolean): THREE.BufferGe
 }
 
 function createHumanHairCapGeometry(isFemale: boolean): THREE.BufferGeometry {
-  // Silky-smooth sculpted hair crown with natural ~0.75H forehead hairline leaving face, brows & eyes wide open
-  const g = new THREE.SphereGeometry(HEAD_RADIUS, 72, 40, 0, Math.PI * 2, 0, Math.PI * 0.48);
+  // Silky salon-sculpted 3D hair dome: clean part crease, asymmetric crown swell & smooth sweeping form
+  const g = new THREE.SphereGeometry(HEAD_RADIUS, 72, 42, 0, Math.PI * 2, 0, Math.PI * 0.52);
   const pos = g.attributes.position;
   const v = new THREE.Vector3();
   for (let i = 0; i < pos.count; i++) {
@@ -369,30 +376,38 @@ function createHumanHairCapGeometry(isFemale: boolean): THREE.BufferGeometry {
     const ny = v.y / r0;
     const nz = v.z / r0;
 
-    // Natural arched hairline: lifts cleanly to ~y=0.20 at center forehead, sweeping gracefully down to temples & ears
-    const frontMask = smoothstep01((nz - 0.06) / 0.54);
+    // Natural arched hairline framing forehead cleanly (higher sculpted arch for male, softer fuller veil for female)
+    const frontMask = smoothstep01((nz - 0.06) / 0.52);
     const rimFade = 1 - smoothstep01((ny - 0.28) / 0.50);
-    const centerLift = Math.exp(-Math.pow(nx / 0.72, 2)) * 0.52;
-    const templeSweep = smoothstep01((Math.abs(nx) - 0.42) / 0.50) * 0.14;
+    const centerLift = Math.exp(-Math.pow(nx / (isFemale ? 0.76 : 0.66), 2)) * (isFemale ? 0.42 : 0.47);
+    const templeSweep = smoothstep01((Math.abs(nx) - (isFemale ? 0.44 : 0.38)) / 0.50) * (isFemale ? 0.12 : 0.18);
     const liftAngle = frontMask * rimFade * (centerLift + templeSweep);
     const baseTheta = Math.asin(THREE.MathUtils.clamp(ny, -1, 1));
     const adjustedY = Math.sin(THREE.MathUtils.clamp(baseTheta + liftAngle, -Math.PI * 0.49, Math.PI * 0.49)) * r0;
     const horizScale = Math.sqrt(Math.max(0.001, r0 * r0 - adjustedY * adjustedY)) / Math.max(0.001, Math.hypot(v.x, v.z));
     v.set(v.x * horizScale, adjustedY, v.z * horizScale);
 
-    // Balanced salon crown volume (proportional to head, zero tall helmet bulk)
-    const partX = isFemale ? 0.02 : -0.09;
+    // Distinct sculpted male vs female crown fullness + natural part crease + smooth broad contour flow (zero pumpkin ribs!)
+    const partX = isFemale ? 0.02 : -0.10;
     const partCrease =
-      Math.exp(-Math.pow((nx - partX) / 0.11, 2)) *
-      smoothstep01((ny - 0.34) / 0.40) *
-      0.007;
+      Math.exp(-Math.pow((nx - partX) / (isFemale ? 0.105 : 0.12), 2)) *
+      smoothstep01((ny - 0.28) / 0.42) *
+      (isFemale ? 0.018 : 0.016);
+    const crownBase = isFemale ? 0.024 : 0.018;
+    const parietalPeak = isFemale ? 0.024 : 0.016;
+    const frontLift = !isFemale
+      ? smoothstep01((nz - 0.18) / 0.48) * smoothstep01((ny - 0.32) / 0.42) * 0.012
+      : 0;
     const crownVolume =
-      smoothstep01((ny - 0.14) / 0.68) * (0.011 + Math.exp(-Math.pow((Math.abs(nx) - 0.34) / 0.36, 2)) * 0.006);
+      smoothstep01((ny - 0.08) / 0.60) *
+      (crownBase + Math.exp(-Math.pow((Math.abs(nx) - 0.35) / 0.35, 2)) * parietalPeak) +
+      frontLift;
     const az = Math.atan2(nx, nz);
-    const softWave = Math.cos(az * 6) * 0.0018 * smoothstep01((0.90 - ny) / 0.48);
-    // Taper gently at the front hairline rim so hair blends naturally off the forehead skin
-    const frontTaper = 1 - frontMask * rimFade * 0.48;
-    const extraVol = Math.max(0.010, (0.018 + crownVolume - partCrease + softWave) * frontTaper);
+    const broadWave =
+      (Math.cos(az * 5) * 0.0045 + Math.sin(az * 3 + 0.5) * 0.003) *
+      smoothstep01((0.90 - ny) / 0.55);
+    const frontTaper = 1 - frontMask * rimFade * (isFemale ? 0.56 : 0.62);
+    const extraVol = Math.max(0.012, ((isFemale ? 0.036 : 0.033) + crownVolume - partCrease + broadWave) * frontTaper);
     sculptHumanHeadVertex(v, isFemale, extraVol, false);
     pos.setXYZ(i, v.x, v.y, v.z);
   }
@@ -401,15 +416,15 @@ function createHumanHairCapGeometry(isFemale: boolean): THREE.BufferGeometry {
 }
 
 function createHumanBackHairGeometry(isFemale: boolean): THREE.BufferGeometry {
-  // Seamless back/side hair shell opening cleanly temple-to-temple (phi 0.92pi..2.08pi) so entire face is visible
+  // Smooth volumetric back/side hair shell with full occiput curve & distinct male/female nape drape
   const g = new THREE.SphereGeometry(
     HEAD_RADIUS,
-    64,
-    36,
-    Math.PI * 0.92,
-    Math.PI * 1.16,
-    Math.PI * 0.14,
-    Math.PI * 0.70
+    68,
+    38,
+    Math.PI * 0.88,
+    Math.PI * 1.24,
+    Math.PI * 0.12,
+    Math.PI * 0.72
   );
   const pos = g.attributes.position;
   const v = new THREE.Vector3();
@@ -420,13 +435,17 @@ function createHumanBackHairGeometry(isFemale: boolean): THREE.BufferGeometry {
     const ny = v.y / r0;
     const nz = v.z / r0;
     const az = Math.atan2(nx, -nz);
-    // Smooth broad sculptural drape matching crown cap volume with zero choppy ridges
-    const softDrape = Math.cos(az * 6) * 0.0022 * smoothstep01((0.68 - ny) / 0.56);
-    const napeTaper = smoothstep01((-ny - 0.16) / 0.60) * (isFemale ? 0.009 : 0.004);
-    const occiputFull = Math.exp(-Math.pow((ny - 0.22) / 0.44, 2)) * smoothstep01((-nz - 0.08) / 0.62) * 0.010;
-    const crownBlend = smoothstep01((ny - 0.14) / 0.68) * 0.011;
-    const bottomFade = 1 - smoothstep01((-ny - 0.52) / 0.36) * 0.32;
-    const extraVol = Math.max(0.014, (0.018 + crownBlend + occiputFull + napeTaper + softDrape) * bottomFade);
+    const broadDrape =
+      (Math.cos(az * 5) * 0.006 + Math.cos(az * 10) * 0.0028) *
+      smoothstep01((0.76 - ny) / 0.60);
+    const napeFlare = smoothstep01((-ny - 0.14) / 0.56) * (isFemale ? 0.025 : 0.009);
+    const occiputFull =
+      Math.exp(-Math.pow((ny - 0.20) / 0.44, 2)) *
+      smoothstep01((-nz - 0.04) / 0.60) *
+      (isFemale ? 0.028 : 0.022);
+    const crownBlend = smoothstep01((ny - 0.10) / 0.64) * (isFemale ? 0.020 : 0.016);
+    const bottomFade = 1 - smoothstep01((-ny - 0.54) / 0.36) * (isFemale ? 0.18 : 0.30);
+    const extraVol = Math.max(0.026, ((isFemale ? 0.036 : 0.032) + crownBlend + occiputFull + napeFlare + broadDrape) * bottomFade);
     sculptHumanHeadVertex(v, isFemale, extraVol, false);
     pos.setXYZ(i, v.x, v.y, v.z);
   }
@@ -773,8 +792,8 @@ function createRoundedBeakGeometry(width = 0.072, len = 0.13): THREE.BufferGeome
 }
 
 function createFluffyCurlGeometry(): THREE.BufferGeometry {
-  // Soft sculpted multi-lobe curl puff (replaces sterile billiard-ball spheres on curly hair)
-  const g = new THREE.SphereGeometry(0.12, 18, 14);
+  // Soft rounded stylized curl puff with gentle organic swirl ripples
+  const g = new THREE.SphereGeometry(0.132, 22, 16);
   const pos = g.attributes.position;
   const v = new THREE.Vector3();
   for (let i = 0; i < pos.count; i++) {
@@ -784,8 +803,8 @@ function createFluffyCurlGeometry(): THREE.BufferGeometry {
     const phi = Math.acos(THREE.MathUtils.clamp(v.y / len, -1, 1));
     const ripple =
       1 +
-      0.07 * Math.sin(theta * 3 + phi * 2) * Math.sin(phi) +
-      0.04 * Math.cos(theta * 5 - phi * 3) * Math.sin(phi);
+      0.085 * Math.sin(theta * 3 + phi * 2.0) * Math.sin(phi) +
+      0.045 * Math.cos(theta * 5 - phi * 2.6) * Math.sin(phi);
     v.multiplyScalar(ripple);
     pos.setXYZ(i, v.x, v.y, v.z);
   }
@@ -864,7 +883,7 @@ function createTaperedCurveGeometry(
         p.y + rad * (cosV * n.y + sinV * b.y),
         p.z + rad * (cosV * n.z + sinV * b.z)
       );
-      uvs.push(j / radialSegs, 1 - u);
+      uvs.push(j / radialSegs, u);
     }
   }
 
@@ -889,15 +908,15 @@ function createTaperedCurveGeometry(
 
 function createSpiralDrillGeometry(): THREE.BufferGeometry {
   const pts: THREE.Vector3[] = [];
-  const turns = 2.4;
-  const steps = 18;
+  const turns = 2.5;
+  const steps = 26;
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
     const ang = t * Math.PI * 2 * turns;
-    const rad = THREE.MathUtils.lerp(0.078, 0.018, t);
-    pts.push(new THREE.Vector3(Math.cos(ang) * rad, -t * 0.42, Math.sin(ang) * rad));
+    const rad = THREE.MathUtils.lerp(0.082, 0.016, t);
+    pts.push(new THREE.Vector3(Math.cos(ang) * rad, -t * 0.44, Math.sin(ang) * rad));
   }
-  return createTaperedCurveGeometry(pts, 0.056, 0.01, 24, 8, 0.88);
+  return createTaperedCurveGeometry(pts, 0.056, 0.010, 30, 12, 0.85);
 }
 
 function createRoundedExtrudeBox(
@@ -2055,34 +2074,39 @@ function createSculptedHairRibbonGeometry(
 
     let wScale: number;
     if (i === 0) {
-      // Broad rooted base embedding seamlessly into the crown (no floating sausage ends)
-      wScale = baseWidth * 0.88;
+      // Rooted smoothly into crown shell
+      wScale = baseWidth * 0.84;
     } else if (i === tubularSegs) {
-      wScale = Math.max(0.0015, tipWidth * 0.18);
-    } else if (u < 0.18) {
-      wScale = THREE.MathUtils.lerp(baseWidth * 0.88, baseWidth, u / 0.18);
+      // Crisp fine-pointed anime/Zelda hair tip (never blunt hot-dog ends!)
+      wScale = Math.max(0.001, tipWidth * 0.08);
+    } else if (u < 0.14) {
+      wScale = THREE.MathUtils.lerp(baseWidth * 0.84, baseWidth, u / 0.14);
     } else {
-      const t = (u - 0.18) / 0.82;
-      wScale = THREE.MathUtils.lerp(baseWidth, tipWidth, Math.pow(t, 1.25));
+      const t = (u - 0.14) / 0.86;
+      wScale = THREE.MathUtils.lerp(baseWidth, tipWidth, Math.pow(t, 0.92));
     }
+
+    // Taper thickness softly toward the tip so ends feather delicately
+    const thickFade = 1 - Math.pow(u, 1.8) * 0.35;
 
     for (let j = 0; j <= radialSegs; j++) {
       const ang = (j / radialSegs) * Math.PI * 2;
       const cosA = Math.cos(ang);
       const sinA = Math.sin(ang);
-      // Silky-smooth rounded crescent hair ribbon (zero choppy sawtooth ridges!)
-      const outerCrest = cosA > 0 ? Math.pow(cosA, 2.0) * 0.08 : 0;
-      const strandFlutes = cosA > 0 ? 1 + Math.cos(ang * 2.0) * 0.032 + outerCrest : 0.92;
-      // Subtle concave inner curve so lock hugs curved skull/cheek cleanly
-      const camber = (1 - sinA * sinA) * 0.22 * thickness * (cosA >= 0 ? 1.0 : -0.30);
-      const localN = wScale * (cosA * thickness * strandFlutes + camber);
+      // Sleek almond/crescent hair-lock cross-section: crisp sculpted outer crest, thin feathered edges,
+      // gently concave skull-hugging back (never bulky puffy sausages!)
+      const edgePinch = 1 - Math.pow(Math.abs(sinA), 2.2) * 0.28;
+      const outerCrest = cosA > 0 ? Math.pow(cosA, 2.2) * 0.16 : 0;
+      const microFlute = cosA > 0 ? 1 + Math.cos(ang * 3.0) * 0.035 + outerCrest : 0.72;
+      const camber = (1 - sinA * sinA) * 0.14 * thickness * (cosA >= 0 ? 1.0 : -0.18);
+      const localN = wScale * (cosA * thickness * thickFade * microFlute + camber) * edgePinch;
       const localB = wScale * sinA;
       positions.push(
         p.x + localN * n.x + localB * b.x,
         p.y + localN * n.y + localB * b.y,
         p.z + localN * n.z + localB * b.z
       );
-      // Clean root-to-tip V mapping so Kajiya-Kay shader & fiber textures flow accurately along every strand
+      // Clean root-to-tip V mapping (0 = root, 1 = tip)
       uvs.push(j / radialSegs, u);
     }
   }
@@ -2106,30 +2130,118 @@ function createSculptedHairRibbonGeometry(
   return g;
 }
 
+/**
+ * Curved open Hair-Card Sheet with exact root-to-tip UVs (`v=0` root, `v=1` feathered alpha tip)
+ * and gentle convex transverse camber so layered cards wrap naturally around the skull with ZERO
+ * blocky plastic cylinder/wedge silhouettes!
+ */
+function createGroomedHairCardGeometry(
+  curvePoints: THREE.Vector3[],
+  baseWidth: number,
+  tipWidth: number,
+  camber = 0.028,
+  lengthSegs = 14,
+  widthSegs = 8,
+  outwardHint = new THREE.Vector3(0, 0, 1)
+): THREE.BufferGeometry {
+  const curve = new THREE.CatmullRomCurve3(curvePoints);
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  const tangents: THREE.Vector3[] = [];
+  for (let i = 0; i <= lengthSegs; i++) {
+    tangents.push(curve.getTangentAt(i / lengthSegs).normalize());
+  }
+
+  const normals: THREE.Vector3[] = [];
+  const binormals: THREE.Vector3[] = [];
+  const t0 = tangents[0];
+  let n0 = outwardHint.clone().addScaledVector(t0, -outwardHint.dot(t0));
+  if (n0.lengthSq() < 1e-4) n0 = new THREE.Vector3(0, 0, 1).addScaledVector(t0, -t0.z);
+  n0.normalize();
+  const b0 = new THREE.Vector3().crossVectors(t0, n0).normalize();
+  normals.push(n0);
+  binormals.push(b0);
+
+  const q = new THREE.Quaternion();
+  for (let i = 1; i <= lengthSegs; i++) {
+    q.setFromUnitVectors(tangents[i - 1], tangents[i]);
+    const n = normals[i - 1].clone().applyQuaternion(q).normalize();
+    n.addScaledVector(tangents[i], -n.dot(tangents[i])).normalize();
+    const b = new THREE.Vector3().crossVectors(tangents[i], n).normalize();
+    normals.push(n);
+    binormals.push(b);
+  }
+
+  const p = new THREE.Vector3();
+  for (let i = 0; i <= lengthSegs; i++) {
+    const v = i / lengthSegs; // 0 = root, 1 = feathered tip
+    curve.getPointAt(v, p);
+    const n = normals[i];
+    const b = binormals[i];
+    const halfW = THREE.MathUtils.lerp(baseWidth, tipWidth, Math.pow(v, 0.88)) * 0.5;
+    const localCamber = camber * (1 - v * 0.35);
+
+    for (let j = 0; j <= widthSegs; j++) {
+      const u = j / widthSegs; // 0..1 left-to-right across strand card
+      const s = u * 2 - 1;     // -1..+1
+      // Gentle convex arch across width (center slightly raised, edges tuck snugly toward head!)
+      const archOffset = (1 - s * s) * localCamber;
+      const latOffset = s * halfW;
+      positions.push(
+        p.x + n.x * archOffset + b.x * latOffset,
+        p.y + n.y * archOffset + b.y * latOffset,
+        p.z + n.z * archOffset + b.z * latOffset
+      );
+      uvs.push(u, v);
+    }
+  }
+
+  const stride = widthSegs + 1;
+  for (let i = 0; i < lengthSegs; i++) {
+    for (let j = 0; j < widthSegs; j++) {
+      const a = i * stride + j;
+      const bIdx = a + stride;
+      const c = bIdx + 1;
+      const d = a + 1;
+      indices.push(a, d, bIdx);
+      indices.push(bIdx, d, c);
+    }
+  }
+
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  g.setIndex(indices);
+  g.computeVertexNormals();
+  return g;
+}
+
 function createBraidedPlaitGeometry(): THREE.BufferGeometry {
-  // True 3D interwoven double-helix braid plait with tapered end
+  // Crisp sculpted interwoven double-helix braid plait tapering cleanly to a fine tip
   const pts: THREE.Vector3[] = [];
-  const segs = 26;
+  const segs = 28;
   for (let i = 0; i <= segs; i++) {
     const t = i / segs;
-    const waveX = Math.sin(t * Math.PI * 6) * THREE.MathUtils.lerp(0.022, 0.008, t);
-    const waveZ = Math.cos(t * Math.PI * 6) * THREE.MathUtils.lerp(0.016, 0.006, t);
-    pts.push(new THREE.Vector3(waveX, -t * 0.38, waveZ));
+    const waveX = Math.sin(t * Math.PI * 6) * THREE.MathUtils.lerp(0.024, 0.008, t);
+    const waveZ = Math.cos(t * Math.PI * 6) * THREE.MathUtils.lerp(0.017, 0.006, t);
+    pts.push(new THREE.Vector3(waveX, -t * 0.40, waveZ));
   }
-  return createTaperedCurveGeometry(pts, 0.044, 0.012, 26, 10, 0.86);
+  return createTaperedCurveGeometry(pts, 0.048, 0.012, 28, 12, 0.86);
 }
 
 function createCurlRingletGeometry(): THREE.BufferGeometry {
-  // Sculpted silky S-ringlet lock for natural curly hair without lumpy spheres
+  // Silky sculpted S-ringlet lock tapering cleanly
   const pts: THREE.Vector3[] = [];
-  const steps = 20;
+  const steps = 24;
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
     const ang = t * Math.PI * 2.8;
-    const rad = THREE.MathUtils.lerp(0.045, 0.016, t);
-    pts.push(new THREE.Vector3(Math.cos(ang) * rad, -t * 0.24, Math.sin(ang) * rad));
+    const rad = THREE.MathUtils.lerp(0.046, 0.014, t);
+    pts.push(new THREE.Vector3(Math.cos(ang) * rad, -t * 0.27, Math.sin(ang) * rad));
   }
-  return createSculptedHairRibbonGeometry(pts, 0.042, 0.01, 0.56, 20, 10);
+  return createSculptedHairRibbonGeometry(pts, 0.046, 0.009, 0.44, 24, 12);
 }
 
 export const MOCHI_GEO = {
@@ -2299,109 +2411,109 @@ export const MOCHI_GEO = {
   hairBackCap: createSculptedBackHairGeometry(),
   hairLock: createSculptedHairRibbonGeometry(
     [
-      new THREE.Vector3(0, 0.10, -0.008),
-      new THREE.Vector3(0.008, -0.015, 0.018),
-      new THREE.Vector3(0.004, -0.135, 0.006),
+      new THREE.Vector3(0, 0.11, -0.004),
+      new THREE.Vector3(0.008, -0.015, 0.024),
+      new THREE.Vector3(0.004, -0.145, 0.010),
     ],
-    0.056,
-    0.004,
-    0.24,
-    20,
-    14
+    0.072,
+    0.006,
+    0.26,
+    22,
+    12
   ),
   hairWisp: createSculptedHairRibbonGeometry(
     [
-      new THREE.Vector3(0, 0.085, -0.004),
-      new THREE.Vector3(0.012, -0.01, 0.016),
-      new THREE.Vector3(0.004, -0.125, 0.004),
+      new THREE.Vector3(0, 0.095, 0.0),
+      new THREE.Vector3(0.012, -0.01, 0.020),
+      new THREE.Vector3(0.005, -0.138, 0.006),
     ],
-    0.028,
-    0.0025,
-    0.24,
-    18,
-    12
+    0.038,
+    0.004,
+    0.26,
+    20,
+    10
   ),
   hairSpike: createSculptedHairRibbonGeometry(
     [
       new THREE.Vector3(0, -0.085, 0),
-      new THREE.Vector3(0.008, 0.025, 0.015),
-      new THREE.Vector3(0, 0.155, -0.010),
+      new THREE.Vector3(0.010, 0.032, 0.018),
+      new THREE.Vector3(0, 0.195, -0.014),
     ],
-    0.060,
-    0.003,
-    0.28,
-    18,
+    0.074,
+    0.005,
+    0.30,
+    20,
     12
   ),
   humanCrownSweep: createSculptedHairRibbonGeometry(
     [
       new THREE.Vector3(0, 0.0, 0.0),
-      new THREE.Vector3(0, 0.012, 0.115),
-      new THREE.Vector3(0, -0.024, 0.225),
-      new THREE.Vector3(0, -0.098, 0.295),
+      new THREE.Vector3(0, 0.026, 0.118),
+      new THREE.Vector3(0, -0.014, 0.232),
+      new THREE.Vector3(0, -0.105, 0.305),
     ],
-    0.095,
+    0.106,
     0.018,
-    0.16,
+    0.22,
     24,
-    14,
+    12,
     new THREE.Vector3(0, 1, 0)
   ),
   humanForeheadLock: createSculptedHairRibbonGeometry(
     [
-      new THREE.Vector3(0, 0.0, 0.014),
-      new THREE.Vector3(0, -0.066, 0.064),
-      new THREE.Vector3(0, -0.136, 0.098),
-      new THREE.Vector3(0, -0.195, 0.118),
+      new THREE.Vector3(0, 0.016, 0.006),
+      new THREE.Vector3(0, -0.056, 0.068),
+      new THREE.Vector3(0, -0.132, 0.104),
+      new THREE.Vector3(0, -0.204, 0.118),
     ],
-    0.056,
-    0.016,
-    0.18,
+    0.064,
+    0.008,
+    0.24,
     26,
-    14,
+    12,
     new THREE.Vector3(0, 0, 1)
   ),
   humanCheekFrame: createSculptedHairRibbonGeometry(
     [
-      new THREE.Vector3(0.016, 0.0, 0.0),
-      new THREE.Vector3(0.062, -0.10, 0.012),
-      new THREE.Vector3(0.084, -0.22, 0.022),
-      new THREE.Vector3(0.066, -0.35, 0.014),
+      new THREE.Vector3(0.014, 0.01, 0.0),
+      new THREE.Vector3(0.072, -0.10, 0.014),
+      new THREE.Vector3(0.092, -0.22, 0.024),
+      new THREE.Vector3(0.068, -0.37, 0.014),
     ],
-    0.058,
-    0.014,
-    0.18,
+    0.068,
+    0.008,
+    0.26,
     28,
-    14,
+    12,
     new THREE.Vector3(1, 0, 0)
   ),
   humanCheekFrameL: createSculptedHairRibbonGeometry(
     [
-      new THREE.Vector3(-0.016, 0.0, 0.0),
-      new THREE.Vector3(-0.062, -0.10, 0.012),
-      new THREE.Vector3(-0.084, -0.22, 0.022),
-      new THREE.Vector3(-0.066, -0.35, 0.014),
+      new THREE.Vector3(-0.014, 0.01, 0.0),
+      new THREE.Vector3(-0.072, -0.10, 0.014),
+      new THREE.Vector3(-0.092, -0.22, 0.024),
+      new THREE.Vector3(-0.068, -0.37, 0.014),
     ],
-    0.058,
-    0.014,
-    0.18,
+    0.068,
+    0.008,
+    0.26,
     28,
-    14,
+    12,
     new THREE.Vector3(-1, 0, 0)
   ),
   humanBackCascade: createSculptedHairRibbonGeometry(
     [
-      new THREE.Vector3(0, 0.06, 0.0),
-      new THREE.Vector3(0.006, -0.10, -0.022),
-      new THREE.Vector3(-0.008, -0.28, -0.014),
-      new THREE.Vector3(0.006, -0.46, 0.008),
-      new THREE.Vector3(0.0, -0.60, 0.026),
+      new THREE.Vector3(0, 0.07, 0.01),
+      new THREE.Vector3(0.006, -0.09, -0.028),
+      new THREE.Vector3(-0.008, -0.28, -0.020),
+      new THREE.Vector3(0.006, -0.47, 0.006),
+      new THREE.Vector3(0.0, -0.64, 0.026),
     ],
-    0.098,
-    0.018,
-    0.20,
+    0.108,
+    0.014,
+    0.25,
     30,
-    16,
+    14,
     new THREE.Vector3(0, 0, -1)
   ),
   hairCurl: createFluffyCurlGeometry(),
@@ -2409,17 +2521,17 @@ export const MOCHI_GEO = {
   hairPlaitBraid: createBraidedPlaitGeometry(),
   hairTail: createSculptedHairRibbonGeometry(
     [
-      new THREE.Vector3(0, 0.12, 0),
-      new THREE.Vector3(0, -0.04, -0.024),
-      new THREE.Vector3(0.012, -0.22, -0.008),
-      new THREE.Vector3(-0.008, -0.39, 0.028),
-      new THREE.Vector3(0.006, -0.50, 0.046),
+      new THREE.Vector3(0, 0.13, 0.01),
+      new THREE.Vector3(0, -0.04, -0.032),
+      new THREE.Vector3(0.012, -0.22, -0.012),
+      new THREE.Vector3(-0.008, -0.40, 0.024),
+      new THREE.Vector3(0.006, -0.54, 0.044),
     ],
-    0.088,
-    0.007,
-    0.26,
+    0.098,
+    0.010,
+    0.28,
     26,
-    16
+    14
   ),
   hairSpiral: createSpiralDrillGeometry(),
   hairAhoge: createTaperedCurveGeometry(
@@ -2436,6 +2548,119 @@ export const MOCHI_GEO = {
   ),
   hairBraidBead: new THREE.SphereGeometry(0.072, 12, 10),
   hairBand: new THREE.TorusGeometry(0.1, 0.024, 10, 18),
+  // Groomed Open Feathered Hair-Card Sheets (root v=0 -> wispy alpha tip v=1)
+  hairCardCrown: createGroomedHairCardGeometry(
+    [
+      new THREE.Vector3(0, 0.01, 0.0),
+      new THREE.Vector3(0, 0.036, 0.12),
+      new THREE.Vector3(0, -0.010, 0.25),
+      new THREE.Vector3(0, -0.140, 0.33),
+    ],
+    0.26,
+    0.22,
+    0.046,
+    14,
+    8,
+    new THREE.Vector3(0, 1, 0)
+  ),
+  hairCardBang: createGroomedHairCardGeometry(
+    [
+      new THREE.Vector3(0, 0.015, -0.008),
+      new THREE.Vector3(0, -0.068, 0.036),
+      new THREE.Vector3(0, -0.155, 0.056),
+      new THREE.Vector3(0, -0.238, 0.062),
+    ],
+    0.19,
+    0.16,
+    0.032,
+    14,
+    8,
+    new THREE.Vector3(0, 0, 1)
+  ),
+  hairCardSide: createGroomedHairCardGeometry(
+    [
+      new THREE.Vector3(0, 0.02, 0.0),
+      new THREE.Vector3(0.028, -0.11, 0.016),
+      new THREE.Vector3(0.038, -0.25, 0.026),
+      new THREE.Vector3(0.012, -0.40, 0.018),
+    ],
+    0.20,
+    0.17,
+    0.034,
+    16,
+    8,
+    new THREE.Vector3(1, 0, 0)
+  ),
+  hairCardSideL: createGroomedHairCardGeometry(
+    [
+      new THREE.Vector3(0, 0.02, 0.0),
+      new THREE.Vector3(-0.028, -0.11, 0.016),
+      new THREE.Vector3(-0.038, -0.25, 0.026),
+      new THREE.Vector3(-0.012, -0.40, 0.018),
+    ],
+    0.20,
+    0.17,
+    0.034,
+    16,
+    8,
+    new THREE.Vector3(-1, 0, 0)
+  ),
+  hairCardBack: createGroomedHairCardGeometry(
+    [
+      new THREE.Vector3(0, 0.02, 0.0),
+      new THREE.Vector3(0, -0.10, -0.032),
+      new THREE.Vector3(0, -0.25, -0.028),
+      new THREE.Vector3(0, -0.42, -0.008),
+    ],
+    0.34,
+    0.30,
+    0.064,
+    16,
+    10,
+    new THREE.Vector3(0, 0, -1)
+  ),
+  hairCardBackNarrow: createGroomedHairCardGeometry(
+    [
+      new THREE.Vector3(0, 0.02, 0.0),
+      new THREE.Vector3(0, -0.11, -0.024),
+      new THREE.Vector3(0, -0.26, -0.014),
+      new THREE.Vector3(0, -0.42, 0.012),
+    ],
+    0.22,
+    0.17,
+    0.038,
+    16,
+    8,
+    new THREE.Vector3(0, 0, -1)
+  ),
+  hairCardWisp: createGroomedHairCardGeometry(
+    [
+      new THREE.Vector3(0, 0.01, 0.0),
+      new THREE.Vector3(0.012, -0.09, 0.022),
+      new THREE.Vector3(-0.008, -0.20, 0.032),
+      new THREE.Vector3(0.008, -0.32, 0.028),
+    ],
+    0.15,
+    0.11,
+    0.022,
+    12,
+    6,
+    new THREE.Vector3(0, 0, 1)
+  ),
+  hairCardSpike: createGroomedHairCardGeometry(
+    [
+      new THREE.Vector3(0, -0.03, 0.0),
+      new THREE.Vector3(0, 0.06, 0.030),
+      new THREE.Vector3(0, 0.16, 0.026),
+      new THREE.Vector3(0, 0.25, -0.008),
+    ],
+    0.18,
+    0.12,
+    0.028,
+    12,
+    6,
+    new THREE.Vector3(0, 0, 1)
+  ),
   // Hats & Companions & Rod
   humanHeadMale: createSculptedHumanHeadGeometry(false),
   humanHeadFemale: createSculptedHumanHeadGeometry(true),

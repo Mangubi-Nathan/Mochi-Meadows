@@ -10162,9 +10162,11 @@ export default function App() {
       // Water Entry Splash & Exit Hop (pooled)
       if (!activeRealmTr) {
         if (isSwimming && !W.player.wasSwimming && W.player.z <= 4) {
-          spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y + 4, m: 0.62, r: 52, c: '#a8f0ff' });
-          for (let sp = 0; sp < 8; sp++) {
-            const sa = (sp / 8) * Math.PI * 2;
+          const ringColor = inGlowCanal ? '#64f5c1' : '#a8f0ff';
+          const dropColor = inGlowCanal ? '#4cf2ff' : '#8fd5ff';
+          spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y + 4, m: 0.62, r: inGlowCanal ? 62 : 52, c: ringColor });
+          for (let sp = 0; sp < (inGlowCanal ? 10 : 8); sp++) {
+            const sa = (sp / (inGlowCanal ? 10 : 8)) * Math.PI * 2;
             spawnPooledParticle(W.particles, {
               x: W.player.x,
               y: W.player.y + 4,
@@ -10174,12 +10176,15 @@ export default function App() {
               vz: 72,
               az: -220,
               drag: 1.4,
-              size: 0.85,
+              size: inGlowCanal ? 0.96 : 0.85,
               shape: 'orb',
-              l: 0.42,
-              maxL: 0.42,
-              c: sp % 2 === 0 ? '#ffffff' : '#8fd5ff',
+              l: 0.44,
+              maxL: 0.44,
+              c: sp % 2 === 0 ? (inGlowCanal ? '#caffef' : '#ffffff') : dropColor,
             });
+          }
+          if (inGlowCanal) {
+            spawnWorldPopup(W.player.x, W.player.y - 22, '🧜 Tail Glide', '#64f5c1');
           }
           audio.pop();
         } else if (
@@ -10239,8 +10244,8 @@ export default function App() {
 
       let baseSpeed = 160 * (liveUpgrades.boots ? 1.14 : 1);
       if (isSwimming) {
-        const swimPace = isRunning ? 156 : 138;
-        baseSpeed = (curB === 0 ? swimPace - 8 : swimPace) * (liveUpgrades.boots ? 1.12 : 1);
+        const swimPace = inGlowCanal ? (isRunning ? 190 : 170) : isRunning ? 156 : 138;
+        baseSpeed = (curB === 0 && !inGlowCanal ? swimPace - 8 : swimPace) * (liveUpgrades.boots ? 1.12 : 1);
       } else if (onLilyPad) {
         baseSpeed *= 1.12;
       }
@@ -10922,8 +10927,14 @@ export default function App() {
               x: W.player.x,
               y: W.player.y + 6,
               m: isRunning ? 0.56 : 0.48,
-              r: isRunning ? 28 : 20,
-              c: isRunning ? 'rgba(235, 252, 255, 0.88)' : 'rgba(205, 245, 255, 0.72)',
+              r: isRunning ? (inGlowCanal ? 34 : 28) : inGlowCanal ? 25 : 20,
+              c: inGlowCanal
+                ? isRunning
+                  ? 'rgba(100, 245, 193, 0.92)'
+                  : 'rgba(76, 242, 255, 0.78)'
+                : isRunning
+                ? 'rgba(235, 252, 255, 0.88)'
+                : 'rgba(205, 245, 255, 0.72)',
             });
             if (W.particles.length < 180) {
               const splashCount = isRunning ? 2 : 1;
@@ -10941,7 +10952,13 @@ export default function App() {
                   maxL: 0.38,
                   size: isRunning ? 0.98 : 0.78,
                   shape: 'orb',
-                  c: Math.random() > 0.35 ? '#ffffff' : '#9eeeff',
+                  c: inGlowCanal
+                    ? Math.random() > 0.4
+                      ? '#64f5c1'
+                      : '#4cf2ff'
+                    : Math.random() > 0.35
+                    ? '#ffffff'
+                    : '#9eeeff',
                 });
               }
             }
