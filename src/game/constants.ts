@@ -1267,14 +1267,50 @@ export const HAIR_OPTIONS: readonly HairOption[] = [
   { id: 'braids', label: '🌻 Cottage Braids', style: 'female' },
   { id: 'hime', label: '🌺 Princess Hime Cut', style: 'female' },
   { id: 'pixie_curl', label: '🧚 Fairy Pixie Cut', style: 'female' },
-  // Unisex Fluffy & Halo Styles
+  // Unisex Fluffy, Halo & Glam Styles
   { id: 'braid_crown', label: '🌼 Halo Braid Crown', style: 'unisex' },
-  { id: 'fluffy_afro', label: '☁️ Cloud Puff Curls', style: 'unisex' },
   { id: 'glam_waves', label: '💃 Hollywood Glam Waves', style: 'female' },
   { id: 'idol_ponytail', label: '🌟 Popstar Cascade', style: 'female' },
   { id: 'sleek_curtain', label: '✨ Silky Runway Part', style: 'unisex' },
   { id: 'ribbon_halfup', label: '🎀 Half-Up Princess', style: 'female' },
+  // Afro, Coily & Protective Natural Styles
+  { id: 'signature_afro', label: '👑 Signature Afro', style: 'unisex' },
+  { id: 'fluffy_afro', label: '☁️ Cloud Puff Curls', style: 'unisex' },
+  { id: 'afro_puffs', label: '🌟 Double Afro Puffs', style: 'unisex' },
+  { id: 'afro_puff_high', label: '💫 High Afro Puff', style: 'unisex' },
+  { id: 'triple_puffs', label: '🎀 Puff Trio', style: 'unisex' },
+  { id: 'heart_afro', label: '💖 Heart Afro', style: 'unisex' },
+  { id: 'tapered_fro', label: '✨ Tapered Fro', style: 'unisex' },
+  { id: 'hi_top_fade', label: '🔥 Hi-Top Afro', style: 'unisex' },
+  { id: 'twist_out', label: '🌀 Twist-Out Fro', style: 'unisex' },
+  { id: 'pineapple_fro', label: '🍍 Pineapple Curls', style: 'unisex' },
+  { id: 'cornrow_fro', label: '⚡ Cornrow Crown Fro', style: 'unisex' },
+  { id: 'bantu_knots', label: '🌺 Bantu Knots', style: 'unisex' },
+  { id: 'locs_full', label: '🌿 Full Locs', style: 'unisex' },
+  { id: 'box_braids', label: '💛 Full Box Braids', style: 'unisex' },
 ];
+
+export const AFRO_HAIR_IDS = new Set<string>([
+  'signature_afro',
+  'fluffy_afro',
+  'afro_puffs',
+  'afro_puff_high',
+  'triple_puffs',
+  'heart_afro',
+  'tapered_fro',
+  'hi_top_fade',
+  'twist_out',
+  'pineapple_fro',
+  'cornrow_fro',
+  'bantu_knots',
+  'locs_full',
+  'box_braids',
+]);
+
+export function isAfroHairId(hairId?: string): boolean {
+  if (!hairId) return false;
+  return AFRO_HAIR_IDS.has(resolveHairStyleId(hairId));
+}
 
 export const HAIR_COLOR_PALETTE = [
   '#2b2129', '#3c3a47', '#6e473b', '#8d5b4c',
@@ -1303,6 +1339,18 @@ const HAIR_STYLE_ALIASES: Record<string, string> = {
   high_pony: 'ponytail',
   long_straight: 'sleek_curtain',
   curly_bob: 'bob',
+  afro: 'signature_afro',
+  round_afro: 'signature_afro',
+  classic_afro: 'signature_afro',
+  double_puffs: 'afro_puffs',
+  high_puff: 'afro_puff_high',
+  hi_top: 'hi_top_fade',
+  tapered_afro: 'tapered_fro',
+  pineapple: 'pineapple_fro',
+  puff_trio: 'triple_puffs',
+  locs: 'locs_full',
+  dreadlocks: 'locs_full',
+  cornrows: 'cornrow_fro',
 };
 
 export function resolveHairStyleId(hair?: string): string {
@@ -1329,13 +1377,13 @@ export const HAIR_FIT_OPTIONS: readonly [HairFitId, string][] = [
 export function resolveHairVolumeScale(vol?: string): number {
   switch (vol) {
     case 'sleek':
-      return 0.9;
+      return 0.94;
     case 'full':
-      return 1.12;
+      return 1.20;
     case 'lush':
-      return 1.24;
+      return 1.34;
     default:
-      return 1.0;
+      return 1.06;
   }
 }
 
@@ -1382,9 +1430,9 @@ export function resolveHairTexture(hairTex: string | undefined, hairId?: string)
     return hairTex;
   }
   const id = resolveHairStyleId(hairId);
-  if (id === 'fluffy_afro') return 'coily';
+  if (id === 'braids' || id === 'braid_crown' || id === 'box_braids') return 'braided';
+  if (AFRO_HAIR_IDS.has(id)) return 'coily';
   if (id === 'twin_drills' || id === 'tousled' || id === 'pixie_curl') return 'curly';
-  if (id === 'braids' || id === 'braid_crown') return 'braided';
   if (id === 'long_wavy' || id === 'glam_waves' || id === 'curtains') return 'wavy';
   if (id === 'spiky' || id === 'quiff' || id === 'pomp' || id === 'undercut' || id === 'idol_ponytail') return 'feathered';
   return 'silky';
@@ -1906,7 +1954,8 @@ export interface ShopItemDef {
   price: number;
   desc: string;
   consumable?: boolean;
-  category: 'treat' | 'gear' | 'charm';
+  category: 'treat' | 'gear' | 'charm' | 'boat';
+  statLabel?: string;
 }
 
 // Shop Upgrades & Regional Market Delicacies
@@ -1933,7 +1982,11 @@ export const SHOP_ITEMS: ShopItemDef[] = [
   { id: 'rod', icon: '🎣', name: 'Sturdy Rod', price: 80, desc: 'Expands the green catch zone when fishing (Permanent).', category: 'gear' },
   { id: 'cloud', icon: '☁️', name: 'Cloud Charm', price: 200, desc: 'Cloud Wings cost 0 mana (Permanent).', category: 'charm' },
   { id: 'lens', icon: '🔭', name: 'Star Lens', price: 90, desc: 'Star Sense beacons last twice as long and reveal Echoes (Permanent).', category: 'charm' },
-  { id: 'boat_sail', icon: '⛵', name: 'Sea Legs Sail', price: 140, desc: 'Captain Barnacle’s Puddle II sails 25% faster (Permanent).', category: 'gear' },
+  { id: 'boat_sail', icon: '⛵', name: 'Sea Legs Sail', price: 140, desc: 'Puddle II sails 25% faster with gilded hull trim and a gold pennant (Permanent).', category: 'boat', statLabel: '+25% Speed' },
+  { id: 'boat_rudder', icon: '🧭', name: 'Brass Twin Rudder', price: 115, desc: 'Twin pivoting brass rudders give 45% faster turning and tighter cornering (Permanent).', category: 'boat', statLabel: '+45% Turn' },
+  { id: 'boat_keel', icon: '⚓', name: 'Copper Fin Keel', price: 155, desc: 'Boosts acceleration & braking by 40% and steadies wave roll by 35% (Permanent).', category: 'boat', statLabel: '+40% Accel' },
+  { id: 'boat_jib', icon: '🌬️', name: 'Gale-Weave Jib Rig', price: 190, desc: 'Full-camber sails add 15% cruise speed and 22% sprint wind boost (Permanent).', category: 'boat', statLabel: '+22% Sprint' },
+  { id: 'boat_hull', icon: '🛡️', name: 'Star-Glazed Hydro Hull', price: 240, desc: 'Hydro-polished hull adds 15% top speed, 20% acceleration & shimmering wakes (Permanent).', category: 'boat', statLabel: '+15% Speed' },
   { id: 'doris_deluxe', icon: '🍃', name: 'Doris Deluxe Leaf', price: 130, desc: 'Leaf Glide descent lasts twice as long (Permanent).', category: 'gear' },
   { id: 'cozy_scarf', icon: '🧣', name: 'Cozy Scarf', price: 110, desc: 'Immunity to movement slowdown in deep snow or desert sand (Permanent).', category: 'gear' },
   { id: 'satchel', icon: '🎒', name: 'Lantern Satchel', price: 90, desc: 'Doubles inventory carrying capacity (Permanent).', category: 'gear' },
@@ -1997,7 +2050,7 @@ export const TOWN_MARKET_PROFILES: Record<string, TownMarketProfile> = {
     merchantName: 'Captain Barnacle',
     tagline: 'Steaming harbor chowder, sea-legs rigging, and brass weigh-in fish scales.',
     bannerColor: '#3ab3c8',
-    itemIds: ['tide_chowder', 'snack', 'rod', 'boat_sail', 'market_bell'],
+    itemIds: ['tide_chowder', 'snack', 'rod', 'boat_sail', 'boat_rudder', 'boat_keel', 'boat_jib', 'boat_hull', 'market_bell'],
   },
   'Petal Hollow': {
     townName: 'Petal Hollow',
@@ -2029,7 +2082,7 @@ export const TOWN_MARKET_PROFILES: Record<string, TownMarketProfile> = {
     merchantName: 'Tidbit',
     tagline: 'Sea-salt kelp broth, lighthouse glass lenses, and buoyant diving provisions.',
     bannerColor: '#4ac2d6',
-    itemIds: ['tide_chowder', 'coral_jelly', 'tonic', 'rod', 'boat_sail', 'lens'],
+    itemIds: ['tide_chowder', 'coral_jelly', 'tonic', 'rod', 'boat_sail', 'boat_rudder', 'boat_keel', 'lens'],
   },
   'Starfish Shallows': {
     townName: 'Starfish Shallows',
@@ -2037,7 +2090,7 @@ export const TOWN_MARKET_PROFILES: Record<string, TownMarketProfile> = {
     merchantName: 'Dot',
     tagline: 'Driftwood conch booths stocked with coastal crab cakes, bait, and swift sails.',
     bannerColor: '#58b4e3',
-    itemIds: ['tide_chowder', 'snack', 'tonic', 'rod', 'boat_sail'],
+    itemIds: ['tide_chowder', 'snack', 'tonic', 'rod', 'boat_sail', 'boat_rudder'],
   },
   'Cinder Spas': {
     townName: 'Cinder Spas',
@@ -2101,7 +2154,7 @@ export const TOWN_MARKET_PROFILES: Record<string, TownMarketProfile> = {
     merchantName: 'Capt. Tidecrest',
     tagline: 'Bluff-storm fisherman stew, deep-sea spyglasses, and harbor brass fittings.',
     bannerColor: '#3f8fe0',
-    itemIds: ['tide_chowder', 'cairn_biscuit', 'rod', 'boat_sail', 'lens', 'market_bell'],
+    itemIds: ['tide_chowder', 'cairn_biscuit', 'rod', 'boat_sail', 'boat_rudder', 'boat_keel', 'boat_jib', 'lens', 'market_bell'],
   },
   'Maple Crossing': {
     townName: 'Maple Crossing',
@@ -2133,7 +2186,7 @@ export const TOWN_MARKET_PROFILES: Record<string, TownMarketProfile> = {
     merchantName: 'Marina',
     tagline: 'Coral-pearl nectar jelly, diving chowder, and pearl-weighted nets.',
     bannerColor: '#52d6c6',
-    itemIds: ['coral_jelly', 'tide_chowder', 'rod', 'boat_sail', 'lens'],
+    itemIds: ['coral_jelly', 'tide_chowder', 'rod', 'boat_sail', 'boat_jib', 'boat_hull', 'lens'],
   },
   'Coral Concert Hall': {
     townName: 'Coral Concert Hall',

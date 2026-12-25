@@ -539,6 +539,8 @@ export default function App() {
     sky: boolean;
     dive: boolean;
     swim: boolean;
+    sailing?: boolean;
+    canSail?: boolean;
     flying?: boolean;
     glowdeep: boolean;
     moonroad: boolean;
@@ -550,6 +552,8 @@ export default function App() {
     sky: false,
     dive: false,
     swim: false,
+    sailing: false,
+    canSail: false,
     flying: false,
     glowdeep: false,
     moonroad: false,
@@ -651,6 +655,7 @@ export default function App() {
   const dashFnRef = useRef<() => void>(() => {});
   const jumpFnRef = useRef<() => void>(() => {});
   const diveFnRef = useRef<() => void>(() => {});
+  const sailFnRef = useRef<() => void>(() => {});
   const flightActionFnRef = useRef<(action: 'ground_fly' | 'land' | 'to_sky' | 'to_ground') => void>(() => {});
   const [flightMenuToggle, setFlightMenuToggle] = useState(0);
   const touchJumpHeldRef = useRef(false);
@@ -879,6 +884,7 @@ export default function App() {
       sky: boolean;
       dive: boolean;
       swim: boolean;
+      sailing: boolean;
       isSprinting: boolean;
       isGliding: boolean;
       isWingFlapping: boolean;
@@ -1006,6 +1012,7 @@ export default function App() {
       sky: false,
       dive: false,
       swim: false,
+      sailing: false,
       isSprinting: false,
       isGliding: false,
       isWingFlapping: false,
@@ -3129,6 +3136,9 @@ export default function App() {
         } else {
           diveFnRef.current();
         }
+      } else if (k === 'b' && !cutscene && modal === 'none') {
+        e.preventDefault();
+        sailFnRef.current();
       } else if ((k === 'e' || k === 'enter') && !cutscene && modal === 'none') {
         if (activeNpcRef.current) {
           e.preventDefault();
@@ -3557,6 +3567,7 @@ export default function App() {
     W.player.moveTarget = null;
     W.player.dash = 0;
     W.player.swim = false;
+    W.player.sailing = false;
     W.player.wasSwimming = false;
     W.player.dive = false;
     W.player.isWingFlapping = true;
@@ -3590,6 +3601,7 @@ export default function App() {
       standUpFromOutdoorPose();
     }
     W.player.swim = false;
+    W.player.sailing = false;
     W.player.wasSwimming = false;
     W.player.groundFlightEnabled = true;
     W.player.isFlying = true;
@@ -3836,6 +3848,10 @@ export default function App() {
       showToast('Land first to dive');
       return;
     }
+    if (W.player.sailing) {
+      showToast('Dock Puddle II first to dive (Press B)');
+      return;
+    }
     const tileX = (W.player.x / T) | 0;
     const tileY = (W.player.y / T) | 0;
     const b = W.B[tileY * N + tileX];
@@ -3868,6 +3884,216 @@ export default function App() {
     }
   };
   diveFnRef.current = handleDiveToggle;
+
+  const isNearSurfaceWater = (px: number, py: number, radiusTiles = 2): boolean => {
+    const W = worldRef.current;
+    if (W.player.house || W.player.sky || W.player.dive || W.player.glowdeep || W.player.moonroad) return false;
+    const cx = Math.max(0, Math.min(N - 1, (px / T) | 0));
+    const cy = Math.max(0, Math.min(N - 1, (py / T) | 0));
+    for (let oy = -radiusTiles; oy <= radiusTiles; oy++) {
+      for (let ox = -radiusTiles; ox <= radiusTiles; ox++) {
+        const nx = cx + ox;
+        const ny = cy + oy;
+        if (nx >= 1 && ny >= 1 && nx < N - 1 && ny < N - 1 && W.B[ny * N + nx] < 2) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  const findNearestOpenWaterPoint = (px: number, py: number, maxRadiusTiles = 8): { x: number; y: number } | null => {
+    const W = worldRef.current;
+    const cx = Math.max(1, Math.min(N - 2, (px / T) | 0));
+    const cy = Math.max(1, Math.min(N - 2, (py / T) | 0));
+    if (W.B[cy * N + cx] < 2) return { x: px, y: py };
+    for (let r = 1; r <= maxRadiusTiles; r++) {
+      for (let oy = -r; oy <= r; oy++) {
+        for (let ox = -r; ox <= r; ox++) {
+          if (Math.abs(ox) !== r && Math.abs(oy) !== r) continue;
+          const nx = cx + ox;
+          const ny = cy + oy;
+          if (nx >= 2 && ny >= 2 && nx < N - 2 && ny < N - 2 && W.B[ny * N + nx] < 2) {
+            return { x: nx * T + T * 0.5, y: ny * T + T * 0.5 };
+          }
+        }
+      }
+    }
+    return null;
+  };
+
+  const findNearestDryLandPoint = (px: number, py: number, maxRadiusTiles = 4): { x: number; y: number } | null => {
+    const W = worldRef.current;
+    const cx = Math.max(1, Math.min(N - 2, (px / T) | 0));
+    const cy = Math.max(1, Math.min(N - 2, (py / T) | 0));
+    for (let r = 0; r <= maxRadiusTiles; r++) {
+      for (let oy = -r; oy <= r; oy++) {
+        for (let ox = -r; ox <= r; ox++) {
+          if (r > 0 && Math.abs(ox) !== r && Math.abs(oy) !== r) continue;
+          const nx = cx + ox;
+          const ny = cy + oy;
+          if (
+            nx >= 1 &&
+            ny >= 1 &&
+            nx < N - 1 &&
+            ny < N - 1 &&
+            W.B[ny * N + nx] >= 2 &&
+            !isSurfaceSolidDk(W.DK[ny * N + nx])
+          ) {
+            return { x: nx * T + T * 0.5, y: ny * T + T * 0.5 };
+          }
+        }
+      }
+    }
+    return null;
+  };
+
+  const launchPuddleIIAt = (wx: number, wy: number, message: string) => {
+    const W = worldRef.current;
+    W.player.house = false;
+    W.player.sky = false;
+    W.player.dive = false;
+    W.player.glowdeep = false;
+    W.player.moonroad = false;
+    W.player.outdoorPose = null;
+    W.player.housePose = null;
+    W.player.isFlying = false;
+    W.player.groundFlightEnabled = false;
+    W.player.isGliding = false;
+    W.player.isWingFlapping = false;
+    W.player.swim = false;
+    W.player.wasSwimming = false;
+    W.player.sailing = true;
+    W.player.moveTarget = null;
+    W.player.z = 0;
+    W.player.vz = 0;
+    W.player.vx = 0;
+    W.player.vy = 0;
+    W.player.x = wx;
+    W.player.y = wy;
+    W.companionPos.x = wx + 18;
+    W.companionPos.y = wy - 10;
+    spawnMagicRing(W.magicRings, { x: wx, y: wy + 4, m: 0.72, r: 84, c: '#d8f6ff' });
+    spawnWorldPopup(wx, wy - 28, '⛵ Puddle II!', '#ffe08a');
+    audio.chime();
+    audio.pop();
+    setPlayerPos({
+      x: wx,
+      y: wy,
+      sky: false,
+      dive: false,
+      swim: false,
+      sailing: true,
+      canSail: true,
+      flying: false,
+      glowdeep: false,
+      moonroad: false,
+      house: false,
+      houseFloorY: 0,
+    });
+    showToast(message);
+  };
+
+  const handleSailToggle = () => {
+    const W = worldRef.current;
+    if (W.player.realmTransition || merfolkTransformStateRef.current || winxTransformStateRef.current) return;
+    if (W.player.house || W.player.sky || W.player.dive || W.player.glowdeep || W.player.moonroad) {
+      showToast('Head to the surface shoreline or Driftwood Dock to sail');
+      return;
+    }
+    audio.init();
+    if (W.player.sailing) {
+      W.player.sailing = false;
+      const land = findNearestDryLandPoint(W.player.x, W.player.y, 2);
+      if (land) {
+        W.player.x = land.x;
+        W.player.y = land.y;
+        W.player.vx = 0;
+        W.player.vy = 0;
+        W.player.swim = false;
+        W.player.wasSwimming = false;
+        spawnWorldPopup(land.x, land.y - 24, '⚓ Docked!', '#f5deb3');
+        showToast('⚓ Docked the Puddle II safely ashore!');
+      } else {
+        W.player.swim = true;
+        W.player.wasSwimming = true;
+        spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y + 4, m: 0.56, r: 48, c: '#b8f2ff' });
+        spawnWorldPopup(W.player.x, W.player.y - 24, '⚓ Anchored!', '#b8f2ff');
+        showToast('⚓ Dropped anchor — swimming beside Puddle II.');
+      }
+      audio.pop();
+      setPlayerPos((prev) => ({
+        ...prev,
+        x: W.player.x,
+        y: W.player.y,
+        sailing: false,
+        swim: W.player.swim,
+        canSail: true,
+      }));
+      return;
+    }
+
+    const nearBarnacle = activeNpcRef.current?.n === 'Captain Barnacle';
+    if (!isNearSurfaceWater(W.player.x, W.player.y, 2) && !nearBarnacle) {
+      showToast('Walk near any beach, dock, or water edge to board Puddle II ⛵');
+      return;
+    }
+    const waterSpot = findNearestOpenWaterPoint(W.player.x, W.player.y, nearBarnacle ? 14 : 6);
+    if (!waterSpot) {
+      showToast('No open water nearby to launch Puddle II');
+      return;
+    }
+    launchPuddleIIAt(
+      waterSpot.x,
+      waterSpot.y,
+      '⛵ All aboard the Puddle II! Use WASD to steer · Shift for full sail · B or ⚓ Dock to disembark.'
+    );
+  };
+  sailFnRef.current = handleSailToggle;
+
+  const handleBoardPuddleII = () => {
+    setActiveModal('none');
+    const dd = WORLD_ANCHORS.towns.driftwoodDock;
+    const dockWater =
+      findNearestOpenWaterPoint(dd.tx * T + T * 0.5, (dd.ty + 6) * T + T * 0.5, 16) ||
+      findNearestOpenWaterPoint(worldRef.current.player.x, worldRef.current.player.y, 16);
+    if (!dockWater) {
+      showToast('Could not locate harbor water nearby');
+      return;
+    }
+    const W = worldRef.current;
+    W.player.dx = -0.3;
+    W.player.dy = 0.95;
+    launchPuddleIIAt(
+      dockWater.x,
+      dockWater.y,
+      '⛵ Set sail aboard the Puddle II! Tidepool Atoll lies southwest across the open sea.'
+    );
+    snapCamera();
+  };
+
+  const handleFastSailAtoll = () => {
+    setActiveModal('none');
+    const atoll = WORLD_ANCHORS.towns.tidepoolHaven;
+    const atollWater =
+      findNearestOpenWaterPoint(atoll.tx * T + T * 0.5, (atoll.ty - 5) * T + T * 0.5, 18) ||
+      { x: atoll.tx * T + T * 0.5, y: atoll.ty * T + T * 0.5 };
+    const W = worldRef.current;
+    W.player.dx = 0;
+    W.player.dy = 1;
+    // Mark Tidepool Haven visited so Captain's Mate badge unlocks naturally
+    const havenTown = W.towns.find((t) => t.n === 'Tidepool Haven');
+    if (havenTown) havenTown.vis = 1;
+    triggerRealmFlash('#b8f2ff', 0.42);
+    launchPuddleIIAt(
+      atollWater.x,
+      atollWater.y,
+      '🧭 Fair winds brought the Puddle II to Tidepool Atoll! Steer onto the shore or press B to dock.'
+    );
+    snapCamera();
+    evaluateStoryProgress();
+    checkAchFnRef.current();
+  };
 
   // Detect nearby Surface Entrance / Mochi's House Door / Realm Return Arch
   const getNearbyPortal = () => {
@@ -4066,6 +4292,7 @@ export default function App() {
     W.player.sky = false;
     W.player.dive = false;
     W.player.swim = false;
+    W.player.sailing = false;
     W.player.wasSwimming = false;
     W.player.glowdeep = false;
     W.player.moonroad = false;
@@ -4116,6 +4343,7 @@ export default function App() {
     W.player.glowdeep = false;
     W.player.moonroad = false;
     W.player.swim = false;
+    W.player.sailing = false;
     W.player.wasSwimming = false;
     W.player.x = doorX;
     W.player.y = doorY;
@@ -5337,6 +5565,7 @@ export default function App() {
     W.player.sky = false;
     W.player.dive = false;
     W.player.swim = false;
+    W.player.sailing = false;
     W.player.wasSwimming = false;
     W.player.house = false;
     W.player.houseFloorY = 0;
@@ -8778,6 +9007,7 @@ export default function App() {
     touchDescendHeldRef.current = held;
   }, []);
   const handleStableDive = useCallback(() => diveFnRef.current(), []);
+  const handleStableSail = useCallback(() => sailFnRef.current(), []);
   const handleStableFlightAction = useCallback(
     (action: 'ground_fly' | 'land' | 'to_sky' | 'to_ground') => flightActionFnRef.current(action),
     []
@@ -9776,7 +10006,8 @@ export default function App() {
       const inWaterTile = Boolean(
         !activeRealmTr && ((isSurface && curB < 2 && !onFrozenIce && !onLilyPad) || inGlowCanal)
       );
-      const isSwimming = inWaterTile && !W.player.isFlying && W.player.z <= 4;
+      const isSailing = Boolean(W.player.sailing && isSurface && !activeRealmTr);
+      const isSwimming = inWaterTile && !isSailing && !W.player.isFlying && W.player.z <= 4;
 
       // Physical Sky Flight & Deep Ocean Dive Transition Simulation (curved arcs, zero ground clipping, chunk-safe)
       if (!isControlLocked && activeRealmTr) {
@@ -10189,7 +10420,20 @@ export default function App() {
           audio.pop();
         } else if (
           !inWaterTile &&
+          isSailing &&
+          len > 0.25 &&
+          W.player.z <= 4
+        ) {
+          // Smooth auto-dock when steering Puddle II onto a beach or dock!
+          W.player.sailing = false;
+          W.player.vz = Math.max(W.player.vz, 78);
+          spawnMagicRing(W.magicRings, { x: W.player.x, y: W.player.y + 6, m: 0.5, r: 42, c: '#ffe8b8' });
+          spawnWorldPopup(W.player.x, W.player.y - 24, '⚓ Ashore!', '#f5deb3');
+          audio.pop();
+        } else if (
+          !inWaterTile &&
           W.player.wasSwimming &&
+          !isSailing &&
           !W.player.sky &&
           !W.player.dive &&
           !W.player.isFlying &&
@@ -10242,8 +10486,17 @@ export default function App() {
         W.player.isDivingPose = false;
       }
 
-      let baseSpeed = 160 * (liveUpgrades.boots ? 1.14 : 1);
-      if (isSwimming) {
+      let baseSpeed = 160 * (liveUpgrades.boots ? 1.15 : 1);
+      if (isSailing) {
+        const jibMult = liveUpgrades.boat_jib ? (isRunning ? 1.22 : 1.15) : 1;
+        const hydroMult = liveUpgrades.boat_hull ? 1.15 : 1;
+        baseSpeed =
+          (isRunning ? 278 : 228) *
+          (liveUpgrades.boat_sail ? 1.25 : 1) *
+          jibMult *
+          hydroMult *
+          (liveUpgrades.boots ? 1.15 : 1);
+      } else if (isSwimming) {
         const swimPace = inGlowCanal ? (isRunning ? 190 : 170) : isRunning ? 156 : 138;
         baseSpeed = (curB === 0 && !inGlowCanal ? swimPace - 8 : swimPace) * (liveUpgrades.boots ? 1.12 : 1);
       } else if (onLilyPad) {
@@ -10486,6 +10739,10 @@ export default function App() {
             ? len > 0
               ? 13.2
               : 6.2
+            : isSailing
+            ? (len > 0 ? 5.2 : 3.0) *
+              (liveUpgrades.boat_keel ? 1.4 : 1) *
+              (liveUpgrades.boat_hull ? 1.2 : 1)
             : isSwimming
             ? len > 0
               ? 11.2
@@ -10922,7 +11179,34 @@ export default function App() {
               ? 'stone'
               : 'grass';
           audio.playFootstep(stepSurface, isRunning);
-          if (isSwimming) {
+          if (isSailing) {
+            spawnMagicRing(W.magicRings, {
+              x: W.player.x,
+              y: W.player.y + 8,
+              m: isRunning ? 0.64 : 0.56,
+              r: isRunning ? 56 : 42,
+              c: 'rgba(235, 252, 255, 0.85)',
+            });
+            if (W.particles.length < 180) {
+              for (let sIdx = 0; sIdx < 2; sIdx++) {
+                const lat = sIdx === 0 ? 1 : -1;
+                spawnPooledParticle(W.particles, {
+                  x: W.player.x + ix * 12 + lat * iy * 14,
+                  y: W.player.y + iy * 12 - lat * ix * 14,
+                  vx: -ix * 36 + lat * iy * 24,
+                  vy: -iy * 36 - lat * ix * 24,
+                  z: 3,
+                  vz: isRunning ? 42 : 26,
+                  az: -110,
+                  size: isRunning ? 1.1 : 0.9,
+                  shape: 'orb',
+                  l: 0.45,
+                  maxL: 0.45,
+                  c: '#ffffff',
+                });
+              }
+            }
+          } else if (isSwimming) {
             spawnMagicRing(W.magicRings, {
               x: W.player.x,
               y: W.player.y + 6,
@@ -11188,6 +11472,14 @@ export default function App() {
       }
 
       const houseRoomTag = W.player.house ? `:${getHouseRoomAt(W.player.x, W.player.y, W.player.houseFloorY || 0)}:${Math.round(W.player.houseFloorY || 0)}` : '';
+      const canSailTile =
+        isSurface &&
+        !W.player.sky &&
+        !W.player.dive &&
+        !W.player.glowdeep &&
+        !W.player.moonroad &&
+        !W.player.house &&
+        (inWaterTile || isNearSurfaceWater(W.player.x, W.player.y, 2));
       const layerKey = `${
         W.player.house
           ? 'house'
@@ -11200,7 +11492,7 @@ export default function App() {
           : W.player.moonroad
           ? 'moon'
           : 'surf'
-      }:${W.player.isFlying || W.player.isGliding ? 'F' : W.player.swim ? 'S' : 'L'}${houseRoomTag}`;
+      }:${W.player.sailing ? 'B' : W.player.isFlying || W.player.isGliding ? 'F' : W.player.swim ? 'S' : 'L'}${canSailTile ? 'c' : ''}${houseRoomTag}`;
       const pxQuant = Math.round(W.player.x / 48);
       const pyQuant = Math.round(W.player.y / 48);
       const mapOrTeleportOpen = activeModalRef.current === 'map' || activeModalRef.current === 'teleport';
@@ -11223,6 +11515,8 @@ export default function App() {
           sky: W.player.sky,
           dive: W.player.dive,
           swim: W.player.swim,
+          sailing: Boolean(W.player.sailing),
+          canSail: canSailTile,
           flying: Boolean(W.player.isFlying || W.player.isGliding),
           glowdeep: W.player.glowdeep,
           moonroad: W.player.moonroad,
@@ -12058,6 +12352,14 @@ export default function App() {
                 lowQuality: effLowQ,
                 gfxQuality: liveSettings.gfxQuality ?? 0,
                 bloomEnabled: (liveSettings.bloom ?? 1) !== 0,
+                hasBoatSail: Boolean(liveUpgrades.boat_sail),
+                boatUpgrades: {
+                  sail: Boolean(liveUpgrades.boat_sail),
+                  rudder: Boolean(liveUpgrades.boat_rudder),
+                  keel: Boolean(liveUpgrades.boat_keel),
+                  jib: Boolean(liveUpgrades.boat_jib),
+                  hull: Boolean(liveUpgrades.boat_hull),
+                },
                 wayfinderTarget: nextWayfinderTarget,
                 spellCastTime: lastSpellCastRef.current.time,
                 spellCastColor: lastSpellCastRef.current.color,
@@ -14775,7 +15077,11 @@ export default function App() {
         spawnWorldPopup(W.player.x, W.player.y - 18, `${shopDef.icon} ${shopDef.name}!`, '#ffe89e');
       } else {
         setUpgrades((prev) => ({ ...prev, [itemId]: 1 }));
-        showToast(`Unlocked ${shopDef?.name || 'upgrade'}! ✨`);
+        if (shopDef?.category === 'boat') {
+          showToast(`Fitted ${shopDef.icon} ${shopDef.name} to Puddle II! ⛵`);
+        } else {
+          showToast(`Unlocked ${shopDef?.name || 'upgrade'}! ✨`);
+        }
       }
     },
     [audio, showToast, spawnWorldPopup]
@@ -15251,11 +15557,14 @@ export default function App() {
           mana={mana}
           isDiving={playerPos.dive}
           isSwimming={playerPos.swim}
+          isSailing={Boolean(playerPos.sailing)}
           isFlying={Boolean(playerPos.flying)}
           isSky={playerPos.sky}
           isGlowdeep={playerPos.glowdeep}
           isMoonRoad={playerPos.moonroad}
           canDive={(playerPos.dive || playerPos.swim) && !playerPos.sky && !playerPos.glowdeep && !playerPos.moonroad && !playerPos.house}
+          canSail={Boolean(playerPos.canSail || playerPos.sailing)}
+          onSail={handleStableSail}
           canFish={activeModal !== 'fishing' && canFish()}
           isFishing={activeModal === 'fishing'}
           nearNpc={Boolean(activeNpc)}
@@ -15337,8 +15646,11 @@ export default function App() {
           nearbyTownAction={nearbyTownAction}
           onTownInteract={handleStableTownInteract}
           canDive={(playerPos.dive || playerPos.swim) && !playerPos.sky && !playerPos.glowdeep && !playerPos.moonroad && !playerPos.house}
+          canSail={Boolean(playerPos.canSail || playerPos.sailing)}
+          onSail={handleStableSail}
           isDiving={playerPos.dive}
           isSwimming={playerPos.swim}
+          isSailing={Boolean(playerPos.sailing)}
           isFlying={Boolean(playerPos.flying)}
           isSky={playerPos.sky}
           canFish={canFish()}
@@ -16287,6 +16599,8 @@ export default function App() {
             setActiveModal('none');
             completeDawnDuetFinale();
           }}
+          onBoardPuddleII={handleBoardPuddleII}
+          onFastSailAtoll={handleFastSailAtoll}
           onClose={() => {
             setActiveModal('none');
             evaluateStoryProgress();

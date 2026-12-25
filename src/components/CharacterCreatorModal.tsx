@@ -28,6 +28,7 @@ import {
   resolveHairColor,
   resolveHairFitGender,
   resolveHairTexture,
+  isAfroHairId,
   resolveHairOmbrePos,
   AURA_OPTIONS,
   COMPANIONS_LIST,
@@ -139,7 +140,7 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
 
   const [activeTab, setActiveTab] = useState<CreatorTab>('identity');
   const [nameInput, setNameInput] = useState<string>(look.name || 'Mochi');
-  const [hairFilter, setHairFilter] = useState<'all' | PieceStyle>('all');
+  const [hairFilter, setHairFilter] = useState<'all' | PieceStyle | 'afro'>('all');
   const [outfitFilter, setOutfitFilter] = useState<'all' | OutfitCategory>('all');
   const [studioEmote, setStudioEmote] = useState<StudioEmote>('wave');
   const [lightingMood, setLightingMood] = useState<StudioLightingMood>(
@@ -273,7 +274,9 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
   const wingDef = getWingStyleDef(look.wingStyle);
   const activeColorPalette = isHumanSpecies(look.sp) ? HUMAN_SKIN_PALETTE : COLOR_PALETTE;
 
-  const filteredHairs = HAIR_OPTIONS.filter((h) => hairFilter === 'all' || h.style === hairFilter);
+  const filteredHairs = HAIR_OPTIONS.filter((h) =>
+    hairFilter === 'all' ? true : hairFilter === 'afro' ? isAfroHairId(h.id) : h.style === hairFilter
+  );
   const filteredOutfits = OUTFIT_PRESETS.filter((o) => outfitFilter === 'all' || o.category === outfitFilter);
   const fallbackHairForm =
     look.wingGender === 'male' || look.wingGender === 'female'
@@ -764,14 +767,15 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
                 <section>
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                     <h2 className="text-sm font-semibold">Hairstyle</h2>
-                    <div className="flex items-center gap-1 p-0.5 rounded-lg border border-[var(--bd)]/55" style={{ background: 'var(--season-well-bg)' }}>
+                    <div className="flex flex-wrap items-center gap-1 p-0.5 rounded-lg border border-[var(--bd)]/55" style={{ background: 'var(--season-well-bg)' }}>
                       {(
                         [
                           ['all', 'All'],
+                          ['afro', 'Afro / Coily'],
                           ['unisex', 'Unisex'],
                           ['male', 'Male'],
                           ['female', 'Female'],
-                        ] as ['all' | PieceStyle, string][]
+                        ] as ['all' | PieceStyle | 'afro', string][]
                       ).map(([fId, fLabel]) => (
                         <button
                           key={fId}

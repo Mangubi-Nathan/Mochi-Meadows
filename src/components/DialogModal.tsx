@@ -27,6 +27,8 @@ interface DialogModalProps {
   weather?: WeatherConfig;
   canSingDawnDuet?: boolean;
   onSingDawnDuet?: () => void;
+  onBoardPuddleII?: () => void;
+  onFastSailAtoll?: () => void;
 }
 
 export const DialogModal: React.FC<DialogModalProps> = ({
@@ -48,6 +50,8 @@ export const DialogModal: React.FC<DialogModalProps> = ({
   weather,
   canSingDawnDuet = false,
   onSingDawnDuet,
+  onBoardPuddleII,
+  onFastSailAtoll,
 }) => {
   const device = useDeviceProfile();
   const isCompact = device.isPhone || device.isLandscapePhone || device.isShortHeight;
@@ -502,6 +506,24 @@ export const DialogModal: React.FC<DialogModalProps> = ({
                 className="text-xs sm:text-sm font-display font-bold px-3.5 py-1.5 rounded-lg border border-[#fff3a8] bg-linear-to-r from-[#e6c36e] via-[#d99d3b] to-[#b58932] text-[#14110a] shadow-md hover:brightness-105 active:scale-95 cursor-pointer"
               >
                 Sing the Dawn Duet
+              </button>
+            )}
+
+            {/* Captain Barnacle Maritime Voyage Actions */}
+            {npc.n === 'Captain Barnacle' && onBoardPuddleII && (
+              <button
+                onClick={onBoardPuddleII}
+                className="text-xs sm:text-sm font-bold px-3 py-1.5 rounded-lg border border-[#7ec8ff] bg-linear-to-b from-[#2f6fa3] to-[#1a4369] text-white shadow-sm hover:brightness-110 active:scale-95 cursor-pointer"
+              >
+                ⛵ Board Puddle II
+              </button>
+            )}
+            {npc.n === 'Captain Barnacle' && onFastSailAtoll && (
+              <button
+                onClick={onFastSailAtoll}
+                className="text-xs sm:text-sm font-bold px-3 py-1.5 rounded-lg border border-[#f0cf7b] bg-linear-to-b from-[#1e788f] to-[#0e4a5c] text-white shadow-sm hover:brightness-110 active:scale-95 cursor-pointer"
+              >
+                🧭 Sail to Tidepool Atoll
               </button>
             )}
 

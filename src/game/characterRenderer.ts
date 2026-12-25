@@ -421,12 +421,52 @@ export function drawMochi(
         circle(k * 0.5, 0.4, 2.3, look.hairAccCol || ac);
         ctx.restore();
       }
-    } else if (hairId === 'fluffy_afro') {
-      for (let i = 0; i < 8; i++) {
-        const ang = Math.PI + (i / 7) * Math.PI;
-        const cx = Math.cos(ang) * 14.5 * hXScale;
-        const cy = -12.5 + hFy + Math.sin(ang) * 11.5;
-        ellipse(cx, cy, 6.2 * hXScale, 5.8, i % 2 === 0 ? hairCol : hairShade, 0, ou, 0.9);
+    } else if (
+      hairId === 'fluffy_afro' ||
+      hairId === 'signature_afro' ||
+      hairId === 'twist_out' ||
+      hairId === 'cornrow_fro'
+    ) {
+      const puffR = hairId === 'signature_afro' ? 7.4 : hairId === 'twist_out' ? 6.8 : 6.2;
+      const spreadX = hairId === 'signature_afro' ? 16.5 : 14.5;
+      const spreadY = hairId === 'signature_afro' ? 13.5 : 11.5;
+      for (let i = 0; i < 10; i++) {
+        const ang = Math.PI + (i / 9) * Math.PI;
+        const cx = Math.cos(ang) * spreadX * hXScale;
+        const cy = -12.5 + hFy + Math.sin(ang) * spreadY;
+        ellipse(cx, cy, puffR * hXScale, puffR * 0.92, i % 2 === 0 ? hairCol : hairShade, 0, ou, 0.9);
+      }
+    } else if (hairId === 'heart_afro') {
+      for (const k of [-1, 1]) {
+        ellipse(k * 7.8 * hXScale, -18.5 + hFy, 9.5 * hXScale, 8.8, hairCol, k * 0.14, ou, 0.9);
+        ellipse(k * 13.0 * hXScale, -13.5 + hFy, 6.2 * hXScale, 5.8, hairShade, 0, ou, 0.85);
+      }
+      ellipse(0, -13.5 + hFy, 11.2 * hXScale, 8.4, hairCol, 0);
+    } else if (hairId === 'afro_puffs') {
+      for (const k of [-1, 1]) {
+        ellipse(k * 13.2 * hXScale, -19.5 + hFy, 7.6 * hXScale, 7.2, hairCol, 0, ou, 0.9);
+        ellipse(k * 13.2 * hXScale, -22.0 + hFy, 5.0 * hXScale, 4.6, hairShade, 0);
+      }
+    } else if (hairId === 'afro_puff_high') {
+      ellipse(0, -24.5 + hFy, 9.8 * hXScale, 8.2, hairCol, 0, ou, 0.9);
+    } else if (hairId === 'triple_puffs') {
+      for (const [px, py, rx, ry] of [
+        [0, -24.5, 6.6, 5.8],
+        [-7.6, -21.0, 5.2, 4.8],
+        [7.6, -21.0, 5.2, 4.8],
+      ]) {
+        ellipse(px * hXScale, py + hFy, rx * hXScale, ry, hairCol, 0, ou, 0.9);
+      }
+    } else if (hairId === 'tapered_fro') {
+      ellipse(0, -19.0 + hFy, 11.8 * hXScale, 7.6, hairCol, 0, ou, 0.9);
+      ellipse(-3.2 * hXScale, -21.8 + hFy, 5.2 * hXScale, 3.2, hairShade, -0.1);
+    } else if (hairId === 'pineapple_fro') {
+      ellipse(0, -24.0 + hFy, 10.6 * hXScale, 7.8, hairCol, 0, ou, 0.9);
+      ellipse(-4.6 * hXScale, -22.2 + hFy, 5.0 * hXScale, 4.2, hairShade, -0.2);
+      ellipse(4.6 * hXScale, -22.2 + hFy, 5.0 * hXScale, 4.2, hairShade, 0.2);
+    } else if (hairId === 'locs_full' || hairId === 'box_braids') {
+      for (let i = -3; i <= 3; i++) {
+        ellipse(i * 3.8 * hXScale, -1 + hFy, 2.3 * hXScale, 12.2, i % 2 === 0 ? hairCol : hairShade, i * -0.05, ou, 0.8);
       }
     }
   }
@@ -1825,26 +1865,73 @@ export function drawMochi(
       ctx.stroke();
       ellipse(11.6, -12 + hy, 2.1, 3.8, hairTipCol, -0.22, ou, 0.85);
       ellipse(-2, -20.5 + hy, 3.2, 1.0, hairHi, -0.15);
-    } else if (hairId === 'fluffy_afro') {
+    } else if (
+      hairId === 'fluffy_afro' ||
+      hairId === 'signature_afro' ||
+      hairId === 'twist_out' ||
+      hairId === 'cornrow_fro'
+    ) {
+      const big = hairId === 'signature_afro' ? 1.18 : hairId === 'twist_out' ? 1.10 : 1.0;
       const topCurls: [number, number, number, number][] = isDomeHat
         ? [
-            [-11.2, -15.5, 4.0, 4.0],
-            [-7.2, -19.5, 3.8, 3.5],
-            [7.2, -19.5, 3.8, 3.5],
-            [11.2, -15.5, 4.0, 4.0],
+            [-11.2, -15.5, 4.2, 4.2],
+            [-7.2, -19.5, 4.0, 3.6],
+            [7.2, -19.5, 4.0, 3.6],
+            [11.2, -15.5, 4.2, 4.2],
           ]
         : [
-            [-11.0, -15.8, 4.2, 4.2],
-            [-6.4, -20.8, 4.6, 4.2],
-            [0, -22.2, 5.0, 4.4],
-            [6.4, -20.8, 4.6, 4.2],
-            [11.0, -15.8, 4.2, 4.2],
+            [-11.8 * big, -15.8, 4.8 * big, 4.8 * big],
+            [-6.8 * big, -21.2, 5.2 * big, 4.8 * big],
+            [0, -23.0, 5.6 * big, 5.0 * big],
+            [6.8 * big, -21.2, 5.2 * big, 4.8 * big],
+            [11.8 * big, -15.8, 4.8 * big, 4.8 * big],
           ];
       for (let i = 0; i < topCurls.length; i++) {
         const [cx, cy, rx, ry] = topCurls[i];
         ellipse(cx, cy + hy, rx, ry, i % 2 === 0 ? hairCol : hairShade, 0, ou, 0.9);
       }
-      if (!isDomeHat) ellipse(-2.5, -22.8 + hy, 3.4, 1.2, hairHi, -0.18);
+      if (!isDomeHat) ellipse(-2.5, -23.4 + hy, 3.8 * big, 1.4, hairHi, -0.18);
+    } else if (hairId === 'hi_top_fade') {
+      ellipse(0, -21.8 + hy, 10.6, 5.4, hairCol, 0, ou, 0.9);
+      ellipse(-2.6, -24.8 + hy, 4.6, 1.2, hairHi, -0.05);
+    } else if (hairId === 'bantu_knots') {
+      for (const [bx, by] of [[-7.2, -19.2], [0, -21.4], [7.2, -19.2]]) {
+        ellipse(bx, by + hy, 3.4, 3.4, hairCol, 0, ou, 0.85);
+      }
+    } else if (hairId === 'afro_puffs') {
+      for (const k of [-1, 1]) {
+        ellipse(k * 12.2, -20.5 + hy, 6.4, 6.2, hairCol, 0, ou, 0.9);
+        ellipse(k * 10.8, -22.2 + hy, 2.2, 1.2, hairHi, k * 0.3);
+      }
+    } else if (hairId === 'heart_afro') {
+      for (const k of [-1, 1]) {
+        ellipse(k * 7.2, -20.8 + hy, 8.6, 7.8, hairCol, k * 0.16, ou, 0.9);
+        ellipse(k * 6.4, -22.8 + hy, 2.8, 1.3, hairHi, k * 0.25);
+      }
+      ellipse(-12.2, -14.8 + hy, 4.6, 4.4, hairShade, 0, ou, 0.85);
+      ellipse(12.2, -14.8 + hy, 4.6, 4.4, hairShade, 0, ou, 0.85);
+    } else if (hairId === 'tapered_fro') {
+      ellipse(0, -21.0 + hy, 10.6, 5.6, hairCol, 0, ou, 0.9);
+      ellipse(-4.6, -21.6 + hy, 4.4, 3.6, hairShade, -0.18);
+      ellipse(4.6, -21.6 + hy, 4.4, 3.6, hairShade, 0.18);
+      ellipse(-2.0, -24.0 + hy, 3.8, 1.3, hairHi, -0.1);
+    } else if (hairId === 'triple_puffs') {
+      for (const [px, py, rx, ry] of [
+        [0, -24.0, 5.6, 5.0],
+        [-6.4, -20.8, 4.6, 4.4],
+        [6.4, -20.8, 4.6, 4.4],
+      ]) {
+        ellipse(px, py + hy, rx, ry, hairCol, 0, ou, 0.9);
+      }
+      ellipse(-1.4, -26.2 + hy, 2.4, 1.0, hairHi, -0.12);
+    } else if (hairId === 'pineapple_fro') {
+      ellipse(0, -23.6 + hy, 9.6, 6.4, hairCol, 0, ou, 0.9);
+      ellipse(-4.8, -21.6 + hy, 4.6, 3.8, hairShade, -0.22);
+      ellipse(4.8, -21.6 + hy, 4.6, 3.8, hairShade, 0.22);
+      ellipse(0, -25.8 + hy, 3.2, 1.2, hairHi, -0.1);
+    } else if (hairId === 'afro_puff_high') {
+      ellipse(0, -24.5 + hy, 8.6, 7.2, hairCol, 0, ou, 0.9);
+      ellipse(-2.2, -26.5 + hy, 3.2, 1.2, hairHi, -0.14);
     }
     ctx.restore();
   }
@@ -1891,9 +1978,23 @@ export function drawMochi(
     hairId !== 'none'
       ? isDomeHat
         ? 0.8
-        : hairId === 'pomp' || hairId === 'fluffy_afro' || hairId === 'quiff'
-        ? 2.2
-        : 1.2
+        : hairId === 'signature_afro' ||
+          hairId === 'heart_afro' ||
+          hairId === 'hi_top_fade' ||
+          hairId === 'afro_puff_high' ||
+          hairId === 'pineapple_fro'
+        ? 4.0
+        : hairId === 'pomp' ||
+          hairId === 'fluffy_afro' ||
+          hairId === 'afro_puffs' ||
+          hairId === 'triple_puffs' ||
+          hairId === 'tapered_fro' ||
+          hairId === 'twist_out' ||
+          hairId === 'cornrow_fro' ||
+          hairId === 'bantu_knots' ||
+          hairId === 'quiff'
+        ? 2.8
+        : 1.4
       : 0;
   const hatY = (isSlime ? -17 : -22 + headYOff) - hairHatLift;
   ctx.save();

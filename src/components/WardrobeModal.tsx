@@ -46,6 +46,7 @@ import {
   resolveHairColor,
   resolveHairFitGender,
   resolveHairTexture,
+  isAfroHairId,
   resolveHairOmbrePos,
   MAKEUP_PALETTE,
   EYESHADOW_OPTIONS,
@@ -216,7 +217,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
   const [previewMerfolkScale, setPreviewMerfolkScale] = useState<number | undefined>(undefined);
   const [previewMerfolkParts, setPreviewMerfolkParts] = useState<MerfolkPartReveals | undefined>(undefined);
   const [merfolkPose, setMerfolkPose] = useState<MerfolkPreviewPose>('float');
-  const [hairFilter, setHairFilter] = useState<'all' | PieceStyle>('all');
+  const [hairFilter, setHairFilter] = useState<'all' | PieceStyle | 'afro'>('all');
   const [outfitFilter, setOutfitFilter] = useState<'all' | OutfitCategory | 'floor'>('all');
   const [studioEmote, setStudioEmote] = useState<StudioEmote>('idle');
   const [lightingMood, setLightingMood] = useState<StudioLightingMood>(
@@ -1252,10 +1253,11 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
               {activeTab === 'hair' && (
                 <div className="space-y-2.5">
                   <div className="storybook-card rounded-2xl p-2.5 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1 storybook-well p-1 rounded-xl">
+                    <div className="flex flex-wrap items-center gap-1 storybook-well p-1 rounded-xl">
                       {(
                         [
                           ['all', 'All Cuts'],
+                          ['afro', '☁️ Afro / Coily'],
                           ['male', '👔 Male'],
                           ['female', '👗 Female'],
                           ['unisex', '✨ Classic'],
@@ -1279,7 +1281,13 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                       <button
                         onClick={() => {
                           const pool = HAIR_OPTIONS.filter(
-                            (h) => h.id !== 'none' && (hairFilter === 'all' || h.style === hairFilter)
+                            (h) =>
+                              h.id !== 'none' &&
+                              (hairFilter === 'all'
+                                ? true
+                                : hairFilter === 'afro'
+                                ? isAfroHairId(h.id)
+                                : h.style === hairFilter)
                           );
                           const pick = pool[Math.floor(Math.random() * pool.length)] || HAIR_OPTIONS[1];
                           const dye = HAIR_COLOR_PALETTE[Math.floor(Math.random() * HAIR_COLOR_PALETTE.length)];
@@ -1310,8 +1318,14 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                       </span>
                     </div>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                      {HAIR_OPTIONS.filter(
-                        (h) => hairFilter === 'all' || h.id === 'none' || h.style === hairFilter
+                      {HAIR_OPTIONS.filter((h) =>
+                        hairFilter === 'all'
+                          ? true
+                          : h.id === 'none'
+                          ? true
+                          : hairFilter === 'afro'
+                          ? isAfroHairId(h.id)
+                          : h.style === hairFilter
                       ).map((h) => {
                         const isSelected = (look.hair || 'none') === h.id;
                         return (

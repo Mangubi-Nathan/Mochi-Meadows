@@ -88,6 +88,8 @@ export interface HairRig3D {
   bangAmp: number;
   hasDomeHat: boolean;
   hasCapHat: boolean;
+  /** Enables plush elastic squash-and-stretch jiggle for volumetric afros & puffs */
+  bouncyAfro: boolean;
   /** Active hair texture driving both material maps and spring physics stiffness */
   activeTexture: HairTextureKind;
   /** Pure-scalar cascaded spring chain state */
@@ -195,6 +197,7 @@ export function createHairRig3D(): HairRig3D {
     bangAmp: 1.0,
     hasDomeHat: false,
     hasCapHat: false,
+    bouncyAfro: false,
     activeTexture: 'silky',
     spring: {
       pitch: 0,
@@ -282,10 +285,13 @@ export function resetHairRigBones(hr: HairRig3D): void {
   hr.tailRLower.rotation.set(0, 0, 0);
   hr.bunL.position.set(0, 0, 0);
   hr.bunL.rotation.set(0, 0, 0);
+  hr.bunL.scale.set(1, 1, 1);
   hr.bunR.position.set(0, 0, 0);
   hr.bunR.rotation.set(0, 0, 0);
+  hr.bunR.scale.set(1, 1, 1);
   hr.crest.position.set(0, 0, 0);
   hr.crest.rotation.set(0, 0, 0);
+  hr.crest.scale.set(1, 1, 1);
   hr.bunLBaseY = 0;
   hr.bunRBaseY = 0;
   hr.crestBaseY = 0;
@@ -296,6 +302,7 @@ export function resetHairRigBones(hr: HairRig3D): void {
   hr.bangAmp = 1.0;
   hr.hasDomeHat = false;
   hr.hasCapHat = false;
+  hr.bouncyAfro = false;
 }
 
 export interface HairTextureMaterialProfile {
@@ -305,6 +312,7 @@ export interface HairTextureMaterialProfile {
   sheen: number;
   sheenRoughness: number;
   bumpScale: number;
+  normalScale: number;
   alphaTest: number;
   // Physics stiffness/damping tuning per texture
   pitchK: number;
@@ -316,12 +324,13 @@ export interface HairTextureMaterialProfile {
 
 export const HAIR_TEXTURE_PROFILES: Record<HairTextureKind, HairTextureMaterialProfile> = {
   silky: {
-    roughness: 0.30,
-    clearcoat: 0.32,
-    clearcoatRoughness: 0.20,
-    sheen: 0.48,
-    sheenRoughness: 0.34,
-    bumpScale: 0.0046,
+    roughness: 0.36,
+    clearcoat: 0.14,
+    clearcoatRoughness: 0.24,
+    sheen: 0.06,
+    sheenRoughness: 0.56,
+    bumpScale: 0.0068,
+    normalScale: 0.78,
     alphaTest: 0.30,
     pitchK: 118,
     pitchC: 11.4,
@@ -330,12 +339,13 @@ export const HAIR_TEXTURE_PROFILES: Record<HairTextureKind, HairTextureMaterialP
     flutterAmp: 1.0,
   },
   wavy: {
-    roughness: 0.36,
-    clearcoat: 0.24,
+    roughness: 0.40,
+    clearcoat: 0.12,
     clearcoatRoughness: 0.26,
-    sheen: 0.44,
-    sheenRoughness: 0.40,
-    bumpScale: 0.0066,
+    sheen: 0.06,
+    sheenRoughness: 0.58,
+    bumpScale: 0.0086,
+    normalScale: 1.12,
     alphaTest: 0.28,
     pitchK: 132,
     pitchC: 12.6,
@@ -344,12 +354,13 @@ export const HAIR_TEXTURE_PROFILES: Record<HairTextureKind, HairTextureMaterialP
     flutterAmp: 1.15,
   },
   curly: {
-    roughness: 0.44,
-    clearcoat: 0.16,
-    clearcoatRoughness: 0.34,
-    sheen: 0.40,
-    sheenRoughness: 0.48,
-    bumpScale: 0.0085,
+    roughness: 0.46,
+    clearcoat: 0.08,
+    clearcoatRoughness: 0.32,
+    sheen: 0.07,
+    sheenRoughness: 0.62,
+    bumpScale: 0.0102,
+    normalScale: 1.24,
     alphaTest: 0.30,
     pitchK: 168,
     pitchC: 14.8,
@@ -359,11 +370,12 @@ export const HAIR_TEXTURE_PROFILES: Record<HairTextureKind, HairTextureMaterialP
   },
   coily: {
     roughness: 0.68,
-    clearcoat: 0.04,
-    clearcoatRoughness: 0.60,
-    sheen: 0.56,
-    sheenRoughness: 0.66,
-    bumpScale: 0.0110,
+    clearcoat: 0.02,
+    clearcoatRoughness: 0.62,
+    sheen: 0.12,
+    sheenRoughness: 0.72,
+    bumpScale: 0.0132,
+    normalScale: 1.32,
     alphaTest: 0.32,
     pitchK: 210,
     pitchC: 18.0,
@@ -372,12 +384,13 @@ export const HAIR_TEXTURE_PROFILES: Record<HairTextureKind, HairTextureMaterialP
     flutterAmp: 0.55,
   },
   feathered: {
-    roughness: 0.34,
-    clearcoat: 0.26,
-    clearcoatRoughness: 0.24,
-    sheen: 0.52,
-    sheenRoughness: 0.36,
-    bumpScale: 0.0054,
+    roughness: 0.40,
+    clearcoat: 0.11,
+    clearcoatRoughness: 0.26,
+    sheen: 0.07,
+    sheenRoughness: 0.56,
+    bumpScale: 0.0074,
+    normalScale: 0.96,
     alphaTest: 0.26,
     pitchK: 104,
     pitchC: 10.2,
@@ -386,12 +399,13 @@ export const HAIR_TEXTURE_PROFILES: Record<HairTextureKind, HairTextureMaterialP
     flutterAmp: 1.38,
   },
   braided: {
-    roughness: 0.40,
-    clearcoat: 0.18,
+    roughness: 0.44,
+    clearcoat: 0.09,
     clearcoatRoughness: 0.30,
-    sheen: 0.36,
-    sheenRoughness: 0.44,
-    bumpScale: 0.0102,
+    sheen: 0.06,
+    sheenRoughness: 0.60,
+    bumpScale: 0.0124,
+    normalScale: 1.28,
     alphaTest: 0.34,
     pitchK: 152,
     pitchC: 13.8,
@@ -408,9 +422,10 @@ export interface HairMaterialTriad {
   hairCardMat: THREE.MeshPhysicalMaterial;
   hairCardShadeMat: THREE.MeshPhysicalMaterial;
   hairCardTipMat: THREE.MeshPhysicalMaterial;
+  hairGroomMat?: THREE.MeshPhysicalMaterial;
 }
 
-/** Switches all 6 hair materials to the chosen procedural texture maps & PBR finish. */
+/** Switches all hair materials (including vertex-AO sculpted groom material) to the chosen texture maps & PBR finish. */
 export function applyHairTexturePreset(mats: HairMaterialTriad, kind: HairTextureKind): void {
   const pack = getHairSurfaceMaps(kind);
   const p = HAIR_TEXTURE_PROFILES[kind];
@@ -418,6 +433,8 @@ export function applyHairTexturePreset(mats: HairMaterialTriad, kind: HairTextur
   const applyOpaque = (m: THREE.MeshPhysicalMaterial, roughBias: number, coatMul: number) => {
     m.map = pack.map;
     m.bumpMap = pack.bumpMap;
+    m.normalMap = pack.normalMap;
+    m.normalScale.set(p.normalScale, p.normalScale);
     m.roughnessMap = pack.roughnessMap;
     m.roughness = Math.min(0.95, p.roughness + roughBias);
     m.clearcoat = p.clearcoat * coatMul;
@@ -430,10 +447,16 @@ export function applyHairTexturePreset(mats: HairMaterialTriad, kind: HairTextur
   applyOpaque(mats.hairMat, 0.0, 1.0);
   applyOpaque(mats.hairShadeMat, 0.05, 0.72);
   applyOpaque(mats.hairTipMat, -0.04, 1.15);
+  if (mats.hairGroomMat) {
+    applyOpaque(mats.hairGroomMat, -0.02, 1.08);
+  }
 
   const applyCard = (m: THREE.MeshPhysicalMaterial, roughBias: number, coatMul: number, alphaBias: number) => {
     m.map = pack.cardMap;
     m.bumpMap = pack.bumpMap;
+    m.normalMap = pack.normalMap;
+    const cardNS = p.normalScale * 0.96;
+    m.normalScale.set(cardNS, cardNS);
     m.roughnessMap = pack.roughnessMap;
     m.alphaTest = Math.max(0.18, p.alphaTest + alphaBias);
     m.roughness = Math.min(0.95, p.roughness + roughBias);
@@ -679,23 +702,42 @@ export function updateHairRigPhysics(hr: HairRig3D, p: HairPhysicsStepParams): v
     hr.bangR.rotation.z = hs.roll * 0.12 * bnAmp;
   }
 
-  // Soft elastic bun & crest bounce
+  // Soft elastic bun & crest bounce (+ plush squash-and-stretch jiggle for volumetric afros & puffs!)
+  const isAfro = hr.bouncyAfro;
+  const idleBreath = Math.sin(p.time * 2.6 + p.bobOffset) * (isAfro ? 0.014 : 0.0);
   if (hr.bunL.children.length > 0 || hr.bunR.children.length > 0) {
-    const bunLift = THREE.MathUtils.clamp(hs.bounce * 0.11, -0.022, 0.030);
-    const bunTiltX = THREE.MathUtils.clamp(hs.pitch * 0.20, -0.06, 0.18);
-    const bunTiltZ = THREE.MathUtils.clamp(hs.bounce * 0.18, -0.09, 0.13);
-    hr.bunL.position.y = hr.bunLBaseY + bunLift;
-    hr.bunR.position.y = hr.bunRBaseY + bunLift;
-    hr.bunL.rotation.set(bunTiltX, 0, -bunTiltZ + hs.roll * 0.14);
-    hr.bunR.rotation.set(bunTiltX, 0, bunTiltZ + hs.roll * 0.14);
+    const bunScaleBoost = isAfro ? 1.55 : 1.0;
+    const altBob = isAfro ? Math.sin(p.time * 5.2 + p.bobOffset) * Math.min(0.016, Math.abs(hs.bounce) * 0.45 + (p.isMoving ? 0.010 : 0.002)) : 0;
+    const bunLift = THREE.MathUtils.clamp((hs.bounce * 0.14 + idleBreath) * bunScaleBoost, -0.026, 0.042);
+    const bunTiltX = THREE.MathUtils.clamp(hs.pitch * (isAfro ? 0.28 : 0.20), -0.10, 0.22);
+    const bunTiltZ = THREE.MathUtils.clamp(hs.bounce * (isAfro ? 0.28 : 0.18), -0.14, 0.18);
+    hr.bunL.position.y = hr.bunLBaseY + bunLift + altBob;
+    hr.bunR.position.y = hr.bunRBaseY + bunLift - altBob;
+    hr.bunL.rotation.set(bunTiltX, 0, -bunTiltZ + hs.roll * (isAfro ? 0.24 : 0.14));
+    hr.bunR.rotation.set(bunTiltX, 0, bunTiltZ + hs.roll * (isAfro ? 0.24 : 0.14));
+    if (isAfro) {
+      const sqL = THREE.MathUtils.clamp((hs.bounce * 0.85 + altBob * 3.0) + idleBreath * 0.9, -0.085, 0.10);
+      const sqR = THREE.MathUtils.clamp((hs.bounce * 0.85 - altBob * 3.0) + idleBreath * 0.9, -0.085, 0.10);
+      hr.bunL.scale.set(1 - sqL * 0.55, 1 + sqL * 0.78, 1 - sqL * 0.55);
+      hr.bunR.scale.set(1 - sqR * 0.55, 1 + sqR * 0.78, 1 - sqR * 0.55);
+    } else {
+      hr.bunL.scale.set(1, 1, 1);
+      hr.bunR.scale.set(1, 1, 1);
+    }
   }
   if (hr.crest.children.length > 0 && !hr.hasDomeHat) {
-    const maxLift = hr.hasCapHat ? 0.010 : 0.028;
+    const maxLift = hr.hasCapHat ? 0.012 : isAfro ? 0.036 : 0.028;
     hr.crest.rotation.set(
-      THREE.MathUtils.clamp(-hs.pitch * 0.12 - hs.bounce * 0.08, -0.10, 0.05),
+      THREE.MathUtils.clamp(-hs.pitch * (isAfro ? 0.18 : 0.12) - hs.bounce * (isAfro ? 0.12 : 0.08), -0.14, 0.10),
       0,
-      THREE.MathUtils.clamp(hs.roll * 0.14, -0.08, 0.08)
+      THREE.MathUtils.clamp(hs.roll * (isAfro ? 0.22 : 0.14), -0.12, 0.12)
     );
-    hr.crest.position.y = hr.crestBaseY + THREE.MathUtils.clamp(hs.bounce * 0.09, -0.018, maxLift);
+    hr.crest.position.y = hr.crestBaseY + THREE.MathUtils.clamp(hs.bounce * (isAfro ? 0.14 : 0.09) + idleBreath * 0.6, -0.024, maxLift);
+    if (isAfro) {
+      const sqC = THREE.MathUtils.clamp(hs.bounce * 0.92 + idleBreath * 1.1, -0.065, 0.085);
+      hr.crest.scale.set(1 - sqC * 0.50, 1 + sqC * 0.68, 1 - sqC * 0.50);
+    } else {
+      hr.crest.scale.set(1, 1, 1);
+    }
   }
 }

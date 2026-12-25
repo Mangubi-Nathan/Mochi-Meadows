@@ -108,9 +108,11 @@ interface HudProps {
   mana: number;
   isDiving: boolean;
   isSwimming?: boolean;
+  isSailing?: boolean;
   isFlying?: boolean;
   isSky: boolean;
   canDive: boolean;
+  canSail?: boolean;
   canFish: boolean;
   nearNpc: boolean;
   currentChapter: number;
@@ -118,6 +120,7 @@ interface HudProps {
   minimapRef: React.RefObject<HTMLCanvasElement | null>;
   onCastSpell: (idx: number) => void;
   onDive: () => void;
+  onSail?: () => void;
   canFlightTravel?: boolean;
   flightMenuToggle?: number;
   onFlightAction?: (action: 'ground_fly' | 'land' | 'to_sky' | 'to_ground') => void;
@@ -210,9 +213,11 @@ export const Hud: React.FC<HudProps> = React.memo(({
   mana,
   isDiving,
   isSwimming = false,
+  isSailing = false,
   isFlying = false,
   isSky,
   canDive,
+  canSail = false,
   canFish,
   isFishing = false,
   nearNpc,
@@ -221,6 +226,7 @@ export const Hud: React.FC<HudProps> = React.memo(({
   minimapRef,
   onCastSpell,
   onDive,
+  onSail,
   canFlightTravel = false,
   flightMenuToggle = 0,
   onFlightAction,
@@ -1702,7 +1708,35 @@ export const Hud: React.FC<HudProps> = React.memo(({
               </button>
             )}
 
-            {canDive && !nearbyPortal && !isGlowdeep && !isMoonRoad && (
+            {(canSail || isSailing) && onSail && !nearbyPortal && !isGlowdeep && !isMoonRoad && !isSky && !isDiving && (
+              <button
+                onClick={onSail}
+                className={`pointer-events-auto h-11 px-3.5 rounded-xl border border-white/40 text-white font-bold text-xs flex items-center gap-2 shadow-[0_10px_24px_rgba(0,0,0,0.45)] hover:brightness-105 active:scale-95 transition-all cursor-pointer ${
+                  isSailing
+                    ? 'bg-linear-to-b from-[#b56f32] to-[#7c4318]'
+                    : 'bg-linear-to-b from-[#2f6fa3] to-[#1a4369]'
+                }`}
+                title={
+                  showKeyboardHints
+                    ? isSailing
+                      ? 'Dock Puddle II (Key B)'
+                      : 'Board Puddle II & Sail (Key B)'
+                    : isSailing
+                    ? 'Dock Puddle II'
+                    : 'Board Puddle II & Sail'
+                }
+              >
+                {showKeyboardHints && (
+                  <span className="px-1.5 py-0.5 rounded-md bg-black/25 text-[10px] font-mono-num font-bold">
+                    B
+                  </span>
+                )}
+                <span>{isSailing ? '⚓' : '⛵'}</span>
+                <span className="hidden sm:inline">{isSailing ? 'Dock' : 'Sail'}</span>
+              </button>
+            )}
+
+            {canDive && !nearbyPortal && !isGlowdeep && !isMoonRoad && !isSailing && (
               <button
                 onClick={onDive}
                 className="pointer-events-auto h-11 px-3.5 rounded-xl bg-linear-to-b from-[#3eb8ab] to-[#237d73] border border-white/40 text-white font-bold text-xs flex items-center gap-2 shadow-[0_10px_24px_rgba(0,0,0,0.45)] hover:brightness-105 active:scale-95 transition-all cursor-pointer"

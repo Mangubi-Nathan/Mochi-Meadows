@@ -212,6 +212,7 @@ export interface World3DSyncState {
     vx?: number;
     vy?: number;
     swim?: boolean;
+    sailing?: boolean;
     isSprinting?: boolean;
     isGliding?: boolean;
     isWingFlapping?: boolean;
@@ -273,6 +274,14 @@ export interface World3DSyncState {
     progress: number;
   };
   merfolkUnlocked?: boolean;
+  hasBoatSail?: boolean;
+  boatUpgrades?: {
+    sail?: boolean;
+    rudder?: boolean;
+    keel?: boolean;
+    jib?: boolean;
+    hull?: boolean;
+  };
   merfolkTransform?: {
     phase: 'bubbles' | 'closeup' | 'currents' | 'spin' | 'tail' | 'pose';
     progress: number;
@@ -1110,6 +1119,19 @@ export class WorldRenderer3D {
   private bubbleDomePool: THREE.Group[] = [];
   private boatPool: THREE.Group[] = [];
   private boatAnchors: { x: number; z: number; yaw: number }[] = [];
+  private playerBoatGroup!: THREE.Group;
+  private playerBoatSailMesh!: THREE.Mesh;
+  private playerBoatJibMesh!: THREE.Mesh;
+  private playerBoatPennant!: THREE.Mesh;
+  private playerBoatGoldTrim!: THREE.Mesh;
+  private playerBoatRudderL!: THREE.Mesh;
+  private playerBoatRudderR!: THREE.Mesh;
+  private playerBoatKeel!: THREE.Mesh;
+  private playerBoatWheel!: THREE.Group;
+  private playerBoatWakeL!: THREE.Mesh;
+  private playerBoatWakeR!: THREE.Mesh;
+  private playerBoatWakeMat!: THREE.MeshBasicMaterial;
+  private playerBoatPennantMat!: THREE.MeshStandardMaterial;
   private customLandmarks: WorldLandmark3D[] = [];
   private cachedTownsRef: Town[] | null = null;
   private resolvedLandmarkCoords: { tx: number; tz: number }[] = [];
@@ -1866,6 +1888,193 @@ export class WorldRenderer3D {
       this.landmarkGroup.add(bg);
       this.boatPool.push(bg);
     }
+
+    // Player's Full-3D Puddle II Schooner (Captain Barnacle's upgraded vessel, scaled to generously fit player & companion!)
+    const PLAYER_BOAT_SCALE = 2.1;
+    this.playerBoatGroup = new THREE.Group();
+    this.playerBoatGroup.scale.setScalar(PLAYER_BOAT_SCALE);
+    this.playerBoatGroup.visible = false;
+    const pbHull = new THREE.Mesh(hullGeo, this.archPack.timber);
+    pbHull.position.y = 0.0;
+    pbHull.scale.set(2.05, 1.55, 2.25);
+    pbHull.castShadow = true;
+    pbHull.receiveShadow = true;
+
+    const pbDeckGeo = trackGeo(new THREE.BoxGeometry(0.92, 0.075, 1.68));
+    const pbDeck = new THREE.Mesh(pbDeckGeo, this.archPack.plaster);
+    pbDeck.position.set(0, 0.28, -0.02);
+    pbDeck.receiveShadow = true;
+
+    // Raised stern quarterdeck where player stands at the helm
+    const pbSternGeo = trackGeo(new THREE.BoxGeometry(0.96, 0.16, 0.68));
+    const pbStern = new THREE.Mesh(pbSternGeo, this.archPack.timber);
+    pbStern.position.set(0, 0.36, -0.58);
+    pbStern.castShadow = true;
+    pbStern.receiveShadow = true;
+
+    // Side gunwale rails & stern rail
+    const pbRailGeo = trackGeo(new THREE.BoxGeometry(0.065, 0.18, 1.85));
+    const pbRailL = new THREE.Mesh(pbRailGeo, this.archPack.timber);
+    pbRailL.position.set(-0.46, 0.39, -0.05);
+    const pbRailR = new THREE.Mesh(pbRailGeo, this.archPack.timber);
+    pbRailR.position.set(0.46, 0.39, -0.05);
+    const pbSternRailGeo = trackGeo(new THREE.BoxGeometry(0.98, 0.16, 0.065));
+    const pbSternRail = new THREE.Mesh(pbSternRailGeo, this.archPack.copper);
+    pbSternRail.position.set(0, 0.5, -0.9);
+
+    // Optional gilded brass hull stripe (gleams gold once Sea Legs Sail is owned!)
+    const pbTrimGeo = trackGeo(new THREE.BoxGeometry(1.0, 0.045, 1.72));
+    const pbGoldMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xf4c542,
+        emissive: 0x704c08,
+        emissiveIntensity: 0.35,
+        metalness: 0.85,
+        roughness: 0.22,
+      })
+    );
+    this.playerBoatGoldTrim = new THREE.Mesh(pbTrimGeo, pbGoldMat);
+    this.playerBoatGoldTrim.position.set(0, 0.29, -0.02);
+    this.playerBoatGoldTrim.visible = false;
+
+    // Bowsprit + glowing brass prow lantern
+    const pbBowspritGeo = trackGeo(new THREE.CylinderGeometry(0.028, 0.048, 0.82, 7));
+    pbBowspritGeo.rotateX(Math.PI * 0.42);
+    const pbBowsprit = new THREE.Mesh(pbBowspritGeo, this.archPack.timber);
+    pbBowsprit.position.set(0, 0.46, 1.18);
+    const pbLantern = new THREE.Mesh(lanternGeo, this.archPack.warmWindow);
+    pbLantern.position.set(0, 0.52, 1.54);
+    pbLantern.scale.setScalar(1.3);
+
+    // Main mast + yardarms + billowing main sail
+    const pbMastGeo = trackGeo(new THREE.CylinderGeometry(0.042, 0.058, 2.05, 8));
+    const pbMast = new THREE.Mesh(pbMastGeo, this.archPack.timber);
+    pbMast.position.set(0, 1.24, 0.18);
+    pbMast.castShadow = true;
+
+    const pbYardGeo = trackGeo(new THREE.CylinderGeometry(0.022, 0.022, 1.12, 6));
+    pbYardGeo.rotateZ(Math.PI * 0.5);
+    const pbYardTop = new THREE.Mesh(pbYardGeo, this.archPack.timber);
+    pbYardTop.position.set(0, 1.88, 0.24);
+    const pbYardBot = new THREE.Mesh(pbYardGeo, this.archPack.timber);
+    pbYardBot.position.set(0, 0.84, 0.24);
+
+    // Gently billowing curved sail geometry
+    const pbSailGeo = trackGeo(new THREE.PlaneGeometry(1.06, 1.04, 8, 6));
+    const pbSailPos = pbSailGeo.attributes.position as THREE.BufferAttribute;
+    for (let vi = 0; vi < pbSailPos.count; vi++) {
+      const vx = pbSailPos.getX(vi);
+      const vy = pbSailPos.getY(vi);
+      const curve = Math.cos((vx / 0.55) * Math.PI * 0.5) * Math.cos((vy / 0.55) * Math.PI * 0.45);
+      pbSailPos.setZ(vi, Math.max(0, curve) * 0.26);
+    }
+    pbSailGeo.computeVertexNormals();
+    this.playerBoatSailMesh = new THREE.Mesh(pbSailGeo, sailMat);
+    this.playerBoatSailMesh.position.set(0, 1.36, 0.26);
+    this.playerBoatSailMesh.castShadow = true;
+
+    // Triangular fore-jib sail from masthead to bowsprit
+    const pbJibGeo = trackGeo(new THREE.BufferGeometry());
+    const jibVerts = new Float32Array([
+      0, 1.92, 0.22,
+      0, 0.54, 1.34,
+      0, 0.64, 0.34,
+    ]);
+    pbJibGeo.setAttribute('position', new THREE.BufferAttribute(jibVerts, 3));
+    pbJibGeo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array([0, 1, 1, 0, 0, 0]), 2));
+    pbJibGeo.computeVertexNormals();
+    this.playerBoatJibMesh = new THREE.Mesh(pbJibGeo, sailMat);
+
+    // Fluttering masthead pennant (turns gleaming gold when Sea Legs Sail is owned!)
+    const pbPennantGeo = trackGeo(new THREE.ConeGeometry(0.1, 0.46, 4));
+    pbPennantGeo.rotateX(-Math.PI * 0.5);
+    this.playerBoatPennantMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xe6657c,
+        roughness: 0.55,
+      })
+    );
+    this.playerBoatPennant = new THREE.Mesh(pbPennantGeo, this.playerBoatPennantMat);
+    this.playerBoatPennant.position.set(0, 2.24, -0.02);
+
+    // Captain's brass helm wheel (stand stays bolted to the deck; only the wheel spins!)
+    const wheelPostGeo = trackGeo(new THREE.CylinderGeometry(0.036, 0.048, 0.39, 6));
+    const wheelPost = new THREE.Mesh(wheelPostGeo, this.archPack.timber);
+    wheelPost.position.set(0, 0.51, -0.17);
+    const wheelHubGeo = trackGeo(new THREE.CylinderGeometry(0.028, 0.028, 0.06, 8));
+    wheelHubGeo.rotateX(Math.PI * 0.5);
+    const wheelHub = new THREE.Mesh(wheelHubGeo, this.archPack.copper);
+    wheelHub.position.set(0, 0.68, -0.155);
+    this.playerBoatWheel = new THREE.Group();
+    this.playerBoatWheel.position.set(0, 0.68, -0.13);
+    const wheelRimGeo = trackGeo(new THREE.TorusGeometry(0.14, 0.018, 6, 12));
+    const wheelRim = new THREE.Mesh(wheelRimGeo, this.archPack.copper);
+    const wheelSpokeGeo = trackGeo(new THREE.BoxGeometry(0.32, 0.022, 0.022));
+    const spokeA = new THREE.Mesh(wheelSpokeGeo, this.archPack.copper);
+    const spokeB = new THREE.Mesh(wheelSpokeGeo, this.archPack.copper);
+    spokeB.rotation.z = Math.PI * 0.5;
+    this.playerBoatWheel.add(wheelRim, spokeA, spokeB);
+
+    // Crisp V-shaped foam bow wake ribbons trailing behind hull
+    const wakeGeo = trackGeo(new THREE.PlaneGeometry(0.24, 2.1));
+    wakeGeo.rotateX(-Math.PI * 0.5);
+    this.playerBoatWakeMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xeafcff,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+    this.playerBoatWakeL = new THREE.Mesh(wakeGeo, this.playerBoatWakeMat);
+    this.playerBoatWakeL.position.set(-0.62, 0.11, -0.58);
+    this.playerBoatWakeL.rotation.y = 0.42;
+    this.playerBoatWakeR = new THREE.Mesh(wakeGeo, this.playerBoatWakeMat);
+    this.playerBoatWakeR.position.set(0.62, 0.11, -0.58);
+    this.playerBoatWakeR.rotation.y = -0.42;
+
+    // Optional Brass Twin Rudders (visible when Brass Twin Rudder upgrade is fitted!)
+    const pbRudderGeo = trackGeo(new THREE.BoxGeometry(0.055, 0.34, 0.32));
+    this.playerBoatRudderL = new THREE.Mesh(pbRudderGeo, pbGoldMat);
+    this.playerBoatRudderL.position.set(-0.22, 0.18, -1.24);
+    this.playerBoatRudderL.visible = false;
+    this.playerBoatRudderR = new THREE.Mesh(pbRudderGeo, pbGoldMat);
+    this.playerBoatRudderR.position.set(0.22, 0.18, -1.24);
+    this.playerBoatRudderR.visible = false;
+
+    // Optional Copper Fin Keel waterline band (visible when Copper Fin Keel upgrade is fitted!)
+    const pbKeelGeo = trackGeo(new THREE.BoxGeometry(1.12, 0.075, 1.64));
+    this.playerBoatKeel = new THREE.Mesh(pbKeelGeo, this.archPack.copper);
+    this.playerBoatKeel.position.set(0, 0.17, -0.02);
+    this.playerBoatKeel.visible = false;
+
+    this.playerBoatGroup.add(
+      pbHull,
+      pbDeck,
+      pbStern,
+      pbRailL,
+      pbRailR,
+      pbSternRail,
+      this.playerBoatGoldTrim,
+      this.playerBoatRudderL,
+      this.playerBoatRudderR,
+      this.playerBoatKeel,
+      pbBowsprit,
+      pbLantern,
+      pbMast,
+      pbYardTop,
+      pbYardBot,
+      this.playerBoatSailMesh,
+      this.playerBoatJibMesh,
+      this.playerBoatPennant,
+      wheelPost,
+      wheelHub,
+      this.playerBoatWheel,
+      this.playerBoatWakeL,
+      this.playerBoatWakeR
+    );
+    this.scene.add(this.playerBoatGroup);
 
     // Hero, Companion, NPCs, Hollows & Dash Ghost Actors
     this.playerRig = createMochiRig();
@@ -6878,8 +7087,12 @@ export class WorldRenderer3D {
     } else {
       let yawDiff = ((targetYaw - this.playerSmoothYaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
       if (Math.abs(yawDiff) < 0.001) yawDiff = 0;
+      const boatTurnMult =
+        (W.boatUpgrades?.rudder ? 1.45 : 1) * (W.boatUpgrades?.hull ? 1.15 : 1);
       const yawLambda =
-        W.player.isFlying || W.player.isGliding
+        W.player.sailing
+          ? 7.5 * boatTurnMult
+          : W.player.isFlying || W.player.isGliding
           ? 12.5
           : W.player.swim || W.player.dive
           ? 14.0
@@ -6909,6 +7122,7 @@ export class WorldRenderer3D {
     this.playerRig.root.visible = !isFirstPerson || fishingActive || activeTransform;
     this.playerRig.headGroup.visible = !(fishingActive && isFirstPerson) || activeTransform;
     this.fishingStageGroup.visible = fishingActive;
+    this.playerBoatGroup.visible = false;
 
     if (W.isTitleMode && lanternTree) {
       // Frame Hero Mochi & Companion beside Great Lantern Tree looking toward sweeping world vistas!
@@ -7105,10 +7319,73 @@ export class WorldRenderer3D {
           });
         }
       } else {
-        this.playerRig.root.position.set(W.player.x / T, pY, W.player.y / T);
+        const isSailingNow = Boolean(W.player.sailing) && isSurface && !isHouse && !activeTransform && !fishingActive;
+        const sailScale = this.playerBoatGroup.scale.x || 2.1;
+        const sailBaseY = -0.16;
+        const sailBob = isSailingNow ? Math.sin(t * 2.15) * 0.05 : 0;
+        const sailForwardX = Math.sin(this.playerSmoothYaw);
+        const sailForwardZ = Math.cos(this.playerSmoothYaw);
+        const sailSpdNorm = isSailingNow
+          ? THREE.MathUtils.clamp(Math.hypot(W.player.vx || 0, W.player.vy || 0) / 260, 0, 1.35)
+          : 0;
+        this.playerBoatGroup.visible = isSailingNow;
+        if (isSailingNow) {
+          const bu = W.boatUpgrades;
+          const hasUpgradeSail = Boolean(bu?.sail ?? W.hasBoatSail);
+          const hasRudder = Boolean(bu?.rudder);
+          const hasKeel = Boolean(bu?.keel);
+          const hasJib = Boolean(bu?.jib);
+          const hasHydroHull = Boolean(bu?.hull);
+          this.playerBoatGroup.position.set(W.player.x / T, sailBaseY + sailBob, W.player.y / T);
+          const rollDamp = hasKeel ? 0.65 : 1;
+          const heelRoll =
+            (THREE.MathUtils.clamp(-this.playerTurnRate * 0.065, -0.18, 0.18) + Math.cos(t * 1.9) * 0.025) *
+            rollDamp;
+          const bowPitch = (-0.022 * Math.min(1, sailSpdNorm) + Math.sin(t * 2.2) * 0.016) * rollDamp;
+          this.playerBoatGroup.rotation.set(bowPitch, this.playerSmoothYaw, heelRoll);
+          this.playerBoatGoldTrim.visible = hasUpgradeSail;
+          this.playerBoatRudderL.visible = hasRudder;
+          this.playerBoatRudderR.visible = hasRudder;
+          this.playerBoatKeel.visible = hasKeel;
+          if (hasRudder) {
+            const rudderYaw = THREE.MathUtils.clamp(-this.playerTurnRate * 0.24, -0.45, 0.45);
+            this.playerBoatRudderL.rotation.y = rudderYaw;
+            this.playerBoatRudderR.rotation.y = rudderYaw;
+          }
+          this.playerBoatPennantMat.color.setHex(hasUpgradeSail ? 0xffd54f : 0xe6657c);
+          this.playerBoatSailMesh.rotation.y = Math.sin(t * 1.8) * 0.1 - this.playerTurnRate * 0.06;
+          const jibScaleBoost = hasJib ? 1.18 : 1;
+          this.playerBoatSailMesh.scale.set(
+            hasJib ? 1.08 : 1,
+            1,
+            (0.85 + Math.min(0.65, sailSpdNorm * 0.55)) * jibScaleBoost
+          );
+          this.playerBoatJibMesh.scale.set(1, hasJib ? 1.08 : 1, hasJib ? 1.12 : 1);
+          this.playerBoatJibMesh.rotation.y = Math.sin(t * 2.4 + 0.6) * 0.12;
+          this.playerBoatPennant.rotation.y = Math.sin(t * 4.5) * 0.24;
+          this.playerBoatWheel.rotation.z = this.playerTurnRate * (hasRudder ? 0.85 : 0.6);
+          this.playerBoatWakeMat.color.setHex(hasHydroHull ? 0x9cf8ff : 0xeafcff);
+          this.playerBoatWakeMat.opacity =
+            sailSpdNorm > 0.08 ? Math.min(hasHydroHull ? 0.82 : 0.68, sailSpdNorm * (hasHydroHull ? 0.62 : 0.52)) : 0;
+          const wakeScale = (0.72 + sailSpdNorm * 0.55) * (hasHydroHull ? 1.18 : 1);
+          this.playerBoatWakeL.scale.set(hasHydroHull ? 1.15 : 1, 1, wakeScale);
+          this.playerBoatWakeR.scale.set(hasHydroHull ? 1.15 : 1, 1, wakeScale);
+          // Place player standing flush on the raised stern quarterdeck right behind the brass helm wheel
+          const sternAft = 0.4 * sailScale;
+          const sternTopY = sailBaseY + 0.44 * sailScale + sailBob;
+          this.playerRig.root.position.set(
+            W.player.x / T - sailForwardX * sternAft,
+            sternTopY,
+            W.player.y / T - sailForwardZ * sternAft
+          );
+        } else {
+          this.playerRig.root.position.set(W.player.x / T, pY, W.player.y / T);
+        }
         if (!isFirstPerson) {
           const playerMoveSpeed =
-            W.player.vx !== undefined || W.player.vy !== undefined
+            isSailingNow
+              ? 0
+              : W.player.vx !== undefined || W.player.vy !== undefined
               ? Math.min(2.2, Math.hypot(W.player.vx || 0, W.player.vy || 0) / 185)
               : W.player.isMoving
               ? W.player.isSprinting
@@ -7121,7 +7398,7 @@ export class WorldRenderer3D {
           const mtEval = mt ? evaluateMerfolkTransform(mt.progress, mtForm) : null;
           const txLift = wtEval ? wtEval.lift : mtEval ? mtEval.lift : 0;
           const txSpin = wtEval ? wtEval.spinYaw : mtEval ? mtEval.spinYaw : 0;
-          const txEmote = wtEval ? wtEval.emote : mtEval ? mtEval.emote : undefined;
+          const txEmote = wtEval ? wtEval.emote : mtEval ? mtEval.emote : isSailingNow ? 'idle' : undefined;
           const txGlowBoost = wtEval ? wtEval.glowBoost : mtEval ? mtEval.glowBoost : 0;
           if (wtEval || mtEval) {
             this.playerRig.root.position.y = pY + txLift;
@@ -7129,7 +7406,7 @@ export class WorldRenderer3D {
           const anyTx = Boolean(wtEval || mtEval);
           const showWingsForTx = Boolean(wtEval && wtEval.parts.wings > 0.01);
           const showMerfolkForTx = Boolean(mtEval && (mtEval.parts.tail > 0.01 || mtEval.parts.outfit > 0.01 || mtEval.parts.bracers > 0.01));
-          const glowTailWanted = !anyTx && layer === 'glowdeep' && Boolean(W.player.swim) && !isHouse;
+          const glowTailWanted = !anyTx && !isSailingNow && layer === 'glowdeep' && Boolean(W.player.swim) && !isHouse;
           if (glowTailWanted) {
             this.playerGlowTailReveal = THREE.MathUtils.damp(this.playerGlowTailReveal, 1.0, 9.5, dt);
           } else if (!mtEval) {
@@ -7138,22 +7415,22 @@ export class WorldRenderer3D {
           updateMochiRig(this.playerRig, {
             look: W.playerLook,
             time: t,
-            isMoving: anyTx ? false : W.player.isMoving,
+            isMoving: anyTx || isSailingNow ? false : W.player.isMoving,
             isBlinking: anyTx ? false : t % 4 < 0.12,
             facingYaw: this.playerSmoothYaw + txSpin,
             headYaw: anyTx ? 0 : this.playerHeadTurn,
             scale: 0.92,
             opacity: dreamOpacity,
-            isSwimming: anyTx ? false : Boolean(W.player.swim),
+            isSwimming: anyTx || isSailingNow ? false : Boolean(W.player.swim),
             useMerfolkTail: glowTailWanted,
-            isDiving: anyTx ? false : Boolean(W.player.dive) || Boolean(W.player.isDivingPose),
-            isGliding: anyTx ? false : Boolean(W.player.isGliding),
-            isWingFlapping: wtEval ? wtEval.phase === 'wings' || wtEval.phase === 'pose' : mtEval ? false : Boolean(W.player.isWingFlapping),
-            isFlying: wtEval ? wtEval.phase === 'wings' || wtEval.phase === 'pose' : mtEval ? false : Boolean(W.player.isFlying),
-            isSprinting: anyTx ? false : Boolean(W.player.isSprinting),
+            isDiving: anyTx || isSailingNow ? false : Boolean(W.player.dive) || Boolean(W.player.isDivingPose),
+            isGliding: anyTx || isSailingNow ? false : Boolean(W.player.isGliding),
+            isWingFlapping: wtEval ? wtEval.phase === 'wings' || wtEval.phase === 'pose' : mtEval || isSailingNow ? false : Boolean(W.player.isWingFlapping),
+            isFlying: wtEval ? wtEval.phase === 'wings' || wtEval.phase === 'pose' : mtEval || isSailingNow ? false : Boolean(W.player.isFlying),
+            isSprinting: anyTx || isSailingNow ? false : Boolean(W.player.isSprinting),
             turnRate: anyTx ? 0 : this.playerTurnRate,
-            jumpZ: (W.player.z || 0) / T + txLift,
-            jumpVy: (W.player.vz || 0) / T,
+            jumpZ: isSailingNow ? 0 : (W.player.z || 0) / T + txLift,
+            jumpVy: isSailingNow ? 0 : (W.player.vz || 0) / T,
             dt,
             moveSpeed: anyTx ? 0 : playerMoveSpeed,
             emoteAnim: txEmote,
@@ -7180,9 +7457,19 @@ export class WorldRenderer3D {
       }
 
       if (!fishingActive) {
-        const compTx = W.companionPos.x / T;
-        const compTz = W.companionPos.y / T;
-        const compY = isHouse
+        const isSailingComp = Boolean(W.player.sailing) && isSurface && !isHouse && !activeTransform;
+        const compSailScale = this.playerBoatGroup.scale.x || 2.1;
+        const compFwd = 0.56 * compSailScale;
+        const compSide = 0.24 * compSailScale;
+        const compTx = isSailingComp
+          ? W.player.x / T + Math.sin(this.playerSmoothYaw) * compFwd + Math.cos(this.playerSmoothYaw) * compSide
+          : W.companionPos.x / T;
+        const compTz = isSailingComp
+          ? W.player.y / T + Math.cos(this.playerSmoothYaw) * compFwd - Math.sin(this.playerSmoothYaw) * compSide
+          : W.companionPos.y / T;
+        const compY = isSailingComp
+          ? -0.16 + 0.3175 * compSailScale + Math.sin(t * 2.15) * 0.05
+          : isHouse
           ? resolveHouseElevation(W.companionPos.x, W.companionPos.y, houseFloorY)
           : getActorGroundY3D(W.companionPos.x, W.companionPos.y, layer, W.B, W.SB, W.iceMap, W.lilyMap);
         this.companionRig.root.position.set(compTx, compY, compTz);
@@ -8344,13 +8631,17 @@ export class WorldRenderer3D {
           };
       const cfg = chaseCfg[camPresetActive] || chaseCfg.cozy;
       const housePoseCam = isHouse ? W.player.housePose : null;
+      const isSailingCam = !housePoseCam && Boolean(W.player.sailing) && isSurface;
+      const sailSpdNormCam = isSailingCam ? THREE.MathUtils.clamp(Math.hypot(W.player.vx || 0, W.player.vy || 0) / 280, 0, 1) : 0;
       const isSoaringCam = !housePoseCam && (Boolean(W.player.isFlying) || Boolean(W.player.isGliding));
       const soarSpdNorm = isSoaringCam ? THREE.MathUtils.clamp(Math.hypot(W.player.vx || 0, W.player.vy || 0) / 260, 0, 1) : 0;
       const airZoomOut = housePoseCam
         ? 1
+        : isSailingCam
+        ? 1.62 + sailSpdNormCam * 0.16
         : 1 + Math.min(0.22, Math.max(0, jumpZWorld) * 0.025 + soarSpdNorm * 0.14);
       const dist = cfg.dist * zMul * airZoomOut;
-      const soarElevAdj = isSoaringCam ? -0.055 * soarSpdNorm : 0;
+      const soarElevAdj = isSoaringCam ? -0.055 * soarSpdNorm : isSailingCam ? 0.13 : 0;
       const elev = THREE.MathUtils.clamp(cfg.baseElev + soarElevAdj + pitch * 0.85, -0.08, 1.08);
       const horizDist = Math.cos(elev) * dist;
       const height = Math.sin(elev) * dist + (isHouse ? 0.45 : 0.28);

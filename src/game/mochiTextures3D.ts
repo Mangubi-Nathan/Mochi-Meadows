@@ -49,6 +49,7 @@ export interface HairTexturePack {
   map: THREE.CanvasTexture;
   cardMap: THREE.CanvasTexture;
   bumpMap: THREE.CanvasTexture;
+  normalMap: THREE.CanvasTexture;
   roughnessMap: THREE.CanvasTexture;
 }
 const hairMapsCache = new Map<HairTextureKind, HairTexturePack>();
@@ -1609,11 +1610,59 @@ export function getFurSurfaceMaps(finish: CoatFinishKind): {
  *   into dozens of fine airy wispy individual hair tips (v=1) so zero blocky edges ever show!
  * All 4 maps set `flipY = false` so canvas y=0 -> v=0 (root) and y=size -> v=1 (tip) accurately.
  */
+/** Converts a seamless-X grayscale height canvas into a crisp tangent-space normal map canvas. */
+function buildHairNormalCanvas(heightCanvas: HTMLCanvasElement, strength = 3.6): HTMLCanvasElement {
+  const w = heightCanvas.width;
+  const h = heightCanvas.height;
+  const srcCtx = heightCanvas.getContext('2d');
+  const out = document.createElement('canvas');
+  out.width = w;
+  out.height = h;
+  const outCtx = out.getContext('2d');
+  if (!srcCtx || !outCtx) return out;
+  const src = srcCtx.getImageData(0, 0, w, h).data;
+  const dstImg = outCtx.createImageData(w, h);
+  const dst = dstImg.data;
+  const sample = (x: number, y: number): number => {
+    const wx = ((x % w) + w) % w;
+    const cy = y < 0 ? 0 : y >= h ? h - 1 : y;
+    return src[(cy * w + wx) * 4] / 255;
+  };
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const tl = sample(x - 1, y - 1);
+      const tc = sample(x, y - 1);
+      const tr = sample(x + 1, y - 1);
+      const ml = sample(x - 1, y);
+      const mr = sample(x + 1, y);
+      const bl = sample(x - 1, y + 1);
+      const bc = sample(x, y + 1);
+      const br = sample(x + 1, y + 1);
+      const dx = (tr + 2 * mr + br) - (tl + 2 * ml + bl);
+      const dy = (bl + 2 * bc + br) - (tl + 2 * tc + tr);
+      let nx = -dx * strength;
+      let ny = -dy * strength;
+      let nz = 1.0;
+      const invLen = 1 / Math.hypot(nx, ny, nz);
+      nx *= invLen;
+      ny *= invLen;
+      nz *= invLen;
+      const i = (y * w + x) * 4;
+      dst[i] = Math.round((nx * 0.5 + 0.5) * 255);
+      dst[i + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      dst[i + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      dst[i + 3] = 255;
+    }
+  }
+  outCtx.putImageData(dstImg, 0, 0);
+  return out;
+}
+
 export function getHairSurfaceMaps(kind: HairTextureKind = 'silky'): HairTexturePack {
   const existing = hairMapsCache.get(kind);
   if (existing) return existing;
 
-  const size = isCompactMochiDevice() ? 256 : 512;
+  const size = isCompactMochiDevice() ? 384 : 512;
   const S = size / 512;
   const seedBase =
     kind === 'silky'
@@ -1641,291 +1690,433 @@ export function getHairSurfaceMaps(kind: HairTextureKind = 'silky'): HairTexture
   const rCtx = rCan.getContext('2d');
 
   if (aCtx && cCtx && bCtx && rCtx) {
-    // 1. Opaque root-to-tip base luminance (for seamless scalp dome & inner volume)
+    // 1. Deep shadow-valley base (dramatic photographic dark-to-light contrast between locks!)
     const aGrad = aCtx.createLinearGradient(0, 0, 0, size);
     if (kind === 'coily') {
-      aGrad.addColorStop(0.0, '#b5a8bd');
-      aGrad.addColorStop(0.18, '#dcd2e3');
-      aGrad.addColorStop(0.55, '#ede7f2');
-      aGrad.addColorStop(1.0, '#c8bcd0');
-    } else if (kind === 'curly') {
-      aGrad.addColorStop(0.0, '#b0a4ba');
-      aGrad.addColorStop(0.20, '#e3dceb');
-      aGrad.addColorStop(0.58, '#f8f5fc');
-      aGrad.addColorStop(1.0, '#cec5d9');
+      aGrad.addColorStop(0.0, '#1f1a22');
+      aGrad.addColorStop(0.32, '#342c37');
+      aGrad.addColorStop(0.70, '#3a313e');
+      aGrad.addColorStop(1.0, '#221c25');
+    } else if (kind === 'braided') {
+      aGrad.addColorStop(0.0, '#1c161e');
+      aGrad.addColorStop(0.50, '#2a222d');
+      aGrad.addColorStop(1.0, '#1a151c');
     } else {
-      aGrad.addColorStop(0.0, '#bab0c4');
-      aGrad.addColorStop(0.14, '#e6e0ec');
-      aGrad.addColorStop(0.46, '#fcfafe');
-      aGrad.addColorStop(0.84, '#f0ecf5');
-      aGrad.addColorStop(1.0, '#d5cde0');
+      aGrad.addColorStop(0.0, '#262029');
+      aGrad.addColorStop(0.24, '#3d3441');
+      aGrad.addColorStop(0.62, '#443a48');
+      aGrad.addColorStop(1.0, '#27202a');
     }
     aCtx.fillStyle = aGrad;
     aCtx.fillRect(0, 0, size, size);
 
-    // Clear strand-card canvas to FULL transparency (we paint actual hair strands + feathered tips!)
-    cCtx.clearRect(0, 0, size, size);
-
-    // Neutral mid-gray bump baseline
-    bCtx.fillStyle = '#7c7c7c';
+    // Deep recessed height baseline & high-roughness valley floor
+    bCtx.fillStyle = '#202020';
     bCtx.fillRect(0, 0, size, size);
 
-    // Texture-specific keratin roughness baseline (darker = glossier, lighter = velvety matte)
-    const rGrad = rCtx.createLinearGradient(0, 0, 0, size);
-    if (kind === 'silky') {
-      rGrad.addColorStop(0.0, '#868686');
-      rGrad.addColorStop(0.22, '#4a4a4a');
-      rGrad.addColorStop(0.75, '#424242');
-      rGrad.addColorStop(1.0, '#686868');
-    } else if (kind === 'coily') {
-      rGrad.addColorStop(0.0, '#c8c8c8');
-      rGrad.addColorStop(0.25, '#a8a8a8');
-      rGrad.addColorStop(0.80, '#a0a0a0');
-      rGrad.addColorStop(1.0, '#c2c2c2');
-    } else if (kind === 'curly') {
-      rGrad.addColorStop(0.0, '#a4a4a4');
-      rGrad.addColorStop(0.25, '#6e6e6e');
-      rGrad.addColorStop(0.75, '#666666');
-      rGrad.addColorStop(1.0, '#8e8e8e');
-    } else if (kind === 'feathered') {
-      rGrad.addColorStop(0.0, '#909090');
-      rGrad.addColorStop(0.24, '#565656');
-      rGrad.addColorStop(0.76, '#505050');
-      rGrad.addColorStop(1.0, '#787878');
-    } else {
-      rGrad.addColorStop(0.0, '#929292');
-      rGrad.addColorStop(0.22, '#5a5a5a');
-      rGrad.addColorStop(0.75, '#525252');
-      rGrad.addColorStop(1.0, '#747474');
-    }
-    rCtx.fillStyle = rGrad;
+    const rBase = kind === 'coily' ? '#e0e0e0' : kind === 'curly' ? '#c8c8c8' : '#b8b8b8';
+    rCtx.fillStyle = rBase;
     rCtx.fillRect(0, 0, size, size);
 
-    // Helper: draw a single curved strand from y=0 to y=lenY across opaque & strand-card canvases
-    const strokeStrand = (
+    const strokeWrapped = (
       ctx: CanvasRenderingContext2D,
       pts: number[],
       color: string,
       width: number,
-      taperEnd = false
+      wrap = true
     ) => {
+      if (pts.length < 4) return;
       ctx.strokeStyle = color;
       ctx.lineWidth = width;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      if (!taperEnd || pts.length < 6) {
+      const offsets = wrap ? [-size, 0, size] : [0];
+      for (const ox of offsets) {
+        let minX = Infinity;
+        let maxX = -Infinity;
+        for (let i = 0; i < pts.length; i += 2) {
+          const x = pts[i] + ox;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+        }
+        if (maxX < -width || minX > size + width) continue;
         ctx.beginPath();
-        ctx.moveTo(pts[0], pts[1]);
+        ctx.moveTo(pts[0] + ox, pts[1]);
         for (let p = 2; p < pts.length; p += 2) {
-          ctx.lineTo(pts[p], pts[p + 1]);
+          ctx.lineTo(pts[p] + ox, pts[p + 1]);
         }
         ctx.stroke();
-      } else {
-        // Taper width delicately toward the tip for genuine hair-strand silhouettes
-        const segs = pts.length / 2 - 1;
-        for (let s = 0; s < segs; s++) {
-          const t = s / segs;
-          ctx.lineWidth = Math.max(0.45 * S, width * (1 - Math.pow(t, 1.65) * 0.86));
-          ctx.beginPath();
-          ctx.moveTo(pts[s * 2], pts[s * 2 + 1]);
-          ctx.lineTo(pts[(s + 1) * 2], pts[(s + 1) * 2 + 1]);
-          ctx.stroke();
-        }
       }
     };
 
-    // Helper: softly fill a cohesive alpha root bridge along the top edge (y=0..0.16*size)
-    // so strand cards never show bald seams where they emerge from the crown dome!
-    const paintCardRootMask = () => {
-      const rootH = size * (kind === 'feathered' ? 0.14 : 0.22);
-      const rg = cCtx.createLinearGradient(0, 0, 0, rootH);
-      rg.addColorStop(0.0, 'rgba(218, 210, 228, 0.96)');
-      rg.addColorStop(0.55, 'rgba(232, 226, 240, 0.65)');
-      rg.addColorStop(1.0, 'rgba(238, 232, 246, 0.0)');
-      // Softly arch the root across X so outer sides blend organically
-      cCtx.save();
-      cCtx.fillStyle = rg;
-      cCtx.beginPath();
-      cCtx.ellipse(size * 0.5, 0, size * 0.44, rootH, 0, 0, Math.PI);
-      cCtx.fill();
-      cCtx.restore();
+    /**
+     * Paints a sculpted twisting multi-fiber hair lock:
+     * 1) Deep recessed contact shadow trough
+     * 2) Solid rounded lock under-volume
+     * 3) Dozens of razor-fine parallel/twisting individual hair strands (dark crevices -> bright specular crests!)
+     * 4) Fine stray flyaway wisps peeling across neighboring locks
+     */
+    const paintLockRibbon = (
+      spine: { x: number; y: number }[],
+      halfW: number,
+      fibers: number,
+      opts: {
+        tierBoost?: number;
+        twistTurns?: number;
+        flyaways?: number;
+        glossMin?: number;
+        glossMax?: number;
+        taperEnd?: boolean;
+        taperStart?: boolean;
+        peakPos?: number;
+      } = {}
+    ) => {
+      const n = spine.length;
+      if (n < 3) return;
+      const tierBoost = opts.tierBoost ?? 1.0;
+      const twistTurns = opts.twistTurns ?? 0.65;
+      const flyaways = opts.flyaways ?? 3;
+      const glossMin = opts.glossMin ?? 52;
+      const glossMax = opts.glossMax ?? 108;
+      const peakPos = opts.peakPos ?? 0.45;
+      const taperEnd = opts.taperEnd ?? false;
+      const taperStart = opts.taperStart ?? false;
+
+      // Compute perpendicular unit normals along the lock spine
+      const nxArr: number[] = new Array(n);
+      const nyArr: number[] = new Array(n);
+      const wArr: number[] = new Array(n);
+      for (let i = 0; i < n; i++) {
+        const p0 = spine[Math.max(0, i - 1)];
+        const p1 = spine[Math.min(n - 1, i + 1)];
+        let dx = p1.x - p0.x;
+        let dy = p1.y - p0.y;
+        const len = Math.hypot(dx, dy) || 1;
+        dx /= len;
+        dy /= len;
+        nxArr[i] = -dy;
+        nyArr[i] = dx;
+        const t = i / (n - 1);
+        let wMul = 1.0;
+        if (taperStart) wMul *= 0.35 + 0.65 * Math.sin(Math.min(1, t * 2.2) * Math.PI * 0.5);
+        if (taperEnd) wMul *= 1.0 - Math.pow(t, 1.8) * 0.68;
+        wArr[i] = halfW * wMul;
+      }
+
+      const spinePts: number[] = [];
+      const shadowPts: number[] = [];
+      for (let i = 0; i < n; i++) {
+        spinePts.push(spine[i].x, spine[i].y);
+        shadowPts.push(spine[i].x + 2.2 * S, spine[i].y + 2.4 * S);
+      }
+
+      // Layer 1: Deep contact shadow valley behind the lock
+      strokeWrapped(aCtx, shadowPts, 'rgba(10, 6, 12, 0.72)', halfW * 2.18);
+      strokeWrapped(bCtx, shadowPts, 'rgba(20, 20, 20, 0.78)', halfW * 2.14);
+      strokeWrapped(rCtx, shadowPts, 'rgba(220, 220, 220, 0.45)', halfW * 2.1);
+
+      // Layer 2: Solid shaded core lock ribbon (zero bald gaps between fibers)
+      const bodyV = Math.round(Math.min(175, 114 * tierBoost));
+      strokeWrapped(aCtx, spinePts, `rgb(${bodyV},${Math.round(bodyV * 0.96)},${Math.round(bodyV * 0.99)})`, halfW * 1.88);
+      strokeWrapped(bCtx, spinePts, `rgb(${Math.round(108 * tierBoost)},${Math.round(108 * tierBoost)},${Math.round(108 * tierBoost)})`, halfW * 1.82);
+      strokeWrapped(rCtx, spinePts, 'rgb(142,142,142)', halfW * 1.78);
+
+      // Layer 3: Razor-fine individual twisting hair fibers inside the lock
+      const twistPhase = rnd() * Math.PI * 2;
+      for (let f = 0; f < fibers; f++) {
+        const uBase = fibers <= 1 ? 0 : (f / (fibers - 1)) * 2 - 1;
+        const uJitter = (rnd() - 0.5) * (1.8 / Math.max(4, fibers));
+        const u = THREE.MathUtils.clamp(uBase + uJitter, -1.02, 1.02);
+        const ridge = Math.cos(u * Math.PI * 0.48); // 1 at lock crest, ~0 at edge
+        const isDarkFiber = rnd() < 0.24 || Math.abs(u) > 0.78;
+        const isHeroGlint = !isDarkFiber && ridge > 0.58 && rnd() < 0.34;
+        const pts: number[] = [];
+        for (let i = 0; i < n; i++) {
+          const t = i / (n - 1);
+          const twistShift = Math.sin(t * Math.PI * 2 * twistTurns + twistPhase) * 0.16;
+          const off = (u * (0.94 + Math.sin(t * Math.PI * twistTurns + u * 2.2) * 0.10) + twistShift * (1 - Math.abs(u) * 0.45)) * wArr[i];
+          pts.push(spine[i].x + nxArr[i] * off, spine[i].y + nyArr[i] * off);
+        }
+
+        const lw = (isHeroGlint ? 0.85 + rnd() * 0.75 : isDarkFiber ? 0.95 + rnd() * 0.95 : 0.75 + rnd() * 1.05) * S;
+        const midLit = 0.72 + 0.28 * Math.exp(-Math.pow((peakPos - 0.5) * 1.4, 2));
+        if (isDarkFiber) {
+          const dv = Math.round(24 + rnd() * 48);
+          strokeWrapped(aCtx, pts, `rgba(${dv},${Math.round(dv * 0.88)},${Math.round(dv * 0.95)},${0.72 + rnd() * 0.22})`, lw);
+          const bv = Math.round(38 + rnd() * 46);
+          strokeWrapped(bCtx, pts, `rgba(${bv},${bv},${bv},0.62)`, lw);
+          strokeWrapped(rCtx, pts, 'rgba(186,186,186,0.45)', lw);
+        } else if (isHeroGlint) {
+          const hv = Math.round(Math.min(255, (232 + rnd() * 24) * Math.min(1.06, tierBoost) * midLit));
+          const ha = 0.78 + rnd() * 0.20;
+          strokeWrapped(aCtx, pts, `rgba(${hv},${Math.round(hv * 0.97)},${Math.round(hv * 0.94)},${ha})`, lw);
+          const bv = Math.round(224 + rnd() * 30);
+          strokeWrapped(bCtx, pts, `rgba(${bv},${bv},${bv},0.80)`, lw);
+          const rv = Math.round(glossMin + rnd() * 18);
+          strokeWrapped(rCtx, pts, `rgba(${rv},${rv},${rv},0.72)`, lw);
+        } else {
+          const mv = Math.round(Math.min(238, (124 + ridge * 92 + (rnd() - 0.5) * 44) * tierBoost));
+          strokeWrapped(aCtx, pts, `rgba(${mv},${Math.round(mv * 0.96)},${Math.round(mv * 0.95)},${0.68 + rnd() * 0.24})`, lw);
+          const bv = Math.round(118 + ridge * 92 + (rnd() - 0.5) * 28);
+          strokeWrapped(bCtx, pts, `rgba(${bv},${bv},${bv},0.64)`, lw);
+          const rv = Math.round(THREE.MathUtils.lerp(glossMax, glossMin, ridge));
+          strokeWrapped(rCtx, pts, `rgba(${rv},${rv},${rv},0.52)`, lw);
+        }
+      }
+
+      // Layer 4: Delicate airy flyaway wisps peeling slightly out across neighboring locks
+      for (let w = 0; w < flyaways; w++) {
+        const side = rnd() < 0.5 ? -1 : 1;
+        const startI = Math.floor(rnd() * Math.max(1, n * 0.5));
+        const endI = Math.min(n - 1, startI + Math.floor(n * (0.32 + rnd() * 0.45)));
+        const bow = (halfW * (1.05 + rnd() * 0.68)) * side;
+        const pts: number[] = [];
+        for (let i = startI; i <= endI; i++) {
+          const lt = (i - startI) / Math.max(1, endI - startI);
+          const off = side * wArr[i] * 0.78 + Math.sin(lt * Math.PI) * bow;
+          pts.push(spine[i].x + nxArr[i] * off, spine[i].y + nyArr[i] * off);
+        }
+        const bright = rnd() < 0.58;
+        const fv = bright ? Math.round(Math.min(255, 224 + rnd() * 31)) : Math.round(52 + rnd() * 44);
+        strokeWrapped(aCtx, pts, `rgba(${fv},${Math.round(fv * 0.96)},${Math.round(fv * 0.93)},${bright ? 0.72 : 0.6})`, (0.7 + rnd() * 0.55) * S);
+        if (bright) {
+          strokeWrapped(bCtx, pts, 'rgba(232,232,232,0.58)', 0.9 * S);
+          strokeWrapped(rCtx, pts, `rgba(${glossMin},${glossMin},${glossMin},0.65)`, 0.9 * S);
+        }
+      }
     };
 
     if (kind === 'braided') {
-      // Smooth lush interlocking diagonal silk weave ribbons (clean on braids & full hair alike)
-      const rows = 10;
+      // Sculpted tight 3-strand interlocking diagonal woven plait ribbons with crisp fine fibers
+      const rows = 8;
       const cols = 4;
       const cellH = size / rows;
       const cellW = size / cols;
-      for (let r = -1; r <= rows + 1; r++) {
+      for (let r = -1; r <= rows + 2; r++) {
         for (let c = -1; c <= cols + 1; c++) {
+          const diag = r % 2 === 0 ? 1 : -1;
           const cx = (c + (r % 2 === 0 ? 0.5 : 0.0)) * cellW;
           const cy = r * cellH;
-          const diag = r % 2 === 0 ? 1 : -1;
-          const w = cellW * 0.64;
-          const h = cellH * 1.15;
-
-          const drawPlaitBand = (ctx: CanvasRenderingContext2D, col: string, lw: number) => {
-            ctx.save();
-            ctx.strokeStyle = col;
-            ctx.lineWidth = lw;
-            ctx.lineCap = 'round';
-            ctx.beginPath();
-            ctx.moveTo(cx - diag * w * 0.52, cy - h * 0.34);
-            ctx.quadraticCurveTo(cx + diag * w * 0.08, cy + h * 0.08, cx + diag * w * 0.54, cy + h * 0.62);
-            ctx.stroke();
-            ctx.restore();
-          };
-
-          drawPlaitBand(aCtx, 'rgba(65,55,75,0.16)', 19 * S);
-          drawPlaitBand(aCtx, 'rgba(248,244,252,0.52)', 13 * S);
-          drawPlaitBand(aCtx, 'rgba(255,255,255,0.28)', 6 * S);
-          drawPlaitBand(bCtx, 'rgba(56,56,56,0.42)', 20 * S);
-          drawPlaitBand(bCtx, 'rgba(206,206,206,0.56)', 12 * S);
-          drawPlaitBand(rCtx, 'rgba(148,148,148,0.34)', 18 * S);
-          drawPlaitBand(rCtx, 'rgba(72,72,72,0.38)', 10 * S);
-        }
-      }
-      paintCardRootMask();
-      cCtx.fillStyle = 'rgba(245,241,250,1)';
-      cCtx.fillRect(0, 0, size, size);
-      for (let i = 0; i < Math.round(180 * S); i++) {
-        const x0 = rnd() * size;
-        const pts: number[] = [];
-        const steps = 12;
-        const ph = rnd() * Math.PI * 2;
-        for (let s = 0; s <= steps; s++) {
-          const u = s / steps;
-          pts.push(x0 + Math.sin(u * Math.PI * 4 + ph) * 6 * S, u * size);
-        }
-        const lw = (0.9 + rnd() * 1.4) * S;
-        strokeStrand(aCtx, pts, 'rgba(255,255,255,0.14)', lw * 0.8);
-      }
-    } else if (kind === 'coily') {
-      // Soft velvety 4C/4B zig-zag coil micro-clusters
-      const coilCount = Math.round(280 * S);
-      for (let i = 0; i < coilCount; i++) {
-        const x0 = rnd() * size;
-        const freq = 16 + rnd() * 12;
-        const amp = (6 + rnd() * 5) * S;
-        const ph = rnd() * Math.PI * 2;
-        const steps = 20;
-        const pts: number[] = [];
-        for (let s = 0; s <= steps; s++) {
-          const u = s / steps;
-          const ox = x0 + Math.sin(u * Math.PI * freq + ph) * amp + Math.cos(u * Math.PI * freq * 0.5 + ph) * amp * 0.34;
-          pts.push(ox, u * size);
-        }
-        const tier = rnd();
-        const lw = (tier > 0.72 ? 2.0 + rnd() * 1.5 : 3.0 + rnd() * 2.4) * S;
-        if (tier < 0.28) {
-          strokeStrand(aCtx, pts, 'rgba(65,55,75,0.14)', lw);
-          strokeStrand(bCtx, pts, 'rgba(64,64,64,0.34)', lw);
-          strokeStrand(rCtx, pts, 'rgba(195,195,195,0.28)', lw);
-        } else if (tier < 0.78) {
-          strokeStrand(aCtx, pts, 'rgba(238,234,244,0.18)', lw);
-          strokeStrand(bCtx, pts, 'rgba(176,176,176,0.38)', lw);
-          strokeStrand(rCtx, pts, 'rgba(160,160,160,0.26)', lw);
-        } else {
-          strokeStrand(aCtx, pts, 'rgba(255,252,255,0.24)', lw * 0.75);
-          strokeStrand(bCtx, pts, 'rgba(218,218,218,0.40)', lw * 0.75);
-          strokeStrand(rCtx, pts, 'rgba(132,132,132,0.30)', lw * 0.75);
-        }
-      }
-      cCtx.fillStyle = 'rgba(245,241,250,1)';
-      cCtx.fillRect(0, 0, size, size);
-    } else if (kind === 'curly') {
-      // Soft glossy spiral wave clusters
-      const clusters = 7;
-      for (let k = 0; k < clusters; k++) {
-        const cxBase = size * ((k + 0.5) / clusters);
-        const cFreq = 4.2 + rnd() * 1.4;
-        const cAmp = (11 + rnd() * 6) * S;
-        const cPhase = rnd() * Math.PI * 2;
-        const subCount = Math.round(30 * S);
-        for (let i = 0; i < subCount; i++) {
-          const spread = (rnd() - 0.5) * 38 * S;
-          const steps = 20;
-          const pts: number[] = [];
+          const x0 = cx - diag * cellW * 0.58;
+          const y0 = cy - cellH * 0.45;
+          const x1 = cx + diag * cellW * 0.14;
+          const y1 = cy + cellH * 0.08;
+          const x2 = cx + diag * cellW * 0.62;
+          const y2 = cy + cellH * 0.72;
+          const spine: { x: number; y: number }[] = [];
+          const steps = 14;
           for (let s = 0; s <= steps; s++) {
-            const u = s / steps;
-            const wave = Math.sin(u * Math.PI * cFreq + cPhase + spread * 0.015) * cAmp;
-            pts.push(cxBase + spread + wave, u * size);
+            const t = s / steps;
+            const omt = 1 - t;
+            spine.push({
+              x: omt * omt * x0 + 2 * omt * t * x1 + t * t * x2,
+              y: omt * omt * y0 + 2 * omt * t * y1 + t * t * y2,
+            });
           }
-          const tier = rnd();
-          const lw = (tier > 0.74 ? 1.6 + rnd() * 1.2 : 2.8 + rnd() * 2.4) * S;
-          if (tier < 0.25) {
-            strokeStrand(aCtx, pts, 'rgba(65,55,75,0.13)', lw);
-            strokeStrand(bCtx, pts, 'rgba(66,66,66,0.34)', lw);
-            strokeStrand(rCtx, pts, 'rgba(168,168,168,0.28)', lw);
-          } else if (tier < 0.76) {
-            strokeStrand(aCtx, pts, 'rgba(242,238,248,0.18)', lw);
-            strokeStrand(bCtx, pts, 'rgba(176,176,176,0.36)', lw);
-            strokeStrand(rCtx, pts, 'rgba(92,92,92,0.26)', lw);
-          } else {
-            strokeStrand(aCtx, pts, 'rgba(255,255,255,0.26)', lw * 0.78);
-            strokeStrand(bCtx, pts, 'rgba(222,222,222,0.42)', lw * 0.8);
-            strokeStrand(rCtx, pts, 'rgba(56,56,56,0.34)', lw * 0.8);
-          }
+          paintLockRibbon(spine, cellW * 0.30, 22, {
+            tierBoost: r % 2 === 0 ? 1.06 : 0.94,
+            twistTurns: 0.4,
+            flyaways: 1,
+            glossMin: 56,
+            glossMax: 118,
+          });
         }
       }
-      cCtx.fillStyle = 'rgba(245,241,250,1)';
-      cCtx.fillRect(0, 0, size, size);
-    } else {
-      // 'silky', 'wavy', 'feathered': clean luminous salon strand flow
-      const clumpCount = kind === 'feathered' ? 12 : kind === 'wavy' ? 9 : 10;
-      for (let c = 0; c < clumpCount; c++) {
-        const cx0 = (c / clumpCount) * size;
-        const cw = size / clumpCount;
-        const cGrad = aCtx.createLinearGradient(cx0, 0, cx0 + cw, 0);
-        cGrad.addColorStop(0.0, 'rgba(68, 58, 82, 0.055)');
-        cGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.065)');
-        cGrad.addColorStop(1.0, 'rgba(68, 58, 82, 0.055)');
-        aCtx.fillStyle = cGrad;
-        aCtx.fillRect(cx0, 0, cw, size);
-
-        const bClump = bCtx.createLinearGradient(cx0, 0, cx0 + cw, 0);
-        bClump.addColorStop(0.0, 'rgba(92, 92, 92, 0.18)');
-        bClump.addColorStop(0.5, 'rgba(176, 176, 176, 0.18)');
-        bClump.addColorStop(1.0, 'rgba(92, 92, 92, 0.18)');
-        bCtx.fillStyle = bClump;
-        bCtx.fillRect(cx0, 0, cw, size);
+      cCtx.drawImage(aCan, 0, 0);
+    } else if (kind === 'coily') {
+      // Rich plush dense 4C/4B interlocking twist-out & tight zig-zag coil locks
+      for (let pass = 0; pass < 3; pass++) {
+        const count = pass === 0 ? 14 : pass === 1 ? 18 : 16;
+        const tierBoost = pass === 0 ? 0.70 : pass === 1 ? 0.98 : 1.12;
+        for (let i = 0; i < count; i++) {
+          const x0 = ((i + rnd() * 0.7) / count) * size;
+          const freq = 11 + rnd() * 7;
+          const amp = (9 + rnd() * 7) * S;
+          const ph = rnd() * Math.PI * 2;
+          const yStart = -24 * S;
+          const yEnd = size + 24 * S;
+          const steps = 42;
+          const spine: { x: number; y: number }[] = [];
+          for (let s = 0; s <= steps; s++) {
+            const t = s / steps;
+            const y = THREE.MathUtils.lerp(yStart, yEnd, t);
+            const zig = Math.sin(t * Math.PI * freq + ph) * amp + Math.cos(t * Math.PI * freq * 0.5 + ph) * amp * 0.32;
+            spine.push({ x: x0 + zig, y });
+          }
+          paintLockRibbon(spine, (13 + rnd() * 8) * S, 16, {
+            tierBoost,
+            twistTurns: 1.4,
+            flyaways: pass === 2 ? 3 : 1,
+            glossMin: 98,
+            glossMax: 168,
+          });
+        }
       }
-
-      const fiberCount = Math.round((kind === 'silky' ? 420 : kind === 'wavy' ? 380 : 340) * S);
-      for (let i = 0; i < fiberCount; i++) {
+      cCtx.drawImage(aCan, 0, 0);
+    } else if (kind === 'curly') {
+      // Overlapping spiral ringlet S-curl locks with dramatic dark under-curl shadow pockets
+      for (let pass = 0; pass < 3; pass++) {
+        const count = pass === 0 ? 12 : pass === 1 ? 14 : 11;
+        const tierBoost = pass === 0 ? 0.68 : pass === 1 ? 0.98 : 1.14;
+        for (let i = 0; i < count; i++) {
+          const x0 = ((i + rnd() * 0.85) / count) * size;
+          const freq = 3.2 + rnd() * 2.2;
+          const amp = (22 + rnd() * 18) * S;
+          const drift = (rnd() - 0.5) * 44 * S;
+          const ph = rnd() * Math.PI * 2;
+          const steps = 36;
+          const spine: { x: number; y: number }[] = [];
+          for (let s = 0; s <= steps; s++) {
+            const t = s / steps;
+            const y = THREE.MathUtils.lerp(-28 * S, size + 28 * S, t);
+            const x =
+              x0 +
+              drift * t +
+              Math.sin(t * Math.PI * freq + ph) * amp +
+              Math.cos(t * Math.PI * freq * 2.0 + ph) * amp * 0.14;
+            spine.push({ x, y });
+          }
+          paintLockRibbon(spine, (15 + rnd() * 11) * S, 24, {
+            tierBoost,
+            twistTurns: 1.15,
+            flyaways: pass === 2 ? 4 : 2,
+            glossMin: 48,
+            glossMax: 112,
+          });
+        }
+      }
+      cCtx.drawImage(aCan, 0, 0);
+    } else if (kind === 'wavy') {
+      // Photographic interlocking twisting S-wave locks matching the user's reference photo!
+      for (let pass = 0; pass < 3; pass++) {
+        const count = pass === 0 ? 14 : pass === 1 ? 16 : 12;
+        const tierBoost = pass === 0 ? 0.66 : pass === 1 ? 0.96 : 1.15;
+        for (let i = 0; i < count; i++) {
+          const x0 = ((i + rnd() * 0.85) / count) * size;
+          const freq = 1.65 + rnd() * 1.45;
+          const amp = (pass === 2 ? 26 + rnd() * 26 : 18 + rnd() * 18) * S;
+          const sweep = (rnd() - 0.5) * (pass === 2 ? 96 : 54) * S;
+          const ph = rnd() * Math.PI * 2;
+          const steps = 32;
+          const yStart = pass === 2 ? rnd() * size * 0.18 - 20 * S : -24 * S;
+          const yEnd = size + 28 * S;
+          const spine: { x: number; y: number }[] = [];
+          for (let s = 0; s <= steps; s++) {
+            const t = s / steps;
+            const y = THREE.MathUtils.lerp(yStart, yEnd, t);
+            const curlTail = Math.pow(Math.max(0, t - 0.58) / 0.42, 1.4) * (rnd() < 0.5 ? 1 : -1) * 14 * S;
+            const x =
+              x0 +
+              sweep * Math.pow(t, 1.08) +
+              Math.sin(t * Math.PI * freq + ph) * amp +
+              curlTail * Math.sin(t * Math.PI * 2.4 + ph);
+            spine.push({ x, y });
+          }
+          paintLockRibbon(spine, (pass === 2 ? 12 + rnd() * 12 : 16 + rnd() * 13) * S, pass === 2 ? 26 : 22, {
+            tierBoost,
+            twistTurns: pass === 2 ? 1.05 : 0.72,
+            flyaways: pass === 2 ? 5 : 2,
+            glossMin: 44,
+            glossMax: 102,
+            taperEnd: pass === 2,
+          });
+        }
+      }
+      // Hero sweeping foreground curl ribbons crossing softly over mid-layers
+      for (let h = 0; h < 6; h++) {
         const x0 = rnd() * size;
-        const waveAmp = (kind === 'wavy' ? 13 + rnd() * 8 : kind === 'feathered' ? 7 + rnd() * 5 : 2.5 + rnd() * 3.0) * S;
-        const waveFreq = kind === 'wavy' ? 2.2 : kind === 'feathered' ? 1.5 : 1.0;
-        const wavePh = rnd() * Math.PI * 2;
-        const steps = 14;
-        const pts: number[] = [];
-        for (let s = 0; s <= steps; s++) {
-          const u = s / steps;
-          pts.push(x0 + Math.sin(u * Math.PI * waveFreq + wavePh) * waveAmp, u * size);
+        const y0 = rnd() * size * 0.55;
+        const dir = h % 2 === 0 ? 1 : -1;
+        const spine: { x: number; y: number }[] = [];
+        for (let s = 0; s <= 24; s++) {
+          const t = s / 24;
+          spine.push({
+            x: x0 + dir * Math.sin(t * Math.PI * 1.15) * (58 + rnd() * 34) * S + dir * t * 38 * S,
+            y: y0 + t * (190 + rnd() * 120) * S,
+          });
         }
-        const tier = rnd();
-        const lw = (tier > 0.74 ? 0.7 + rnd() * 0.7 : 1.05 + rnd() * 1.45) * S;
-        if (tier < 0.24) {
-          strokeStrand(aCtx, pts, `rgba(68,58,82,${0.055 + rnd() * 0.04})`, lw * 1.05);
-          strokeStrand(bCtx, pts, `rgba(92,92,92,${0.20 + rnd() * 0.10})`, lw);
-          strokeStrand(rCtx, pts, 'rgba(140,140,140,0.18)', lw);
-        } else if (tier < 0.78) {
-          const sh = Math.round(228 + rnd() * 26);
-          strokeStrand(aCtx, pts, `rgba(${sh},${sh},${sh},${0.09 + rnd() * 0.06})`, lw);
-          const bv = Math.round(150 + rnd() * 38);
-          strokeStrand(bCtx, pts, `rgba(${bv},${bv},${bv},0.22)`, lw);
-          strokeStrand(rCtx, pts, 'rgba(84,84,84,0.18)', lw);
-        } else {
-          strokeStrand(aCtx, pts, `rgba(255,255,255,${0.18 + rnd() * 0.12})`, lw * 0.85);
-          strokeStrand(bCtx, pts, 'rgba(212,212,212,0.30)', lw * 0.88);
-          strokeStrand(rCtx, pts, 'rgba(54,54,54,0.30)', lw * 0.88);
+        paintLockRibbon(spine, (9 + rnd() * 7) * S, 20, {
+          tierBoost: 1.18,
+          twistTurns: 0.9,
+          flyaways: 4,
+          glossMin: 40,
+          glossMax: 88,
+          taperStart: true,
+          taperEnd: true,
+        });
+      }
+      cCtx.drawImage(aCan, 0, 0);
+    } else if (kind === 'feathered') {
+      // Dynamic choppy layered tapered V-ribbons & windswept diagonal wisps
+      for (let pass = 0; pass < 3; pass++) {
+        const count = pass === 0 ? 15 : pass === 1 ? 18 : 14;
+        const tierBoost = pass === 0 ? 0.68 : pass === 1 ? 0.98 : 1.14;
+        for (let i = 0; i < count; i++) {
+          const x0 = ((i + rnd() * 0.85) / count) * size;
+          const flare = (rnd() - 0.5) * 86 * S;
+          const amp = (10 + rnd() * 12) * S;
+          const ph = rnd() * Math.PI * 2;
+          const steps = 26;
+          const spine: { x: number; y: number }[] = [];
+          for (let s = 0; s <= steps; s++) {
+            const t = s / steps;
+            const y = THREE.MathUtils.lerp(-20 * S, size + 24 * S, t);
+            const x = x0 + flare * Math.pow(t, 1.35) + Math.sin(t * Math.PI * 1.45 + ph) * amp;
+            spine.push({ x, y });
+          }
+          paintLockRibbon(spine, (13 + rnd() * 9) * S, 22, {
+            tierBoost,
+            twistTurns: 0.5,
+            flyaways: pass === 2 ? 5 : 2,
+            glossMin: 46,
+            glossMax: 98,
+            taperEnd: pass >= 1,
+          });
         }
       }
-      cCtx.fillStyle = 'rgba(245,241,250,1)';
-      cCtx.fillRect(0, 0, size, size);
+      cCtx.drawImage(aCan, 0, 0);
+    } else {
+      // 'silky': sleek multi-layered flowing parallel ribbon locks with mirror-sharp highlight fibers
+      for (let pass = 0; pass < 3; pass++) {
+        const count = pass === 0 ? 15 : pass === 1 ? 18 : 13;
+        const tierBoost = pass === 0 ? 0.72 : pass === 1 ? 1.0 : 1.14;
+        for (let i = 0; i < count; i++) {
+          const x0 = ((i + rnd() * 0.72) / count) * size;
+          const amp = (5 + rnd() * 6.5) * S;
+          const ph = rnd() * Math.PI * 2;
+          const steps = 24;
+          const spine: { x: number; y: number }[] = [];
+          for (let s = 0; s <= steps; s++) {
+            const t = s / steps;
+            const y = THREE.MathUtils.lerp(-20 * S, size + 20 * S, t);
+            spine.push({ x: x0 + Math.sin(t * Math.PI * 1.05 + ph) * amp, y });
+          }
+          paintLockRibbon(spine, (14 + rnd() * 9) * S, 28, {
+            tierBoost,
+            twistTurns: 0.35,
+            flyaways: pass === 2 ? 3 : 1,
+            glossMin: 36,
+            glossMax: 84,
+          });
+        }
+      }
+      cCtx.drawImage(aCan, 0, 0);
     }
   }
+
+  const normalStrength =
+    kind === 'coily'
+      ? 4.4
+      : kind === 'braided'
+      ? 4.2
+      : kind === 'curly'
+      ? 4.0
+      : kind === 'wavy'
+      ? 3.8
+      : kind === 'feathered'
+      ? 3.4
+      : 2.8;
+  const nCan = buildHairNormalCanvas(bCan, normalStrength);
 
   const configureHairTex = (
     canvas: HTMLCanvasElement,
@@ -1944,6 +2135,7 @@ export function getHairSurfaceMaps(kind: HairTextureKind = 'silky'): HairTexture
     map: configureHairTex(aCan, THREE.SRGBColorSpace, true),
     cardMap: configureHairTex(cCan, THREE.SRGBColorSpace, false),
     bumpMap: configureHairTex(bCan, THREE.NoColorSpace, true),
+    normalMap: configureHairTex(nCan, THREE.NoColorSpace, true),
     roughnessMap: configureHairTex(rCan, THREE.NoColorSpace, true),
   };
   hairMapsCache.set(kind, pack);

@@ -15,8 +15,10 @@ interface TouchControlsProps {
   nearNpc: boolean;
   activeNpcName?: string;
   canDive: boolean;
+  canSail?: boolean;
   isDiving: boolean;
   isSwimming?: boolean;
+  isSailing?: boolean;
   isFlying?: boolean;
   isSky: boolean;
   canFish: boolean;
@@ -29,6 +31,7 @@ interface TouchControlsProps {
   onDescendHoldChange?: (held: boolean) => void;
   onTalk: () => void;
   onDive: () => void;
+  onSail?: () => void;
   canFlightTravel?: boolean;
   onFlightAction?: (action: 'ground_fly' | 'land' | 'to_sky' | 'to_ground') => void;
   onFish: () => void;
@@ -59,8 +62,10 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
   nearNpc,
   activeNpcName,
   canDive,
+  canSail = false,
   isDiving,
   isSwimming = false,
+  isSailing = false,
   isFlying = false,
   isSky,
   canFish,
@@ -73,6 +78,7 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
   onDescendHoldChange,
   onTalk,
   onDive,
+  onSail,
   canFlightTravel = false,
   onFlightAction,
   onFish,
@@ -549,7 +555,25 @@ export const TouchControls: React.FC<TouchControlsProps> = React.memo(({
             </button>
           )}
 
-          {canDive && !nearbyPortal && (
+          {(canSail || isSailing) && onSail && !nearbyPortal && !isSky && !isDiving && (
+            <button
+              type="button"
+              {...multiTouchTap(() => {
+                triggerHaptic();
+                onSail();
+              })}
+              className={`${btnSizeClass} touch-none rounded-full border border-white/40 text-white font-bold flex items-center justify-center shadow-[0_8px_20px_rgba(0,0,0,0.45)] active:scale-90 transition-transform cursor-pointer shrink-0 ${
+                isSailing
+                  ? 'bg-linear-to-b from-[#b56f32] to-[#7c4318]'
+                  : 'bg-linear-to-b from-[#2f6fa3] to-[#1a4369]'
+              }`}
+              title={isSailing ? 'Dock Puddle II' : 'Board Puddle II & Sail'}
+            >
+              <span className="pointer-events-none">{isSailing ? '⚓' : '⛵'}</span>
+            </button>
+          )}
+
+          {canDive && !nearbyPortal && !isSailing && (
             <button
               type="button"
               {...multiTouchTap(() => {

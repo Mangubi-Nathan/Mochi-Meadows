@@ -5,9 +5,9 @@
 
 import * as THREE from 'three';
 
-const HEAD_RADIUS = 0.405;
+export const HEAD_RADIUS = 0.405;
 
-function sculptChibiHeadVertex(v: THREE.Vector3, radialOffset = 0, includeFaceContours = true): void {
+export function sculptChibiHeadVertex(v: THREE.Vector3, radialOffset = 0, includeFaceContours = true): void {
   const r0 = v.length() || 1;
   const nx = v.x / r0;
   const ny = v.y / r0;
@@ -199,7 +199,7 @@ function smoothstep01(t: number): number {
  * C¹/C²-continuous stylized human cranium & face sculpting (Switch / Zelda / Animal Crossing hero aesthetic).
  * ZERO hard ternaries or derivative seams across nz=0 or chin bands.
  */
-function sculptHumanHeadVertex(
+export function sculptHumanHeadVertex(
   v: THREE.Vector3,
   isFemale: boolean,
   radialOffset = 0,
@@ -453,71 +453,134 @@ function createHumanBackHairGeometry(isFemale: boolean): THREE.BufferGeometry {
   return g;
 }
 
-function createSculptedTorsoGeometry(): THREE.BufferGeometry {
-  // Heroic Switch-style Zelda/Pokemon adventurer torso: slender waist, sculpted ribcage/clavicles, tapered neck column
-  const pts: THREE.Vector2[] = [
-    new THREE.Vector2(0.0, -0.245),
-    new THREE.Vector2(0.145, -0.236),
-    new THREE.Vector2(0.224, -0.195), // trim athletic hip
-    new THREE.Vector2(0.228, -0.128),
-    new THREE.Vector2(0.2, -0.045),   // distinct contoured waist
-    new THREE.Vector2(0.236, 0.055),  // ribcage flare
-    new THREE.Vector2(0.254, 0.14),   // heroic shoulders/chest
-    new THREE.Vector2(0.226, 0.2),
-    new THREE.Vector2(0.165, 0.238),  // clavicle taper
-    new THREE.Vector2(0.102, 0.264),
-    new THREE.Vector2(0.072, 0.295),
-    new THREE.Vector2(0.070, 0.322),
-    new THREE.Vector2(0.068, 0.348),
-    new THREE.Vector2(0.0, 0.352),
-  ];
+export const TORSO_PROFILE_MOCHI: ReadonlyArray<readonly [number, number]> = [
+  [0.0, -0.245],
+  [0.145, -0.236],
+  [0.224, -0.195], // trim athletic hip
+  [0.228, -0.128],
+  [0.2, -0.045],   // distinct contoured waist
+  [0.236, 0.055],  // ribcage flare
+  [0.254, 0.14],   // heroic shoulders/chest
+  [0.226, 0.2],
+  [0.165, 0.238],  // clavicle taper
+  [0.102, 0.264],
+  [0.072, 0.295],
+  [0.070, 0.322],
+  [0.068, 0.348],
+  [0.0, 0.352],
+];
+
+export const TORSO_PROFILE_MALE: ReadonlyArray<readonly [number, number]> = [
+  [0.0, -0.245],
+  [0.145, -0.236],
+  [0.214, -0.188],
+  [0.204, -0.115],
+  [0.190, -0.032],
+  [0.242, 0.068],
+  [0.278, 0.148],
+  [0.248, 0.204],
+  [0.182, 0.242],
+  [0.114, 0.268],
+  [0.095, 0.292],
+  [0.092, 0.318],
+  [0.090, 0.338],
+  [0.0, 0.344],
+];
+
+export const TORSO_PROFILE_FEMALE: ReadonlyArray<readonly [number, number]> = [
+  [0.0, -0.245],
+  [0.160, -0.236],
+  [0.232, -0.182],
+  [0.204, -0.108],
+  [0.172, -0.024],
+  [0.220, 0.068],
+  [0.234, 0.136],
+  [0.206, 0.192],
+  [0.152, 0.234],
+  [0.098, 0.266],
+  [0.080, 0.292],
+  [0.077, 0.318],
+  [0.075, 0.338],
+  [0.0, 0.344],
+];
+
+export function sampleTorsoProfileRadius(
+  profile: ReadonlyArray<readonly [number, number]>,
+  y: number
+): number {
+  if (y <= profile[0][1]) return profile[0][0];
+  for (let i = 1; i < profile.length; i++) {
+    const [r1, y1] = profile[i];
+    if (y <= y1) {
+      const [r0, y0] = profile[i - 1];
+      const t = y1 === y0 ? 0 : (y - y0) / (y1 - y0);
+      return THREE.MathUtils.lerp(r0, r1, THREE.MathUtils.clamp(t, 0, 1));
+    }
+  }
+  return profile[profile.length - 1][0];
+}
+
+function profileToLatheVecs(profile: ReadonlyArray<readonly [number, number]>): THREE.Vector2[] {
+  return profile.map(([r, y]) => new THREE.Vector2(r, y));
+}
+
+/**
+ * Generates a crisp, tailored 3D garment shell directly offset from a real body torso profile
+ * so tops, jackets, corsets, crop tops, and hip briefs hug the body cleanly across every body type.
+ */
+function createTailoredTorsoShellGeometry(
+  profile: ReadonlyArray<readonly [number, number]>,
+  yMin: number,
+  yMax: number,
+  ease: number,
+  bottomFlare = 0,
+  capBottom = false
+): THREE.BufferGeometry {
+  const segsY = 18;
+  const pts: THREE.Vector2[] = [];
+  const rBotBase = sampleTorsoProfileRadius(profile, yMin);
+  if (capBottom) {
+    pts.push(new THREE.Vector2(0.0, yMin - 0.004));
+    pts.push(new THREE.Vector2(Math.max(0.02, rBotBase * 0.85), yMin - 0.002));
+  } else {
+    // Crisp rolled garment hem lip tucked just inside body surface (prevents floating hollow edge)
+    pts.push(new THREE.Vector2(Math.max(0.04, rBotBase - 0.006), yMin));
+  }
+  for (let i = 0; i <= segsY; i++) {
+    const u = i / segsY;
+    const y = THREE.MathUtils.lerp(yMin, yMax, u);
+    const bodyR = sampleTorsoProfileRadius(profile, y);
+    // Subtle extra drape below the waist only for jackets/tunics/coats; smooth taper at neckline
+    const hipFlare =
+      bottomFlare > 0 ? Math.pow(Math.max(0, 1 - (y - yMin) / Math.max(0.08, 0.02 - yMin)), 1.35) * bottomFlare : 0;
+    const neckEaseFade = u > 0.85 ? THREE.MathUtils.lerp(1.0, 0.62, (u - 0.85) / 0.15) : 1.0;
+    const edgeRound = i === 0 || i === segsY ? 0.86 : 1.0;
+    pts.push(new THREE.Vector2(Math.max(0.04, bodyR + ease * neckEaseFade * edgeRound + hipFlare), y));
+  }
+  const rTopBase = sampleTorsoProfileRadius(profile, yMax);
+  pts.push(new THREE.Vector2(Math.max(0.04, rTopBase - 0.004), yMax + 0.002));
+  if (capBottom) {
+    pts.push(new THREE.Vector2(0.0, yMax + 0.002));
+  }
   const g = new THREE.LatheGeometry(pts, 36);
+  g.computeVertexNormals();
+  return g;
+}
+
+function createSculptedTorsoGeometry(): THREE.BufferGeometry {
+  const g = new THREE.LatheGeometry(profileToLatheVecs(TORSO_PROFILE_MOCHI), 36);
   g.computeVertexNormals();
   return g;
 }
 
 function createHumanMaleTorsoGeometry(): THREE.BufferGeometry {
-  // Balanced stylized male torso: trim hips, V-taper chest, strong shoulders & healthy sculpted neck
-  const pts: THREE.Vector2[] = [
-    new THREE.Vector2(0.0, -0.245),
-    new THREE.Vector2(0.145, -0.236),
-    new THREE.Vector2(0.214, -0.188),
-    new THREE.Vector2(0.204, -0.115),
-    new THREE.Vector2(0.190, -0.032),
-    new THREE.Vector2(0.242, 0.068),
-    new THREE.Vector2(0.278, 0.148),
-    new THREE.Vector2(0.248, 0.204),
-    new THREE.Vector2(0.182, 0.242),
-    new THREE.Vector2(0.114, 0.268),
-    new THREE.Vector2(0.095, 0.292),
-    new THREE.Vector2(0.092, 0.318),
-    new THREE.Vector2(0.090, 0.338),
-    new THREE.Vector2(0.0, 0.344),
-  ];
-  const g = new THREE.LatheGeometry(pts, 36);
+  const g = new THREE.LatheGeometry(profileToLatheVecs(TORSO_PROFILE_MALE), 36);
   g.computeVertexNormals();
   return g;
 }
 
 function createHumanFemaleTorsoGeometry(): THREE.BufferGeometry {
-  // Balanced stylized female torso: sculpted hips, graceful hourglass waist, tailored shoulders & compact natural neck
-  const pts: THREE.Vector2[] = [
-    new THREE.Vector2(0.0, -0.245),
-    new THREE.Vector2(0.160, -0.236),
-    new THREE.Vector2(0.232, -0.182),
-    new THREE.Vector2(0.204, -0.108),
-    new THREE.Vector2(0.172, -0.024),
-    new THREE.Vector2(0.220, 0.068),
-    new THREE.Vector2(0.234, 0.136),
-    new THREE.Vector2(0.206, 0.192),
-    new THREE.Vector2(0.152, 0.234),
-    new THREE.Vector2(0.098, 0.266),
-    new THREE.Vector2(0.080, 0.292),
-    new THREE.Vector2(0.077, 0.318),
-    new THREE.Vector2(0.075, 0.338),
-    new THREE.Vector2(0.0, 0.344),
-  ];
-  const g = new THREE.LatheGeometry(pts, 36);
+  const g = new THREE.LatheGeometry(profileToLatheVecs(TORSO_PROFILE_FEMALE), 36);
   g.computeVertexNormals();
   return g;
 }
@@ -662,14 +725,14 @@ function createForearmGeometry(): THREE.BufferGeometry {
 }
 
 function createPuffSleeveGeometry(): THREE.BufferGeometry {
-  // Points go BOTTOM-TO-TOP so LatheGeometry normals face OUTWARD!
+  // Tailored rounded puff sleeve hugging shoulder smoothly (zero blocky balloon arms!)
   const pts: THREE.Vector2[] = [
-    new THREE.Vector2(0.0, -0.105),
-    new THREE.Vector2(0.072, -0.102),
-    new THREE.Vector2(0.098, -0.074),
-    new THREE.Vector2(0.106, -0.018),
-    new THREE.Vector2(0.08, 0.036),
-    new THREE.Vector2(0.0, 0.048),
+    new THREE.Vector2(0.0, -0.102),
+    new THREE.Vector2(0.052, -0.10),
+    new THREE.Vector2(0.076, -0.072),
+    new THREE.Vector2(0.082, -0.018),
+    new THREE.Vector2(0.066, 0.026),
+    new THREE.Vector2(0.0, 0.038),
   ];
   const g = new THREE.LatheGeometry(pts, 20);
   g.computeVertexNormals();
@@ -677,16 +740,16 @@ function createPuffSleeveGeometry(): THREE.BufferGeometry {
 }
 
 function createUpperSleeveGeometry(): THREE.BufferGeometry {
-  // Tailored upper-arm coat/jacket sleeve shell pivoted at Shoulder (y = 0)
+  // Sleek tailored upper-arm sleeve shell (+0.0085 fabric ease over actual arm contour)
   const pts: THREE.Vector2[] = [
-    new THREE.Vector2(0.0, -0.236),
-    new THREE.Vector2(0.056, -0.232),
-    new THREE.Vector2(0.06, -0.205),
-    new THREE.Vector2(0.064, -0.115),
-    new THREE.Vector2(0.072, -0.02),
-    new THREE.Vector2(0.068, 0.018),
-    new THREE.Vector2(0.046, 0.04),
-    new THREE.Vector2(0.0, 0.046),
+    new THREE.Vector2(0.0, -0.234),
+    new THREE.Vector2(0.044, -0.23),
+    new THREE.Vector2(0.050, -0.208),
+    new THREE.Vector2(0.053, -0.14),
+    new THREE.Vector2(0.060, -0.055),
+    new THREE.Vector2(0.064, 0.004),
+    new THREE.Vector2(0.046, 0.034),
+    new THREE.Vector2(0.0, 0.042),
   ];
   const g = new THREE.LatheGeometry(pts, 20);
   g.computeVertexNormals();
@@ -694,17 +757,52 @@ function createUpperSleeveGeometry(): THREE.BufferGeometry {
 }
 
 function createForearmSleeveGeometry(): THREE.BufferGeometry {
-  // Tailored forearm coat/jacket sleeve ending cleanly at slim cuff above wrist (y = -0.175)
+  // Sleek tailored forearm sleeve ending crisply right at the slim wrist (+0.008 ease)
   const pts: THREE.Vector2[] = [
-    new THREE.Vector2(0.0, -0.176),
-    new THREE.Vector2(0.05, -0.172),
-    new THREE.Vector2(0.052, -0.145),
-    new THREE.Vector2(0.056, -0.075),
-    new THREE.Vector2(0.058, -0.01),
-    new THREE.Vector2(0.05, 0.018),
-    new THREE.Vector2(0.0, 0.026),
+    new THREE.Vector2(0.0, -0.175),
+    new THREE.Vector2(0.039, -0.171),
+    new THREE.Vector2(0.043, -0.145),
+    new THREE.Vector2(0.050, -0.108),
+    new THREE.Vector2(0.049, -0.032),
+    new THREE.Vector2(0.047, 0.008),
+    new THREE.Vector2(0.034, 0.024),
+    new THREE.Vector2(0.0, 0.028),
   ];
   const g = new THREE.LatheGeometry(pts, 20);
+  g.computeVertexNormals();
+  return g;
+}
+
+function createPantThighGeometry(): THREE.BufferGeometry {
+  // Contoured thigh pant shell hugging hip-to-knee curve (+0.010 ease)
+  const pts: THREE.Vector2[] = [
+    new THREE.Vector2(0.0, -0.165),
+    new THREE.Vector2(0.064, -0.162),
+    new THREE.Vector2(0.072, -0.13),
+    new THREE.Vector2(0.079, -0.04),
+    new THREE.Vector2(0.089, 0.06),
+    new THREE.Vector2(0.095, 0.142),
+    new THREE.Vector2(0.082, 0.168),
+    new THREE.Vector2(0.0, 0.172),
+  ];
+  const g = new THREE.LatheGeometry(pts, 22);
+  g.computeVertexNormals();
+  return g;
+}
+
+function createPantCalfGeometry(): THREE.BufferGeometry {
+  // Contoured calf pant shell tapering cleanly to slim ankle (+0.009 ease)
+  const pts: THREE.Vector2[] = [
+    new THREE.Vector2(0.0, -0.17),
+    new THREE.Vector2(0.048, -0.166),
+    new THREE.Vector2(0.053, -0.132),
+    new THREE.Vector2(0.065, -0.055),
+    new THREE.Vector2(0.076, 0.03),
+    new THREE.Vector2(0.071, 0.11),
+    new THREE.Vector2(0.067, 0.162),
+    new THREE.Vector2(0.0, 0.168),
+  ];
+  const g = new THREE.LatheGeometry(pts, 22);
   g.computeVertexNormals();
   return g;
 }
@@ -792,8 +890,8 @@ function createRoundedBeakGeometry(width = 0.072, len = 0.13): THREE.BufferGeome
 }
 
 function createFluffyCurlGeometry(): THREE.BufferGeometry {
-  // Soft rounded stylized curl puff with gentle organic swirl ripples
-  const g = new THREE.SphereGeometry(0.132, 22, 16);
+  // Deeply sculpted coiled curl rosette (replaces flat rippled sphere so curls catch real shadows!)
+  const g = new THREE.SphereGeometry(0.118, 24, 18);
   const pos = g.attributes.position;
   const v = new THREE.Vector3();
   for (let i = 0; i < pos.count; i++) {
@@ -801,10 +899,12 @@ function createFluffyCurlGeometry(): THREE.BufferGeometry {
     const len = v.length() || 1;
     const theta = Math.atan2(v.z, v.x);
     const phi = Math.acos(THREE.MathUtils.clamp(v.y / len, -1, 1));
+    const spiral = Math.sin(theta * 4 + phi * 5.2);
+    const ridge = Math.pow(0.5 + 0.5 * spiral, 1.45) - 0.42;
     const ripple =
       1 +
-      0.085 * Math.sin(theta * 3 + phi * 2.0) * Math.sin(phi) +
-      0.045 * Math.cos(theta * 5 - phi * 2.6) * Math.sin(phi);
+      0.24 * ridge * Math.sin(phi) +
+      0.10 * Math.cos(theta * 3 - phi * 3.8) * Math.sin(phi);
     v.multiplyScalar(ripple);
     pos.setXYZ(i, v.x, v.y, v.z);
   }
@@ -1066,24 +1166,13 @@ function createCrescentMoonGeometry(): THREE.BufferGeometry {
 }
 
 function createSculptedTunicGeometry(): THREE.BufferGeometry {
-  // Fitted tailored tunic following athletic chibi waist-to-hip silhouette
-  const pts: THREE.Vector2[] = [
-    new THREE.Vector2(0.0, -0.165),
-    new THREE.Vector2(0.326, -0.16),
-    new THREE.Vector2(0.336, -0.11),
-    new THREE.Vector2(0.312, -0.01),
-    new THREE.Vector2(0.308, 0.08),
-    new THREE.Vector2(0.258, 0.155),
-    new THREE.Vector2(0.175, 0.185),
-    new THREE.Vector2(0.0, 0.188),
-  ];
-  const g = new THREE.LatheGeometry(pts, 28);
-  g.computeVertexNormals();
-  return g;
+  // Fitted fallback tunic directly hugging body waist-to-chest curve (no more giant 0.336 barrel!)
+  return createTailoredTorsoShellGeometry(TORSO_PROFILE_MOCHI, -0.18, 0.238, 0.016, 0.008, false);
 }
 
 function createPleatedSkirtGeometry(): THREE.BufferGeometry {
-  const g = new THREE.CylinderGeometry(0.285, 0.445, 0.22, 48, 4, false);
+  // Cinched cleanly at real waist radius (~0.202) flaring naturally over hips
+  const g = new THREE.CylinderGeometry(0.202, 0.355, 0.22, 48, 4, false);
   const pos = g.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
@@ -1105,26 +1194,26 @@ function createPleatedSkirtGeometry(): THREE.BufferGeometry {
 function createFlaredGownGeometry(): THREE.BufferGeometry {
   const pts: THREE.Vector2[] = [
     new THREE.Vector2(0.0, -0.135),
-    new THREE.Vector2(0.495, -0.13),
-    new THREE.Vector2(0.46, -0.07),
-    new THREE.Vector2(0.39, 0.025),
-    new THREE.Vector2(0.32, 0.1),
-    new THREE.Vector2(0.285, 0.135),
+    new THREE.Vector2(0.415, -0.13),
+    new THREE.Vector2(0.375, -0.07),
+    new THREE.Vector2(0.305, 0.025),
+    new THREE.Vector2(0.242, 0.1),
+    new THREE.Vector2(0.204, 0.135),
     new THREE.Vector2(0.0, 0.135),
   ];
-  const g = new THREE.LatheGeometry(pts, 24);
+  const g = new THREE.LatheGeometry(pts, 28);
   g.computeVertexNormals();
   return g;
 }
 
 /**
- * Floor-length couture skirts & coats anchored at waist (y = +0.29) down to floor hem (y = -0.495)
- * in outfitLowerGroup local coordinates so hems kiss cleanly above ground/shoes.
+ * Floor-length couture skirts & coats anchored at real fitted waist (y = +0.29, r ≈ 0.202)
+ * down to floor hem (y = -0.495) so hems kiss cleanly above ground/shoes.
  */
 function createFloorBallgownGeometry(): THREE.BufferGeometry {
   const segsY = 18;
   const segsR = 56;
-  const g = new THREE.CylinderGeometry(0.275, 0.72, 0.785, segsR, segsY, false);
+  const g = new THREE.CylinderGeometry(0.202, 0.64, 0.785, segsR, segsY, false);
   const pos = g.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
@@ -1134,8 +1223,8 @@ function createFloorBallgownGeometry(): THREE.BufferGeometry {
     const r0 = Math.hypot(x, z);
     if (r0 > 0.02) {
       const ang = Math.atan2(z, x);
-      // Dramatic bell curve swelling softly below the waist down to sweeping cathedral hem
-      const targetR = 0.27 + Math.pow(t, 0.76) * 0.44 + Math.sin(t * Math.PI) * 0.045;
+      // Graceful waist cinch -> bell dome -> sweeping cathedral hem
+      const targetR = 0.20 + Math.pow(t, 0.76) * 0.44 + Math.sin(t * Math.PI) * 0.038;
       const drapeFold = 1 + Math.cos(ang * 10) * 0.045 * Math.pow(t, 1.15);
       const hemWave = Math.cos(ang * 10) * 0.012 * Math.pow(t, 1.6);
       const scaleR = (targetR * drapeFold) / r0;
@@ -1151,7 +1240,7 @@ function createFloorBallgownGeometry(): THREE.BufferGeometry {
 function createMermaidGownGeometry(): THREE.BufferGeometry {
   const segsY = 22;
   const segsR = 48;
-  const g = new THREE.CylinderGeometry(0.26, 0.56, 0.785, segsR, segsY, false);
+  const g = new THREE.CylinderGeometry(0.198, 0.52, 0.785, segsR, segsY, false);
   const pos = g.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
@@ -1161,17 +1250,16 @@ function createMermaidGownGeometry(): THREE.BufferGeometry {
     const r0 = Math.hypot(x, z);
     if (r0 > 0.02) {
       const ang = Math.atan2(z, x);
-      // Sculpted waist -> full hip curve -> tapered knee -> sweeping dramatic mermaid flare
+      // Tailored cinched waist -> contoured hip curve -> tapered knee -> dramatic mermaid flare
       let targetR: number;
       if (t < 0.24) {
-        targetR = THREE.MathUtils.lerp(0.255, 0.345, Math.sin((t / 0.24) * (Math.PI * 0.5)));
+        targetR = THREE.MathUtils.lerp(0.196, 0.268, Math.sin((t / 0.24) * (Math.PI * 0.5)));
       } else if (t < 0.58) {
-        targetR = THREE.MathUtils.lerp(0.345, 0.295, (t - 0.24) / 0.34);
+        targetR = THREE.MathUtils.lerp(0.268, 0.225, (t - 0.24) / 0.34);
       } else {
         const f = (t - 0.58) / 0.42;
-        targetR = 0.295 + Math.pow(f, 1.45) * 0.345;
+        targetR = 0.225 + Math.pow(f, 1.45) * 0.32;
       }
-      // Subtle graceful rear train sweep
       const backSweep = z < 0 ? Math.max(0, -z / r0) * Math.pow(Math.max(0, t - 0.55) / 0.45, 1.5) * 0.14 : 0;
       const flute = 1 + Math.cos(ang * 8) * 0.038 * Math.pow(Math.max(0, t - 0.52) / 0.48, 1.3);
       const scaleR = ((targetR + backSweep) * flute) / r0;
@@ -1187,7 +1275,7 @@ function createMermaidGownGeometry(): THREE.BufferGeometry {
 function createColumnMaxiGeometry(): THREE.BufferGeometry {
   const segsY = 18;
   const segsR = 48;
-  const g = new THREE.CylinderGeometry(0.265, 0.405, 0.785, segsR, segsY, false);
+  const g = new THREE.CylinderGeometry(0.198, 0.345, 0.785, segsR, segsY, false);
   const pos = g.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
@@ -1197,8 +1285,8 @@ function createColumnMaxiGeometry(): THREE.BufferGeometry {
     const r0 = Math.hypot(x, z);
     if (r0 > 0.02) {
       const ang = Math.atan2(z, x);
-      const targetR = 0.26 + Math.sin(Math.min(1, t * 1.4) * Math.PI * 0.5) * 0.09 + t * 0.085;
-      const drape = 1 + Math.cos(ang * 14) * 0.022 * Math.pow(t, 0.9);
+      const targetR = 0.198 + Math.sin(Math.min(1, t * 1.4) * Math.PI * 0.5) * 0.068 + t * 0.072;
+      const drape = 1 + Math.cos(ang * 14) * 0.02 * Math.pow(t, 0.9);
       const scaleR = (targetR * drape) / r0;
       pos.setXYZ(i, x * scaleR, y - 0.1025, z * scaleR);
     } else {
@@ -1212,7 +1300,7 @@ function createColumnMaxiGeometry(): THREE.BufferGeometry {
 function createPleatedMaxiGeometry(): THREE.BufferGeometry {
   const segsY = 18;
   const segsR = 56;
-  const g = new THREE.CylinderGeometry(0.27, 0.54, 0.785, segsR, segsY, false);
+  const g = new THREE.CylinderGeometry(0.20, 0.47, 0.785, segsR, segsY, false);
   const pos = g.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
@@ -1222,7 +1310,7 @@ function createPleatedMaxiGeometry(): THREE.BufferGeometry {
     const r0 = Math.hypot(x, z);
     if (r0 > 0.02) {
       const ang = Math.atan2(z, x);
-      const targetR = 0.265 + Math.pow(t, 0.92) * 0.295;
+      const targetR = 0.20 + Math.pow(t, 0.92) * 0.275;
       const pleat = 1 + Math.cos(ang * 16) * 0.052 * Math.pow(t, 0.85);
       const hemWave = Math.cos(ang * 16) * 0.008 * Math.pow(t, 1.4);
       const scaleR = (targetR * pleat) / r0;
@@ -1238,7 +1326,7 @@ function createPleatedMaxiGeometry(): THREE.BufferGeometry {
 function createHanfuRobeSkirtGeometry(): THREE.BufferGeometry {
   const segsY = 18;
   const segsR = 52;
-  const g = new THREE.CylinderGeometry(0.285, 0.58, 0.785, segsR, segsY, false);
+  const g = new THREE.CylinderGeometry(0.208, 0.50, 0.785, segsR, segsY, false);
   const pos = g.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
@@ -1248,7 +1336,7 @@ function createHanfuRobeSkirtGeometry(): THREE.BufferGeometry {
     const r0 = Math.hypot(x, z);
     if (r0 > 0.02) {
       const ang = Math.atan2(z, x);
-      const targetR = 0.28 + Math.pow(t, 0.86) * 0.31;
+      const targetR = 0.208 + Math.pow(t, 0.86) * 0.295;
       const ripple = 1 + Math.cos(ang * 12) * 0.036 * t;
       const scaleR = (targetR * ripple) / r0;
       pos.setXYZ(i, x * scaleR, y - 0.1025, z * scaleR);
@@ -1263,7 +1351,7 @@ function createHanfuRobeSkirtGeometry(): THREE.BufferGeometry {
 function createTrenchCoatSkirtGeometry(): THREE.BufferGeometry {
   const segsY = 14;
   const segsR = 40;
-  const g = new THREE.CylinderGeometry(0.29, 0.44, 0.68, segsR, segsY, false);
+  const g = new THREE.CylinderGeometry(0.215, 0.36, 0.68, segsR, segsY, false);
   const pos = g.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
@@ -1273,8 +1361,7 @@ function createTrenchCoatSkirtGeometry(): THREE.BufferGeometry {
     const r0 = Math.hypot(x, z);
     if (r0 > 0.02) {
       const ang = Math.atan2(z, x);
-      // Subtle front placket notch + crisp tailored A-line overcoat drape
-      const targetR = 0.29 + t * 0.155;
+      const targetR = 0.215 + t * 0.145;
       const softPleat = 1 + Math.cos(ang * 6) * 0.018 * t;
       const scaleR = (targetR * softPleat) / r0;
       pos.setXYZ(i, x * scaleR, y - 0.05, z * scaleR);
@@ -1795,8 +1882,8 @@ function createCurvedFingerGeometry(len = 0.032, rad = 0.0165): THREE.BufferGeom
 }
 
 function createScallopedTutuGeometry(): THREE.BufferGeometry {
-  // Layered scalloped ballet tutu with crisp fluted pleats
-  const g = new THREE.CylinderGeometry(0.29, 0.455, 0.125, 36, 3, false);
+  // Layered scalloped ballet tutu cinched cleanly at real waist radius (~0.205)
+  const g = new THREE.CylinderGeometry(0.205, 0.375, 0.125, 36, 3, false);
   const pos = g.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
@@ -1816,8 +1903,8 @@ function createScallopedTutuGeometry(): THREE.BufferGeometry {
 }
 
 function createRuffledBallgownGeometry(): THREE.BufferGeometry {
-  // Voluminous princess ballgown skirt with draped vertical swag folds
-  const g = new THREE.CylinderGeometry(0.28, 0.565, 0.33, 40, 4, false);
+  // Princess ballgown skirt cinched cleanly at real waist (~0.202) with graceful draped volume
+  const g = new THREE.CylinderGeometry(0.202, 0.485, 0.33, 40, 4, false);
   const pos = g.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
@@ -2232,16 +2319,233 @@ function createBraidedPlaitGeometry(): THREE.BufferGeometry {
 }
 
 function createCurlRingletGeometry(): THREE.BufferGeometry {
-  // Silky sculpted S-ringlet lock tapering cleanly
+  // Tight bouncy sculpted 3D helical corkscrew ringlet (Refs #3 & #5!)
   const pts: THREE.Vector3[] = [];
-  const steps = 24;
+  const steps = 30;
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
-    const ang = t * Math.PI * 2.8;
-    const rad = THREE.MathUtils.lerp(0.046, 0.014, t);
-    pts.push(new THREE.Vector3(Math.cos(ang) * rad, -t * 0.27, Math.sin(ang) * rad));
+    const ang = t * Math.PI * 2 * 2.4;
+    const rad = THREE.MathUtils.lerp(0.052, 0.018, Math.pow(t, 1.15));
+    pts.push(new THREE.Vector3(Math.cos(ang) * rad, -t * 0.30, Math.sin(ang) * rad));
   }
-  return createSculptedHairRibbonGeometry(pts, 0.046, 0.009, 0.44, 24, 12);
+  return createSculptedHairRibbonGeometry(pts, 0.042, 0.008, 0.56, 30, 10);
+}
+
+function createLongRingletGeometry(): THREE.BufferGeometry {
+  // Dramatic hanging 3D corkscrew spiral ringlet cascading root-to-tip with airy spiral gaps (Refs #3 & #5)
+  const pts: THREE.Vector3[] = [];
+  const steps = 42;
+  const turns = 4.1;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const ang = t * Math.PI * 2 * turns;
+    const rad = THREE.MathUtils.lerp(0.052, 0.032, Math.pow(t, 1.08)) * (0.76 + 0.24 * Math.sin(t * Math.PI));
+    const sway = Math.sin(t * Math.PI * 1.4) * 0.018;
+    pts.push(new THREE.Vector3(Math.cos(ang) * rad + sway, -t * 0.62, Math.sin(ang) * rad));
+  }
+  return createSculptedHairRibbonGeometry(pts, 0.042, 0.008, 0.52, 42, 10);
+}
+
+function createCoilSpringGeometry(): THREE.BufferGeometry {
+  // Tight sculpted 3D spring coil sprouting outward from scalp (Ref #1 auburn afro curls!)
+  const pts: THREE.Vector3[] = [];
+  const steps = 26;
+  const turns = 2.8;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const ang = t * Math.PI * 2 * turns;
+    const env = Math.sin(Math.min(1, t * 1.05) * Math.PI * 0.85);
+    const rad = 0.022 + env * 0.026;
+    pts.push(new THREE.Vector3(Math.cos(ang) * rad, t * 0.145, Math.sin(ang) * rad));
+  }
+  return createSculptedHairRibbonGeometry(pts, 0.034, 0.010, 0.58, 26, 9);
+}
+
+function createShortCurlHookGeometry(): THREE.BufferGeometry {
+  // Playful tumbling short 3D J-spiral curl hook for curly crops & textured crowns (Ref #2!)
+  const pts: THREE.Vector3[] = [];
+  const steps = 20;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const ang = t * Math.PI * 2.15;
+    const r = THREE.MathUtils.lerp(0.016, 0.048, t);
+    const y = Math.sin(t * Math.PI * 0.85) * 0.042 - t * 0.095;
+    pts.push(new THREE.Vector3(Math.sin(ang * 0.65) * r * 0.65, y, Math.cos(ang) * r + t * 0.038));
+  }
+  return createSculptedHairRibbonGeometry(pts, 0.040, 0.009, 0.50, 20, 10);
+}
+
+function createWaveRibbonGeometry(): THREE.BufferGeometry {
+  // Deeply undulating 3D S-wave sculpted hair ribbon with crisp beveled crest & fine tip (Refs #3 & #4!)
+  const pts: THREE.Vector3[] = [];
+  const steps = 32;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const env = Math.sin(Math.min(1, t * 1.08) * Math.PI * 0.92);
+    const waveX = Math.sin(t * Math.PI * 3.8) * 0.032 * (0.35 + 0.65 * env);
+    const waveZ = -0.024 * Math.sin(t * Math.PI * 1.0) + Math.cos(t * Math.PI * 3.8) * 0.034 * env;
+    pts.push(new THREE.Vector3(waveX, -t * 0.62, waveZ));
+  }
+  return createSculptedHairRibbonGeometry(pts, 0.072, 0.008, 0.30, 32, 12, new THREE.Vector3(0, 0, -1));
+}
+
+function createBobSegmentGeometry(): THREE.BufferGeometry {
+  // Cleanly segmented blunt-cut curved bob lock curving smoothly inward at the chin (Ref #7!)
+  const pts = [
+    new THREE.Vector3(0, 0.04, -0.008),
+    new THREE.Vector3(0, -0.08, 0.024),
+    new THREE.Vector3(0, -0.22, 0.036),
+    new THREE.Vector3(0, -0.34, 0.020),
+    new THREE.Vector3(0, -0.42, -0.018),
+  ];
+  const curve = new THREE.CatmullRomCurve3(pts);
+  const tubularSegs = 18;
+  const radialSegs = 10;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const tangents: THREE.Vector3[] = [];
+  for (let i = 0; i <= tubularSegs; i++) {
+    tangents.push(curve.getTangentAt(i / tubularSegs).normalize());
+  }
+  const normals: THREE.Vector3[] = [];
+  const binormals: THREE.Vector3[] = [];
+  const n0 = new THREE.Vector3(0, 0, 1);
+  n0.addScaledVector(tangents[0], -n0.dot(tangents[0])).normalize();
+  const b0 = new THREE.Vector3().crossVectors(tangents[0], n0).normalize();
+  normals.push(n0);
+  binormals.push(b0);
+  const q = new THREE.Quaternion();
+  for (let i = 1; i <= tubularSegs; i++) {
+    q.setFromUnitVectors(tangents[i - 1], tangents[i]);
+    const n = normals[i - 1].clone().applyQuaternion(q).normalize();
+    n.addScaledVector(tangents[i], -n.dot(tangents[i])).normalize();
+    normals.push(n);
+    binormals.push(new THREE.Vector3().crossVectors(tangents[i], n).normalize());
+  }
+  const p = new THREE.Vector3();
+  for (let i = 0; i <= tubularSegs; i++) {
+    const u = i / tubularSegs;
+    curve.getPointAt(u, p);
+    const n = normals[i];
+    const b = binormals[i];
+    // Stay full-width nearly all the way to the blunt chin edge, then bevel crisply inward!
+    const w = u > 0.92 ? THREE.MathUtils.lerp(0.056, 0.044, (u - 0.92) / 0.08) : THREE.MathUtils.lerp(0.046, 0.058, Math.pow(u, 0.5));
+    const thick = u > 0.90 ? THREE.MathUtils.lerp(0.021, 0.008, (u - 0.90) / 0.10) : 0.021;
+    for (let j = 0; j <= radialSegs; j++) {
+      const ang = (j / radialSegs) * Math.PI * 2;
+      const cosA = Math.cos(ang);
+      const sinA = Math.sin(ang);
+      const flatOuter = cosA > 0 ? Math.pow(cosA, 0.72) : cosA * 0.52;
+      const edgeGroove = 1 - Math.pow(Math.abs(sinA), 2.4) * 0.24;
+      const localN = flatOuter * thick * edgeGroove;
+      const localB = sinA * w;
+      positions.push(p.x + localN * n.x + localB * b.x, p.y + localN * n.y + localB * b.y, p.z + localN * n.z + localB * b.z);
+      uvs.push(j / radialSegs, u);
+    }
+  }
+  for (let i = 0; i < tubularSegs; i++) {
+    for (let j = 0; j < radialSegs; j++) {
+      const a = i * (radialSegs + 1) + j;
+      const bIdx = a + (radialSegs + 1);
+      indices.push(a, a + 1, bIdx);
+      indices.push(bIdx, a + 1, bIdx + 1);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  g.setIndex(indices);
+  g.computeVertexNormals();
+  return g;
+}
+
+function createBobBangGeometry(): THREE.BufferGeometry {
+  // Crisp sculpted blunt-cut bang strip curving softly down across the brow (Ref #7!)
+  const pts = [
+    new THREE.Vector3(0, 0.02, 0.0),
+    new THREE.Vector3(0, -0.055, 0.052),
+    new THREE.Vector3(0, -0.132, 0.072),
+    new THREE.Vector3(0, -0.186, 0.068),
+  ];
+  const curve = new THREE.CatmullRomCurve3(pts);
+  const tubularSegs = 14;
+  const radialSegs = 10;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const tangents: THREE.Vector3[] = [];
+  for (let i = 0; i <= tubularSegs; i++) tangents.push(curve.getTangentAt(i / tubularSegs).normalize());
+  const normals: THREE.Vector3[] = [];
+  const binormals: THREE.Vector3[] = [];
+  const n0 = new THREE.Vector3(0, 0, 1);
+  n0.addScaledVector(tangents[0], -n0.dot(tangents[0])).normalize();
+  normals.push(n0);
+  binormals.push(new THREE.Vector3().crossVectors(tangents[0], n0).normalize());
+  const q = new THREE.Quaternion();
+  for (let i = 1; i <= tubularSegs; i++) {
+    q.setFromUnitVectors(tangents[i - 1], tangents[i]);
+    const n = normals[i - 1].clone().applyQuaternion(q).normalize();
+    n.addScaledVector(tangents[i], -n.dot(tangents[i])).normalize();
+    normals.push(n);
+    binormals.push(new THREE.Vector3().crossVectors(tangents[i], n).normalize());
+  }
+  const p = new THREE.Vector3();
+  for (let i = 0; i <= tubularSegs; i++) {
+    const u = i / tubularSegs;
+    curve.getPointAt(u, p);
+    const n = normals[i];
+    const b = binormals[i];
+    const w = u > 0.88 ? THREE.MathUtils.lerp(0.036, 0.028, (u - 0.88) / 0.12) : THREE.MathUtils.lerp(0.031, 0.037, u);
+    const thick = u > 0.86 ? THREE.MathUtils.lerp(0.015, 0.005, (u - 0.86) / 0.14) : 0.015;
+    for (let j = 0; j <= radialSegs; j++) {
+      const ang = (j / radialSegs) * Math.PI * 2;
+      const cosA = Math.cos(ang);
+      const sinA = Math.sin(ang);
+      const localN = (cosA > 0 ? Math.pow(cosA, 0.72) : cosA * 0.45) * thick;
+      const localB = sinA * w;
+      positions.push(p.x + localN * n.x + localB * b.x, p.y + localN * n.y + localB * b.y, p.z + localN * n.z + localB * b.z);
+      uvs.push(j / radialSegs, u);
+    }
+  }
+  for (let i = 0; i < tubularSegs; i++) {
+    for (let j = 0; j < radialSegs; j++) {
+      const a = i * (radialSegs + 1) + j;
+      const bIdx = a + (radialSegs + 1);
+      indices.push(a, a + 1, bIdx);
+      indices.push(bIdx, a + 1, bIdx + 1);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  g.setIndex(indices);
+  g.computeVertexNormals();
+  return g;
+}
+
+function createLayeredBladeGeometry(): THREE.BufferGeometry {
+  // Sharp curved anime/layered hair wedge with crisp center ridge and fine dagger tip (Refs #4 & #6!)
+  const pts = [
+    new THREE.Vector3(0, 0.03, -0.004),
+    new THREE.Vector3(0.012, -0.08, 0.030),
+    new THREE.Vector3(0.024, -0.22, 0.044),
+    new THREE.Vector3(0.010, -0.37, 0.016),
+    new THREE.Vector3(-0.006, -0.49, -0.008),
+  ];
+  return createSculptedHairRibbonGeometry(pts, 0.068, 0.005, 0.36, 22, 10, new THREE.Vector3(0, 0, 1));
+}
+
+function createAhogeLoopGeometry(): THREE.BufferGeometry {
+  // Classic bouncy curved anime ahoge crest loop rising cleanly from crown part (Ref #6!)
+  const pts = [
+    new THREE.Vector3(0, -0.02, 0.0),
+    new THREE.Vector3(0.018, 0.075, 0.032),
+    new THREE.Vector3(0.078, 0.132, 0.056),
+    new THREE.Vector3(0.142, 0.105, 0.048),
+    new THREE.Vector3(0.155, 0.032, 0.028),
+  ];
+  return createSculptedHairRibbonGeometry(pts, 0.036, 0.004, 0.42, 20, 8, new THREE.Vector3(0, 1, 0));
 }
 
 export const MOCHI_GEO = {
@@ -2340,7 +2644,7 @@ export const MOCHI_GEO = {
   ),
   tailPuff: createSculptedTailPuffGeometry(),
   spotDisc: new THREE.SphereGeometry(0.062, 12, 10),
-  scarfTorus: new THREE.TorusGeometry(0.245, 0.058, 12, 24),
+  scarfTorus: new THREE.TorusGeometry(0.155, 0.036, 12, 24),
   glassesRim: createGlassesRimGeometry(),
   shadesLens: createShadesLensGeometry(),
   heartLens: createHeartLensGeometry(),
@@ -2352,21 +2656,33 @@ export const MOCHI_GEO = {
   tiaraArch: new THREE.TorusGeometry(0.18, 0.014, 8, 20, Math.PI * 0.85),
   headbandArch: new THREE.TorusGeometry(0.32, 0.026, 10, 24, Math.PI * 1.1),
   pearlBead: new THREE.SphereGeometry(0.028, 10, 8),
-  chokerBand: new THREE.TorusGeometry(0.215, 0.024, 10, 24),
-  // Sculpted Clothing
+  chokerBand: new THREE.TorusGeometry(0.135, 0.018, 10, 24),
+  // Sculpted Contour-Conforming Clothing (matched directly to TORSO_PROFILE_*!)
   outfitCape: createDrapedCapeGeometry(),
   outfitTunic: createSculptedTunicGeometry(),
-  outfitBelt: new THREE.TorusGeometry(0.325, 0.034, 10, 24),
-  outfitCollar: new THREE.TorusGeometry(0.22, 0.04, 10, 22),
-  outfitStrap: createRoundedExtrudeBox(0.07, 0.24, 0.042, 0.022, 0.011),
-  outfitBib: createRoundedExtrudeBox(0.265, 0.21, 0.064, 0.04, 0.014),
-  outfitFlap: createRoundedExtrudeBox(0.34, 0.165, 0.048, 0.032, 0.012),
-  outfitRoll: new THREE.CylinderGeometry(0.068, 0.068, 0.31, 14),
-  outfitCuff: new THREE.TorusGeometry(0.068, 0.022, 10, 16),
+  fittedTopMochi: createTailoredTorsoShellGeometry(TORSO_PROFILE_MOCHI, -0.145, 0.244, 0.012, 0, false),
+  fittedTopMale: createTailoredTorsoShellGeometry(TORSO_PROFILE_MALE, -0.14, 0.246, 0.012, 0, false),
+  fittedTopFemale: createTailoredTorsoShellGeometry(TORSO_PROFILE_FEMALE, -0.14, 0.242, 0.012, 0, false),
+  cropTopMochi: createTailoredTorsoShellGeometry(TORSO_PROFILE_MOCHI, -0.02, 0.244, 0.012, 0, false),
+  cropTopMale: createTailoredTorsoShellGeometry(TORSO_PROFILE_MALE, -0.01, 0.246, 0.012, 0, false),
+  cropTopFemale: createTailoredTorsoShellGeometry(TORSO_PROFILE_FEMALE, -0.01, 0.242, 0.012, 0, false),
+  tailoredJacketMochi: createTailoredTorsoShellGeometry(TORSO_PROFILE_MOCHI, -0.20, 0.246, 0.020, 0.008, false),
+  tailoredJacketMale: createTailoredTorsoShellGeometry(TORSO_PROFILE_MALE, -0.195, 0.248, 0.020, 0.006, false),
+  tailoredJacketFemale: createTailoredTorsoShellGeometry(TORSO_PROFILE_FEMALE, -0.19, 0.244, 0.020, 0.010, false),
+  hipBriefMochi: createTailoredTorsoShellGeometry(TORSO_PROFILE_MOCHI, -0.244, -0.025, 0.013, 0, true),
+  hipBriefMale: createTailoredTorsoShellGeometry(TORSO_PROFILE_MALE, -0.244, -0.02, 0.013, 0, true),
+  hipBriefFemale: createTailoredTorsoShellGeometry(TORSO_PROFILE_FEMALE, -0.244, -0.015, 0.013, 0, true),
+  outfitBelt: new THREE.TorusGeometry(0.215, 0.021, 10, 28),
+  outfitCollar: new THREE.TorusGeometry(0.145, 0.022, 10, 24),
+  outfitStrap: createRoundedExtrudeBox(0.044, 0.20, 0.022, 0.014, 0.008),
+  outfitBib: createRoundedExtrudeBox(0.195, 0.175, 0.032, 0.028, 0.01),
+  outfitFlap: createRoundedExtrudeBox(0.27, 0.145, 0.032, 0.026, 0.01),
+  outfitRoll: new THREE.CylinderGeometry(0.056, 0.056, 0.26, 14),
+  outfitCuff: new THREE.TorusGeometry(0.043, 0.012, 10, 18),
   outfitPuffSleeve: createPuffSleeveGeometry(),
-  packBox: createRoundedExtrudeBox(0.3, 0.32, 0.18, 0.06, 0.022),
+  packBox: createRoundedExtrudeBox(0.25, 0.27, 0.145, 0.05, 0.018),
   skirtCone: createPleatedSkirtGeometry(),
-  skirtPleat: createRoundedExtrudeBox(0.062, 0.2, 0.04, 0.018, 0.009),
+  skirtPleat: createRoundedExtrudeBox(0.052, 0.19, 0.028, 0.014, 0.007),
   skirtFlare: createFlaredGownGeometry(),
   skirtTutu: createScallopedTutuGeometry(),
   ballgownSkirt: createRuffledBallgownGeometry(),
@@ -2377,10 +2693,10 @@ export const MOCHI_GEO = {
   hanfuRobeSkirt: createHanfuRobeSkirtGeometry(),
   trenchCoatSkirt: createTrenchCoatSkirtGeometry(),
   royalTrainCape: createRoyalTrainCapeGeometry(),
-  pantLeg: new THREE.CylinderGeometry(0.094, 0.082, 0.25, 16),
-  pantThigh: new THREE.CylinderGeometry(0.096, 0.072, 0.33, 18),
-  pantCalf: new THREE.CylinderGeometry(0.072, 0.054, 0.33, 18),
-  shortSleeve: new THREE.SphereGeometry(0.11, 14, 12),
+  pantLeg: createPantThighGeometry(),
+  pantThigh: createPantThighGeometry(),
+  pantCalf: createPantCalfGeometry(),
+  shortSleeve: new THREE.SphereGeometry(0.088, 14, 12),
   tieBlade: createNecktieBladeGeometry(),
   wingPetal: createSculptedWingPetalGeometry(),
   flowerPetal: createFlowerPetalGeometry(),
@@ -2518,6 +2834,14 @@ export const MOCHI_GEO = {
   ),
   hairCurl: createFluffyCurlGeometry(),
   hairCurlRinglet: createCurlRingletGeometry(),
+  hairRingletLong: createLongRingletGeometry(),
+  hairCoilSpring: createCoilSpringGeometry(),
+  hairShortCurlHook: createShortCurlHookGeometry(),
+  hairWaveRibbon: createWaveRibbonGeometry(),
+  hairBobSegment: createBobSegmentGeometry(),
+  hairBobBang: createBobBangGeometry(),
+  hairLayeredBlade: createLayeredBladeGeometry(),
+  hairAhogeLoop: createAhogeLoopGeometry(),
   hairPlaitBraid: createBraidedPlaitGeometry(),
   hairTail: createSculptedHairRibbonGeometry(
     [

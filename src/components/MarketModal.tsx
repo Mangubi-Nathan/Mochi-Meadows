@@ -82,9 +82,29 @@ export const MarketModal: React.FC<MarketModalProps> = ({
     const items = SHOP_ITEMS.filter((item) => idSet.has(item.id));
     return {
       treats: items.filter((item) => item.consumable),
-      gearAndCharms: items.filter((item) => !item.consumable),
+      gearAndCharms: items.filter((item) => !item.consumable && item.category !== 'boat'),
     };
   }, [profile.itemIds]);
+
+  const boatUpgrades = useMemo(() => SHOP_ITEMS.filter((item) => item.category === 'boat'), []);
+
+  const boatStats = useMemo(() => {
+    let speedMult = 1;
+    if (upgrades.boat_sail) speedMult *= 1.25;
+    if (upgrades.boat_jib) speedMult *= 1.15;
+    if (upgrades.boat_hull) speedMult *= 1.15;
+    if (upgrades.boots) speedMult *= 1.15;
+    let accelMult = 1;
+    if (upgrades.boat_keel) accelMult *= 1.4;
+    if (upgrades.boat_hull) accelMult *= 1.2;
+    const turnPct = upgrades.boat_rudder ? 45 + (upgrades.boat_hull ? 15 : 0) : upgrades.boat_hull ? 15 : 0;
+    return {
+      speedPct: Math.round((speedMult - 1) * 100),
+      accelPct: Math.round((accelMult - 1) * 100),
+      turnPct,
+      ownedCount: boatUpgrades.filter((b) => Boolean(upgrades[b.id])).length,
+    };
+  }, [upgrades, boatUpgrades]);
 
   const caughtFishEntries = useMemo(() => {
     return FISH_SPECIES.map((fish) => {
@@ -381,6 +401,66 @@ export const MarketModal: React.FC<MarketModalProps> = ({
                           }`}
                         >
                           {owned ? 'Owned ✓' : `${price} 🪙`}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* Puddle II Shipyard & Rigging (Boat Speed & Handling Upgrades) */}
+              <section className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs sm:text-sm font-black uppercase tracking-wide text-[#1c6a80] dark:text-[#8fe4f7]">
+                    ⛵ Puddle II Upgrades (Speed & Handling)
+                  </h3>
+                  <div className="flex items-center gap-2 text-[11px] font-black text-[#1c6a80] dark:text-[#9aeaff]">
+                    <span>Speed +{boatStats.speedPct}%</span>
+                    <span>·</span>
+                    <span>Turn +{boatStats.turnPct}%</span>
+                    <span>·</span>
+                    <span>Accel +{boatStats.accelPct}%</span>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {boatUpgrades.map((item) => {
+                    const owned = Boolean(upgrades[item.id]);
+                    const price = getEffectivePrice(item.price, item.id);
+                    const canAfford = coins >= price && !owned;
+                    return (
+                      <div
+                        key={item.id}
+                        className="storybook-card rounded-2xl p-3 border border-[#8ed4e6] dark:border-[#3c7388] flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 font-black text-xs sm:text-sm text-[#4a3550] dark:text-[#fdeeff]">
+                            <span>{item.icon}</span>
+                            <span className="truncate">{item.name}</span>
+                          </div>
+                          {item.statLabel && (
+                            <div className="text-[10.5px] font-black text-[#1d7a94] dark:text-[#7ee2fa] mt-0.5">
+                              {item.statLabel}
+                            </div>
+                          )}
+                          <p className="text-[11px] font-bold text-[#4a3550]/75 dark:text-[#fdeeff]/75 mt-0.5 leading-snug">
+                            {item.desc}
+                          </p>
+                        </div>
+                        <button
+                          disabled={!canAfford}
+                          onClick={() => {
+                            onBuyItem(item.id, price);
+                            setStatusNote(`Fitted ${item.icon} ${item.name} to Puddle II!`);
+                          }}
+                          className={`px-3 py-1.5 rounded-xl font-black text-xs shrink-0 transition-transform active:scale-95 ${
+                            owned
+                              ? 'bg-[#d9f5e2] dark:bg-[#234a3a] text-[#1f5c39] dark:text-[#b4f5cb] cursor-default'
+                              : canAfford
+                              ? 'bg-[#2596b8] hover:brightness-105 text-white shadow-xs cursor-pointer'
+                              : 'bg-gray-200 dark:bg-white/10 text-gray-500 cursor-not-allowed'
+                          }`}
+                        >
+                          {owned ? 'Fitted ✓' : `${price} 🪙`}
                         </button>
                       </div>
                     );

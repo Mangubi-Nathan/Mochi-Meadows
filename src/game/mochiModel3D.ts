@@ -15,6 +15,7 @@ import {
   resolveHairVolumeScale,
   resolveHairFitGender,
   resolveHairTexture,
+  isAfroHairId,
   getHairGradientDef,
   resolveHairOmbrePos,
   resolveEyewearId,
@@ -33,6 +34,7 @@ import {
   resetHairRigBones,
   updateHairRigPhysics,
 } from './hairRig3D';
+import { getOrBuildHairGroom, type GroomSkullKind } from './hairGroom3D';
 import {
   TransformHairDescriptor,
   buildTransformationHair,
@@ -70,8 +72,12 @@ import {
 } from './mochiTextures3D';
 import {
   MOCHI_GEO as GEO,
+  TORSO_PROFILE_FEMALE,
+  TORSO_PROFILE_MALE,
+  TORSO_PROFILE_MOCHI,
   sampleHumanHeadSurfaceX,
   sampleHumanHeadSurfaceZ,
+  sampleTorsoProfileRadius,
 } from './mochiGeometries3D';
 
 export type MochiEmoteAnim =
@@ -379,10 +385,11 @@ function createHairShaderUniforms(): HairShaderUniforms {
 function applyHairStrandShader(
   mat: THREE.Material,
   hairUniforms: HairShaderUniforms,
-  shadeMul = 1.0
+  shadeMul = 1.0,
+  useStrandDir = false
 ): void {
   const shadeKey = Math.round(shadeMul * 100);
-  mat.customProgramCacheKey = () => `mochi_ue5_hair_kk_v6_${shadeKey}`;
+  mat.customProgramCacheKey = () => `mochi_ue5_hair_kk_v9_${useStrandDir ? 'g_' : ''}${shadeKey}`;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uGradMode = hairUniforms.uGradMode;
     shader.uniforms.uOmbreStyle = hairUniforms.uOmbreStyle;
@@ -391,10 +398,21 @@ function applyHairStrandShader(
     shader.uniforms.uGradMid = hairUniforms.uGradMid;
     shader.uniforms.uGradTip = hairUniforms.uGradTip;
     shader.uniforms.uShadeMul = { value: shadeMul };
+    const tanDecl = useStrandDir ? 'attribute vec3 aStrandDir;\n' : '';
+    const tanCalc = useStrandDir
+      ? `vec3 _hairFlowObj = length( aStrandDir ) > 0.001 ? normalize( aStrandDir ) : vec3( 0.0, -1.0, 0.0 );
+        _hairFlowObj = normalize( _hairFlowObj - objectNormal * dot( _hairFlowObj, objectNormal ) + vec3( 1e-4, 0.0, 0.0 ) );`
+      : `vec3 _downObj = vec3( 0.0, -1.0, 0.0 );
+        vec3 _radialObj = transformed - vec3( 0.0, 0.44, 0.0 );
+        float _crownMix = smoothstep( 0.24, 0.48, transformed.y );
+        vec3 _flowRef = normalize( mix( _downObj, _radialObj, _crownMix * 0.42 ) );
+        vec3 _hairFlowObj = _flowRef - objectNormal * dot( _flowRef, objectNormal );
+        if ( length( _hairFlowObj ) < 0.001 ) _hairFlowObj = vec3( 0.0, 0.0, -1.0 );
+        _hairFlowObj = normalize( _hairFlowObj );`;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
-        '#include <common>\nvarying vec3 vMochiHairLocal;\nvarying vec3 vMochiHairTanV;\nvarying vec3 vMochiHairWorldN;\nvarying vec3 vMochiHairKeyDirV;\nvarying vec3 vMochiHairRimDirV;\nvarying vec2 vMochiHairUv;'
+        `#include <common>\n${tanDecl}varying vec3 vMochiHairLocal;\nvarying vec3 vMochiHairTanV;\nvarying vec3 vMochiHairWorldN;\nvarying vec3 vMochiHairKeyDirV;\nvarying vec3 vMochiHairRimDirV;\nvarying vec2 vMochiHairUv;`
       )
       .replace(
         '#include <begin_vertex>',
@@ -404,13 +422,7 @@ function applyHairStrandShader(
         vMochiHairWorldN = normalize( mat3( modelMatrix ) * objectNormal );
         vMochiHairKeyDirV = normalize( ( viewMatrix * vec4( 0.42, 0.78, 0.46, 0.0 ) ).xyz );
         vMochiHairRimDirV = normalize( ( viewMatrix * vec4( -0.36, 0.52, -0.76, 0.0 ) ).xyz );
-        vec3 _downObj = vec3( 0.0, -1.0, 0.0 );
-        vec3 _radialObj = transformed - vec3( 0.0, 0.44, 0.0 );
-        float _crownMix = smoothstep( 0.24, 0.48, transformed.y );
-        vec3 _flowRef = normalize( mix( _downObj, _radialObj, _crownMix * 0.42 ) );
-        vec3 _hairFlowObj = _flowRef - objectNormal * dot( _flowRef, objectNormal );
-        if ( length( _hairFlowObj ) < 0.001 ) _hairFlowObj = vec3( 0.0, 0.0, -1.0 );
-        _hairFlowObj = normalize( _hairFlowObj );
+        ${tanCalc}
         vMochiHairTanV = normalize( ( modelViewMatrix * vec4( _hairFlowObj, 0.0 ) ).xyz );`
       );
     shader.fragmentShader = shader.fragmentShader
@@ -472,6 +484,9 @@ function applyHairStrandShader(
           vec3 hGrad = hStop < 0.5
             ? mix( uGradRoot, uGradMid, smoothstep( 0.0, 0.5, hStop ) )
             : mix( uGradMid, uGradTip, smoothstep( 0.5, 1.0, hStop ) );
+          ${useStrandDir ? `#if defined( USE_COLOR_ALPHA ) || defined( USE_COLOR )
+          hGrad *= clamp( vColor.rgb, 0.24, 1.28 );
+          #endif` : ''}
           diffuseColor.rgb = mix( diffuseColor.rgb, hGrad * uShadeMul, hMask );
         }`
       )
@@ -499,34 +514,34 @@ function applyHairStrandShader(
           vec3 hHalf1 = normalize( hKeyDirV + hV );
           vec3 hHalf2 = normalize( hRimDirV + hV );
 
-          // Clean dual-band Kajiya-Kay glossy angel-ring highlight
+          // Crisp dual-band Kajiya-Kay glossy anime angel-ring highlight (chroma-preserving, no white washout!)
           vec3 hT1 = normalize( hT + hN * ( hStrandShift - 0.14 ) );
           vec3 hT2 = normalize( hT + hN * ( hStrandShift + 0.18 ) );
           float hDot1 = dot( hT1, hHalf1 );
           float hDot2 = dot( hT2, hHalf1 );
           float hSin1 = sqrt( max( 0.0, 1.0 - hDot1 * hDot1 ) );
           float hSin2 = sqrt( max( 0.0, 1.0 - hDot2 * hDot2 ) );
-          float hPrimary = pow( hSin1, 56.0 ) * ( 0.45 + 0.55 * hLitGate );
-          float hSecondary = pow( hSin2, 18.0 ) * ( 0.32 + 0.68 * hLitGate );
-          float hHaloMask = smoothstep( 0.08, 0.28, hUp ) * smoothstep( 0.99, 0.76, hUp );
+          float hPrimary = pow( hSin1, ${useStrandDir ? '76.0' : '88.0'} ) * ( 0.28 + 0.72 * hLitGate );
+          float hSecondary = pow( hSin2, ${useStrandDir ? '30.0' : '34.0'} ) * ( 0.22 + 0.78 * hLitGate );
+          float hHaloMask = smoothstep( 0.10, 0.30, hUp ) * smoothstep( 0.99, 0.78, hUp );
 
-          // Soft sculpted root-to-tip ambient occlusion
-          float hRootAO = mix( 0.76, 1.05, clamp( smoothstep( -0.32, 0.28, vMochiHairLocal.y ) * 0.52 + hUp * 0.48, 0.0, 1.0 ) );
-          vec3 hCoolShade = vec3( 0.92, 0.90, 0.99 );
-          float hShadowMix = ( 1.0 - hLitGate ) * 0.26;
+          // Sculpted root-to-tip ambient occlusion (lighter on groom meshes that already bake deep per-vertex AO)
+          float hRootAO = mix( ${useStrandDir ? '0.86' : '0.68'}, ${useStrandDir ? '1.08' : '1.06'}, clamp( smoothstep( -0.34, 0.26, vMochiHairLocal.y ) * 0.56 + hUp * 0.44, 0.0, 1.0 ) );
+          vec3 hCoolShade = vec3( 0.86, 0.82, 0.94 );
+          float hShadowMix = ( 1.0 - hLitGate ) * ${useStrandDir ? '0.26' : '0.34'};
 
-          // Gentle sunlit rim glow separating volumetric locks softly
-          float hBack = pow( saturate( 1.0 - hNoV ), 2.6 ) * ( 0.28 + 0.72 * saturate( dot( hN, hHalf2 ) * 0.5 + 0.5 ) );
-          vec3 hSpecPrimary = mix( diffuseColor.rgb * 1.15 + vec3( 0.46 ), vec3( 1.0, 0.98, 0.95 ), 0.62 );
-          vec3 hSpecSecondary = mix( diffuseColor.rgb * 1.55 + vec3( 0.05 ), vec3( 1.0, 0.92, 0.85 ), 0.28 );
-          vec3 hRimCol = mix( diffuseColor.rgb * 1.42, vec3( 1.0, 0.96, 0.92 ), 0.42 );
+          // Subtle colored rim separating volumetric locks cleanly (no chalky double-fog!)
+          float hBack = pow( saturate( 1.0 - hNoV ), 3.2 ) * ( 0.24 + 0.76 * saturate( dot( hN, hHalf2 ) * 0.5 + 0.5 ) );
+          vec3 hSpecPrimary = mix( diffuseColor.rgb * 1.65 + vec3( 0.14 ), vec3( 1.0, 0.97, 0.92 ), 0.38 );
+          vec3 hSpecSecondary = diffuseColor.rgb * 1.62;
+          vec3 hRimCol = mix( diffuseColor.rgb * 1.38, vec3( 1.0, 0.94, 0.88 ), 0.24 );
 
-          reflectedLight.directDiffuse *= mix( 0.86, 1.08, hLitGate );
-          reflectedLight.indirectDiffuse *= hRootAO * mix( vec3( 1.0 ), hCoolShade, hShadowMix );
-          reflectedLight.indirectDiffuse += hRimCol * ( hBack * 0.18 );
-          reflectedLight.directSpecular += hSpecPrimary * hPrimary * ( 0.40 + 0.24 * hHaloMask );
-          reflectedLight.directSpecular += hSpecSecondary * hSecondary * 0.28;
-          reflectedLight.indirectSpecular += hRimCol * pow( saturate( 1.0 - hNoV ), 3.2 ) * 0.14;
+          reflectedLight.directDiffuse *= mix( 0.94, ${useStrandDir ? '1.38' : '1.32'}, hLitGate );
+          reflectedLight.indirectDiffuse *= hRootAO * mix( vec3( 1.0 ), hCoolShade, hShadowMix ) * 1.18;
+          reflectedLight.indirectDiffuse += hRimCol * ( hBack * 0.11 );
+          reflectedLight.directSpecular += hSpecPrimary * hPrimary * ( ${useStrandDir ? '0.42 + 0.24' : '0.34 + 0.22'} * hHaloMask );
+          reflectedLight.directSpecular += hSpecSecondary * hSecondary * ${useStrandDir ? '0.28' : '0.24'};
+          reflectedLight.indirectSpecular += hRimCol * pow( saturate( 1.0 - hNoV ), 3.8 ) * ${useStrandDir ? '0.11' : '0.09'};
         }`
       );
   };
@@ -786,6 +801,7 @@ export interface MochiRig {
   outfitMat2: THREE.MeshPhysicalMaterial;
   outfitMat3: THREE.MeshPhysicalMaterial;
   hairMat: THREE.MeshPhysicalMaterial;
+  hairGroomMat: THREE.MeshPhysicalMaterial;
   hairShadeMat: THREE.MeshPhysicalMaterial;
   hairTipMat: THREE.MeshPhysicalMaterial;
   hairCardMat: THREE.MeshPhysicalMaterial;
@@ -957,6 +973,7 @@ export function disposeMochiRig(rig: MochiRig): void {
     rig.outfitMat2,
     rig.outfitMat3,
     rig.hairMat,
+    rig.hairGroomMat,
     rig.hairShadeMat,
     rig.hairTipMat,
     rig.hairCardMat,
@@ -1098,113 +1115,145 @@ export function createMochiRig(): MochiRig {
     color: 0x6e473b,
     map: hairMaps.map,
     bumpMap: hairMaps.bumpMap,
-    bumpScale: 0.0046,
+    bumpScale: 0.0068,
+    normalMap: hairMaps.normalMap,
+    normalScale: new THREE.Vector2(0.78, 0.78),
     roughnessMap: hairMaps.roughnessMap,
-    roughness: 0.30,
+    roughness: 0.36,
     metalness: 0.04,
-    clearcoat: 0.32,
-    clearcoatRoughness: 0.20,
-    sheen: 0.48,
-    sheenRoughness: 0.34,
-    sheenColor: new THREE.Color(0xfff5fa),
+    clearcoat: 0.14,
+    clearcoatRoughness: 0.24,
+    sheen: 0.06,
+    sheenRoughness: 0.56,
+    sheenColor: new THREE.Color(0x8e6456),
   });
-  const hairShadeMat = new THREE.MeshPhysicalMaterial({
-    color: 0x5c3930,
+  // Vertex-AO sculpted 3D hair groom material (uses baked root/crevice/groove vertex colors + fiber tangents!)
+  const hairGroomMat = new THREE.MeshPhysicalMaterial({
+    color: 0x6e473b,
+    vertexColors: true,
     map: hairMaps.map,
     bumpMap: hairMaps.bumpMap,
-    bumpScale: 0.0048,
+    bumpScale: 0.0072,
+    normalMap: hairMaps.normalMap,
+    normalScale: new THREE.Vector2(0.88, 0.88),
     roughnessMap: hairMaps.roughnessMap,
-    roughness: 0.35,
+    roughness: 0.34,
+    metalness: 0.04,
+    clearcoat: 0.15,
+    clearcoatRoughness: 0.22,
+    sheen: 0.06,
+    sheenRoughness: 0.54,
+    sheenColor: new THREE.Color(0x8e6456),
+  });
+  const hairShadeMat = new THREE.MeshPhysicalMaterial({
+    color: 0x4b2f27,
+    map: hairMaps.map,
+    bumpMap: hairMaps.bumpMap,
+    bumpScale: 0.0068,
+    normalMap: hairMaps.normalMap,
+    normalScale: new THREE.Vector2(0.78, 0.78),
+    roughnessMap: hairMaps.roughnessMap,
+    roughness: 0.42,
     metalness: 0.03,
-    clearcoat: 0.24,
-    clearcoatRoughness: 0.24,
-    sheen: 0.38,
-    sheenRoughness: 0.38,
-    sheenColor: new THREE.Color(0xf4eaf4),
+    clearcoat: 0.08,
+    clearcoatRoughness: 0.30,
+    sheen: 0.05,
+    sheenRoughness: 0.60,
+    sheenColor: new THREE.Color(0x6e4c42),
   });
   const hairTipMat = new THREE.MeshPhysicalMaterial({
     color: 0xff8fb8,
     map: hairMaps.map,
     bumpMap: hairMaps.bumpMap,
-    bumpScale: 0.0044,
+    bumpScale: 0.0064,
+    normalMap: hairMaps.normalMap,
+    normalScale: new THREE.Vector2(0.78, 0.78),
     roughnessMap: hairMaps.roughnessMap,
-    roughness: 0.26,
+    roughness: 0.32,
     metalness: 0.05,
-    clearcoat: 0.36,
-    clearcoatRoughness: 0.18,
-    sheen: 0.54,
-    sheenRoughness: 0.32,
-    sheenColor: new THREE.Color(0xfff5fa),
+    clearcoat: 0.16,
+    clearcoatRoughness: 0.22,
+    sheen: 0.08,
+    sheenRoughness: 0.52,
+    sheenColor: new THREE.Color(0xffb3cf),
   });
-  // Alpha-cutout DoubleSide feathered strand-card materials (true wispy see-through hair tips!)
+  // Alpha-cutout DoubleSide feathered strand-card materials (photographic clumped hair relief!)
   const hairCardMat = new THREE.MeshPhysicalMaterial({
     color: 0x6e473b,
     map: hairMaps.cardMap,
     bumpMap: hairMaps.bumpMap,
-    bumpScale: 0.0042,
+    bumpScale: 0.0064,
+    normalMap: hairMaps.normalMap,
+    normalScale: new THREE.Vector2(0.75, 0.75),
     roughnessMap: hairMaps.roughnessMap,
     alphaTest: 0.30,
     transparent: false,
     depthWrite: true,
     side: THREE.DoubleSide,
-    roughness: 0.30,
+    roughness: 0.36,
     metalness: 0.04,
-    clearcoat: 0.30,
-    clearcoatRoughness: 0.20,
-    sheen: 0.52,
-    sheenRoughness: 0.34,
-    sheenColor: new THREE.Color(0xfff5fa),
+    clearcoat: 0.14,
+    clearcoatRoughness: 0.24,
+    sheen: 0.06,
+    sheenRoughness: 0.56,
+    sheenColor: new THREE.Color(0x8e6456),
   });
   const hairCardShadeMat = new THREE.MeshPhysicalMaterial({
-    color: 0x5c3930,
+    color: 0x4b2f27,
     map: hairMaps.cardMap,
     bumpMap: hairMaps.bumpMap,
-    bumpScale: 0.0044,
+    bumpScale: 0.0064,
+    normalMap: hairMaps.normalMap,
+    normalScale: new THREE.Vector2(0.75, 0.75),
     roughnessMap: hairMaps.roughnessMap,
     alphaTest: 0.28,
     transparent: false,
     depthWrite: true,
     side: THREE.DoubleSide,
-    roughness: 0.34,
+    roughness: 0.40,
     metalness: 0.03,
-    clearcoat: 0.22,
-    clearcoatRoughness: 0.24,
-    sheen: 0.42,
-    sheenRoughness: 0.38,
-    sheenColor: new THREE.Color(0xf4eaf4),
+    clearcoat: 0.08,
+    clearcoatRoughness: 0.30,
+    sheen: 0.05,
+    sheenRoughness: 0.60,
+    sheenColor: new THREE.Color(0x6e4c42),
   });
   const hairCardTipMat = new THREE.MeshPhysicalMaterial({
     color: 0xff8fb8,
     map: hairMaps.cardMap,
     bumpMap: hairMaps.bumpMap,
-    bumpScale: 0.0040,
+    bumpScale: 0.0060,
+    normalMap: hairMaps.normalMap,
+    normalScale: new THREE.Vector2(0.75, 0.75),
     roughnessMap: hairMaps.roughnessMap,
     alphaTest: 0.27,
     transparent: false,
     depthWrite: true,
     side: THREE.DoubleSide,
-    roughness: 0.26,
+    roughness: 0.32,
     metalness: 0.05,
-    clearcoat: 0.34,
-    clearcoatRoughness: 0.18,
-    sheen: 0.56,
-    sheenRoughness: 0.32,
-    sheenColor: new THREE.Color(0xfff5fa),
+    clearcoat: 0.16,
+    clearcoatRoughness: 0.22,
+    sheen: 0.08,
+    sheenRoughness: 0.52,
+    sheenColor: new THREE.Color(0xffb3cf),
   });
   const braidMaps = getHairSurfaceMaps('braided');
   const hairBraidHLMat = new THREE.MeshPhysicalMaterial({
     color: 0xf4d06f,
     map: braidMaps.map,
     bumpMap: braidMaps.bumpMap,
-    bumpScale: 0.0085,
+    bumpScale: 0.0124,
+    normalMap: braidMaps.normalMap,
+    normalScale: new THREE.Vector2(1.28, 1.28),
     roughnessMap: braidMaps.roughnessMap,
-    roughness: 0.36,
-    metalness: 0.08,
-    clearcoat: 0.24,
-    clearcoatRoughness: 0.26,
-    sheen: 0.44,
-    sheenRoughness: 0.36,
-    sheenColor: new THREE.Color(0xfff5d8),
+    roughness: 0.44,
+    metalness: 0.06,
+    clearcoat: 0.09,
+    clearcoatRoughness: 0.30,
+    sheen: 0.06,
+    sheenRoughness: 0.60,
+    sheenColor: new THREE.Color(0xf6d884),
   });
   const hairAccMat = new THREE.MeshStandardMaterial({
     color: 0xff7aa8,
@@ -1266,11 +1315,12 @@ export function createMochiRig(): MochiRig {
   const hairShaderUniforms = createHairShaderUniforms();
   const braidSolidUniforms = createHairShaderUniforms();
   applyHairStrandShader(hairMat, hairShaderUniforms, 1.0);
-  applyHairStrandShader(hairShadeMat, hairShaderUniforms, 0.8);
-  applyHairStrandShader(hairTipMat, hairShaderUniforms, 1.04);
+  applyHairStrandShader(hairGroomMat, hairShaderUniforms, 1.0, true);
+  applyHairStrandShader(hairShadeMat, hairShaderUniforms, 0.68);
+  applyHairStrandShader(hairTipMat, hairShaderUniforms, 1.0);
   applyHairStrandShader(hairCardMat, hairShaderUniforms, 1.0);
-  applyHairStrandShader(hairCardShadeMat, hairShaderUniforms, 0.8);
-  applyHairStrandShader(hairCardTipMat, hairShaderUniforms, 1.04);
+  applyHairStrandShader(hairCardShadeMat, hairShaderUniforms, 0.68);
+  applyHairStrandShader(hairCardTipMat, hairShaderUniforms, 1.0);
   applyHairStrandShader(hairBraidHLMat, braidSolidUniforms, 1.0);
 
   const shadowMat = new THREE.MeshBasicMaterial({
@@ -1933,6 +1983,7 @@ export function createMochiRig(): MochiRig {
     outfitMat2,
     outfitMat3,
     hairMat,
+    hairGroomMat,
     hairShadeMat,
     hairTipMat,
     hairCardMat,
@@ -2021,6 +2072,7 @@ export function createMochiRig(): MochiRig {
     outfitMat2,
     outfitMat3,
     hairMat,
+    hairGroomMat,
     hairShadeMat,
     hairTipMat,
     hairCardMat,
@@ -3654,622 +3706,75 @@ function rebuildHairParts(
     return mesh;
   };
 
-  const addCrownBase = (volume = 1.0, hasPart = true, backLen = 1.0) => {
-    const capGeo = isHuman ? (isFemaleSkull ? GEO.humanHairCapFemale : GEO.humanHairCapMale) : GEO.hairCap;
-    const cap = new THREE.Mesh(capGeo, capMat);
-    cap.rotation.x = isHuman ? 0 : -0.05;
-    cap.scale.set(
-      1.0 + volDelta * 0.05,
-      (isHuman ? 1.0 : isDomeHat ? 0.96 : 1.0) + volDelta * 0.06,
-      1.0 + volDelta * 0.05
-    );
-    cap.castShadow = true;
-    hr.crown.add(cap);
+  // ==================== BUILD SCULPTED 3D MERGED HAIR GROOM ====================
+  const skullKind: GroomSkullKind = isHuman ? (isFemaleSkull ? 'humanF' : 'humanM') : 'chibi';
+  const groom = getOrBuildHairGroom(hairId, hairTex, skullKind, isDomeHat, hasCapHat, volScale);
+  const groomMat = rig.hairGroomMat;
 
-    const backGeo = isHuman ? (isFemaleSkull ? GEO.humanHairBackCapFemale : GEO.humanHairBackCapMale) : GEO.hairBackCap;
-    const back = new THREE.Mesh(backGeo, isHuman ? capMat : capShade);
-    back.rotation.x = isHuman ? 0 : -0.04;
-    back.scale.set(
-      1.0 + volDelta * 0.05,
-      (isHuman ? (isFemaleHair ? Math.max(1.01, backLen) : Math.max(0.96, backLen)) : backLen) + volDelta * 0.04,
-      1.0 + volDelta * 0.06
-    );
-    back.castShadow = true;
-    hr.crown.add(back);
-
-    if (isDomeHat) return;
-
-    // Snug dome-hugging sculpted crown sweeps that blend seamlessly into the hairline
-    const volBoost = Math.max(0, volume - 1.0) + Math.max(0, volDelta) * 0.45;
-    const partX = hasPart ? (isFemaleHair ? 0.014 : -0.032) : 0;
-    const apexY = (isHuman ? 0.422 : 0.412) + (isFemaleHair ? 0.006 : 0.0) + volBoost * 0.026 + volLift * 0.45;
-    const sweepGeo = GEO.humanCrownSweep;
-    const swS = (isHuman ? 0.96 : 1.02) * texVolumeBoost;
-
-    for (const side of [-1, 1] as const) {
-      addLock(hr.crown, sweepGeo, capMat, partX + side * 0.022, apexY, -0.004, 0.05, side * 0.54, side * 0.04, 1.08 * volW * swS, 0.94 * volD, 0.94 * volW);
-      addLock(hr.crown, sweepGeo, capShade, partX + side * 0.026, apexY - 0.006, -0.012, 0.02, side * 1.18, side * 0.03, 1.14 * volW * swS, 0.96 * volD, 0.90 * volW);
-      addLock(hr.crown, sweepGeo, capMat, partX + side * 0.024, apexY - 0.008, -0.018, -0.04, side * 1.86, 0, 1.16 * volW * swS, 0.98 * volD, 0.94 * volW);
-      addLock(hr.crown, sweepGeo, capShade, partX + side * 0.018, apexY - 0.010, -0.024, -0.08, side * 2.52, 0, 1.16 * volW * swS, 0.98 * volD, 0.98 * volW);
-      // Soft glossy highlight crest strand hugging the part curve
-      addLock(hr.crown, sweepGeo, tipMat, partX + side * 0.024, apexY + 0.009, 0.004, 0.06, side * 0.68, side * 0.05, 0.86 * volW, 0.92 * volD, 0.88 * volW, false);
-    }
+  const mountBucket = (
+    bone: THREE.Group,
+    bucket?: { geo: THREE.BufferGeometry; pivot: THREE.Vector3 },
+    baseYSlot?: 'crest' | 'bunL' | 'bunR'
+  ) => {
+    if (!bucket) return;
+    bone.position.copy(bucket.pivot);
+    if (baseYSlot === 'crest') hr.crestBaseY = bucket.pivot.y;
+    else if (baseYSlot === 'bunL') hr.bunLBaseY = bucket.pivot.y;
+    else if (baseYSlot === 'bunR') hr.bunRBaseY = bucket.pivot.y;
+    const mesh = new THREE.Mesh(bucket.geo, groomMat);
+    mesh.castShadow = true;
+    bone.add(mesh);
   };
 
-  const addFlyawayWisp = (x = 0.02, rotY = 0.35, sc = 1.0) => {
-    if (isDomeHat) return;
-    addLock(
-      hr.crest,
-      GEO.hairAhoge,
-      tipMat,
-      x,
-      (hasCapHat ? 0.38 : 0.408) + (isHuman ? 0.010 : 0) + volLift * 0.5,
-      0.01 * hFZ,
-      0.12,
-      rotY,
-      -0.14,
-      0.88 * sc * (hasCapHat ? 0.8 : 1.0),
-      0.86 * sc * (hasCapHat ? 0.8 : 1.0),
-      0.88 * sc,
-      false
-    );
-  };
+  mountBucket(hr.crown, groom.crown);
+  mountBucket(hr.bangC, groom.bangC);
+  mountBucket(hr.sideLUpper, groom.sideL);
+  mountBucket(hr.sideRUpper, groom.sideR);
+  mountBucket(hr.backUpper, groom.back);
+  mountBucket(hr.tailLUpper, groom.tailL);
+  mountBucket(hr.tailRUpper, groom.tailR);
+  mountBucket(hr.bunL, groom.bunL, 'bunL');
+  mountBucket(hr.bunR, groom.bunR, 'bunR');
+  mountBucket(hr.crest, groom.crest, 'crest');
 
-  // Articulated 3-zone sculpted bangs hugging the forehead contour snugly (zero floating visor gap!)
-  type BangMode = 'curtain' | 'straight' | 'swept_r' | 'swept_l' | 'spiky' | 'soft_part' | 'airy';
-  const addArticulatedBangs = (mode: BangMode, lenScale = 0.88) => {
-    const fitLenMul = isFemaleHair ? 1.05 : 0.90;
-    const fitBrowLift = isFemaleHair ? 0.0 : 0.010;
-    const xs =
-      mode === 'curtain'
-        ? [-0.215, -0.155, -0.095, -0.048, 0.048, 0.095, 0.155, 0.215]
-        : mode === 'straight'
-        ? [-0.21, -0.145, -0.085, -0.028, 0.028, 0.085, 0.145, 0.21]
-        : [-0.20, -0.135, -0.068, 0.0, 0.068, 0.135, 0.20];
-
-    const lockGeo = isHuman ? GEO.humanForeheadLock : GEO.hairLock;
-    for (let i = 0; i < xs.length; i++) {
-      const bx = xs[i] * (isFemaleHair ? 1.0 : 1.02) * (isHuman ? 0.98 : 1.04);
-      const sideSign = bx < 0 ? -1 : 1;
-      const absX = Math.abs(bx);
-      const targetBone = bx < -0.10 ? hr.bangL : bx > 0.10 ? hr.bangR : hr.bangC;
-      const by = (isHuman ? 0.285 : 0.278) + fitBrowLift - absX * 0.10;
-      const surfZ = isHuman
-        ? sampleHumanHeadSurfaceZ(absX, by, isFemaleSkull)
-        : Math.sqrt(Math.max(0.06, 0.405 * 0.405 - absX * absX * 0.82 - (by - 0.02) * (by - 0.02) * 0.65));
-      const tuck = isHuman ? 0.008 : 0.010;
-      const rotY = Math.atan2(bx * 0.95, Math.max(0.14, surfZ));
-
-      let rotZ = 0;
-      let localLen = lenScale * fitLenMul * (isHuman ? 0.86 : 0.92) * (0.90 + (absX > 0.12 ? 0.12 : 0));
-      let rotX = isHuman ? 0.02 : -0.18;
-      if (mode === 'curtain') {
-        rotZ = sideSign * ((isFemaleHair ? 0.19 : 0.22) + absX * 0.56);
-        localLen *= 0.94 + absX * 0.44;
-      } else if (mode === 'swept_r') {
-        rotZ = (isFemaleHair ? 0.22 : 0.26) + bx * 0.34;
-        localLen *= 0.88 + (bx + 0.18) * 0.24;
-      } else if (mode === 'swept_l') {
-        rotZ = -(isFemaleHair ? 0.22 : 0.26) + bx * 0.34;
-        localLen *= 0.88 + (0.18 - bx) * 0.24;
-      } else if (mode === 'spiky') {
-        rotZ = -bx * 0.54 + (i % 2 === 0 ? 0.08 : -0.08);
-        localLen *= 0.72 + (i % 2) * 0.14;
-        rotX = isHuman ? -0.04 : -0.24;
-      } else if (mode === 'soft_part') {
-        rotZ = sideSign * (0.16 + absX * 0.38);
-        localLen *= 0.88 + absX * 0.20;
-      } else if (mode === 'airy') {
-        rotZ = -bx * 0.36;
-        localLen *= 0.80 + (i % 2) * 0.12;
-      } else {
-        rotZ = -bx * 0.24;
-      }
-
-      const wMul = (mode === 'airy' ? 0.86 : mode === 'straight' ? 1.14 : 1.06) * volW * texVolumeBoost;
-      const m = i === Math.floor(xs.length / 2) ? tipMat : i % 3 === 1 ? capShade : capMat;
-      addLock(
-        targetBone,
-        lockGeo,
-        m,
-        bx,
-        by,
-        surfZ + tuck + (i % 2 === 0 ? 0.004 : 0),
-        rotX,
-        rotY,
-        rotZ,
-        wMul,
-        localLen,
-        0.92 * volD
-      );
-      if (i % 2 === 0 && mode !== 'spiky') {
-        addLock(
-          targetBone,
-          GEO.hairWisp,
-          i % 4 === 0 ? tipMat : capMat,
-          bx * 1.01,
-          by - 0.006,
-          surfZ + tuck + 0.024,
-          isHuman ? -0.32 : -0.28,
-          rotY + sideSign * 0.04,
-          rotZ * 1.08,
-          0.95 * wMul,
-          localLen * 0.84,
-          0.88 * volD,
-          false
-        );
-      }
-    }
-  };
-
-  // Articulated 2-segment cheek-framing volumetric side locks
-  const addArticulatedSides = (lenScale = 0.96, hugIn = 0.12) => {
-    const fitLen = lenScale * (isFemaleHair ? 1.06 : 0.80);
-    const fitHug = hugIn * (isFemaleHair ? 1.12 : 0.72);
-    for (const k of [-1, 1] as const) {
-      const upper = k < 0 ? hr.sideLUpper : hr.sideRUpper;
-      const lower = k < 0 ? hr.sideLLower : hr.sideRLower;
-      const yRoot = isHuman ? 0.205 : 0.175;
-      const zFront = isHuman ? 0.072 : 0.058;
-      const surfX = isHuman
-        ? sampleHumanHeadSurfaceX(yRoot, zFront, isFemaleSkull) + 0.008 + Math.max(0, volDelta) * 0.014
-        : (0.388 + Math.max(0, volDelta) * 0.012) * hSX;
-
-      upper.position.set(k * surfX, yRoot, zFront);
-      lower.position.set(k * 0.008, -0.14 * fitLen, 0.002);
-
-      const sGeo = isHuman ? (k < 0 ? GEO.humanCheekFrameL : GEO.humanCheekFrame) : GEO.hairLock;
-      // Inner shadow backing lock
-      addLock(upper, sGeo, capShade, -k * 0.010, 0.005, -0.056, 0.04, k * 0.08, -k * (fitHug * 0.06), 1.08 * volW, fitLen * 0.94, 1.04 * volD * texVolumeBoost);
-      // Main cheek-framing sculpted lock
-      addLock(upper, sGeo, capMat, k * 0.002, 0.012, 0.006, 0.04, k * 0.14, -k * (fitHug * 0.12), 1.12 * volW, fitLen, 1.0 * volD * texVolumeBoost);
-      // Rear temple blend lock (eliminates side-view gap behind cheeks!)
-      addLock(upper, sGeo, capShade, -k * 0.014, 0.016, -0.118, 0.02, -k * 0.08, -k * (fitHug * 0.02), 1.16 * volW, fitLen * 0.98, 1.08 * volD * texVolumeBoost);
-      // Soft trailing lower highlight wisp
-      addLock(lower, GEO.hairWisp, tipMat, k * 0.014, 0.01, 0.026, 0.06, k * 0.22, -k * (fitHug * 0.14), 0.96 * volW, fitLen * 0.72, 0.92 * volD, false);
-    }
-  };
-
-  // Articulated 3-segment volumetric back waterfall (seamless lush fullness, zero horizontal seams!)
-  const addBackWaterfall = (lenScale = 1.0, spread = 1.0) => {
-    const fitLen = lenScale * (isFemaleHair ? 1.08 : 0.86);
-    const fitSpread = spread * (isFemaleHair ? 1.06 : 0.90);
-    hr.backUpper.position.set(0, isHuman ? 0.085 : 0.095, -0.358 * hBZ);
-    hr.backMid.position.set(0, -0.14 * fitLen, -0.008);
-    hr.backTip.position.set(0, -0.14 * fitLen, -0.006);
-
-    const strandGeo = isHuman ? GEO.humanBackCascade : GEO.hairTail;
-    const count = 7;
-    for (let i = 0; i < count; i++) {
-      const u = (i / (count - 1)) * 2 - 1;
-      const angle = u * 0.94 * fitSpread;
-      const x = Math.sin(angle) * (isHuman ? (isFemaleSkull ? 0.296 : 0.308) : 0.312);
-      const z = (1 - Math.cos(angle)) * 0.14 - Math.max(0, volDelta) * 0.014;
-      const useTip = Math.abs(u) < 0.35 || i % 3 === 1;
-      const matPick = useTip ? tipMat : i % 2 === 0 ? capMat : capShade;
-      addLock(
-        hr.backUpper,
-        strandGeo,
-        matPick,
-        x,
-        0.04 - Math.abs(u) * 0.025,
-        z,
-        -0.08 - (1 - Math.abs(u)) * 0.04,
-        angle * 0.44,
-        u * 0.08,
-        (isHuman ? 1.24 : 1.18) * volW * texVolumeBoost,
-        fitLen * (1.02 - Math.abs(u) * 0.10),
-        0.96 * volD
-      );
-    }
-    // Secondary trailing inner flow wisps riding mid/tip bones for soft wave-lag motion
-    for (let i = -1; i <= 1; i++) {
-      addLock(
-        hr.backMid,
-        GEO.hairWisp,
-        i === 0 ? tipMat : capShade,
-        i * 0.11,
-        0.0,
-        -0.018,
-        -0.08,
-        i * 0.16,
-        i * 0.06,
-        1.16 * volW,
-        fitLen * 0.68,
-        0.94 * volD,
-        false
-      );
-      if (fitLen >= 0.9) {
-        addLock(
-          hr.backTip,
-          GEO.hairWisp,
-          tipMat,
-          i * 0.08,
-          0.02,
-          -0.020,
-          -0.06,
-          i * 0.18,
-          i * 0.08,
-          0.98 * volW,
-          fitLen * 0.56,
-          0.90 * volD,
-          false
-        );
-      }
-    }
-  };
-
-  const addShortNapeCards = () => {
-    const fitLen = isFemaleHair ? 0.80 : 0.68;
-    for (let i = -2; i <= 2; i++) {
-      const u = i / 2;
-      const angle = u * 0.72;
-      const rx = isHuman ? (isFemaleSkull ? 0.352 : 0.365) : 0.376;
-      const rz = isHuman ? (isFemaleSkull ? 0.388 : 0.400) : 0.398;
-      addLock(
-        hr.crown,
-        GEO.hairWisp,
-        i === 0 ? tipMat : i % 2 === 0 ? capMat : capShade,
-        Math.sin(angle) * rx * 0.72,
-        0.01,
-        -Math.cos(angle) * rz,
-        -0.18,
-        Math.PI + angle * 0.38,
-        u * 0.10,
-        1.16 * volW * texVolumeBoost,
-        fitLen,
-        0.94 * volD
-      );
-    }
-  };
-
-  // Articulated 3-segment sculpted volumetric ponytail chain
-  const addPonytailChain = (y: number, z: number, lenScale: number, width = 1.0, bandScale = 1.0) => {
-    const band = new THREE.Mesh(GEO.hairBand, bandMat);
-    band.position.set(0, y, z);
-    band.rotation.x = 0.48;
-    band.scale.setScalar(bandScale * bangS);
-    hr.crown.add(band);
-
-    hr.backUpper.position.set(0, y, z - 0.014);
-    hr.backMid.position.set(0, -0.14 * lenScale, -0.068);
-    hr.backTip.position.set(0, -0.14 * lenScale, -0.036);
-
-    const strandGeo = isHuman ? GEO.humanBackCascade : GEO.hairTail;
-    for (let s = -2; s <= 2; s++) {
-      const absS = Math.abs(s);
-      addLock(
-        hr.backUpper,
-        strandGeo,
-        s === 0 ? tipMat : absS === 1 ? capMat : capShade,
-        s * 0.044 * width,
-        0.01,
-        -0.016 - absS * 0.014,
-        -0.30 + absS * 0.04,
-        s * 0.22,
-        s * 0.08,
-        (1.08 - absS * 0.08) * width * volW * texVolumeBoost,
-        lenScale - absS * 0.08,
-        0.98 * volD
-      );
-    }
-    addLock(hr.backMid, GEO.hairWisp, tipMat, 0, 0.02, -0.024, -0.16, 0, 0, 1.04 * width * volW, lenScale * 0.72, 0.94 * volD, false);
-    addLock(hr.backTip, GEO.hairWisp, tipMat, 0, 0.04, -0.018, -0.08, 0, 0, 0.88 * width * volW, lenScale * 0.56, 0.88 * volD, false);
-    hr.tailAmp = 1.15;
-    rig.hairTailAmp = 1.15;
-  };
-
-  // Articulated 2-segment volumetric twintail chains
-  const addTwinTailChains = (y: number, z: number, lenScale: number, flare: number) => {
-    const strandGeo = isHuman ? GEO.humanBackCascade : GEO.hairTail;
-    for (const k of [-1, 1] as const) {
-      const xTie = isHuman ? sampleHumanHeadSurfaceX(y, z, isFemaleSkull) + 0.022 : 0.392 * hSX;
+  if (groom.backAmp !== undefined) {
+    hr.backAmp = groom.backAmp;
+    rig.hairBackAmp = groom.backAmp;
+  }
+  if (groom.tailAmp !== undefined) {
+    hr.tailAmp = groom.tailAmp;
+    rig.hairTailAmp = groom.tailAmp;
+  }
+  hr.bouncyAfro = Boolean(groom.bouncyAfro);
+  if (groom.tiePositions) {
+    for (const tie of groom.tiePositions) {
       const band = new THREE.Mesh(GEO.hairBand, bandMat);
-      band.position.set(k * xTie, y, z);
-      band.rotation.y = (k * Math.PI) / 2;
-      band.scale.setScalar(0.94 * bangS);
-      hr.crown.add(band);
-
-      const upper = k < 0 ? hr.tailLUpper : hr.tailRUpper;
-      const lower = k < 0 ? hr.tailLLower : hr.tailRLower;
-      upper.position.set(k * (xTie + 0.016), y, z);
-      lower.position.set(k * 0.056, -0.16 * lenScale, -0.016);
-
-      for (let s = 0; s < 4; s++) {
-        addLock(
-          upper,
-          strandGeo,
-          s === 3 ? tipMat : s === 1 ? capShade : capMat,
-          k * (0.032 + s * 0.022),
-          -0.01 - s * 0.016,
-          -s * 0.018,
-          0.08 + s * 0.06,
-          k * (0.22 + s * 0.28),
-          k * (flare - s * 0.06),
-          (1.0 - s * 0.10) * volW * texVolumeBoost,
-          lenScale + s * 0.04,
-          0.94 * volD
-        );
-      }
-      addLock(lower, GEO.hairWisp, tipMat, k * 0.034, 0.0, 0.0, 0.06, k * 0.24, k * (flare * 0.65), 0.92 * volW, lenScale * 0.66, 0.88 * volD, false);
+      band.position.copy(tie.pos);
+      band.rotation.copy(tie.rot);
+      band.scale.setScalar(tie.scale * bangS);
+      const targetBone =
+        tie.bone === 'bunL'
+          ? hr.bunL
+          : tie.bone === 'bunR'
+          ? hr.bunR
+          : tie.bone === 'crest'
+          ? hr.crest
+          : hr.crown;
+      targetBone.add(band);
     }
-  };
-
-  // Plush sculpted coiled bun with clean swirl crest & delicate ribbon wrap (no sticking-out paper fins!)
-  const addTexturedBun = (targetBone: THREE.Group, x: number, y: number, z: number, sc: number, sideSign: number) => {
-    targetBone.position.set(x, y, z);
-    if (targetBone === hr.bunL) hr.bunLBaseY = y;
-    else if (targetBone === hr.bunR) hr.bunRBaseY = y;
-    const bunCore = new THREE.Mesh(GEO.hairCurl, capMat);
-    bunCore.scale.set(1.08 * sc, 1.02 * sc, 1.04 * sc);
-    bunCore.castShadow = true;
-    targetBone.add(bunCore);
-    const swirl = new THREE.Mesh(GEO.hairSpiral, capShade);
-    swirl.position.set(0, 0.045 * sc, 0);
-    swirl.rotation.x = Math.PI * 0.42;
-    swirl.scale.set(0.68 * sc, 0.34 * sc, 0.68 * sc);
-    targetBone.add(swirl);
-    const crest = new THREE.Mesh(GEO.hairCurlRinglet, tipMat);
-    crest.position.set(sideSign * 0.03 * sc, 0.06 * sc, -0.02 * sc);
-    crest.scale.setScalar(0.62 * sc);
-    targetBone.add(crest);
-    const wrap = new THREE.Mesh(GEO.hairBand, bandMat);
-    wrap.position.set(-sideSign * 0.016 * sc, -0.052 * sc, 0);
-    wrap.rotation.set(Math.PI / 2, sideSign * 0.35, 0);
-    wrap.scale.setScalar(1.16 * sc);
-    targetBone.add(wrap);
-  };
-
-  // ==================== BUILD ALL HAIRSTYLES WITH SCULPTED 3D RIG ====================
-  if (hairId === 'spiky') {
-    addCrownBase(1.06, false, 0.96);
-    addShortNapeCards();
-    addArticulatedBangs('spiky', 0.88);
-    addArticulatedSides(0.58, 0.06);
-    if (!isDomeHat) {
-      const crownMul = hasCapHat ? 0.78 : 1.0;
-      hr.crest.position.set(0, 0.352, 0.0);
-      hr.crestBaseY = 0.352;
-      const spikes: [number, number, number, number, number, number, number][] = [
-        [0, 0.05, 0.14, 0.56, 0, 0, 1.18],
-        [-0.12, 0.04, 0.15, 0.48, -0.25, 0.44, 1.08],
-        [0.12, 0.04, 0.15, 0.48, 0.25, -0.44, 1.08],
-        [0, 0.07, -0.02, -0.18, 0, 0.08, 1.18],
-        [-0.18, 0.02, -0.05, 0.06, -0.42, 0.62, 1.02],
-        [0.18, 0.02, -0.05, 0.06, 0.42, -0.62, 1.02],
-        [-0.09, 0.03, -0.19, -0.58, -0.26, 0.24, 1.04],
-        [0.09, 0.03, -0.19, -0.58, 0.26, -0.24, 1.04],
-        [0, 0.02, -0.27, -0.82, 0, 0, 1.08],
-      ];
-      for (let i = 0; i < spikes.length; i++) {
-        const [sx, sy, sz, rx, ry, rz, sc] = spikes[i];
-        addLock(hr.crest, GEO.hairSpike, i % 3 === 0 ? tipMat : i % 2 === 0 ? capMat : capShade, sx * hSX, sy * crownMul, sz, rx, ry, rz, 1.14 * sc, 1.12 * sc * crownMul, 1.04 * sc);
-      }
-    }
-  } else if (hairId === 'quiff') {
-    addCrownBase(1.12, true, 0.95);
-    addShortNapeCards();
-    addArticulatedBangs('swept_r', 0.80);
-    addArticulatedSides(0.56, 0.05);
-    if (!isDomeHat) {
-      hr.crest.position.set(0.01, 0.348, 0.14);
-      hr.crestBaseY = 0.348;
-      for (let i = -2; i <= 2; i++) {
-        addLock(hr.crest, GEO.hairSpike, i === 0 ? tipMat : i % 2 === 0 ? capMat : capShade, i * 0.052, 0.02 - Math.abs(i) * 0.012, 0.04, -0.36 - Math.abs(i) * 0.05, 0.22 - i * 0.08, -0.18 + i * 0.06, 1.16, 1.06 - Math.abs(i) * 0.06, 1.06);
-      }
-    }
-  } else if (hairId === 'curtains') {
-    addCrownBase(1.05, true, 0.98);
-    addShortNapeCards();
-    addArticulatedBangs('curtain', 1.02);
-    addArticulatedSides(0.84, 0.14);
-  } else if (hairId === 'tousled') {
-    addCrownBase(1.14, false, 0.97);
-    addShortNapeCards();
-    addFlyawayWisp(0.02, 0.28, 0.95);
-    addArticulatedBangs('airy', 0.86);
-    addArticulatedSides(0.68, 0.09);
-    if (!isDomeHat) {
-      hr.crest.position.set(0, 0.335, 0.0);
-      hr.crestBaseY = 0.335;
-      for (let i = 0; i < 8; i++) {
-        const a = (i / 8) * Math.PI * 2;
-        const r = 0.11 + (i % 2) * 0.07;
-        addLock(hr.crest, GEO.hairSpike, i % 3 === 0 ? tipMat : i % 2 === 0 ? capMat : capShade, Math.sin(a) * r, 0.03 + (i % 2) * 0.02, Math.cos(a) * r * 0.96, Math.cos(a) * 0.62, a, -Math.sin(a) * 0.62, 1.08, 0.88, 1.04);
-      }
-    }
-  } else if (hairId === 'undercut') {
-    addCrownBase(1.06, true, 0.96);
-    addArticulatedBangs('swept_l', 0.84);
-    addArticulatedSides(0.76, 0.10);
-    addBackWaterfall(0.58, 0.78);
-    hr.backAmp = 0.55;
-    rig.hairBackAmp = 0.55;
-  } else if (hairId === 'pomp') {
-    addCrownBase(1.12, false, 0.96);
-    addShortNapeCards();
-    addArticulatedSides(0.55, 0.04);
-    if (!isDomeHat) {
-      hr.crest.position.set(0, 0.34, 0.13);
-      hr.crestBaseY = 0.34;
-      for (let i = -3; i <= 3; i++) {
-        addLock(hr.crest, GEO.hairSpike, i === 0 ? tipMat : i % 2 === 0 ? capMat : capShade, i * 0.042, 0.042 - Math.abs(i) * 0.010, 0.04, -0.44, -i * 0.08, i * 0.04, 1.16, 1.18 - Math.abs(i) * 0.05, 1.10);
-      }
-    }
-  } else if (hairId === 'bob') {
-    addCrownBase(1.04, true, 1.04);
-    addArticulatedBangs('straight', 0.86);
-    addArticulatedSides(0.92, 0.24);
-    addBackWaterfall(0.68, 1.05);
-    hr.backAmp = 0.48;
-    rig.hairBackAmp = 0.48;
-  } else if (hairId === 'twintails') {
-    addCrownBase(1.02, true, 0.98);
-    addArticulatedBangs('soft_part', 0.84);
-    addArticulatedSides(0.76, 0.12);
-    addFlyawayWisp(0.02, 0.38, 0.88);
-    addTwinTailChains(0.17, -0.08 * hBZ, 1.08, 0.34);
-  } else if (hairId === 'ponytail') {
-    addCrownBase(1.02, true, 0.98);
-    addArticulatedBangs('airy', 0.84);
-    addArticulatedSides(0.74, 0.10);
-    addPonytailChain(0.22, -0.402 * hBZ, 1.08, 0.98, 0.98);
-  } else if (hairId === 'long_wavy') {
-    addCrownBase(1.04, true, 1.06);
-    addArticulatedBangs('curtain', 0.94);
-    addArticulatedSides(1.16, 0.10);
-    addBackWaterfall(1.20, 1.12);
-  } else if (hairId === 'space_buns') {
-    addCrownBase(1.02, true, 0.98);
-    addArticulatedBangs('soft_part', 0.84);
-    addArticulatedSides(0.78, 0.11);
-    const bunX = (isDomeHat ? 0.375 : 0.312) * hSX;
-    const bunY = isDomeHat ? 0.23 : 0.382;
-    const bunZ = -0.118 * hBZ;
-    addTexturedBun(hr.bunL, -bunX, bunY, bunZ, 1.04, -1);
-    addTexturedBun(hr.bunR, bunX, bunY, bunZ, 1.04, 1);
-  } else if (hairId === 'braids') {
-    addCrownBase(1.02, true, 0.98);
-    addArticulatedBangs('soft_part', 0.84);
-    hr.tailAmp = 0.82;
-    rig.hairTailAmp = 0.82;
-    for (const k of [-1, 1] as const) {
-      const xRoot = isHuman ? sampleHumanHeadSurfaceX(0.08, 0.04, isFemaleSkull) + 0.028 : 0.392 * hSX;
-      const upper = k < 0 ? hr.tailLUpper : hr.tailRUpper;
-      const lower = k < 0 ? hr.tailLLower : hr.tailRLower;
-      upper.position.set(k * xRoot, 0.08, 0.04);
-      lower.position.set(k * 0.032, -0.22, 0.015);
-      const plaitA = new THREE.Mesh(GEO.hairPlaitBraid, capMat);
-      plaitA.rotation.set(0.08, 0, k * 0.12);
-      plaitA.scale.set(1.02, 1.12, 1.0);
-      plaitA.castShadow = true;
-      upper.add(plaitA);
-      const plaitB = new THREE.Mesh(GEO.hairPlaitBraid, capShade);
-      plaitB.rotation.set(0.08, Math.PI * 0.65, k * 0.12);
-      plaitB.scale.set(0.96, 1.10, 0.96);
-      upper.add(plaitB);
-      const tie = new THREE.Mesh(GEO.hairBand, bandMat);
-      tie.position.set(k * 0.028, -0.17, 0.024);
-      tie.rotation.x = Math.PI / 2;
-      tie.scale.setScalar(0.55);
-      lower.add(tie);
-      // Soft tapered braided tail tuft
-      addLock(lower, GEO.hairWisp, tipMat, k * 0.030, -0.19, 0.028, 0.06, 0, k * 0.12, 0.92, 0.64, 0.92, false);
-    }
-  } else if (hairId === 'hime') {
-    addCrownBase(1.04, false, 1.06);
-    addArticulatedBangs('straight', 0.88);
-    addArticulatedSides(0.94, 0.04);
-    addBackWaterfall(1.26, 1.12);
-    hr.backAmp = 0.84;
-    rig.hairBackAmp = 0.84;
-  } else if (hairId === 'pixie_curl') {
-    addCrownBase(1.04, true, 0.96);
-    addShortNapeCards();
-    addArticulatedBangs('swept_l', 0.84);
-    addArticulatedSides(0.62, 0.12);
-    addFlyawayWisp(0.02, 0.22, 0.85);
-  } else if (hairId === 'fluffy_afro') {
-    addCrownBase(1.16, false, 1.02);
-    const ringCount = 14;
-    for (let i = 0; i < ringCount; i++) {
-      const a = (i / ringCount) * Math.PI * 2;
-      if (Math.cos(a) > 0.44) continue;
-      const ringlet = new THREE.Mesh(GEO.hairCurlRinglet, i % 3 === 0 ? tipMat : i % 2 === 0 ? capMat : capShade);
-      ringlet.position.set(Math.sin(a) * 0.348 * hSX, 0.22, (Math.cos(a) * 0.338 - 0.04) * hBZ);
-      ringlet.rotation.set(0.12, a, 0);
-      ringlet.scale.set(1.22 * volW, 1.18 * volD, 1.22 * volW);
-      ringlet.castShadow = true;
-      hr.crown.add(ringlet);
-    }
-    if (!isDomeHat) {
-      hr.crest.position.set(0, 0.34, -0.02);
-      hr.crestBaseY = 0.34;
-      for (let i = 0; i < 9; i++) {
-        const a = (i / 9) * Math.PI * 2 + 0.35;
-        const puff = new THREE.Mesh(GEO.hairCurl, i % 3 === 0 ? tipMat : i % 2 === 0 ? capShade : capMat);
-        puff.position.set(Math.sin(a) * 0.20 * hSX, hasCapHat ? 0.0 : 0.04, Math.cos(a) * 0.19 * hBZ - 0.01);
-        puff.scale.setScalar((hasCapHat ? 0.90 : 1.10) * volW);
-        puff.castShadow = true;
-        hr.crest.add(puff);
-      }
-    }
-  } else if (hairId === 'prince_part') {
-    addCrownBase(1.06, true, 1.0);
-    addShortNapeCards();
-    addArticulatedBangs('swept_r', 0.94);
-    addArticulatedSides(0.76, 0.10);
-  } else if (hairId === 'twin_drills') {
-    addCrownBase(1.02, true, 0.98);
-    addArticulatedBangs('curtain', 0.86);
-    addArticulatedSides(0.68, 0.10);
-    for (const k of [-1, 1] as const) {
-      const xTie = isHuman ? sampleHumanHeadSurfaceX(0.16, -0.06, isFemaleSkull) + 0.030 : 0.402 * hSX;
-      const band = new THREE.Mesh(GEO.hairBand, bandMat);
-      band.position.set(k * xTie, 0.15, -0.06 * hBZ);
-      band.rotation.y = (k * Math.PI) / 2;
-      hr.crown.add(band);
-      const upper = k < 0 ? hr.tailLUpper : hr.tailRUpper;
-      const lower = k < 0 ? hr.tailLLower : hr.tailRLower;
-      upper.position.set(k * (xTie + 0.020), 0.15, -0.06 * hBZ);
-      lower.position.set(k * 0.068, -0.18, -0.01);
-      const helix = new THREE.Mesh(GEO.hairSpiral, capMat);
-      helix.position.set(k * 0.072, -0.04, -0.01);
-      helix.rotation.z = k * 0.20;
-      helix.scale.set(1.12, 1.12, 1.12);
-      helix.castShadow = true;
-      upper.add(helix);
-      addLock(lower, GEO.hairWisp, tipMat, k * 0.01, -0.06, 0.0, 0.08, k * 0.35, k * 0.22, 0.95, 0.68, 0.92, false);
-    }
-  } else if (hairId === 'messy_bun') {
-    addCrownBase(1.05, true, 0.98);
-    addArticulatedBangs('airy', 0.86);
-    addArticulatedSides(0.76, 0.12);
-    addTexturedBun(hr.bunL, 0, isDomeHat ? 0.23 : 0.386, (isDomeHat ? -0.365 : -0.16) * hBZ, 1.18, 1);
-  } else if (hairId === 'braid_crown') {
-    addCrownBase(1.02, true, 1.0);
-    addArticulatedBangs('soft_part', 0.82);
-    addArticulatedSides(0.76, 0.10);
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      const arcSeg = new THREE.Mesh(GEO.hairPlaitBraid, i % 2 === 0 ? capMat : capShade);
-      arcSeg.position.set(Math.sin(a) * 0.358 * hSX, isDomeHat ? 0.290 : 0.338, Math.cos(a) * 0.354 * hBZ - 0.016);
-      arcSeg.rotation.set(Math.PI / 2, -a + Math.PI / 2, 0);
-      arcSeg.scale.set(0.84, 0.62, 0.84);
-      hr.crown.add(arcSeg);
-    }
-  } else if (hairId === 'glam_waves') {
-    addCrownBase(1.06, true, 1.06);
-    addArticulatedBangs('swept_r', 0.96);
-    addArticulatedSides(1.22, 0.08);
-    addBackWaterfall(1.28, 1.18);
-  } else if (hairId === 'idol_ponytail') {
-    addCrownBase(1.04, true, 0.98);
-    addArticulatedBangs('curtain', 0.88);
-    addArticulatedSides(0.88, 0.11);
-    addPonytailChain(0.295, -0.382 * hBZ, 1.24, 1.12, 1.12);
-  } else if (hairId === 'sleek_curtain') {
-    addCrownBase(1.02, true, 1.05);
-    addArticulatedBangs('curtain', 1.04);
-    addArticulatedSides(1.18, 0.04);
-    addBackWaterfall(1.22, 1.08);
-  } else {
-    // ribbon_halfup (default)
-    addCrownBase(1.04, true, 1.02);
-    addArticulatedBangs('soft_part', 0.88);
-    addArticulatedSides(1.06, 0.09);
+  }
+  if (hairId === 'ribbon_halfup') {
     const bowCenter = new THREE.Mesh(GEO.pom, bandMat);
-    bowCenter.position.set(0, 0.165, -0.39 * hBZ);
+    bowCenter.position.set(0, 0.175, -0.39 * hBZ);
     bowCenter.scale.setScalar(0.62);
     hr.crown.add(bowCenter);
     for (const k of [-1, 1]) {
       const loop = new THREE.Mesh(GEO.wingPetal, bandMat);
-      loop.position.set(k * 0.085, 0.175, -0.41 * hBZ);
+      loop.position.set(k * 0.085, 0.185, -0.41 * hBZ);
       loop.rotation.z = k * 0.22;
       loop.scale.set(0.66, 0.44, 0.34);
       hr.crown.add(loop);
     }
-    addPonytailChain(0.155, -0.39 * hBZ, 1.10, 1.06, 0.01);
   }
 
   // ==================== 3D BRAIDED HIGHLIGHTS (MALE & FEMALE ADAPTED) ====================
@@ -4631,8 +4136,8 @@ function rebuildNeckAccParts(
   const yNeck = torsoCenterY + neckYLocal * tsy;
   const neckRX = neckBaseR * tsx + (isSlime ? 0.01 : 0.008);
   const neckRZ = neckBaseR * tsz + (isSlime ? 0.01 : 0.008);
-  const scaleX = neckRX / 0.215;
-  const scaleZ = neckRZ / 0.215;
+  const scaleX = neckRX / 0.135;
+  const scaleZ = neckRZ / 0.135;
   const matJ = rig.jewelryMat;
   void limbThickScale;
 
@@ -4952,22 +4457,75 @@ function rebuildOutfitParts(
   applyFabricToMat(rig.outfitMat3, trimFabric, 'solid', trimFabric === 'leather' ? 0.011 : 0.008);
   applyFabricToMat(rig.outfitSoftMat, softFabric, 'solid', 0.01);
 
-  const topOutScaleX = (isSlime ? 1.18 : isMaleHuman ? 0.85 : isFemaleHuman ? 0.78 : 0.76) * prof.torsoX;
-  const topOutScaleY = (isSlime ? 0.96 : isHuman ? 1.04 : 1.04) * prof.torsoLen;
-  const topOutScaleZ = (isSlime ? 1.24 : isMaleHuman ? 0.78 : isFemaleHuman ? 0.75 : 0.76) * prof.torsoZ;
-  const lowOutScaleX = (isSlime ? 1.18 : isMaleHuman ? 0.83 : isFemaleHuman ? 0.79 : 0.76) * prof.hipX;
-  const lowOutScaleY = isSlime ? 0.96 : (isHuman ? 1.04 : 1.04) * (0.85 + 0.15 * prof.legLen);
-  const lowOutScaleZ = topOutScaleZ * (prof.hipZ / prof.torsoZ);
+  // Exact torso-matched coordinate space so garments hug every species & body type with uniform fabric ease!
+  const bodyProfile = isMaleHuman
+    ? TORSO_PROFILE_MALE
+    : isFemaleHuman
+    ? TORSO_PROFILE_FEMALE
+    : TORSO_PROFILE_MOCHI;
+  const rBody = (y: number) => sampleTorsoProfileRadius(bodyProfile, y);
+  const fittedTopGeo = isMaleHuman
+    ? GEO.fittedTopMale
+    : isFemaleHuman
+    ? GEO.fittedTopFemale
+    : GEO.fittedTopMochi;
+  const cropTopGeo = isMaleHuman
+    ? GEO.cropTopMale
+    : isFemaleHuman
+    ? GEO.cropTopFemale
+    : GEO.cropTopMochi;
+  const jacketGeo = isMaleHuman
+    ? GEO.tailoredJacketMale
+    : isFemaleHuman
+    ? GEO.tailoredJacketFemale
+    : GEO.tailoredJacketMochi;
+  const hipBriefGeo = isMaleHuman
+    ? GEO.hipBriefMale
+    : isFemaleHuman
+    ? GEO.hipBriefFemale
+    : GEO.hipBriefMochi;
+
+  const [tsX, tsY, tsZ] = rig.torsoBaseScale;
+  const topOutScaleX = tsX;
+  const topOutScaleY = tsY;
+  const topOutScaleZ = tsZ;
+  const lowOutScaleX = tsX * (prof.hipX / Math.max(0.01, prof.torsoX));
+  const lowOutScaleY = isSlime ? tsY : tsY * (0.85 + 0.15 * prof.legLen);
+  const lowOutScaleZ = tsZ * (prof.hipZ / Math.max(0.01, prof.torsoZ));
   rig.topOutBaseScale = [topOutScaleX, topOutScaleY, topOutScaleZ];
   rig.lowOutBaseScale = [lowOutScaleX, lowOutScaleY, lowOutScaleZ];
+  // Match rig.torsoMesh's exact origin (isSlime ? 0.38 : 0.16 * prof.torsoLen) in spinePivot!
+  const torsoMeshY = isSlime ? 0.38 : 0.16 * prof.torsoLen;
   rig.outfitGroup.scale.set(topOutScaleX, topOutScaleY, topOutScaleZ);
-  rig.outfitGroup.position.set(0, isSlime ? -0.05 : -0.22 * prof.torsoLen, 0);
+  rig.outfitGroup.position.set(0, torsoMeshY, 0);
   rig.outfitLowerGroup.scale.set(lowOutScaleX, lowOutScaleY, lowOutScaleZ);
+  // Align outfitLowerGroup so y = 0.29 always matches the exact torso waist across all builds!
+  const waistY = -0.04;
+  const chestY = 0.13;
+  const neckY = isSlime ? 0.19 : 0.250;
+  const collarScale = (r: number) => r / 0.145;
+  const beltScale = (r: number) => r / 0.215;
+  const scarfScale = (r: number) => r / 0.155;
+  const waistR = rBody(waistY);
+  const neckR = rBody(neckY);
+  const zFit = (y: number, extra = 0.016) => rBody(y) + extra;
+  const zJack = (y: number, extra = 0.025) => rBody(y) + extra;
+  const torsoWaistBodyY = rig.spineBaseY + torsoMeshY + waistY * tsY;
   rig.outfitLowerGroup.position.set(
     0,
-    isSlime ? -0.05 : rig.hipBaseY - 0.15 + (prof.torsoLen - 1) * 0.05,
+    isSlime ? torsoMeshY - 0.12 : torsoWaistBodyY - 0.29 * lowOutScaleY,
     0
   );
+  const lowToTorsoX = topOutScaleX / Math.max(0.01, lowOutScaleX);
+  const lowToTorsoZ = topOutScaleZ / Math.max(0.01, lowOutScaleZ);
+  const lowerWaistRatioX = ((waistR + 0.014) * lowToTorsoX) / 0.202;
+  const lowerWaistRatioZ = ((waistR + 0.014) * lowToTorsoZ) / 0.202;
+  const lowerBeltX = ((waistR + 0.015) * lowToTorsoX) / 0.215;
+  const lowerBeltZ = ((waistR + 0.015) * lowToTorsoZ) / 0.215;
+  // Slightly wider fit when layering a shirt/jacket over a bodysuit
+  const topWidthMul = hasSkirt ? 0.992 : hasPants ? 1.0 : 1.01;
+  const jacketWidthMul = 1.0;
+  void tuckedW;
 
   const goldMat = STATIC_MAT.gold;
   const whiteMat = STATIC_MAT.white;
@@ -5016,8 +4574,8 @@ function rebuildOutfitParts(
         // intentionally sleeveless
       } else if (sleeveOv === 'short' || (sleeveOv === 'auto' && (top === 'tshirt' || top === 'polo_top' || top === 'ballerina_leotard'))) {
         const shortSleeve = new THREE.Mesh(GEO.outfitPuffSleeve, mat1);
-        shortSleeve.position.set(0, -0.012, 0);
-        shortSleeve.scale.set(0.76 * prof.limbThick, 0.88 * prof.armLen, 0.76 * prof.limbThick);
+        shortSleeve.position.set(0, -0.01, 0);
+        shortSleeve.scale.set(0.68 * prof.limbThick, 0.84 * prof.armLen, 0.68 * prof.limbThick);
         shortSleeve.castShadow = true;
         upperGrp.add(shortSleeve);
       } else if (
@@ -5025,44 +4583,44 @@ function rebuildOutfitParts(
         (sleeveOv === 'auto' && (top === 'blouse' || top === 'corset_top' || top === 'sequin_bodice' || top === 'lace_bodice' || top === 'velvet_bodice' || top === 'draped_top'))
       ) {
         const puff = new THREE.Mesh(GEO.outfitPuffSleeve, top === 'corset_top' || top === 'lace_bodice' ? whiteMat : mat1);
-        puff.position.set(0, -0.014, 0);
-        puff.scale.set(0.86 * prof.limbThick, 1.05 * prof.armLen, 0.86 * prof.limbThick);
+        puff.position.set(0, -0.012, 0);
+        puff.scale.set(0.8 * prof.limbThick, 1.0 * prof.armLen, 0.8 * prof.limbThick);
         puff.castShadow = true;
         upperGrp.add(puff);
 
         const laceCuff = new THREE.Mesh(GEO.outfitCuff, top === 'sequin_bodice' || top === 'velvet_bodice' ? goldMat : whiteMat);
-        laceCuff.position.set(0, -0.114 * prof.armLen, 0);
+        laceCuff.position.set(0, -0.11 * prof.armLen, 0);
         laceCuff.rotation.x = Math.PI / 2;
-        laceCuff.scale.set(0.78 * prof.limbThick, 0.78 * prof.limbThick, 0.76);
+        laceCuff.scale.set(0.95 * prof.limbThick, 0.95 * prof.limbThick, 0.72);
         upperGrp.add(laceCuff);
       } else if (
         sleeveOv === 'bell' ||
         (sleeveOv === 'auto' && (top === 'kimono_top' || top === 'hanfu_top' || top === 'mage_robe_top'))
       ) {
         const drapeUpper = new THREE.Mesh(GEO.outfitPuffSleeve, mat1);
-        drapeUpper.position.set(0, -0.055 * prof.armLen, 0);
-        drapeUpper.scale.set(0.92 * prof.limbThick, 1.72 * prof.armLen, 1.12 * prof.limbThick);
+        drapeUpper.position.set(0, -0.052 * prof.armLen, 0);
+        drapeUpper.scale.set(0.86 * prof.limbThick, 1.66 * prof.armLen, 1.04 * prof.limbThick);
         drapeUpper.castShadow = true;
         upperGrp.add(drapeUpper);
 
         const drapeLower = new THREE.Mesh(GEO.forearmSleeve, mat1);
-        drapeLower.scale.set(1.18 * prof.limbThick, 1.04 * prof.armLen, 1.38 * prof.limbThick);
+        drapeLower.scale.set(1.12 * prof.limbThick, 1.02 * prof.armLen, 1.28 * prof.limbThick);
         drapeLower.castShadow = true;
         forearmGrp.add(drapeLower);
 
         const trimCuff = new THREE.Mesh(GEO.outfitCuff, mat2);
-        trimCuff.position.set(0, -0.172 * prof.armLen, 0);
+        trimCuff.position.set(0, -0.168 * prof.armLen, 0);
         trimCuff.rotation.x = Math.PI / 2;
-        trimCuff.scale.set(1.02 * prof.limbThick, 1.16 * prof.limbThick, 0.9);
+        trimCuff.scale.set(1.18 * prof.limbThick, 1.34 * prof.limbThick, 0.86);
         forearmGrp.add(trimCuff);
       } else if (hasLongSleeves) {
         const upShell = new THREE.Mesh(GEO.upperSleeve, armMat);
-        upShell.scale.set(prof.limbThick, prof.armLen, prof.limbThick);
+        upShell.scale.set(0.98 * prof.limbThick, prof.armLen, 0.98 * prof.limbThick);
         upShell.castShadow = true;
         upperGrp.add(upShell);
 
         const lowShell = new THREE.Mesh(GEO.forearmSleeve, armMat);
-        lowShell.scale.set(prof.limbThick, prof.armLen, prof.limbThick);
+        lowShell.scale.set(0.98 * prof.limbThick, prof.armLen, 0.98 * prof.limbThick);
         lowShell.castShadow = true;
         forearmGrp.add(lowShell);
 
@@ -5077,9 +4635,9 @@ function rebuildOutfitParts(
             ? mat2
             : mat1;
         const cuff = new THREE.Mesh(GEO.outfitCuff, cuffMat);
-        cuff.position.set(0, -0.172 * prof.armLen, 0);
+        cuff.position.set(0, -0.166 * prof.armLen, 0);
         cuff.rotation.x = Math.PI / 2;
-        cuff.scale.set(0.84 * prof.limbThick, 0.84 * prof.limbThick, 0.92);
+        cuff.scale.set(0.96 * prof.limbThick, 0.96 * prof.limbThick, 0.9);
         forearmGrp.add(cuff);
       }
     }
@@ -5095,27 +4653,29 @@ function rebuildOutfitParts(
     bottom === 'high_waist_flare'
   ) {
     const hipMat = mat2;
-    const hips = new THREE.Mesh(GEO.outfitTunic, hipMat);
-    hips.position.set(0, 0.2, 0);
-    hips.scale.set(1.04, bottom === 'shorts' ? 0.44 : 0.52, 1.02);
+    const isShorts = bottom === 'shorts';
+    const isWide = bottom === 'wide_cargo';
+    const hips = new THREE.Mesh(hipBriefGeo, hipMat);
+    hips.position.set(0, 0.29 - waistY, 0);
+    hips.scale.set(lowToTorsoX, isShorts ? 0.94 : 1.0, lowToTorsoZ);
     hips.castShadow = true;
     rig.outfitLowerGroup.add(hips);
 
+    const beltY = bottom === 'high_waist_flare' ? 0.305 : 0.285;
     const belt = new THREE.Mesh(GEO.outfitBelt, bottom === 'high_waist_flare' ? goldMat : mat3);
-    belt.position.set(0, bottom === 'high_waist_flare' ? 0.3 : 0.285, 0);
+    belt.position.set(0, beltY, 0);
     belt.rotation.x = Math.PI / 2;
-    belt.scale.set(1.03, 1.0, 0.85);
+    belt.scale.set(lowerBeltX, lowerBeltZ, 0.85);
     rig.outfitLowerGroup.add(belt);
 
     if (bottom === 'jeans' || bottom === 'cargo_pants' || bottom === 'high_waist_flare') {
       const buckle = new THREE.Mesh(GEO.pom, goldMat);
-      buckle.position.set(0, 0.285, 0.39);
-      buckle.scale.set(0.6, 0.5, 0.3);
+      buckle.position.set(0, beltY, (waistR + 0.025) * lowToTorsoZ);
+      buckle.scale.set(0.54, 0.44, 0.24);
       rig.outfitLowerGroup.add(buckle);
     }
 
     if (!isSlime) {
-      const isShorts = bottom === 'shorts';
       for (const [legGarment, calfGarment, k] of [
         [rig.leftLegGarmentGroup, rig.leftCalfGarmentGroup, -1],
         [rig.rightLegGarmentGroup, rig.rightCalfGarmentGroup, 1],
@@ -5123,18 +4683,18 @@ function rebuildOutfitParts(
         const thigh = new THREE.Mesh(GEO.pantThigh, hipMat);
         thigh.position.set(0, (isShorts ? -0.105 : -0.155) * prof.legLen, 0);
         thigh.scale.set(
-          prof.limbThick,
+          (isWide ? 1.12 : 0.98) * prof.limbThick,
           (isShorts ? 0.68 : 1.02) * prof.legLen,
-          1.02 * prof.limbThick
+          (isWide ? 1.14 : 1.0) * prof.limbThick
         );
         thigh.castShadow = true;
         legGarment.add(thigh);
 
-        if (bottom === 'cargo_pants') {
+        if (bottom === 'cargo_pants' || isWide) {
           const pocket = new THREE.Mesh(GEO.outfitBib, mat1);
-          pocket.position.set(k * 0.088 * prof.limbThick, -0.16 * prof.legLen, 0.015);
+          pocket.position.set(k * (isWide ? 0.095 : 0.082) * prof.limbThick, -0.155 * prof.legLen, 0.012);
           pocket.rotation.y = (k * Math.PI) / 2;
-          pocket.scale.set(0.32, 0.32, 0.44);
+          pocket.scale.set(0.32, 0.32, 0.42);
           legGarment.add(pocket);
         }
 
@@ -5142,9 +4702,9 @@ function rebuildOutfitParts(
           const calf = new THREE.Mesh(GEO.pantCalf, hipMat);
           calf.position.set(0, -0.155 * prof.legLen, 0);
           calf.scale.set(
-            (bottom === 'high_waist_flare' ? 1.12 : 1.0) * prof.limbThick,
+            (bottom === 'high_waist_flare' || isWide ? 1.12 : 0.98) * prof.limbThick,
             1.02 * prof.legLen,
-            (bottom === 'high_waist_flare' ? 1.14 : 1.02) * prof.limbThick
+            (bottom === 'high_waist_flare' || isWide ? 1.14 : 1.0) * prof.limbThick
           );
           calf.castShadow = true;
           calfGarment.add(calf);
@@ -5152,95 +4712,104 @@ function rebuildOutfitParts(
           if (bottom === 'jeans') {
             const cuff = new THREE.Mesh(GEO.shoeCuff, whiteMat);
             cuff.position.set(0, -0.295 * prof.legLen, 0);
-            cuff.scale.set(0.76 * prof.limbThick, 0.38, 0.78 * prof.limbThick);
+            cuff.scale.set(0.68 * prof.limbThick, 0.34, 0.7 * prof.limbThick);
             calfGarment.add(cuff);
           } else if (bottom === 'high_waist_flare') {
             const bell = new THREE.Mesh(GEO.shoeCuff, hipMat);
             bell.position.set(0, -0.28 * prof.legLen, 0);
-            bell.scale.set(0.98 * prof.limbThick, 0.85, 0.98 * prof.limbThick);
+            bell.scale.set(0.9 * prof.limbThick, 0.82, 0.9 * prof.limbThick);
             calfGarment.add(bell);
           }
         }
       }
     }
   } else if (bottom === 'pleated_skirt' || bottom === 'sequin_mini') {
+    const isMini = bottom === 'sequin_mini';
+    const skirtH = isMini ? 0.8 : 0.96;
     const skirt = new THREE.Mesh(GEO.skirtCone, mat2);
-    skirt.position.set(0, bottom === 'sequin_mini' ? 0.22 : 0.2, 0);
-    skirt.scale.set(1.02, bottom === 'sequin_mini' ? 0.8 : 0.96, 1.02);
+    skirt.position.set(0, 0.29 - 0.11 * skirtH, 0);
+    skirt.scale.set(lowerWaistRatioX, skirtH, lowerWaistRatioZ);
     skirt.castShadow = true;
     rig.outfitLowerGroup.add(skirt);
 
-    const waist = new THREE.Mesh(GEO.outfitBelt, bottom === 'sequin_mini' ? goldMat : mat1);
-    waist.position.set(0, 0.31, 0);
+    const waist = new THREE.Mesh(GEO.outfitBelt, isMini ? goldMat : mat1);
+    waist.position.set(0, 0.292, 0);
     waist.rotation.x = Math.PI / 2;
-    waist.scale.set(0.95, 0.95, 0.9);
+    waist.scale.set(lowerBeltX, lowerBeltZ, 0.82);
     rig.outfitLowerGroup.add(waist);
 
+    const pleatR = 0.282;
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2;
       const pleat = new THREE.Mesh(
-        bottom === 'sequin_mini' ? GEO.gemFacet : GEO.skirtPleat,
-        bottom === 'sequin_mini' ? goldMat : mat1
+        isMini ? GEO.gemFacet : GEO.skirtPleat,
+        isMini ? goldMat : mat1
       );
-      pleat.position.set(Math.sin(a) * 0.39, 0.19, Math.cos(a) * 0.39);
+      pleat.position.set(Math.sin(a) * pleatR * lowerWaistRatioX, 0.18, Math.cos(a) * pleatR * lowerWaistRatioZ);
       pleat.rotation.y = a;
-      pleat.rotation.x = -0.22;
-      pleat.scale.setScalar(bottom === 'sequin_mini' ? 0.42 : 1);
-      if (bottom !== 'sequin_mini') pleat.scale.set(0.45, 0.92, 0.45);
+      pleat.rotation.x = -0.28;
+      if (isMini) pleat.scale.setScalar(0.36);
+      else pleat.scale.set(0.42, 0.88, 0.42);
       rig.outfitLowerGroup.add(pleat);
     }
-    const hem = new THREE.Mesh(GEO.outfitBelt, bottom === 'sequin_mini' ? mat1 : whiteMat);
-    hem.position.set(0, bottom === 'sequin_mini' ? 0.11 : 0.085, 0);
+    const hem = new THREE.Mesh(GEO.outfitBelt, isMini ? mat1 : whiteMat);
+    hem.position.set(0, 0.29 - 0.22 * skirtH, 0);
     hem.rotation.x = Math.PI / 2;
-    hem.scale.set(1.22, 1.22, 0.55);
+    hem.scale.set(1.56 * lowerWaistRatioX, 1.56 * lowerWaistRatioZ, 0.48);
     rig.outfitLowerGroup.add(hem);
   } else if (bottom === 'flared_skirt' || bottom === 'tulle_gown') {
-    const gown = new THREE.Mesh(
-      bottom === 'tulle_gown' ? GEO.ballgownSkirt : GEO.skirtFlare,
-      mat2
+    const isTulle = bottom === 'tulle_gown';
+    const gown = new THREE.Mesh(isTulle ? GEO.ballgownSkirt : GEO.skirtFlare, mat2);
+    gown.position.set(0, isTulle ? 0.29 - 0.165 : 0.29 - 0.135, 0);
+    gown.scale.set(
+      (isTulle ? 1.04 : 1.0) * lowerWaistRatioX,
+      1.0,
+      (isTulle ? 1.04 : 1.0) * lowerWaistRatioZ
     );
-    gown.position.set(0, bottom === 'tulle_gown' ? 0.16 : 0.18, 0);
-    gown.scale.set(bottom === 'tulle_gown' ? 1.12 : 1.05, 1.0, bottom === 'tulle_gown' ? 1.12 : 1.05);
     gown.castShadow = true;
     rig.outfitLowerGroup.add(gown);
 
     const peplum = new THREE.Mesh(GEO.skirtTutu, mat1);
-    peplum.position.set(0, 0.27, 0);
-    peplum.scale.set(1.06, 0.95, 1.06);
+    peplum.position.set(0, 0.29 - 0.0625 * 0.9, 0);
+    peplum.scale.set(1.02 * lowerWaistRatioX, 0.9, 1.02 * lowerWaistRatioZ);
     rig.outfitLowerGroup.add(peplum);
 
-    if (bottom === 'tulle_gown') {
+    if (isTulle) {
       const ruffle = new THREE.Mesh(GEO.skirtTutu, whiteMat);
-      ruffle.position.set(0, 0.14, 0);
-      ruffle.scale.set(1.26, 0.85, 1.26);
+      ruffle.position.set(0, 0.11, 0);
+      ruffle.scale.set(1.24 * lowerWaistRatioX, 0.82, 1.24 * lowerWaistRatioZ);
       rig.outfitLowerGroup.add(ruffle);
     }
 
     const hem = new THREE.Mesh(GEO.outfitBelt, goldMat);
-    hem.position.set(0, 0.04, 0);
+    hem.position.set(0, isTulle ? -0.035 : 0.02, 0);
     hem.rotation.x = Math.PI / 2;
-    hem.scale.set(1.42, 1.42, 0.65);
+    hem.scale.set(
+      (isTulle ? 2.15 : 1.85) * lowerWaistRatioX,
+      (isTulle ? 2.15 : 1.85) * lowerWaistRatioZ,
+      0.56
+    );
     rig.outfitLowerGroup.add(hem);
   } else if (bottom === 'petal_skirt') {
     const baseSkirt = new THREE.Mesh(GEO.skirtCone, mat2);
-    baseSkirt.position.set(0, 0.19, 0);
-    baseSkirt.scale.set(1.02, 0.92, 1.02);
+    baseSkirt.position.set(0, 0.29 - 0.11 * 0.92, 0);
+    baseSkirt.scale.set(lowerWaistRatioX, 0.92, lowerWaistRatioZ);
     baseSkirt.castShadow = true;
     rig.outfitLowerGroup.add(baseSkirt);
 
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
       const petal = new THREE.Mesh(GEO.flowerPetal, i % 2 === 0 ? mat1 : mat2);
-      petal.position.set(Math.sin(a) * 0.38, 0.25, Math.cos(a) * 0.38);
+      petal.position.set(Math.sin(a) * 0.28 * lowerWaistRatioX, 0.23, Math.cos(a) * 0.28 * lowerWaistRatioZ);
       petal.rotation.y = a;
       petal.rotation.x = Math.PI - 0.36;
-      petal.scale.set(2.1, 1.65, 1.1);
+      petal.scale.set(1.85, 1.55, 1.0);
       rig.outfitLowerGroup.add(petal);
     }
   } else if (bottom === 'hakama') {
     const robeHem = new THREE.Mesh(GEO.skirtCone, mat1);
-    robeHem.position.set(0, 0.19, 0);
-    robeHem.scale.set(0.95, 0.9, 0.95);
+    robeHem.position.set(0, 0.29 - 0.11 * 0.92, 0);
+    robeHem.scale.set(lowerWaistRatioX * 0.98, 0.92, lowerWaistRatioZ * 0.98);
     robeHem.castShadow = true;
     rig.outfitLowerGroup.add(robeHem);
   } else if (
@@ -5263,425 +4832,441 @@ function rebuildOutfitParts(
     const isRobe = bottom === 'hanfu_robe';
     const useMat = isCoat || isRobe ? mat1 : mat2;
     const gownMesh = new THREE.Mesh(geoMap[bottom], useMat);
-    const waistY = 0.29;
+    const gWaistY = 0.29;
     // Scale hem around waist pivot so Designer hem slider stretches seamlessly from mini -> floor-length!
-    gownMesh.position.set(0, waistY * (1 - hemScale), 0);
-    gownMesh.scale.set(flareScale, hemScale, flareScale);
+    gownMesh.position.set(0, gWaistY * (1 - hemScale), 0);
+    gownMesh.scale.set(flareScale * lowerWaistRatioX, hemScale, flareScale * lowerWaistRatioZ);
     gownMesh.castShadow = true;
     gownMesh.receiveShadow = true;
     rig.outfitLowerGroup.add(gownMesh);
 
     const waistBelt = new THREE.Mesh(GEO.outfitBelt, isCoat ? mat3 : bottom === 'floor_ballgown' || bottom === 'mermaid_gown' ? goldMat : mat2);
-    waistBelt.position.set(0, waistY + 0.015, 0);
+    waistBelt.position.set(0, gWaistY + 0.006, 0);
     waistBelt.rotation.x = Math.PI / 2;
-    waistBelt.scale.set(0.92, 0.92, 0.85);
+    waistBelt.scale.set(lowerBeltX, lowerBeltZ, 0.82);
     rig.outfitLowerGroup.add(waistBelt);
 
     if (bottom === 'floor_ballgown' || bottom === 'hanfu_robe') {
       const hemTrim = new THREE.Mesh(GEO.outfitBelt, bottom === 'hanfu_robe' ? mat2 : goldMat);
-      const trimY = waistY - 0.77 * hemScale;
+      const trimY = gWaistY - 0.77 * hemScale;
       hemTrim.position.set(0, trimY, 0);
       hemTrim.rotation.x = Math.PI / 2;
-      const rTrim = (bottom === 'floor_ballgown' ? 2.15 : 1.78) * flareScale;
-      hemTrim.scale.set(rTrim, rTrim, 0.6);
+      const rTrimX = (bottom === 'floor_ballgown' ? 2.95 : 2.30) * flareScale * lowerWaistRatioX;
+      const rTrimZ = (bottom === 'floor_ballgown' ? 2.95 : 2.30) * flareScale * lowerWaistRatioZ;
+      hemTrim.scale.set(rTrimX, rTrimZ, 0.54);
       rig.outfitLowerGroup.add(hemTrim);
     }
     if (bottom === 'floor_ballgown') {
       const peplum = new THREE.Mesh(GEO.skirtTutu, mat1);
-      peplum.position.set(0, waistY - 0.04, 0);
-      peplum.scale.set(1.04 * flareScale, 0.85, 1.04 * flareScale);
+      peplum.position.set(0, gWaistY - 0.045, 0);
+      peplum.scale.set(1.0 * flareScale * lowerWaistRatioX, 0.85, 1.0 * flareScale * lowerWaistRatioZ);
       rig.outfitLowerGroup.add(peplum);
     }
   }
 
-  // ==================== 2. TOPS ====================
+  // ==================== 2. TOPS (Torso-local space: y=0 is torso center, 1:1 with TORSO_PROFILE_*!) ====================
   if (top === 'tshirt' || top === 'popstar_crop') {
-    const tee = new THREE.Mesh(GEO.outfitTunic, mat1);
-    tee.position.set(0, top === 'popstar_crop' ? 0.41 : hasBottom ? 0.38 : 0.36, 0);
-    tee.scale.set(tuckedW, top === 'popstar_crop' ? 0.56 : hasBottom ? 0.66 : 0.72, tuckedW - 0.02);
+    const isCrop = top === 'popstar_crop';
+    const tee = new THREE.Mesh(isCrop ? cropTopGeo : fittedTopGeo, mat1);
+    tee.scale.set(topWidthMul, 1, topWidthMul);
     tee.castShadow = true;
     rig.outfitGroup.add(tee);
 
-    const collar = new THREE.Mesh(GEO.outfitCollar, top === 'popstar_crop' ? goldMat : whiteMat);
-    collar.position.set(0, isSlime ? 0.46 : 0.555, 0);
+    const collar = new THREE.Mesh(GEO.outfitCollar, isCrop ? goldMat : whiteMat);
+    collar.position.set(0, neckY, 0);
     collar.rotation.x = Math.PI / 2;
-    collar.scale.set(1.02, 0.98, 0.75);
+    const cS = collarScale(neckR + 0.008);
+    collar.scale.set(cS, cS, 0.72);
     rig.outfitGroup.add(collar);
 
-    const emblem = new THREE.Mesh(top === 'popstar_crop' ? GEO.starLens : GEO.pom, goldMat);
-    emblem.position.set(top === 'popstar_crop' ? 0 : 0.11, 0.43, 0.365);
-    emblem.scale.set(0.55, 0.55, 0.28);
+    const emY = isCrop ? 0.11 : 0.115;
+    const emblem = new THREE.Mesh(isCrop ? GEO.starLens : GEO.pom, goldMat);
+    emblem.position.set(isCrop ? 0 : 0.085, emY, zFit(emY, 0.017));
+    emblem.scale.set(0.45, 0.45, 0.22);
     rig.outfitGroup.add(emblem);
   } else if (top === 'sequin_bodice' || top === 'ballerina_leotard') {
-    const bodice = new THREE.Mesh(GEO.outfitTunic, mat1);
-    bodice.position.set(0, hasBottom ? 0.38 : 0.36, 0);
-    bodice.scale.set(tuckedW, hasBottom ? 0.68 : 0.74, tuckedW - 0.02);
+    const bodice = new THREE.Mesh(fittedTopGeo, mat1);
+    bodice.scale.set(topWidthMul, 1, topWidthMul);
     bodice.castShadow = true;
     rig.outfitGroup.add(bodice);
 
     const sashCol = top === 'sequin_bodice' ? goldMat : mat2;
     const belt = new THREE.Mesh(GEO.outfitBelt, sashCol);
-    belt.position.set(0, 0.31, 0);
+    belt.position.set(0, waistY, 0);
     belt.rotation.x = Math.PI / 2;
-    belt.scale.set(1.04, 1.0, 0.95);
+    const bS = beltScale(waistR + 0.014);
+    belt.scale.set(bS, bS, 0.8);
     rig.outfitGroup.add(belt);
 
     for (const [gx, gy] of [
-      [-0.08, 0.45],
-      [0, 0.47],
-      [0.08, 0.45],
+      [-0.068, 0.135],
+      [0, 0.15],
+      [0.068, 0.135],
     ] as const) {
       const gem = new THREE.Mesh(GEO.gemFacet, top === 'sequin_bodice' ? goldMat : whiteMat);
-      gem.position.set(gx, gy, 0.365);
-      gem.scale.setScalar(0.38);
+      gem.position.set(gx, gy, zFit(gy, 0.016));
+      gem.scale.setScalar(0.32);
       rig.outfitGroup.add(gem);
     }
   } else if (top === 'velvet_jacket') {
-    const jacket = new THREE.Mesh(GEO.outfitTunic, mat1);
-    jacket.position.set(0, 0.35, 0);
-    jacket.scale.set(1.12, 0.88, 1.07);
+    const jacket = new THREE.Mesh(jacketGeo, mat1);
+    jacket.scale.set(jacketWidthMul, 1, jacketWidthMul);
     jacket.castShadow = true;
     rig.outfitGroup.add(jacket);
 
     const lapelV = new THREE.Mesh(GEO.outfitBib, goldMat);
-    lapelV.position.set(0, 0.44, 0.35);
-    lapelV.scale.set(0.4, 0.65, 0.65);
+    lapelV.position.set(0, 0.13, zJack(0.13, 0.014));
+    lapelV.scale.set(0.36, 0.62, 0.45);
     rig.outfitGroup.add(lapelV);
 
     for (let b = 0; b < 3; b++) {
+      const by = 0.115 - b * 0.085;
       const btn = new THREE.Mesh(GEO.pom, goldMat);
-      btn.position.set(0.08, 0.46 - b * 0.09, 0.39);
-      btn.scale.set(0.35, 0.35, 0.25);
+      btn.position.set(0.065, by, zJack(by, 0.025));
+      btn.scale.set(0.3, 0.3, 0.2);
       rig.outfitGroup.add(btn);
     }
   } else if (top === 'hoodie') {
-    const body = new THREE.Mesh(GEO.outfitTunic, mat1);
-    body.position.set(0, 0.36, 0);
-    body.scale.set(1.11, 0.84, 1.07);
+    const body = new THREE.Mesh(jacketGeo, mat1);
+    body.scale.set(jacketWidthMul, 1, jacketWidthMul);
     body.castShadow = true;
     rig.outfitGroup.add(body);
 
     const hood = new THREE.Mesh(GEO.scarfTorus, mat1);
-    hood.position.set(0, isSlime ? 0.46 : 0.555, -0.05);
+    hood.position.set(0, neckY - 0.005, -0.028);
     hood.rotation.x = Math.PI / 2 + 0.18;
-    hood.scale.set(1.12, 1.14, 1.05);
+    const hS = scarfScale(neckR + 0.022);
+    hood.scale.set(hS * 1.04, hS * 1.08, 0.96);
     rig.outfitGroup.add(hood);
 
+    const pY = -0.09;
     const pocket = new THREE.Mesh(GEO.outfitBib, mat2);
-    pocket.position.set(0, 0.29, 0.385);
-    pocket.scale.set(0.75, 0.45, 0.45);
+    pocket.position.set(0, pY, zJack(pY, 0.018));
+    pocket.scale.set(0.76, 0.46, 0.38);
     rig.outfitGroup.add(pocket);
 
     for (const k of [-1, 1]) {
       const string = new THREE.Mesh(GEO.outfitStrap, whiteMat);
-      string.position.set(k * 0.06, 0.45, 0.37);
-      string.scale.set(0.28, 0.48, 0.35);
+      string.position.set(k * 0.052, 0.12, zJack(0.12, 0.02));
+      string.scale.set(0.24, 0.44, 0.28);
       rig.outfitGroup.add(string);
     }
   } else if (top === 'cardigan') {
-    const body = new THREE.Mesh(GEO.outfitTunic, mat1);
-    body.position.set(0, 0.36, 0);
-    body.scale.set(1.1, 0.82, 1.06);
+    const body = new THREE.Mesh(jacketGeo, mat1);
+    body.scale.set(jacketWidthMul, 1, jacketWidthMul);
     body.castShadow = true;
     rig.outfitGroup.add(body);
 
     const shirt = new THREE.Mesh(GEO.outfitBib, whiteMat);
-    shirt.position.set(0, 0.41, 0.34);
-    shirt.scale.set(0.45, 0.85, 0.65);
+    shirt.position.set(0, 0.095, zJack(0.095, 0.014));
+    shirt.scale.set(0.42, 0.85, 0.45);
     rig.outfitGroup.add(shirt);
 
     for (let b = 0; b < 3; b++) {
+      const by = 0.105 - b * 0.088;
       const btn = new THREE.Mesh(GEO.pom, creamMat);
-      btn.position.set(0.05, 0.46 - b * 0.09, 0.39);
-      btn.scale.set(0.35, 0.35, 0.22);
+      btn.position.set(0.044, by, zJack(by, 0.024));
+      btn.scale.set(0.28, 0.28, 0.2);
       rig.outfitGroup.add(btn);
     }
   } else if (top === 'blazer' || top === 'peacoat') {
-    const jacket = new THREE.Mesh(GEO.outfitTunic, mat1);
-    jacket.position.set(0, 0.35, 0);
-    jacket.scale.set(1.12, 0.88, 1.07);
+    const jacket = new THREE.Mesh(jacketGeo, mat1);
+    jacket.scale.set(jacketWidthMul, 1, jacketWidthMul);
     jacket.castShadow = true;
     rig.outfitGroup.add(jacket);
 
     const shirtV = new THREE.Mesh(GEO.outfitBib, whiteMat);
-    shirtV.position.set(0, 0.44, 0.345);
-    shirtV.scale.set(0.44, 0.68, 0.72);
+    shirtV.position.set(0, 0.13, zJack(0.13, 0.014));
+    shirtV.scale.set(0.4, 0.66, 0.48);
     rig.outfitGroup.add(shirtV);
 
     for (const k of [-1, 1]) {
       const lapel = new THREE.Mesh(GEO.outfitStrap, top === 'peacoat' ? mat1 : mat2);
-      lapel.position.set(k * 0.085, 0.46, 0.368);
-      lapel.rotation.set(-0.2, 0, k * 0.42);
-      lapel.scale.set(0.75, 0.72, 0.55);
+      lapel.position.set(k * 0.072, 0.13, zJack(0.13, 0.02));
+      lapel.rotation.set(-0.2, 0, k * 0.4);
+      lapel.scale.set(0.68, 0.68, 0.42);
       rig.outfitGroup.add(lapel);
 
       if (top === 'peacoat') {
         for (let row = 0; row < 2; row++) {
+          const by = 0.04 - row * 0.095;
           const brass = new THREE.Mesh(GEO.pom, goldMat);
-          brass.position.set(k * 0.09, 0.38 - row * 0.1, 0.4);
-          brass.scale.set(0.38, 0.38, 0.24);
+          brass.position.set(k * 0.072, by, zJack(by, 0.024));
+          brass.scale.set(0.32, 0.32, 0.2);
           rig.outfitGroup.add(brass);
         }
       }
     }
   } else if (top === 'vest') {
-    const shirt = new THREE.Mesh(GEO.outfitTunic, creamMat);
-    shirt.position.set(0, hasBottom ? 0.38 : 0.36, 0);
-    shirt.scale.set(tuckedW, hasBottom ? 0.7 : 0.76, tuckedW - 0.02);
+    const shirt = new THREE.Mesh(fittedTopGeo, creamMat);
+    shirt.scale.set(topWidthMul, 1, topWidthMul);
     rig.outfitGroup.add(shirt);
 
-    for (const k of [-1, 1]) {
-      const panel = new THREE.Mesh(GEO.outfitBib, mat1);
-      panel.position.set(k * 0.15, 0.38, 0.25);
-      panel.rotation.y = k * 0.42;
-      panel.scale.set(0.55, 0.92, 1.3);
-      rig.outfitGroup.add(panel);
-    }
+    const vest = new THREE.Mesh(cropTopGeo, mat1);
+    vest.position.set(0, -0.05, 0);
+    vest.scale.set(1.035, 0.9, 1.035);
+    rig.outfitGroup.add(vest);
+
+    const frontGap = new THREE.Mesh(GEO.outfitBib, creamMat);
+    frontGap.position.set(0, 0.09, zJack(0.09, 0.018));
+    frontGap.scale.set(0.28, 0.78, 0.38);
+    rig.outfitGroup.add(frontGap);
   } else if (top === 'varsity') {
-    const jacket = new THREE.Mesh(GEO.outfitTunic, mat1);
-    jacket.position.set(0, 0.36, 0);
-    jacket.scale.set(1.12, 0.84, 1.07);
+    const jacket = new THREE.Mesh(jacketGeo, mat1);
+    jacket.scale.set(jacketWidthMul, 1, jacketWidthMul);
     jacket.castShadow = true;
     rig.outfitGroup.add(jacket);
 
     const collarRib = new THREE.Mesh(GEO.outfitCollar, mat2);
-    collarRib.position.set(0, isSlime ? 0.45 : 0.545, 0);
+    collarRib.position.set(0, neckY, 0);
     collarRib.rotation.x = Math.PI / 2;
-    collarRib.scale.set(1.04, 1.0, 0.88);
+    const cS = collarScale(neckR + 0.012);
+    collarRib.scale.set(cS, cS, 0.8);
     rig.outfitGroup.add(collarRib);
 
+    const hemY = -0.175;
     const hemRib = new THREE.Mesh(GEO.outfitBelt, mat2);
-    hemRib.position.set(0, 0.23, 0);
+    hemRib.position.set(0, hemY, 0);
     hemRib.rotation.x = Math.PI / 2;
-    hemRib.scale.set(1.11, 1.07, 0.95);
+    const hS = beltScale(rBody(hemY) + 0.02);
+    hemRib.scale.set(hS, hS, 0.88);
     rig.outfitGroup.add(hemRib);
 
     const placket = new THREE.Mesh(GEO.outfitStrap, mat2);
-    placket.position.set(0, 0.37, 0.39);
-    placket.scale.set(0.42, 0.95, 0.4);
+    placket.position.set(0, 0.02, zJack(0.02, 0.022));
+    placket.scale.set(0.36, 0.96, 0.34);
     rig.outfitGroup.add(placket);
 
     const letterBadge = new THREE.Mesh(GEO.pom, goldMat);
-    letterBadge.position.set(-0.12, 0.43, 0.38);
-    letterBadge.scale.set(0.65, 0.65, 0.28);
+    letterBadge.position.set(-0.095, 0.11, zJack(0.11, 0.024));
+    letterBadge.scale.set(0.55, 0.55, 0.24);
     rig.outfitGroup.add(letterBadge);
   } else if (top === 'tunic') {
-    const tunic = new THREE.Mesh(GEO.outfitTunic, mat1);
-    tunic.position.set(0, 0.34, 0);
-    tunic.scale.set(1.12, 0.92, 1.07);
+    const tunic = new THREE.Mesh(jacketGeo, mat1);
+    tunic.scale.set(jacketWidthMul, 1, jacketWidthMul);
     tunic.castShadow = true;
     rig.outfitGroup.add(tunic);
 
     const goldTrim = new THREE.Mesh(GEO.outfitCollar, goldMat);
-    goldTrim.position.set(0, isSlime ? 0.45 : 0.535, 0);
+    goldTrim.position.set(0, neckY, 0);
     goldTrim.rotation.x = Math.PI / 2;
-    goldTrim.scale.set(1.05, 1.0, 0.92);
+    const cS = collarScale(neckR + 0.012);
+    goldTrim.scale.set(cS, cS, 0.84);
     rig.outfitGroup.add(goldTrim);
 
     const belt = new THREE.Mesh(GEO.outfitBelt, mat2);
-    belt.position.set(0, 0.28, 0);
+    belt.position.set(0, waistY, 0);
     belt.rotation.x = Math.PI / 2;
-    belt.scale.set(1.12, 1.07, 1.2);
+    const bS = beltScale(waistR + 0.024);
+    belt.scale.set(bS, bS, 1.05);
     rig.outfitGroup.add(belt);
 
     const clasp = new THREE.Mesh(GEO.pom, goldMat);
-    clasp.position.set(0, 0.28, 0.42);
-    clasp.scale.set(0.68, 0.58, 0.35);
+    clasp.position.set(0, waistY, zJack(waistY, 0.032));
+    clasp.scale.set(0.58, 0.5, 0.28);
     rig.outfitGroup.add(clasp);
   } else if (top === 'blouse') {
-    const bodice = new THREE.Mesh(GEO.outfitTunic, mat1);
-    bodice.position.set(0, hasBottom ? 0.39 : 0.37, 0);
-    bodice.scale.set(hasSkirt ? 1.0 : hasPants ? 1.04 : 1.08, hasBottom ? 0.68 : 0.74, hasSkirt ? 0.98 : 1.04);
+    const bodice = new THREE.Mesh(fittedTopGeo, mat1);
+    bodice.scale.set(topWidthMul, 1, topWidthMul);
     bodice.castShadow = true;
     rig.outfitGroup.add(bodice);
 
     const ruffleCollar = new THREE.Mesh(GEO.scarfTorus, whiteMat);
-    ruffleCollar.position.set(0, isSlime ? 0.46 : 0.555, 0);
+    ruffleCollar.position.set(0, neckY, 0);
     ruffleCollar.rotation.x = Math.PI / 2;
-    ruffleCollar.scale.set(1.06, 1.02, 0.85);
+    const cS = scarfScale(neckR + 0.016);
+    ruffleCollar.scale.set(cS, cS, 0.72);
     rig.outfitGroup.add(ruffleCollar);
 
     const gem = new THREE.Mesh(GEO.pom, mat2);
-    gem.position.set(0, 0.45, 0.372);
-    gem.scale.set(0.65, 0.65, 0.4);
+    gem.position.set(0, 0.14, zFit(0.14, 0.02));
+    gem.scale.set(0.54, 0.54, 0.32);
     rig.outfitGroup.add(gem);
   } else if (top === 'corset_top') {
-    const blouseUnder = new THREE.Mesh(GEO.outfitTunic, whiteMat);
-    blouseUnder.position.set(0, 0.39, 0);
-    blouseUnder.scale.set(hasSkirt ? 0.98 : 1.04, 0.65, hasSkirt ? 0.96 : 1.01);
+    const blouseUnder = new THREE.Mesh(fittedTopGeo, whiteMat);
+    blouseUnder.scale.set(topWidthMul * 0.995, 1, topWidthMul * 0.995);
     rig.outfitGroup.add(blouseUnder);
 
-    const corset = new THREE.Mesh(GEO.outfitTunic, mat1);
-    corset.position.set(0, hasSkirt ? 0.35 : 0.33, 0);
-    corset.scale.set(hasSkirt ? 1.01 : 1.06, hasSkirt ? 0.56 : 0.62, hasSkirt ? 0.99 : 1.04);
+    const corset = new THREE.Mesh(cropTopGeo, mat1);
+    corset.position.set(0, -0.095, 0);
+    corset.scale.set(1.032, 0.72, 1.032);
     corset.castShadow = true;
     rig.outfitGroup.add(corset);
 
     for (let r = 0; r < 3; r++) {
+      const ly = 0.06 - r * 0.055;
       const lace = new THREE.Mesh(GEO.outfitStrap, mat2);
-      lace.position.set(0, 0.41 - r * 0.06, hasSkirt ? 0.365 : 0.382);
+      lace.position.set(0, ly, zFit(ly, 0.025));
       lace.rotation.z = Math.PI / 2;
-      lace.scale.set(0.28, 0.45, 0.35);
+      lace.scale.set(0.24, 0.42, 0.28);
       rig.outfitGroup.add(lace);
     }
   } else if (top === 'sailor_top') {
-    const shirt = new THREE.Mesh(GEO.outfitTunic, whiteMat);
-    shirt.position.set(0, hasBottom ? 0.38 : 0.36, 0);
-    shirt.scale.set(tuckedW, hasBottom ? 0.66 : 0.72, tuckedW - 0.02);
+    const shirt = new THREE.Mesh(fittedTopGeo, whiteMat);
+    shirt.scale.set(topWidthMul, 1, topWidthMul);
     rig.outfitGroup.add(shirt);
 
     const backFlap = new THREE.Mesh(GEO.outfitFlap, mat1);
-    backFlap.position.set(0, isSlime ? 0.41 : 0.495, -0.22);
-    backFlap.rotation.x = 0.24;
+    backFlap.position.set(0, isSlime ? 0.1 : 0.175, -zFit(0.175, 0.01));
+    backFlap.rotation.x = 0.26;
+    backFlap.scale.set(0.95, 0.92, 0.78);
     rig.outfitGroup.add(backFlap);
 
     const backTrim = new THREE.Mesh(GEO.outfitFlap, whiteMat);
-    backTrim.position.set(0, isSlime ? 0.405 : 0.49, -0.235);
-    backTrim.rotation.x = 0.24;
-    backTrim.scale.set(1.07, 1.07, 0.75);
+    backTrim.position.set(0, isSlime ? 0.095 : 0.17, -zFit(0.17, 0.02));
+    backTrim.rotation.x = 0.26;
+    backTrim.scale.set(1.02, 0.98, 0.6);
     rig.outfitGroup.add(backTrim);
 
+    const bowY = isSlime ? 0.04 : 0.115;
     for (const k of [-1, 1]) {
       const lapel = new THREE.Mesh(GEO.outfitStrap, mat1);
-      lapel.position.set(k * 0.12, isSlime ? 0.39 : 0.47, 0.305);
-      lapel.rotation.set(-0.28, 0, k * 0.54);
-      lapel.scale.set(1.15, 0.85, 1.0);
+      lapel.position.set(k * 0.095, isSlime ? 0.09 : 0.165, zFit(0.165, 0.004));
+      lapel.rotation.set(-0.28, 0, k * 0.56);
+      lapel.scale.set(1.0, 0.78, 0.72);
       rig.outfitGroup.add(lapel);
 
       const bowWing = new THREE.Mesh(GEO.earDisc, redMat);
-      bowWing.position.set(k * 0.085, isSlime ? 0.34 : 0.42, 0.38);
-      bowWing.scale.set(0.7, 0.5, 0.3);
+      bowWing.position.set(k * 0.072, bowY, zFit(bowY, 0.02));
+      bowWing.scale.set(0.62, 0.44, 0.24);
       bowWing.rotation.z = k * 0.28;
       rig.outfitGroup.add(bowWing);
 
       const ribbon = new THREE.Mesh(GEO.outfitStrap, redMat);
-      ribbon.position.set(k * 0.04, isSlime ? 0.25 : 0.33, 0.385);
-      ribbon.rotation.set(-0.15, 0, -k * 0.22);
-      ribbon.scale.set(0.45, 0.48, 0.45);
+      ribbon.position.set(k * 0.036, bowY - 0.085, zFit(bowY - 0.085, 0.022));
+      ribbon.rotation.set(-0.14, 0, -k * 0.22);
+      ribbon.scale.set(0.38, 0.44, 0.34);
       rig.outfitGroup.add(ribbon);
     }
 
     const bowKnot = new THREE.Mesh(GEO.pom, redMat);
-    bowKnot.position.set(0, isSlime ? 0.34 : 0.42, 0.39);
-    bowKnot.scale.setScalar(0.68);
+    bowKnot.position.set(0, bowY, zFit(bowY, 0.028));
+    bowKnot.scale.setScalar(0.56);
     rig.outfitGroup.add(bowKnot);
   } else if (top === 'kimono_top') {
-    const robe = new THREE.Mesh(GEO.outfitTunic, mat1);
-    robe.position.set(0, 0.31, 0);
-    robe.scale.set(1.12, 0.92, 1.06);
+    const robe = new THREE.Mesh(jacketGeo, mat1);
+    robe.scale.set(jacketWidthMul, 1, jacketWidthMul);
     robe.castShadow = true;
     rig.outfitGroup.add(robe);
 
     const obi = new THREE.Mesh(GEO.outfitBelt, mat2);
-    obi.position.set(0, 0.28, 0);
+    obi.position.set(0, waistY, 0);
     obi.rotation.x = Math.PI / 2;
-    obi.scale.set(1.12, 1.07, 1.75);
+    const bS = beltScale(waistR + 0.025);
+    obi.scale.set(bS, bS, 1.55);
     rig.outfitGroup.add(obi);
 
     const obiKnot = new THREE.Mesh(GEO.outfitFlap, mat2);
-    obiKnot.position.set(0, 0.29, -0.41);
-    obiKnot.scale.set(0.58, 0.72, 1.1);
+    obiKnot.position.set(0, waistY + 0.01, -zJack(waistY, 0.032));
+    obiKnot.scale.set(0.54, 0.68, 0.92);
     rig.outfitGroup.add(obiKnot);
 
     const obiClasp = new THREE.Mesh(GEO.pom, goldMat);
-    obiClasp.position.set(0, 0.28, 0.425);
-    obiClasp.scale.set(0.8, 0.7, 0.45);
+    obiClasp.position.set(0, waistY, zJack(waistY, 0.036));
+    obiClasp.scale.set(0.68, 0.58, 0.34);
     rig.outfitGroup.add(obiClasp);
 
     for (const k of [-1, 1]) {
       const lapel = new THREE.Mesh(GEO.outfitStrap, whiteMat);
-      lapel.position.set(k * 0.08, 0.43, 0.365);
-      lapel.rotation.set(-0.2, 0, k * 0.56);
-      lapel.scale.set(0.78, 0.78, 0.75);
+      lapel.position.set(k * 0.068, 0.13, zJack(0.13, 0.018));
+      lapel.rotation.set(-0.22, 0, k * 0.56);
+      lapel.scale.set(0.68, 0.72, 0.54);
       rig.outfitGroup.add(lapel);
     }
   } else if (top === 'overalls_bib') {
+    const bibY = 0.06;
     const bib = new THREE.Mesh(GEO.outfitBib, mat1);
-    bib.position.set(0, 0.39, 0.345);
-    bib.rotation.x = -0.16;
-    bib.scale.set(0.95, 0.9, 1.0);
+    bib.position.set(0, bibY, zFit(bibY, 0.008));
+    bib.rotation.x = -0.14;
+    bib.scale.set(0.88, 0.88, 0.65);
     rig.outfitGroup.add(bib);
 
     const pocket = new THREE.Mesh(GEO.outfitBib, whiteMat);
-    pocket.position.set(0, 0.35, 0.382);
-    pocket.rotation.x = -0.16;
-    pocket.scale.set(0.48, 0.38, 0.4);
+    pocket.position.set(0, bibY - 0.035, zFit(bibY - 0.035, 0.022));
+    pocket.rotation.x = -0.14;
+    pocket.scale.set(0.45, 0.36, 0.34);
     rig.outfitGroup.add(pocket);
 
     for (const k of [-1, 1]) {
       const btn = new THREE.Mesh(GEO.pom, goldMat);
-      btn.position.set(k * 0.105, 0.48, 0.365);
-      btn.scale.set(0.45, 0.45, 0.25);
+      btn.position.set(k * 0.088, 0.14, zFit(0.14, 0.02));
+      btn.scale.set(0.38, 0.38, 0.22);
       rig.outfitGroup.add(btn);
 
       const strapFront = new THREE.Mesh(GEO.outfitStrap, mat1);
-      strapFront.position.set(k * 0.135, 0.49, 0.24);
-      strapFront.rotation.x = 0.65;
-      strapFront.scale.set(0.95, 0.92, 0.95);
+      strapFront.position.set(k * 0.105, 0.17, zFit(0.17, -0.02));
+      strapFront.rotation.x = 0.62;
+      strapFront.scale.set(0.85, 0.86, 0.78);
       rig.outfitGroup.add(strapFront);
 
       const strapBack = new THREE.Mesh(GEO.outfitStrap, mat1);
-      strapBack.position.set(k * 0.135, 0.43, -0.27);
-      strapBack.rotation.x = -0.52;
-      strapBack.scale.set(0.95, 1.0, 0.95);
+      strapBack.position.set(k * 0.105, 0.11, -zFit(0.11, -0.01));
+      strapBack.rotation.x = -0.5;
+      strapBack.scale.set(0.85, 0.92, 0.78);
       rig.outfitGroup.add(strapBack);
     }
   } else if (top === 'apron') {
-    const skirt = new THREE.Mesh(GEO.outfitTunic, whiteMat);
-    skirt.position.set(0, 0.26, 0.04);
-    skirt.scale.set(1.06, 0.72, 1.06);
+    const skirt = new THREE.Mesh(hipBriefGeo, whiteMat);
+    skirt.position.set(0, -0.02, 0);
+    skirt.scale.set(1.03, 1.0, 1.03);
     skirt.castShadow = true;
     rig.outfitGroup.add(skirt);
 
+    const bibY = 0.08;
     const bib = new THREE.Mesh(GEO.outfitBib, whiteMat);
-    bib.position.set(0, 0.39, 0.355);
-    bib.rotation.x = -0.15;
-    bib.scale.set(0.9, 0.88, 1.0);
+    bib.position.set(0, bibY, zFit(bibY, 0.01));
+    bib.rotation.x = -0.14;
+    bib.scale.set(0.84, 0.86, 0.65);
     rig.outfitGroup.add(bib);
 
     const halter = new THREE.Mesh(GEO.outfitCollar, mat2);
-    halter.position.set(0, isSlime ? 0.44 : 0.545, 0.02);
+    halter.position.set(0, neckY, 0);
     halter.rotation.x = Math.PI / 2;
-    halter.scale.set(0.98, 0.96, 0.85);
+    const cS = collarScale(neckR + 0.01);
+    halter.scale.set(cS, cS, 0.74);
     rig.outfitGroup.add(halter);
 
     const belt = new THREE.Mesh(GEO.outfitBelt, mat2);
-    belt.position.set(0, 0.3, 0.01);
+    belt.position.set(0, waistY, 0);
     belt.rotation.x = Math.PI / 2;
-    belt.scale.set(1.09, 1.07, 1.05);
+    const bS = beltScale(waistR + 0.02);
+    belt.scale.set(bS, bS, 0.92);
     rig.outfitGroup.add(belt);
 
+    const pY = -0.1;
     const pocket = new THREE.Mesh(GEO.outfitBib, mat2);
-    pocket.position.set(0, 0.24, 0.4);
-    pocket.scale.set(0.55, 0.42, 0.45);
+    pocket.position.set(0, pY, zFit(pY, 0.02));
+    pocket.scale.set(0.5, 0.4, 0.36);
     rig.outfitGroup.add(pocket);
 
     const badge = new THREE.Mesh(GEO.pom, goldMat);
-    badge.position.set(0, 0.43, 0.39);
-    badge.scale.set(0.55, 0.55, 0.3);
+    badge.position.set(0, 0.115, zFit(0.115, 0.024));
+    badge.scale.set(0.45, 0.45, 0.24);
     rig.outfitGroup.add(badge);
   } else if (top === 'parka') {
-    const coat = new THREE.Mesh(GEO.outfitTunic, mat1);
-    coat.position.set(0, 0.32, 0);
-    coat.scale.set(1.14, 0.96, 1.08);
+    const coat = new THREE.Mesh(jacketGeo, mat1);
+    coat.scale.set(1.03, 1.0, 1.03);
     coat.castShadow = true;
     rig.outfitGroup.add(coat);
 
     const furCollar = new THREE.Mesh(GEO.scarfTorus, whiteMat);
-    furCollar.position.set(0, isSlime ? 0.45 : 0.535, -0.01);
+    furCollar.position.set(0, neckY - 0.005, -0.006);
     furCollar.rotation.x = Math.PI / 2;
-    furCollar.scale.set(1.14, 1.08, 1.12);
+    const cS = scarfScale(neckR + 0.022);
+    furCollar.scale.set(cS * 1.06, cS * 1.04, 1.05);
     rig.outfitGroup.add(furCollar);
 
+    const hemY = -0.19;
     const furHem = new THREE.Mesh(GEO.outfitBelt, whiteMat);
-    furHem.position.set(0, 0.15, 0);
+    furHem.position.set(0, hemY, 0);
     furHem.rotation.x = Math.PI / 2;
-    furHem.scale.set(1.13, 1.08, 1.35);
+    const hS = beltScale(rBody(hemY) + 0.024);
+    furHem.scale.set(hS, hS, 1.15);
     rig.outfitGroup.add(furHem);
 
     const zipper = new THREE.Mesh(GEO.outfitStrap, goldMat);
-    zipper.position.set(0, 0.33, 0.395);
-    zipper.scale.set(0.35, 1.15, 0.55);
+    zipper.position.set(0, 0.015, zJack(0.015, 0.026));
+    zipper.scale.set(0.3, 1.1, 0.38);
     rig.outfitGroup.add(zipper);
   } else if (
     top === 'polo_top' ||
@@ -5697,14 +5282,17 @@ function rebuildOutfitParts(
     top === 'velvet_bodice'
   ) {
     const isCrop = top === 'bomber_crop';
-    const isGownBodice = top === 'lace_bodice' || top === 'velvet_bodice' || top === 'draped_top';
-    const body = new THREE.Mesh(GEO.outfitTunic, mat1);
-    body.position.set(0, isCrop ? 0.4 : hasBottom ? 0.37 : 0.35, 0);
-    body.scale.set(
-      isGownBodice ? tuckedW * 0.98 : 1.09,
-      isCrop ? 0.62 : top === 'tailcoat_top' || top === 'trench_top' || top === 'mage_robe_top' ? 0.94 : 0.78,
-      isGownBodice ? tuckedW * 0.94 : 1.05
+    const isJacket =
+      top === 'tailcoat_top' ||
+      top === 'trench_top' ||
+      top === 'mage_robe_top' ||
+      top === 'leather_jacket' ||
+      top === 'chef_coat';
+    const body = new THREE.Mesh(
+      isCrop ? cropTopGeo : isJacket ? jacketGeo : fittedTopGeo,
+      mat1
     );
+    body.scale.set(isJacket ? jacketWidthMul : topWidthMul, 1, isJacket ? jacketWidthMul : topWidthMul);
     body.castShadow = true;
     rig.outfitGroup.add(body);
 
@@ -5717,43 +5305,47 @@ function rebuildOutfitParts(
         ? darkMat
         : mat2;
     const collar = new THREE.Mesh(GEO.outfitCollar, colMat);
-    collar.position.set(0, isSlime ? 0.45 : 0.555, 0);
+    collar.position.set(0, neckY, 0);
     collar.rotation.x = Math.PI / 2;
-    collar.scale.set(1.06, 1.02, top === 'mage_robe_top' ? 0.95 : 0.78);
+    const cS = collarScale(neckR + 0.01);
+    collar.scale.set(cS, cS, top === 'mage_robe_top' ? 0.88 : 0.72);
     rig.outfitGroup.add(collar);
 
     if (top === 'chef_coat' || top === 'trench_top' || top === 'tailcoat_top') {
-      const cols = top === 'tailcoat_top' ? [-0.075, 0.075] : [-0.06, 0.06];
+      const cols = top === 'tailcoat_top' ? [-0.062, 0.062] : [-0.052, 0.052];
       for (const bx of cols) {
         for (let b = 0; b < 3; b++) {
+          const by = 0.115 - b * 0.088;
           const btn = new THREE.Mesh(GEO.pom, top === 'chef_coat' ? darkMat : goldMat);
-          btn.position.set(bx, 0.46 - b * 0.09, 0.385);
-          btn.scale.set(0.32, 0.32, 0.22);
+          btn.position.set(bx, by, zJack(by, 0.024));
+          btn.scale.set(0.28, 0.28, 0.2);
           rig.outfitGroup.add(btn);
         }
       }
     } else if (top === 'velvet_bodice' || top === 'lace_bodice' || top === 'draped_top') {
       const belt = new THREE.Mesh(GEO.outfitBelt, top === 'lace_bodice' ? whiteMat : goldMat);
-      belt.position.set(0, 0.30, 0);
+      belt.position.set(0, waistY, 0);
       belt.rotation.x = Math.PI / 2;
-      belt.scale.set(1.02, 0.98, 0.88);
+      const bS = beltScale(waistR + 0.014);
+      belt.scale.set(bS, bS, 0.8);
       rig.outfitGroup.add(belt);
       const brooch = new THREE.Mesh(GEO.gemFacet, goldMat);
-      brooch.position.set(0, 0.47, 0.36);
-      brooch.scale.setScalar(0.42);
+      brooch.position.set(0, 0.145, zFit(0.145, 0.018));
+      brooch.scale.setScalar(0.36);
       rig.outfitGroup.add(brooch);
     } else if (top === 'hanfu_top' || top === 'mage_robe_top') {
       for (const k of [-1, 1]) {
         const lapel = new THREE.Mesh(GEO.outfitStrap, top === 'mage_robe_top' ? goldMat : mat2);
-        lapel.position.set(k * 0.06, 0.41, 0.34);
-        lapel.rotation.z = k * 0.38;
-        lapel.scale.set(0.75, 1.05, 0.55);
+        lapel.position.set(k * 0.054, 0.1, zJack(0.1, 0.018));
+        lapel.rotation.z = k * 0.36;
+        lapel.scale.set(0.65, 0.96, 0.42);
         rig.outfitGroup.add(lapel);
       }
     } else if (top === 'leather_jacket' || top === 'bomber_crop') {
+      const zy = isCrop ? 0.1 : 0.06;
       const zip = new THREE.Mesh(GEO.outfitStrap, goldMat);
-      zip.position.set(0.03, 0.40, 0.39);
-      zip.scale.set(0.28, 0.92, 0.45);
+      zip.position.set(0.025, zy, zJack(zy, 0.02));
+      zip.scale.set(0.24, isCrop ? 0.72 : 0.88, 0.32);
       rig.outfitGroup.add(zip);
     }
   }
@@ -5772,83 +5364,91 @@ function rebuildOutfitParts(
       necklineOv === 'ruffle' ? GEO.skirtTutu : GEO.outfitCollar,
       ovMat
     );
-    ovCollar.position.set(0, isSlime ? 0.45 : 0.555, 0);
+    ovCollar.position.set(0, neckY, 0);
     if (necklineOv !== 'ruffle') ovCollar.rotation.x = Math.PI / 2;
+    const cS = collarScale(neckR + 0.012);
     ovCollar.scale.set(
-      necklineOv === 'ruffle' ? 0.68 : 1.08,
-      necklineOv === 'ruffle' ? 0.45 : 1.04,
-      necklineOv === 'fur' ? 1.35 : 0.85
+      necklineOv === 'ruffle' ? (neckR + 0.02) / 0.205 : cS,
+      necklineOv === 'ruffle' ? 0.42 : cS,
+      necklineOv === 'ruffle' ? (neckR + 0.02) / 0.205 : necklineOv === 'fur' ? 1.25 : 0.8
     );
     rig.outfitGroup.add(ovCollar);
   }
 
-  // ==================== 3. OUTERWEAR / NECK / BACK LAYERS ====================
+  // ==================== 3. OUTERWEAR / NECK / BACK LAYERS (Torso-local space!) ====================
   if (layer === 'scarf') {
     const scarfMat = top !== 'none' ? mat2 : mat1;
     const scarf = new THREE.Mesh(GEO.scarfTorus, scarfMat);
-    scarf.position.set(0, isSlime ? 0.44 : 0.57, 0);
+    scarf.position.set(0, neckY, 0);
     scarf.rotation.x = Math.PI / 2;
-    scarf.scale.set(1.06, 1.02, 1.08);
+    const sS = scarfScale(neckR + 0.016);
+    scarf.scale.set(sS, sS, 1.0);
     rig.outfitGroup.add(scarf);
 
     const knot = new THREE.Mesh(GEO.pom, scarfMat);
-    knot.position.set(0.05, isSlime ? 0.41 : 0.53, 0.34);
-    knot.scale.set(1.3, 0.95, 1.1);
+    knot.position.set(0.04, neckY - 0.032, zFit(neckY - 0.032, 0.025));
+    knot.scale.set(1.1, 0.82, 0.9);
     rig.outfitGroup.add(knot);
 
+    const tailY = neckY - 0.14;
     const tail = new THREE.Mesh(GEO.outfitStrap, scarfMat);
-    tail.position.set(0.11, isSlime ? 0.27 : 0.37, 0.38);
-    tail.rotation.set(-0.22, 0, 0.22);
-    tail.scale.set(1.25, 0.98, 1.15);
+    tail.position.set(0.088, tailY, zJack(tailY, 0.03));
+    tail.rotation.set(-0.18, 0, 0.2);
+    tail.scale.set(1.1, 0.92, 0.92);
     rig.outfitGroup.add(tail);
     rig.outfitTailMesh = tail;
 
     const fringe = new THREE.Mesh(GEO.outfitStrap, whiteMat);
-    fringe.position.set(0.145, isSlime ? 0.14 : 0.23, 0.405);
-    fringe.rotation.set(-0.22, 0, 0.22);
-    fringe.scale.set(1.25, 0.18, 1.18);
+    fringe.position.set(0.118, tailY - 0.105, zJack(tailY - 0.105, 0.034));
+    fringe.rotation.set(-0.18, 0, 0.2);
+    fringe.scale.set(1.1, 0.16, 0.95);
     rig.outfitGroup.add(fringe);
 
     const shortTail = new THREE.Mesh(GEO.outfitStrap, scarfMat);
-    shortTail.position.set(-0.02, isSlime ? 0.3 : 0.41, 0.375);
-    shortTail.rotation.set(-0.2, 0, -0.18);
-    shortTail.scale.set(1.05, 0.65, 1.0);
+    shortTail.position.set(-0.02, tailY + 0.025, zJack(tailY + 0.025, 0.026));
+    shortTail.rotation.set(-0.16, 0, -0.16);
+    shortTail.scale.set(0.95, 0.6, 0.82);
     rig.outfitGroup.add(shortTail);
   } else if (layer === 'bowtie') {
     const bowCol = top !== 'none' ? mat2 : mat1;
+    const bowY = neckY - 0.038;
     for (const k of [-1, 1]) {
       const wing = new THREE.Mesh(GEO.wingPetal, bowCol);
-      wing.position.set(k * 0.08, isSlime ? 0.39 : 0.51, 0.38);
+      wing.position.set(k * 0.068, bowY, zFit(bowY, 0.024));
       wing.rotation.z = k * 0.22;
-      wing.scale.set(0.66, 0.44, 0.32);
+      wing.scale.set(0.58, 0.38, 0.28);
       rig.outfitGroup.add(wing);
     }
     const knot = new THREE.Mesh(GEO.pom, goldMat);
-    knot.position.set(0, isSlime ? 0.39 : 0.51, 0.395);
-    knot.scale.setScalar(0.5);
+    knot.position.set(0, bowY, zFit(bowY, 0.034));
+    knot.scale.setScalar(0.42);
     rig.outfitGroup.add(knot);
   } else if (layer === 'necktie') {
+    const knotY = neckY - 0.03;
     const knot = new THREE.Mesh(GEO.pom, mat2);
-    knot.position.set(0, isSlime ? 0.41 : 0.52, 0.375);
-    knot.scale.set(0.62, 0.55, 0.45);
+    knot.position.set(0, knotY, zFit(knotY, 0.024));
+    knot.scale.set(0.54, 0.48, 0.36);
     rig.outfitGroup.add(knot);
 
+    const bladeY = knotY - 0.115;
     const blade = new THREE.Mesh(GEO.tieBlade, mat2);
-    blade.position.set(0, isSlime ? 0.29 : 0.4, 0.39);
-    blade.rotation.set(-0.18, 0, Math.PI);
-    blade.scale.set(1.1, 1.0, 0.5);
+    blade.position.set(0, bladeY, zFit(bladeY, 0.024));
+    blade.rotation.set(-0.14, 0, Math.PI);
+    blade.scale.set(0.95, 0.94, 0.42);
     rig.outfitGroup.add(blade);
   } else if (layer === 'bell_collar') {
     const colMat = top !== 'none' ? mat2 : mat1;
     const band = new THREE.Mesh(GEO.outfitCollar, colMat);
-    band.position.set(0, isSlime ? 0.45 : 0.56, 0);
+    band.position.set(0, neckY, 0);
     band.rotation.x = Math.PI / 2;
-    band.scale.set(1.04, 1.0, 0.72);
+    const cS = collarScale(neckR + 0.01);
+    band.scale.set(cS, cS, 0.68);
     rig.outfitGroup.add(band);
 
+    const bellY = neckY - 0.042;
     const bell = new THREE.Mesh(GEO.pom, goldMat);
-    bell.position.set(0, isSlime ? 0.4 : 0.505, 0.36);
-    bell.scale.setScalar(0.88);
+    bell.position.set(0, bellY, zFit(bellY, 0.028));
+    bell.scale.setScalar(0.76);
     rig.outfitGroup.add(bell);
   } else if (layer === 'cape' || layer === 'royal_cape' || layer === 'star_cloak' || layer === 'royal_train') {
     const isRoyal = layer === 'royal_cape' || layer === 'royal_train';
@@ -5856,103 +5456,110 @@ function rebuildOutfitParts(
     const isTrain = layer === 'royal_train';
     const capeMat = top !== 'none' ? mat2 : mat1;
     const cape = new THREE.Mesh(isTrain ? GEO.royalTrainCape : GEO.outfitCape, capeMat);
-    cape.position.set(0, isTrain ? 0.04 : 0.34, isTrain ? -0.02 : -0.04);
+    cape.position.set(0, isTrain ? -0.34 : 0.03, isTrain ? 0.02 : -0.01);
     cape.rotation.x = isTrain ? 0.08 : 0.18;
-    cape.scale.set(isTrain ? 1.02 : isRoyal || isStar ? 1.12 : 1.04, isTrain ? 1.0 : isRoyal || isStar ? 1.08 : 1.0, isTrain ? 1.04 : 1.02);
+    cape.scale.set(isTrain ? 0.98 : isRoyal || isStar ? 1.05 : 0.98, isTrain ? 1.0 : isRoyal || isStar ? 1.04 : 0.98, isTrain ? 1.0 : 0.98);
     cape.castShadow = true;
     rig.outfitGroup.add(cape);
     rig.outfitCapeMesh = cape;
 
     const mantle = new THREE.Mesh(GEO.outfitCollar, isRoyal ? whiteMat : isStar ? goldMat : capeMat);
-    mantle.position.set(0, isSlime ? 0.45 : 0.555, -0.02);
+    mantle.position.set(0, neckY - 0.008, -0.012);
     mantle.rotation.x = Math.PI / 2 + 0.12;
-    mantle.scale.set(1.18, 1.04, 0.92);
+    const cS = collarScale(neckR + 0.025);
+    mantle.scale.set(cS * 1.08, cS, 0.88);
     rig.outfitGroup.add(mantle);
 
     if (isStar) {
-      for (const [sx, sy, sz] of [[-0.14, 0.34, -0.45], [0.15, 0.25, -0.47], [0, 0.19, -0.49]]) {
+      for (const [sx, sy, sz] of [[-0.12, 0.04, -0.38], [0.13, -0.05, -0.4], [0, -0.11, -0.42]]) {
         const star = new THREE.Mesh(GEO.spotDisc, goldMat);
         star.position.set(sx, sy, sz);
-        star.scale.setScalar(0.62);
+        star.scale.setScalar(0.56);
         rig.outfitGroup.add(star);
       }
     }
 
+    const cordY = neckY - 0.035;
     const chestCord = new THREE.Mesh(GEO.outfitStrap, goldMat);
-    chestCord.position.set(0, isSlime ? 0.43 : 0.525, 0.31);
+    chestCord.position.set(0, cordY, zFit(cordY, 0.018));
     chestCord.rotation.z = Math.PI / 2;
-    chestCord.scale.set(0.45, 1.15, 0.55);
+    chestCord.scale.set(0.38, 1.05, 0.42);
     rig.outfitGroup.add(chestCord);
 
     for (const k of [-1, 1]) {
       const clasp = new THREE.Mesh(GEO.pom, goldMat);
-      clasp.position.set(k * 0.16, isSlime ? 0.44 : 0.535, 0.28);
-      clasp.scale.setScalar(0.75);
+      clasp.position.set(k * 0.13, cordY + 0.01, zFit(cordY + 0.01, 0.002));
+      clasp.scale.setScalar(0.62);
       rig.outfitGroup.add(clasp);
     }
   } else if (layer === 'backpack') {
     const packMat = top !== 'none' ? mat3 : mat1;
+    const packY = 0.045;
+    const packZ = -(rBody(packY) + 0.078);
     const pack = new THREE.Mesh(GEO.packBox, packMat);
-    pack.position.set(0, 0.36, -0.37);
-    pack.scale.set(1.12, 1.06, 1.08);
+    pack.position.set(0, packY, packZ);
+    pack.scale.set(1.04, 1.0, 1.0);
     pack.castShadow = true;
     rig.outfitGroup.add(pack);
 
     const roll = new THREE.Mesh(GEO.outfitRoll, whiteMat);
-    roll.position.set(0, 0.56, -0.37);
+    roll.position.set(0, packY + 0.16, packZ);
     roll.rotation.z = Math.PI / 2;
     rig.outfitGroup.add(roll);
 
     const buckle = new THREE.Mesh(GEO.pom, goldMat);
-    buckle.position.set(0, 0.38, -0.49);
-    buckle.scale.set(0.75, 0.75, 0.4);
+    buckle.position.set(0, packY + 0.015, packZ - 0.09);
+    buckle.scale.set(0.68, 0.68, 0.36);
     rig.outfitGroup.add(buckle);
 
     for (const k of [-1, 1]) {
       const frontStrap = new THREE.Mesh(GEO.outfitStrap, packMat);
-      frontStrap.position.set(k * 0.175, 0.42, 0.285);
-      frontStrap.rotation.set(0.32, 0, -k * 0.12);
-      frontStrap.scale.set(0.85, 1.05, 0.85);
+      frontStrap.position.set(k * 0.145, 0.09, zJack(0.09, -0.008));
+      frontStrap.rotation.set(0.28, 0, -k * 0.1);
+      frontStrap.scale.set(0.76, 0.96, 0.66);
       rig.outfitGroup.add(frontStrap);
     }
   } else if (layer === 'back_bow') {
     const bowMat = mat2;
+    const bowZ = -zJack(waistY, 0.015);
     const center = new THREE.Mesh(GEO.pom, bowMat);
-    center.position.set(0, 0.3, -0.38);
-    center.scale.set(0.85, 0.85, 0.65);
+    center.position.set(0, waistY, bowZ);
+    center.scale.set(0.78, 0.78, 0.56);
     rig.outfitGroup.add(center);
 
     for (const k of [-1, 1]) {
       const wing = new THREE.Mesh(GEO.wingPetal, bowMat);
-      wing.position.set(k * 0.13, 0.32, -0.4);
+      wing.position.set(k * 0.115, waistY + 0.018, bowZ - 0.018);
       wing.rotation.z = k * 0.25;
-      wing.scale.set(0.95, 0.68, 0.38);
+      wing.scale.set(0.88, 0.62, 0.32);
       rig.outfitGroup.add(wing);
 
       const ribbon = new THREE.Mesh(GEO.outfitStrap, bowMat);
-      ribbon.position.set(k * 0.08, 0.18, -0.41);
-      ribbon.rotation.set(0.24, 0, -k * 0.28);
-      ribbon.scale.set(0.65, 0.72, 0.4);
+      ribbon.position.set(k * 0.072, waistY - 0.11, bowZ - 0.025);
+      ribbon.rotation.set(0.22, 0, -k * 0.26);
+      ribbon.scale.set(0.58, 0.68, 0.34);
       rig.outfitGroup.add(ribbon);
     }
   } else if (layer === 'fairy_wings' || layer === 'angel_wings') {
     const isAngel = layer === 'angel_wings';
+    const wingY = chestY;
+    const wingZ = -(rBody(wingY) + 0.016);
     const wingL = new THREE.Group();
-    wingL.position.set(-0.18, 0.45, -0.32);
+    wingL.position.set(-0.125, wingY, wingZ);
     const wingR = new THREE.Group();
-    wingR.position.set(0.18, 0.45, -0.32);
+    wingR.position.set(0.125, wingY, wingZ);
     for (const [wg, k] of [[wingL, -1], [wingR, 1]] as const) {
       const upper = new THREE.Mesh(GEO.wingPetal, isAngel ? whiteMat : glassMat);
-      upper.position.set(k * (isAngel ? 0.22 : 0.18), isAngel ? 0.12 : 0.1, -0.06);
+      upper.position.set(k * (isAngel ? 0.21 : 0.17), isAngel ? 0.11 : 0.09, -0.055);
       upper.rotation.set(0.2, k * 0.35, -k * (isAngel ? 0.42 : 0.55));
-      upper.scale.set(isAngel ? 1.55 : 1.35, isAngel ? 0.98 : 0.9, 0.18);
+      upper.scale.set(isAngel ? 1.48 : 1.28, isAngel ? 0.94 : 0.86, 0.16);
       upper.castShadow = true;
       wg.add(upper);
 
       const lower = new THREE.Mesh(GEO.wingPetal, isAngel ? creamMat : mat2);
-      lower.position.set(k * (isAngel ? 0.16 : 0.14), -0.08, -0.06);
+      lower.position.set(k * (isAngel ? 0.15 : 0.13), -0.075, -0.055);
       lower.rotation.set(0.15, k * 0.3, k * 0.45);
-      lower.scale.set(isAngel ? 1.1 : 0.95, 0.68, 0.16);
+      lower.scale.set(isAngel ? 1.05 : 0.9, isAngel ? 0.64 : 0.6, 0.14);
       wg.add(lower);
       rig.outfitGroup.add(wg);
     }
@@ -5960,14 +5567,15 @@ function rebuildOutfitParts(
     rig.outfitWingR = wingR;
   } else if (layer === 'sash') {
     const belt = new THREE.Mesh(GEO.outfitBelt, mat2);
-    belt.position.set(0, 0.28, 0);
+    belt.position.set(0, waistY, 0);
     belt.rotation.x = Math.PI / 2;
-    belt.scale.set(1.12, 1.07, 1.45);
+    const bS = beltScale(waistR + 0.022);
+    belt.scale.set(bS, bS, 1.3);
     rig.outfitGroup.add(belt);
 
     const clasp = new THREE.Mesh(GEO.pom, goldMat);
-    clasp.position.set(0, 0.28, 0.42);
-    clasp.scale.set(0.7, 0.65, 0.38);
+    clasp.position.set(0, waistY, zJack(waistY, 0.028));
+    clasp.scale.set(0.62, 0.56, 0.3);
     rig.outfitGroup.add(clasp);
   }
 
@@ -6198,8 +5806,8 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
       boostPlushColor(_outCol1, 0.16, -0.02);
       boostPlushColor(_outCol2, 0.14, -0.015);
       if (resolvedOut.col3) boostPlushColor(_outCol3, 0.14, -0.02);
-      boostPlushColor(_hairCol, 0.14, -0.01);
-      if (look.hairTipCol) boostPlushColor(_hairTipCol, 0.16, -0.01);
+      boostPlushColor(_hairCol, 0.22, -0.055);
+      if (look.hairTipCol) boostPlushColor(_hairTipCol, 0.22, -0.04);
     }
 
     rig.mainMat.color.setHex(0xffffff);
@@ -6223,15 +5831,17 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     _sheenCol.copy(rig.outfitSoftMat.color).lerp(STATIC_MAT.white.color, 0.68);
     rig.outfitSoftMat.sheenColor.copy(_sheenCol);
     rig.hairMat.color.copy(_hairCol);
-    rig.hairShadeMat.color.copy(_hairCol).multiplyScalar(0.76);
+    rig.hairGroomMat.color.copy(_hairCol);
+    rig.hairShadeMat.color.copy(_hairCol).multiplyScalar(0.62);
     rig.hairTipMat.color.copy(_hairTipCol);
     rig.hairCardMat.color.copy(_hairCol);
-    rig.hairCardShadeMat.color.copy(_hairCol).multiplyScalar(0.76);
+    rig.hairCardShadeMat.color.copy(_hairCol).multiplyScalar(0.62);
     rig.hairCardTipMat.color.copy(_hairTipCol);
-    _sheenCol.copy(_hairCol).lerp(STATIC_MAT.white.color, 0.62);
+    _sheenCol.copy(_hairCol).lerp(STATIC_MAT.white.color, 0.18);
     rig.hairMat.sheenColor.copy(_sheenCol);
+    rig.hairGroomMat.sheenColor.copy(_sheenCol);
     rig.hairCardMat.sheenColor.copy(_sheenCol);
-    rig.hairCardTipMat.sheenColor.copy(_hairTipCol).lerp(STATIC_MAT.white.color, 0.56);
+    rig.hairCardTipMat.sheenColor.copy(_hairTipCol).lerp(STATIC_MAT.white.color, 0.20);
     rig.hairAccMat.color.copy(_hairAccCol);
     rig.baseHairCol.copy(_hairCol);
     rig.baseHairTipCol.copy(_hairTipCol);
@@ -6265,24 +5875,24 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
         _hairGradMidCol.lerp(_hollowColB, 1 - bloom);
         _hairGradTipCol.lerp(_hollowColB, 1 - bloom);
       } else {
-        boostPlushColor(_hairGradRootCol, 0.14, -0.01);
-        boostPlushColor(_hairGradMidCol, 0.16, 0.0);
-        boostPlushColor(_hairGradTipCol, 0.14, 0.01);
+        boostPlushColor(_hairGradRootCol, 0.20, -0.055);
+        boostPlushColor(_hairGradMidCol, 0.22, -0.04);
+        boostPlushColor(_hairGradTipCol, 0.20, -0.025);
       }
       // Keep card tip sheen & solid fallback synced with multi-tone tip
       rig.hairTipMat.color.copy(_hairGradTipCol);
       rig.hairCardTipMat.color.copy(_hairGradTipCol);
-      rig.hairCardTipMat.sheenColor.copy(_hairGradTipCol).lerp(STATIC_MAT.white.color, 0.56);
+      rig.hairCardTipMat.sheenColor.copy(_hairGradTipCol).lerp(STATIC_MAT.white.color, 0.20);
     } else {
       _hairGradRootCol.copy(_hairCol);
       if (ombreStyle === 'roots') {
-        _hairGradRootCol.multiplyScalar(0.54);
+        _hairGradRootCol.multiplyScalar(0.50);
       }
       if (look.hairTipCol) {
         _hairGradTipCol.copy(_hairTipCol);
       } else if (ombreCode > 0) {
         // Auto-lift/shift tips when user picks an ombre mode without a custom tip dye
-        _hairGradTipCol.copy(_hairCol).lerp(STATIC_MAT.white.color, 0.42);
+        _hairGradTipCol.copy(_hairCol).lerp(STATIC_MAT.white.color, 0.30);
       } else {
         _hairGradTipCol.copy(_hairTipCol);
       }
@@ -6310,12 +5920,12 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     } else if (look.hairTipCol) {
       _hairBraidCol.copy(_hairTipCol);
     } else {
-      _hairBraidCol.copy(_hairCol).lerp(STATIC_MAT.white.color, 0.52);
+      _hairBraidCol.copy(_hairCol).lerp(STATIC_MAT.white.color, 0.34);
     }
     if (bloom < 1) _hairBraidCol.lerp(_hollowColB, 1 - bloom);
-    else boostPlushColor(_hairBraidCol, 0.16, 0.01);
+    else boostPlushColor(_hairBraidCol, 0.22, -0.035);
     rig.hairBraidHLMat.color.copy(_hairBraidCol);
-    rig.hairBraidHLMat.sheenColor.copy(_hairBraidCol).lerp(STATIC_MAT.white.color, 0.58);
+    rig.hairBraidHLMat.sheenColor.copy(_hairBraidCol).lerp(STATIC_MAT.white.color, 0.20);
     rig.baseHairBraidCol.copy(_hairBraidCol);
 
     rig.lastTransformHairKey = '';
@@ -6483,23 +6093,42 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     hatKey === 'pirate' ||
     hatKey === 'chef';
 
+  const isVoluminousAfro =
+    isAfroHairId(hairId) && hairId !== 'locs_full' && hairId !== 'box_braids';
   const syncHatPlacement = () => {
     const volLift = hasHairCrown ? Math.max(0, hairVolScale - 1.0) * 0.048 : 0;
     const fitLift = hasHairCrown && isFemaleHair ? 0.006 : 0;
     const hairTopLift = hasHairCrown
       ? (isFullDomeHat
-          ? 0.030
-          : hairId === 'pomp' || hairId === 'fluffy_afro' || hairId === 'quiff'
-          ? 0.068
+          ? hairId === 'signature_afro' || hairId === 'heart_afro'
+            ? 0.068
+            : hairId === 'hi_top_fade' || hairId === 'twist_out' || hairId === 'tapered_fro' || hairId === 'pineapple_fro'
+            ? 0.056
+            : 0.036
+          : hairId === 'signature_afro' ||
+            hairId === 'heart_afro' ||
+            hairId === 'hi_top_fade' ||
+            hairId === 'afro_puff_high' ||
+            hairId === 'pineapple_fro'
+          ? 0.145
+          : hairId === 'pomp' || isVoluminousAfro || hairId === 'quiff'
+          ? 0.088
           : hatKey === 'boba_hat' || hatKey === 'tea_saucer' || hatKey === 'cat_phones' || hatKey === 'bunny_band'
-          ? 0.054
-          : 0.040) +
+          ? 0.062
+          : 0.046) +
         volLift +
         fitLift
       : 0;
     rig.hatGroup.position.y = (isSlime ? 0.33 : isHuman ? 0.405 : 0.39) + hairTopLift;
     const volCrownScale = hasHairCrown && isFullDomeHat ? 1 + (hairVolScale - 1.0) * 0.16 : 1.0;
-    const crownFit = (hasHairCrown && isFullDomeHat ? (hairId === 'fluffy_afro' ? 1.10 : 1.06) : 1.0) * volCrownScale;
+    const crownFit =
+      (hasHairCrown && isFullDomeHat
+        ? hairId === 'signature_afro' || hairId === 'heart_afro' || hairId === 'twist_out'
+          ? 1.18
+          : isVoluminousAfro
+          ? 1.12
+          : 1.08
+        : 1.0) * volCrownScale;
     const hatScale = crownFit * (isHuman ? (isFemaleHuman ? 0.96 : 0.99) : 1.02);
     rig.hatGroup.scale.setScalar(hatScale);
   };
@@ -6510,6 +6139,7 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     (resolvedOut.bottom === 'trousers' ||
       resolvedOut.bottom === 'jeans' ||
       resolvedOut.bottom === 'cargo_pants' ||
+      resolvedOut.bottom === 'wide_cargo' ||
       resolvedOut.bottom === 'high_waist_flare');
   const hasFullChestTop =
     !isSlime &&
@@ -7125,12 +6755,12 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
     rig.bellyBaseScale[1],
     rig.bellyBaseScale[2] * chonk * (1 + breath * 1.15)
   );
-  const topOutX = rig.topOutBaseScale[0] * (0.94 + chonk * 0.06) * (1 + breath * 0.7);
+  const topOutX = rig.topOutBaseScale[0] * chonk * (1 + breath * 1.02);
   const topOutY = rig.topOutBaseScale[1];
-  const topOutZ = rig.topOutBaseScale[2] * (0.94 + chonk * 0.06) * (1 + breath * 0.7);
-  const lowOutX = rig.lowOutBaseScale[0] * (0.94 + chonk * 0.06) * (1 + breath * 0.7);
+  const topOutZ = rig.topOutBaseScale[2] * chonk * (1 + breath * 1.17);
+  const lowOutX = rig.lowOutBaseScale[0] * chonk * (1 + breath * 1.02);
   const lowOutY = rig.lowOutBaseScale[1];
-  const lowOutZ = rig.lowOutBaseScale[2] * (0.94 + chonk * 0.06) * (1 + breath * 0.7);
+  const lowOutZ = rig.lowOutBaseScale[2] * chonk * (1 + breath * 1.17);
   rig.outfitGroup.scale.set(topOutX, topOutY, topOutZ);
   rig.outfitLowerGroup.scale.set(lowOutX, lowOutY, lowOutZ);
 
@@ -8671,7 +8301,8 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
       rig.hairTipMat.color.copy(rig.baseHairCol).lerp(_hairTipCol, 0.72);
       rig.hairCardTipMat.color.copy(rig.hairTipMat.color);
       rig.hairAccMat.color.copy(_hairAccCol);
-      rig.hairMat.sheenColor.copy(_hairTipCol).lerp(STATIC_MAT.white.color, 0.42);
+      rig.hairMat.sheenColor.copy(_hairTipCol).lerp(STATIC_MAT.white.color, 0.24);
+      rig.hairGroomMat.sheenColor.copy(rig.hairMat.sheenColor);
       rig.hairCardMat.sheenColor.copy(rig.hairMat.sheenColor);
       rig.hairShaderUniforms.uGradMode.value = 1;
       rig.hairShaderUniforms.uOmbreStyle.value = 1;
@@ -8688,7 +8319,8 @@ export function updateMochiRig(rig: MochiRig, opts: MochiActorOptions): void {
       rig.hairCardTipMat.color.copy(rig.baseHairTipCol);
       rig.hairAccMat.color.copy(rig.baseHairAccCol);
       rig.hairBraidHLMat.color.copy(rig.baseHairBraidCol);
-      rig.hairMat.sheenColor.copy(rig.baseHairCol).lerp(STATIC_MAT.white.color, 0.62);
+      rig.hairMat.sheenColor.copy(rig.baseHairCol).lerp(STATIC_MAT.white.color, 0.18);
+      rig.hairGroomMat.sheenColor.copy(rig.hairMat.sheenColor);
       rig.hairCardMat.sheenColor.copy(rig.hairMat.sheenColor);
       const restoreGradDef = getHairGradientDef(look.hairGrad);
       const restoreOmbre = look.hairOmbre && look.hairOmbre !== 'none' ? look.hairOmbre : restoreGradDef ? 'classic' : 'none';
