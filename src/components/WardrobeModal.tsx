@@ -3609,6 +3609,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                 const curCol2 = look.merfolkTailCol2 || curStyle.defaultCol2;
                 const curGlow = look.merfolkGlowCol || curStyle.defaultGlow;
                 const curIrid = look.merfolkIridescent ?? curStyle.defaultIridescent;
+                const curOpaque = Boolean(look.merfolkOpaqueTail);
                 const curOutCol1 = look.merfolkOutfitCol1 || curOutfit.defaultCol1;
                 const curOutCol2 = look.merfolkOutfitCol2 || curOutfit.defaultCol2;
                 const curTxOn = look.merfolkTransformOn !== false;
@@ -3910,6 +3911,18 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                             className="accent-[#0284c7]"
                           />
                           Iridescent Scale Sheen
+                        </label>
+                        <label className="flex items-center gap-2 text-[11px] font-bold cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={curOpaque}
+                            onChange={(e) => {
+                              setShowMerfolkPreview(true);
+                              applyLook({ merfolkOpaqueTail: e.target.checked });
+                            }}
+                            className="accent-[#0284c7]"
+                          />
+                          Solid (Opaque) Tail & Fins
                         </label>
                         <label className="flex items-center gap-2 text-[11px] font-bold cursor-pointer">
                           <input
@@ -4555,14 +4568,18 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
         <WinxTransformOverlay
           look={look}
           destinationLabel="Studio Preview"
-          onPhaseChange={(phase, p) => {
-            const ev = evaluateWingTransform(p, resolveWingForm(look));
+          onPhaseChange={(_phase, p) => {
+            const ev = evaluateWingTransform(p, resolveWingForm(look), look.wingStyle);
             setPreviewWingScale(ev.parts.wings);
             setPreviewWingParts(ev.parts);
             setPreviewTxGlow(ev.glowBoost);
-            if (phase === 'ribbons' || phase === 'spin') setStudioEmote('twirl');
-            else if (phase === 'wings' || phase === 'pose') setStudioEmote('wave');
-            else setStudioEmote('idle');
+            if (ev.emote === 'twirl' || ev.emote === 'dance' || ev.emote === 'wave') {
+              setStudioEmote(ev.emote);
+            } else if (ev.emote === 'cheer') {
+              setStudioEmote('wave');
+            } else {
+              setStudioEmote('idle');
+            }
           }}
           onComplete={() => {
             setPreviewWinxActive(false);
@@ -4584,14 +4601,18 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
       {previewMerfolkActive && (
         <MerfolkTransformOverlay
           look={look}
-          onPhaseChange={(phase, p) => {
-            const ev = evaluateMerfolkTransform(p, resolveMerfolkForm(look));
+          onPhaseChange={(_phase, p) => {
+            const ev = evaluateMerfolkTransform(p, resolveMerfolkForm(look), look.merfolkTailStyle);
             setPreviewMerfolkScale(ev.parts.tail);
             setPreviewMerfolkParts(ev.parts);
             setPreviewTxGlow(ev.glowBoost);
-            if (phase === 'currents' || phase === 'spin') setStudioEmote('twirl');
-            else if (phase === 'tail' || phase === 'pose') setStudioEmote('wave');
-            else setStudioEmote('idle');
+            if (ev.emote === 'twirl' || ev.emote === 'dance' || ev.emote === 'wave') {
+              setStudioEmote(ev.emote);
+            } else if (ev.emote === 'cheer') {
+              setStudioEmote('wave');
+            } else {
+              setStudioEmote('idle');
+            }
           }}
           onComplete={() => {
             setPreviewMerfolkActive(false);

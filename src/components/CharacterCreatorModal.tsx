@@ -25,6 +25,7 @@ import {
   HAIR_OMBRE_OPTIONS,
   HAIR_BRAID_HL_OPTIONS,
   BRAID_HIGHLIGHT_PALETTE,
+  HAIR_ACC_OPTIONS,
   resolveHairColor,
   resolveHairFitGender,
   resolveHairTexture,
@@ -1179,6 +1180,80 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
                       </div>
                     )}
                   </div>
+
+                  {/* Hair Accessories (Afro Pick, Headwrap, Cowrie Crown, Cuffs, Scrunchies & Classics) */}
+                  <div className="pt-3 border-t border-[var(--bd)]/35 space-y-2.5">
+                    <div className="flex items-baseline justify-between">
+                      <h2 className="text-sm font-semibold">Hair Accessories</h2>
+                      <span className="text-[11px]" style={{ color: 'var(--fg-muted)' }}>
+                        {HAIR_ACC_OPTIONS.length - 1} styles
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                      {HAIR_ACC_OPTIONS.map(([id, label]) => {
+                        const active = (look.hairAcc || 'none') === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => applyPatch({ hairAcc: id })}
+                            className={`px-2.5 py-2 min-h-[38px] rounded-lg border text-left text-[11px] font-semibold transition-colors cursor-pointer truncate ${
+                              active ? 'border-[#c89b3c] bg-[#c89b3c]/18' : 'border-[var(--bd)]/65 hover:border-[var(--bd)]'
+                            }`}
+                            style={active ? { color: 'var(--fg)' } : { background: 'var(--season-card-bg)', color: 'var(--fg)' }}
+                            title={label}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {look.hairAcc && look.hairAcc !== 'none' && (
+                      <div>
+                        <div className="flex items-baseline justify-between mb-1.5">
+                          <span className="text-xs font-semibold">Accessory Color</span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => applyPatch({ hairAccCol: '' })}
+                              className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${
+                                !look.hairAccCol ? 'border-[#c89b3c] bg-[#c89b3c]/18' : 'border-[var(--bd)]/65 hover:border-[var(--bd)]'
+                              }`}
+                              style={!look.hairAccCol ? { color: 'var(--fg)' } : { background: 'var(--season-card-bg)', color: 'var(--fg-muted)' }}
+                            >
+                              Auto
+                            </button>
+                            <label className="flex items-center gap-1.5 text-xs cursor-pointer" style={{ color: 'var(--fg-muted)' }}>
+                              Custom
+                              <input
+                                type="color"
+                                value={look.hairAccCol || '#ffd23f'}
+                                onChange={(e) => onUpdateLook({ hairAccCol: e.target.value })}
+                                className="w-6 h-6 rounded border border-[var(--bd)] bg-transparent cursor-pointer"
+                              />
+                            </label>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {ACCENT_PALETTE.map((hex) => {
+                            const active = (look.hairAccCol || '').toLowerCase() === hex.toLowerCase();
+                            return (
+                              <button
+                                key={hex}
+                                type="button"
+                                aria-label={`Accessory color ${hex}`}
+                                onClick={() => applyPatch({ hairAccCol: hex })}
+                                className={`w-7 h-7 rounded-lg border-2 transition-transform cursor-pointer ${
+                                  active ? 'border-[#c89b3c] scale-110 shadow-sm' : 'border-black/15 hover:scale-105'
+                                }`}
+                                style={{ backgroundColor: hex }}
+                              />
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </section>
 
                 <section className="pt-4 border-t border-[var(--bd)]/45">
@@ -1832,6 +1907,30 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
                             style={{ backgroundColor: hex }}
                           />
                         ))}
+                      </div>
+                    </div>
+                    <div>
+                      <h2 className="text-sm font-semibold mb-2">Tail Finish</h2>
+                      <div className="grid grid-cols-2 gap-1.5 max-w-xs">
+                        {([
+                          { opaque: false, label: 'Translucent Fins' },
+                          { opaque: true, label: 'Solid (Opaque)' },
+                        ] as const).map((opt) => {
+                          const active = Boolean(look.merfolkOpaqueTail) === opt.opaque;
+                          return (
+                            <button
+                              key={opt.label}
+                              type="button"
+                              onClick={() => applyPatch({ merfolkOpaqueTail: opt.opaque })}
+                              className={`px-2.5 py-2 min-h-[38px] rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                                active ? 'border-[#38bdf8] bg-[#0284c7]/20' : 'border-[var(--bd)]/65 hover:border-[var(--bd)]'
+                              }`}
+                              style={active ? { color: 'var(--fg)' } : { background: 'var(--season-card-bg)', color: 'var(--fg)' }}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
                   </section>

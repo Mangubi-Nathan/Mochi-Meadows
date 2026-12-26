@@ -85,6 +85,7 @@ export interface PlayerLook {
   merfolkTailCol2?: string;
   merfolkGlowCol?: string;
   merfolkIridescent?: boolean;
+  merfolkOpaqueTail?: boolean;
   merfolkOutfit?: string;
   merfolkOutfitCol1?: string;
   merfolkOutfitCol2?: string;

@@ -1693,10 +1693,11 @@ export function getHairSurfaceMaps(kind: HairTextureKind = 'silky'): HairTexture
     // 1. Deep shadow-valley base (dramatic photographic dark-to-light contrast between locks!)
     const aGrad = aCtx.createLinearGradient(0, 0, 0, size);
     if (kind === 'coily') {
-      aGrad.addColorStop(0.0, '#1f1a22');
-      aGrad.addColorStop(0.32, '#342c37');
-      aGrad.addColorStop(0.70, '#3a313e');
-      aGrad.addColorStop(1.0, '#221c25');
+      // Rich cohesive velvety base so user hair dye stays vibrant & deep (ZERO salt-and-pepper speckle!)
+      aGrad.addColorStop(0.0, '#bdb7c2');
+      aGrad.addColorStop(0.35, '#cfc9d4');
+      aGrad.addColorStop(0.70, '#cbc4d0');
+      aGrad.addColorStop(1.0, '#b9b2bf');
     } else if (kind === 'braided') {
       aGrad.addColorStop(0.0, '#1c161e');
       aGrad.addColorStop(0.50, '#2a222d');
@@ -1714,7 +1715,7 @@ export function getHairSurfaceMaps(kind: HairTextureKind = 'silky'): HairTexture
     bCtx.fillStyle = '#202020';
     bCtx.fillRect(0, 0, size, size);
 
-    const rBase = kind === 'coily' ? '#e0e0e0' : kind === 'curly' ? '#c8c8c8' : '#b8b8b8';
+    const rBase = kind === 'coily' ? '#f2f2f2' : kind === 'curly' ? '#d4d4d4' : '#b8b8b8';
     rCtx.fillStyle = rBase;
     rCtx.fillRect(0, 0, size, size);
 
@@ -1924,33 +1925,180 @@ export function getHairSurfaceMaps(kind: HairTextureKind = 'silky'): HairTexture
       }
       cCtx.drawImage(aCan, 0, 0);
     } else if (kind === 'coily') {
-      // Rich plush dense 4C/4B interlocking twist-out & tight zig-zag coil locks
-      for (let pass = 0; pass < 3; pass++) {
-        const count = pass === 0 ? 14 : pass === 1 ? 18 : 16;
-        const tierBoost = pass === 0 ? 0.70 : pass === 1 ? 0.98 : 1.12;
-        for (let i = 0; i < count; i++) {
-          const x0 = ((i + rnd() * 0.7) / count) * size;
-          const freq = 11 + rnd() * 7;
-          const amp = (9 + rnd() * 7) * S;
-          const ph = rnd() * Math.PI * 2;
-          const yStart = -24 * S;
-          const yEnd = size + 24 * S;
-          const steps = 42;
-          const spine: { x: number; y: number }[] = [];
-          for (let s = 0; s <= steps; s++) {
-            const t = s / steps;
-            const y = THREE.MathUtils.lerp(yStart, yEnd, t);
-            const zig = Math.sin(t * Math.PI * freq + ph) * amp + Math.cos(t * Math.PI * freq * 0.5 + ph) * amp * 0.32;
-            spine.push({ x: x0 + zig, y });
+      // Seamless tileable 4C/4B velvety cotton-coil texture:
+      // Cohesive plush albedo (preserves deep black, espresso, auburn, blonde & pastel dyes cleanly!)
+      // paired with deeply sculpted interlocking ringlet/S-coil normal & bump maps + true matte roughness.
+      aCtx.fillStyle = '#c4bec8';
+      aCtx.fillRect(0, 0, size, size);
+      bCtx.fillStyle = '#242424';
+      bCtx.fillRect(0, 0, size, size);
+      rCtx.fillStyle = '#f0f0f0';
+      rCtx.fillRect(0, 0, size, size);
+
+      const drawWrappedCoil = (
+        cx: number,
+        cy: number,
+        rx: number,
+        ry: number,
+        startA: number,
+        spanA: number,
+        rot: number,
+        w: number,
+        col: string,
+        bVal: number,
+        rVal: number
+      ) => {
+        for (const ox of [-size, 0, size]) {
+          for (const oy of [-size, 0, size]) {
+            const x = cx + ox;
+            const y = cy + oy;
+            if (x < -rx * 2 || x > size + rx * 2 || y < -ry * 2 || y > size + ry * 2) continue;
+            aCtx.strokeStyle = col;
+            aCtx.lineWidth = w;
+            aCtx.lineCap = 'round';
+            aCtx.beginPath();
+            aCtx.ellipse(x, y, rx, ry, rot, startA, startA + spanA);
+            aCtx.stroke();
+
+            bCtx.strokeStyle = `rgb(${bVal},${bVal},${bVal})`;
+            bCtx.lineWidth = w * 1.18;
+            bCtx.lineCap = 'round';
+            bCtx.beginPath();
+            bCtx.ellipse(x, y, rx, ry, rot, startA, startA + spanA);
+            bCtx.stroke();
+
+            rCtx.strokeStyle = `rgb(${rVal},${rVal},${rVal})`;
+            rCtx.lineWidth = w * 1.05;
+            rCtx.lineCap = 'round';
+            rCtx.beginPath();
+            rCtx.ellipse(x, y, rx, ry, rot, startA, startA + spanA);
+            rCtx.stroke();
           }
-          paintLockRibbon(spine, (13 + rnd() * 8) * S, 16, {
-            tierBoost,
-            twistTurns: 1.4,
-            flyaways: pass === 2 ? 3 : 1,
-            glossMin: 98,
-            glossMax: 168,
-          });
         }
+      };
+
+      const drawWrappedDot = (cx: number, cy: number, rad: number, col: string, bVal: number, rVal: number) => {
+        for (const ox of [-size, 0, size]) {
+          for (const oy of [-size, 0, size]) {
+            const x = cx + ox;
+            const y = cy + oy;
+            if (x < -rad * 2 || x > size + rad * 2 || y < -rad * 2 || y > size + rad * 2) continue;
+            aCtx.fillStyle = col;
+            aCtx.beginPath();
+            aCtx.arc(x, y, rad, 0, Math.PI * 2);
+            aCtx.fill();
+            bCtx.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
+            bCtx.beginPath();
+            bCtx.arc(x, y, rad, 0, Math.PI * 2);
+            bCtx.fill();
+            rCtx.fillStyle = `rgb(${rVal},${rVal},${rVal})`;
+            rCtx.beginPath();
+            rCtx.arc(x, y, rad, 0, Math.PI * 2);
+            rCtx.fill();
+          }
+        }
+      };
+
+      // Pass 1: Soft low-frequency cotton-clump hollows (subtle tonal depth — zero dark spots!)
+      for (let i = 0; i < 180; i++) {
+        const cx = rnd() * size;
+        const cy = rnd() * size;
+        const rad = (11 + rnd() * 15) * S;
+        const v = Math.round(166 + rnd() * 26);
+        drawWrappedDot(
+          cx,
+          cy,
+          rad,
+          `rgb(${v},${Math.round(v * 0.97)},${Math.round(v * 1.0)})`,
+          42 + Math.round(rnd() * 34),
+          246
+        );
+      }
+
+      // Pass 2: Dense interlocking mid-tone C/S coil loops (sculpts lush 4C density in normal map)
+      for (let i = 0; i < 720; i++) {
+        const cx = rnd() * size;
+        const cy = rnd() * size;
+        const rx = (5.2 + rnd() * 8.2) * S;
+        const ry = rx * (0.64 + rnd() * 0.56);
+        const startA = rnd() * Math.PI * 2;
+        const spanA = Math.PI * (1.05 + rnd() * 1.05);
+        const rot = rnd() * Math.PI;
+        const w = (3.4 + rnd() * 3.6) * S;
+        const v = Math.round(182 + rnd() * 32);
+        drawWrappedCoil(
+          cx,
+          cy,
+          rx,
+          ry,
+          startA,
+          spanA,
+          rot,
+          w,
+          `rgb(${v},${Math.round(v * 0.97)},${Math.round(v * 0.98)})`,
+          112 + Math.round(rnd() * 58),
+          232 + Math.round(rnd() * 16)
+        );
+      }
+
+      // Pass 3: Subtle recessed curl pockets for normal-map shadowing (soft albedo AO so color stays true!)
+      for (let i = 0; i < 280; i++) {
+        const cx = rnd() * size;
+        const cy = rnd() * size;
+        const rad = (2.6 + rnd() * 4.2) * S;
+        drawWrappedDot(cx, cy, rad, 'rgba(116, 108, 122, 0.34)', 18, 250);
+      }
+
+      // Pass 4: Crisp velvety sunlit spring-coil ridges
+      for (let i = 0; i < 620; i++) {
+        const cx = rnd() * size;
+        const cy = rnd() * size;
+        const rx = (3.6 + rnd() * 6.4) * S;
+        const ry = rx * (0.60 + rnd() * 0.62);
+        const startA = rnd() * Math.PI * 2;
+        const spanA = Math.PI * (0.9 + rnd() * 1.25);
+        const rot = rnd() * Math.PI;
+        const w = (2.0 + rnd() * 2.4) * S;
+        const v = Math.round(208 + rnd() * 32);
+        drawWrappedCoil(
+          cx,
+          cy,
+          rx,
+          ry,
+          startA,
+          spanA,
+          rot,
+          w,
+          `rgb(${v},${Math.round(v * 0.98)},${Math.round(v * 0.97)})`,
+          184 + Math.round(rnd() * 62),
+          224 + Math.round(rnd() * 22)
+        );
+      }
+
+      // Pass 5: Ultra-fine frizzy microfiber crown halos for close-up tactile realism
+      for (let i = 0; i < 540; i++) {
+        const cx = rnd() * size;
+        const cy = rnd() * size;
+        const rx = (2.1 + rnd() * 4.4) * S;
+        const ry = rx * (0.55 + rnd() * 0.65);
+        const startA = rnd() * Math.PI * 2;
+        const spanA = Math.PI * (0.75 + rnd() * 1.0);
+        const rot = rnd() * Math.PI;
+        const w = (1.1 + rnd() * 1.3) * S;
+        const v = Math.round(226 + rnd() * 24);
+        drawWrappedCoil(
+          cx,
+          cy,
+          rx,
+          ry,
+          startA,
+          spanA,
+          rot,
+          w,
+          `rgba(${v},${Math.round(v * 0.98)},${Math.round(v * 0.97)},0.58)`,
+          236,
+          216
+        );
       }
       cCtx.drawImage(aCan, 0, 0);
     } else if (kind === 'curly') {
@@ -2126,7 +2274,7 @@ export function getHairSurfaceMaps(kind: HairTextureKind = 'silky'): HairTexture
     const tex = finalizeTex(canvas, colorSpace, repeatX, isCompactMochiDevice() ? 2 : 4);
     tex.flipY = false;
     tex.wrapS = repeatX ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
-    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.wrapT = kind === 'coily' ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
     tex.needsUpdate = true;
     return tex;
   };

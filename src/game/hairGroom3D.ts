@@ -505,19 +505,19 @@ class StrandBucket {
       uvScale?: number;
     }
   ): void {
-    const segU = opts.segU ?? 42;
-    const segV = opts.segV ?? 26;
+    const segU = opts.segU ?? 48;
+    const segV = opts.segV ?? 30;
     const rx = opts.rx;
     const ry = opts.ry;
     const rz = opts.rz;
-    const lobeAmp = Math.min(0.042, opts.lobeAmp ?? 0.026);
-    const lobeFreq = opts.lobeFreq ?? 4.2;
+    const lobeAmp = Math.min(0.056, opts.lobeAmp ?? 0.032);
+    const lobeFreq = opts.lobeFreq ?? 4.6;
     const flatTop = opts.flatTop ?? 0;
     const heartLobe = opts.heartLobe ?? 0;
-    const aoFloor = opts.aoFloor ?? 0.56;
-    const aoCrown = opts.aoCrown ?? 1.14;
+    const aoFloor = opts.aoFloor ?? 0.62;
+    const aoCrown = opts.aoCrown ?? 1.08;
     const seed = opts.seed ?? 7;
-    const uvScale = opts.uvScale ?? 3.2;
+    const uvScale = opts.uvScale ?? 3.6;
     const baseVert = this.pos.length / 3;
     const pvx = this.pivot.x;
     const pvy = this.pivot.y;
@@ -536,11 +536,14 @@ class StrandBucket {
         const ny = cosP;
         const nz = sinP * Math.cos(az);
 
-        // Soft rounded sinusoidal pillow swells (NEVER Math.abs!)
+        // Plush 3-octave organic cotton-cloud swells (smooth sinusoids — zero sharp foil creases!)
         const s1 = Math.sin(nx * lobeFreq + seed) * Math.sin(ny * lobeFreq - seed * 0.5) * Math.cos(nz * lobeFreq + 0.8);
-        const s2 = Math.cos((nx - nz) * lobeFreq * 1.45 + seed * 1.2) * Math.sin(ny * lobeFreq * 1.25 + 1.4);
-        const swell = (s1 * 0.65 + s2 * 0.35) * lobeAmp;
-        const rMul = 1.0 + swell;
+        const s2 = Math.cos((nx - nz) * lobeFreq * 1.48 + seed * 1.2) * Math.sin(ny * lobeFreq * 1.28 + 1.4);
+        const s3 = Math.sin((nx + ny + nz) * lobeFreq * 2.95 + seed * 2.1) * Math.cos((nx - ny) * lobeFreq * 2.45 - seed);
+        const swell = (s1 * 0.50 + s2 * 0.32 + s3 * 0.18) * lobeAmp;
+        // Gentle fuller upper-back crown with softly tucked lower nape
+        const crownFull = ny > 0 ? 1.0 + ny * 0.045 : 1.0 + ny * 0.04;
+        const rMul = (1.0 + swell) * crownFull;
 
         let sx = nx * rx * rMul;
         let sy = ny * ry * rMul;
@@ -551,10 +554,8 @@ class StrandBucket {
           const capY = ry * (0.76 - flatTop * 0.12);
           const over = Math.max(0, sy - capY);
           if (over > 0) {
-            // Soft tanh bevel instead of sharp flat cut
-            sy = THREE.MathUtils.lerp(sy, capY + Math.tanh(over / (ry * 0.22)) * (ry * 0.12), flatTop);
-            // Slightly squaring upper shoulder of the hi-top silhouette
-            const flare = 1.0 + flatTop * 0.12 * smooth01((ny - 0.25) / 0.55) * (1 - smooth01((ny - 0.80) / 0.20));
+            sy = THREE.MathUtils.lerp(sy, capY + Math.tanh(over / (ry * 0.20)) * (ry * 0.10), flatTop);
+            const flare = 1.0 + flatTop * 0.14 * smooth01((ny - 0.25) / 0.55) * (1 - smooth01((ny - 0.80) / 0.20));
             sx *= flare;
             sz *= flare;
           }
@@ -562,11 +563,11 @@ class StrandBucket {
 
         // Adorable twin-lobed sculpted Heart Afro crown
         if (heartLobe > 0) {
-          const topDip = Math.exp(-nx * nx * 14.0) * smooth01((ny - 0.28) / 0.45);
-          const lobeLift = Math.exp(-Math.pow(Math.abs(nx) - 0.46, 2) * 9.0) * smooth01((ny - 0.15) / 0.55);
-          sy += (lobeLift * 0.18 - topDip * 0.26) * ry * heartLobe;
+          const topDip = Math.exp(-nx * nx * 14.0) * smooth01((ny - 0.26) / 0.45);
+          const lobeLift = Math.exp(-Math.pow(Math.abs(nx) - 0.46, 2) * 8.5) * smooth01((ny - 0.14) / 0.55);
+          sy += (lobeLift * 0.21 - topDip * 0.30) * ry * heartLobe;
           if (ny < 0) {
-            const taper = 1.0 - Math.min(0.42, Math.abs(ny) * 0.38 * heartLobe);
+            const taper = 1.0 - Math.min(0.45, Math.abs(ny) * 0.40 * heartLobe);
             sx *= taper;
           }
         }
@@ -575,16 +576,18 @@ class StrandBucket {
         const vy = center.y + sy - pvy;
         const vz = center.z + sz - pvz;
         this.pos.push(vx, vy, vz);
-        this.uv.push(u * uvScale, v * uvScale * 0.72);
+        // Balanced spherical UV scale reduces top-pole stretching & pinching
+        const poleSoft = 0.65 + 0.35 * sinP;
+        this.uv.push(u * uvScale * poleSoft, v * uvScale * 0.88);
 
-        // Warm plush sunlit crown fading smoothly into cozy underside AO
-        const heightLift = THREE.MathUtils.lerp(aoFloor, aoCrown, Math.pow(ny * 0.5 + 0.5, 0.78));
+        // Velvety sunlit crown fading smoothly into cozy underside AO (no harsh dark blotches!)
+        const heightLift = THREE.MathUtils.lerp(aoFloor, aoCrown, Math.pow(Math.max(0, ny * 0.5 + 0.5), 0.72));
         const softDimple = 0.94 + swell * 1.45;
-        const lum = Math.min(1.18, Math.max(0.38, heightLift * softDimple));
+        const lum = Math.min(1.12, Math.max(0.48, heightLift * softDimple));
         this.col.push(
-          Math.min(1.20, lum * 1.01),
-          Math.min(1.18, lum * 0.99),
-          Math.min(1.18, lum * 0.98)
+          Math.min(1.14, lum * 1.01),
+          Math.min(1.12, lum * 0.99),
+          Math.min(1.12, lum * 0.98)
         );
         this.tan.push(-nz * 0.7 + ny * 0.3, Math.cos(az) * 0.35 + 0.25, nx * 0.7 + ny * 0.2);
       }
@@ -604,9 +607,9 @@ class StrandBucket {
   }
 
   /**
-   * Appends a single plump, pillowy, softly scalloped stylized 3D curl-puff cushion!
-   * When densely overlapped across a plush afro dome, these read as velvety rounded cloud curls
-   * (like Pixar / Nintendo stylized afros) with zero spiky wire worms or harsh creases.
+   * Appends a single plump, silky-smooth, softly scalloped stylized 3D curl-puff cushion!
+   * Higher-res 10×6 geometry with pillowy dome profile and soft velvety AO reads like
+   * feature-film natural curls with zero harsh facets or spotty dark holes.
    */
   appendCurlTuft(
     center: THREE.Vector3,
@@ -614,37 +617,40 @@ class StrandBucket {
     radius: number,
     height: number,
     seed: number,
-    aoBase = 0.92,
-    twistLobes = 4
+    aoBase = 0.94,
+    twistLobes = 5
   ): void {
     const segU = 10;
     const segV = 6;
     const n = outward.clone().normalize();
     const ref = Math.abs(n.y) < 0.88 ? _up : new THREE.Vector3(1, 0, 0);
     const t1 = new THREE.Vector3().crossVectors(ref, n).normalize();
-    // Right-handed basis (t1, n, t2): t2 = t1 × n so (a, d, bIdx) faces strictly outward!
     const t2 = new THREE.Vector3().crossVectors(t1, n).normalize();
     const phase = seed * 1.37;
     const baseVert = this.pos.length / 3;
     const pvx = this.pivot.x;
     const pvy = this.pivot.y;
     const pvz = this.pivot.z;
-    const valJit = hRange(seed, 5, 0.90, 1.10);
-    const warm = hRange(seed, 9, -0.035, 0.04);
+    const valJit = hRange(seed, 5, 0.90, 1.09);
+    const warm = hRange(seed, 9, -0.025, 0.03);
+    const uvOffX = h01(seed, 11);
+    const uvOffY = h01(seed, 13);
 
     for (let iv = 0; iv <= segV; iv++) {
       const v = iv / segV;
-      // Cover smoothly from plush top pole down past equator so tufts nest seamlessly into core
-      const phi = 0.04 + v * (Math.PI * 0.72);
+      // Plush full rounded dome tucking cleanly back into the afro core
+      const phi = 0.03 + v * (Math.PI * 0.72);
       const sinP = Math.sin(phi);
       const cosP = Math.cos(phi);
       for (let iu = 0; iu <= segU; iu++) {
         const u = iu / segU;
         const az = u * Math.PI * 2;
-        // Soft subtle petal/cloud dimpling around circumference
-        const scallop = 1.0 + Math.sin(az * twistLobes + phase + v * 0.85) * 0.075 * sinP;
-        const r = radius * sinP * scallop;
-        const h = height * cosP;
+        const scallop =
+          1.0 +
+          Math.sin(az * twistLobes + phase + v * 0.95) * 0.095 * sinP +
+          Math.cos(az * (twistLobes + 2) - phase * 1.2) * 0.055 * sinP;
+        const r = radius * Math.pow(Math.max(0, sinP), 0.90) * scallop;
+        const h = height * (0.12 + 0.88 * cosP);
         const dirX = t1.x * Math.cos(az) + t2.x * Math.sin(az);
         const dirY = t1.y * Math.cos(az) + t2.y * Math.sin(az);
         const dirZ = t1.z * Math.cos(az) + t2.z * Math.sin(az);
@@ -652,18 +658,17 @@ class StrandBucket {
         const vy = center.y + dirY * r + n.y * h - pvy;
         const vz = center.z + dirZ * r + n.z * h - pvz;
         this.pos.push(vx, vy, vz);
-        this.uv.push(h01(seed, 11) + u * 0.65, 0.15 + v * 0.7);
+        this.uv.push(uvOffX + u * 0.56, uvOffY + v * 0.56);
 
-        // Soft recessed crease where puff meets inner cloud + warm pillowy highlight on top!
-        const puffAO = THREE.MathUtils.lerp(1.14, 0.62, Math.pow(v, 1.25));
-        const lobeShade = 0.94 + Math.sin(az * twistLobes + phase) * 0.06 * sinP;
-        const lum = Math.min(1.22, Math.max(0.36, aoBase * puffAO * lobeShade * valJit));
+        // Soft velvety curl-pocket AO (rich plush shadow without polka-dot dark spots!)
+        const puffAO = THREE.MathUtils.lerp(1.09, 0.70, Math.pow(Math.max(0, v), 1.32));
+        const lobeShade = 0.95 + Math.sin(az * twistLobes + phase) * 0.05 * sinP;
+        const lum = Math.min(1.16, Math.max(0.46, aoBase * puffAO * lobeShade * valJit));
         this.col.push(
-          Math.min(1.24, lum * (1.0 + warm)),
-          Math.min(1.22, lum * (1.0 + warm * 0.3)),
-          Math.min(1.22, lum * (1.0 - warm * 0.6))
+          Math.min(1.18, lum * (1.0 + warm)),
+          Math.min(1.16, lum * (1.0 + warm * 0.3)),
+          Math.min(1.16, lum * (1.0 - warm * 0.5))
         );
-        // Swirling circular tangent around tuft apex gives velvety halo sheen
         this.tan.push(-t1.x * Math.sin(az) + t2.x * Math.cos(az), -t1.y * Math.sin(az) + t2.y * Math.cos(az), -t1.z * Math.sin(az) + t2.z * Math.cos(az));
       }
     }
@@ -675,7 +680,6 @@ class StrandBucket {
         const bIdx = a + stride;
         const d = a + 1;
         const c = bIdx + 1;
-        // Verified outward-facing winding for right-handed (t1, n, t2)
         this.idx.push(a, d, bIdx);
         this.idx.push(bIdx, d, c);
       }
@@ -704,7 +708,7 @@ class StrandBucket {
         const az = u * Math.PI * 2;
         const spiral = Math.sin(v * Math.PI * 6.5 + az * 1.0 + seed * 0.4);
         const r = radius * (env * 1.05 + spiral * 0.055 * Math.sin(phi));
-        const h = height * Math.pow(Math.cos(phi * 0.88), 0.92) + spiral * 0.008;
+        const h = height * Math.pow(Math.max(0, Math.cos(phi * 0.86)), 0.92) + spiral * 0.008;
         const dx = t1.x * Math.cos(az) + t2.x * Math.sin(az);
         const dy = t1.y * Math.cos(az) + t2.y * Math.sin(az);
         const dz = t1.z * Math.cos(az) + t2.z * Math.sin(az);
@@ -1383,13 +1387,15 @@ function addScallopedCurlLayer(
     // Clean curved face opening around eyes/cheeks with ZERO smashed vertex wall!
     if (skipFront && nz > faceMinNz && ny < faceMinNy) continue;
 
-    // Slightly sink tuft anchor inside smooth dome so puffs melt seamlessly together!
-    let sx = nx * rx * 0.90;
-    let sy = ny * ry * 0.90;
-    let sz = nz * rz * 0.90;
+    // Organic multi-depth cotton-cloud sink so outer silhouette reads soft & fuzzy instead of giant spheres!
+    const seed = seedBase + i * 19;
+    const sink = hRange(seed, 7, 0.88, 0.99);
+    let sx = nx * rx * sink;
+    let sy = ny * ry * sink;
+    let sz = nz * rz * sink;
 
     if (flatTop > 0 && ny > 0.25) {
-      const capY = ry * (0.76 - flatTop * 0.12) * 0.92;
+      const capY = ry * (0.76 - flatTop * 0.12) * 0.93;
       const over = Math.max(0, sy - capY);
       if (over > 0) {
         sy = THREE.MathUtils.lerp(sy, capY + Math.tanh(over / (ry * 0.22)) * (ry * 0.10), flatTop);
@@ -1401,7 +1407,7 @@ function addScallopedCurlLayer(
     if (heartLobe > 0) {
       const topDip = Math.exp(-nx * nx * 14.0) * smooth01((ny - 0.28) / 0.45);
       const lobeLift = Math.exp(-Math.pow(Math.abs(nx) - 0.46, 2) * 9.0) * smooth01((ny - 0.15) / 0.55);
-      sy += (lobeLift * 0.18 - topDip * 0.26) * ry * heartLobe * 0.90;
+      sy += (lobeLift * 0.18 - topDip * 0.26) * ry * heartLobe * 0.92;
       if (ny < 0) {
         const taper = 1.0 - Math.min(0.42, Math.abs(ny) * 0.38 * heartLobe);
         sx *= taper;
@@ -1410,10 +1416,96 @@ function addScallopedCurlLayer(
 
     const pos = new THREE.Vector3(center.x + sx, center.y + sy, center.z + sz);
     const outDir = new THREE.Vector3(nx / rx, (flatTop > 0 && ny > 0.45 ? ny * 1.65 : ny) / ry, nz / rz).normalize();
-    const seed = seedBase + i * 19;
-    const jit = hRange(seed, 3, 0.88, 1.15);
-    const ao = THREE.MathUtils.lerp(aoFloor, aoCrown, Math.pow(ny * 0.5 + 0.5, 0.82));
+    const jit = hRange(seed, 3, 0.72, 1.24);
+    const depthLift = 0.84 + (sink - 0.88) * 1.8;
+    const ao = THREE.MathUtils.lerp(aoFloor, aoCrown, Math.pow(Math.max(0, ny * 0.5 + 0.5), 0.78)) * depthLift;
     bucket.appendCurlTuft(pos, outDir, tuftRad * jit, tuftHeight * jit, seed, ao, twistLobes);
+  }
+}
+
+/** Continuous curved rim of soft baby curls hugging forehead, temples & sideburns so afros never float! */
+function addHairlineCurlRing(
+  bucket: StrandBucket,
+  skull: GroomSkullKind,
+  volMul: number,
+  seedBase: number,
+  count = 19,
+  tuftScale = 1.0
+): void {
+  for (let i = 0; i < count; i++) {
+    const u = (i / Math.max(1, count - 1)) * 2 - 1;
+    const az = u * 1.32;
+    const templeDip = smooth01(Math.abs(u) * 1.25);
+    const phi = 0.72 + templeDip * 0.30 + Math.sin(i * 1.7) * 0.025;
+    const dx = Math.sin(phi) * Math.sin(az);
+    const dy = Math.cos(phi);
+    const dz = Math.sin(phi) * Math.cos(az);
+    const root = sampleSkull(dx, dy, dz, 0.032, skull, new THREE.Vector3());
+    const norm = sampleSkullNormal(dx, dy, dz, skull, new THREE.Vector3());
+    const seed = seedBase + i * 23;
+    const r = (0.048 + hRange(seed, 3, -0.008, 0.012)) * volMul * tuftScale;
+    bucket.appendCurlTuft(root, norm, r, r * 0.76, seed, 0.90, 5);
+  }
+}
+
+/** Chunky defined drooping 3D spiral twist-out coils framing the halo for an unmistakable Twist-Out silhouette! */
+function addTwistOutLayer(
+  bucket: StrandBucket,
+  center: THREE.Vector3,
+  rx: number,
+  ry: number,
+  rz: number,
+  count: number,
+  volMul: number,
+  seedBase: number
+): void {
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < count; i++) {
+    const t = i / Math.max(1, count - 1);
+    const ny = THREE.MathUtils.lerp(0.86, -0.58, t);
+    const rad = Math.sqrt(Math.max(0, 1 - ny * ny));
+    const az = golden * i * 1.07 + hRange(seedBase + i, 5, -0.09, 0.09);
+    const nx = Math.sin(az) * rad;
+    const nz = Math.cos(az) * rad;
+    if (nz > 0.30 && ny < 0.24) continue;
+    const seed = seedBase + i * 31;
+    const base = new THREE.Vector3(
+      center.x + nx * rx * 0.88,
+      center.y + ny * ry * 0.88,
+      center.z + nz * rz * 0.88
+    );
+    const out = new THREE.Vector3(nx, ny * 0.72 + 0.16, nz).normalize();
+    const droop = 0.055 + (1 - Math.max(0, ny)) * 0.068;
+    const len = (0.105 + hRange(seed, 7, -0.015, 0.032)) * volMul;
+    const pts: THREE.Vector3[] = [];
+    const segs = 7;
+    const tangX = -Math.cos(az);
+    const tangZ = Math.sin(az);
+    for (let s = 0; s <= segs; s++) {
+      const u = s / segs;
+      const spiral = Math.sin(u * Math.PI * 3.4 + seed * 0.5) * 0.016 * volMul;
+      const spiral2 = Math.cos(u * Math.PI * 3.4 + seed * 0.5) * 0.014 * volMul;
+      pts.push(
+        new THREE.Vector3(
+          base.x + out.x * (len * u) + tangX * spiral,
+          base.y + out.y * (len * u * 0.85) - droop * u * u + spiral2 * 0.6,
+          base.z + out.z * (len * u) + tangZ * spiral
+        )
+      );
+    }
+    bucket.appendRibbon(pts, {
+      baseW: 0.044 * volMul,
+      tipW: 0.030 * volMul,
+      thickness: 0.88,
+      profile: 'coil',
+      bluntTip: true,
+      tubularSegs: 12,
+      radialSegs: 7,
+      seed,
+      rootAO: 0.68,
+      tipGlow: 1.08,
+      grooveDark: 0.72,
+    });
   }
 }
 
@@ -1448,8 +1540,8 @@ function addEdgeLayingHair(bucket: StrandBucket, skull: GroomSkullKind, volMul: 
       tubularSegs: 10,
       radialSegs: 6,
       seed: seedBase + i * 19,
-      rootAO: 0.50,
-      tipGlow: 1.06,
+      rootAO: 0.56,
+      tipGlow: 1.04,
     });
   }
 }
@@ -1512,146 +1604,195 @@ export function getOrBuildHairGroom(
 
   // ==================== BUILD ALL FULL-HEAD SCULPTED 3D HAIRSTYLES ====================
   if (hairId === 'signature_afro') {
-    // ICONIC SIGNATURE AFRO — Velvety plush round halo cloud + 128 tightly overlapping pillowy curl-tufts!
-    // Snug crown shell stays anchored to skull while the lush halo rides `crest` for gentle living bounce!
+    // ICONIC NATURAL AFRO — Dreamy full rounded velvety crown halo!
+    // Built with 2-tier curl sculpting: macro silhouette billows + dense fine 4C micro-coils + seamless hairline curl ring!
     bouncyAfro = true;
     const hatScale = isDomeHat ? 0.78 : 1.0;
-    const s = Math.min(1.18, volMul) * hatScale;
+    const s = Math.min(1.20, volMul) * hatScale;
     crown.appendVolumeShell(skull, {
-      baseOffset: 0.032,
+      baseOffset: 0.036,
+      topLift: 0.030,
+      sideSwell: 0.026,
+      backSwell: 0.030,
+      archLift: 0.15,
+      backDrop: 0.16,
+      fluteFreq: 22,
+      fluteAmp: 0.007,
+      aoFloor: 0.58,
+      aoCrown: 0.96,
+      seed: seedRoot,
+    });
+    const haloCenter = new THREE.Vector3(0, 0.155 * hatScale, -0.09 * hatScale);
+    const rx = (isFemale ? 0.535 : 0.52) * s;
+    const ry = 0.495 * s;
+    const rz = 0.505 * s;
+    crest.pivot.copy(haloCenter);
+    crest.appendAfroCloud(haloCenter, {
+      rx: rx * 0.98,
+      ry: ry * 0.98,
+      rz: rz * 0.98,
+      segU: 48,
+      segV: 30,
+      lobeAmp: 0.044,
+      lobeFreq: 4.8,
+      aoFloor: 0.58,
+      aoCrown: 1.06,
+      seed: seedRoot,
+      uvScale: 3.4,
+    });
+    // Tier 1: Soft macro billows giving an irresistibly plush, organic cloud silhouette
+    addScallopedCurlLayer(crest, haloCenter, rx * 0.95, ry * 0.95, rz * 0.95, isDomeHat ? 42 : 84, 0.118 * s, 0.088 * s, seedRoot + 47, {
+      skipFrontFace: true,
+      faceMinNy: 0.22,
+      faceMinNz: 0.25,
+      minNy: -0.78,
+      twistLobes: 5,
+      aoFloor: 0.68,
+      aoCrown: 1.08,
+    });
+    // Tier 2: Dense fine velvety 4C micro-coils nestled across every curve
+    addScallopedCurlLayer(crest, haloCenter, rx * 1.01, ry * 1.01, rz * 1.01, isDomeHat ? 92 : 210, 0.068 * s, 0.052 * s, seedRoot + 101, {
+      skipFrontFace: true,
+      faceMinNy: 0.24,
+      faceMinNz: 0.26,
+      minNy: -0.80,
+      twistLobes: 6,
+      aoFloor: 0.72,
+      aoCrown: 1.10,
+    });
+    if (!isDomeHat) {
+      addHairlineCurlRing(crest, skull, s, seedRoot + 600, 21, 1.12);
+      addEdgeLayingHair(bangC, skull, volMul, seedRoot + 900);
+    }
+    backAmp = 0.24;
+  } else if (hairId === 'fluffy_afro') {
+    // CLOUD PUFF CURLS — Airy, pillowy sculpted curl-cloud framing brow & cheeks with plush bouncing volume!
+    bouncyAfro = true;
+    const hatScale = isDomeHat ? 0.80 : 1.0;
+    const s = Math.min(1.20, volMul) * hatScale;
+    crown.appendVolumeShell(skull, {
+      baseOffset: 0.034,
       topLift: 0.028,
       sideSwell: 0.024,
       backSwell: 0.028,
       archLift: 0.16,
-      backDrop: 0.14,
       fluteFreq: 20,
       fluteAmp: 0.007,
-      aoFloor: 0.50,
+      aoFloor: 0.58,
       aoCrown: 0.96,
       seed: seedRoot,
     });
-    const haloCenter = new THREE.Vector3(0, 0.155 * hatScale, -0.095 * hatScale);
-    const rx = (isFemale ? 0.51 : 0.495) * s;
-    const ry = 0.475 * s;
-    const rz = 0.49 * s;
-    crest.pivot.set(0, 0.155 * hatScale, -0.095 * hatScale);
-    crest.appendAfroCloud(haloCenter, {
-      rx,
-      ry,
-      rz,
-      lobeAmp: 0.024,
-      lobeFreq: 4.0,
-      aoFloor: 0.54,
-      aoCrown: 1.12,
-      seed: seedRoot,
-      uvScale: 3.4,
-    });
-    addScallopedCurlLayer(crest, haloCenter, rx, ry, rz, isDomeHat ? 56 : 128, 0.105 * s, 0.072 * s, seedRoot + 101, {
-      skipFrontFace: true,
-      faceMinNy: 0.24,
-      faceMinNz: 0.25,
-      minNy: -0.78,
-      twistLobes: 4,
-    });
-    if (!isDomeHat) addEdgeLayingHair(bangC, skull, volMul, seedRoot + 900);
-    backAmp = 0.24;
-  } else if (hairId === 'fluffy_afro') {
-    // CLOUD PUFF CURLS — Extra pillowy, defined, bouncy sculpted curl-cloud framing brow & cheeks!
-    bouncyAfro = true;
-    const hatScale = isDomeHat ? 0.80 : 1.0;
-    const s = Math.min(1.18, volMul) * hatScale;
-    crown.appendVolumeShell(skull, {
-      baseOffset: 0.032,
-      topLift: 0.026,
-      sideSwell: 0.022,
-      backSwell: 0.026,
-      archLift: 0.16,
-      fluteFreq: 18,
-      fluteAmp: 0.008,
-      aoFloor: 0.50,
-      aoCrown: 0.96,
-      seed: seedRoot,
-    });
-    const cCenter = new THREE.Vector3(0, 0.14 * hatScale, -0.08 * hatScale);
-    const rx = 0.465 * s;
-    const ry = 0.44 * s;
-    const rz = 0.455 * s;
+    const cCenter = new THREE.Vector3(0, 0.145 * hatScale, -0.075 * hatScale);
+    const rx = 0.49 * s;
+    const ry = 0.46 * s;
+    const rz = 0.475 * s;
     crest.pivot.copy(cCenter);
     crest.appendAfroCloud(cCenter, {
-      rx,
-      ry,
-      rz,
-      lobeAmp: 0.030,
+      rx: rx * 0.97,
+      ry: ry * 0.97,
+      rz: rz * 0.97,
+      segU: 46,
+      segV: 28,
+      lobeAmp: 0.048,
       lobeFreq: 4.5,
-      aoFloor: 0.52,
-      aoCrown: 1.12,
+      aoFloor: 0.60,
+      aoCrown: 1.08,
       seed: seedRoot + 17,
       uvScale: 3.2,
     });
-    addScallopedCurlLayer(crest, cCenter, rx, ry, rz, isDomeHat ? 48 : 96, 0.125 * s, 0.095 * s, seedRoot + 211, {
+    // Pillowy cloud macro puffs
+    addScallopedCurlLayer(crest, cCenter, rx * 0.96, ry * 0.96, rz * 0.96, isDomeHat ? 48 : 96, 0.112 * s, 0.088 * s, seedRoot + 111, {
+      skipFrontFace: true,
+      faceMinNy: 0.18,
+      faceMinNz: 0.28,
+      minNy: -0.78,
+      twistLobes: 5,
+      aoFloor: 0.70,
+      aoCrown: 1.10,
+    });
+    // Layered outer curl definition
+    addScallopedCurlLayer(crest, cCenter, rx * 1.02, ry * 1.02, rz * 1.02, isDomeHat ? 72 : 165, 0.076 * s, 0.060 * s, seedRoot + 211, {
       skipFrontFace: true,
       faceMinNy: 0.18,
       faceMinNz: 0.28,
       minNy: -0.76,
       twistLobes: 5,
+      aoFloor: 0.72,
+      aoCrown: 1.12,
     });
-    // Cute pillowy curl fringe curving warmly above the forehead
     if (!isDomeHat) {
-      for (let i = 0; i < 7; i++) {
-        const u = (i / 6) * 2 - 1;
-        const az = u * 0.54;
-        const phi = 0.72 + Math.abs(u) * 0.09;
-        const root = sampleSkull(Math.sin(phi) * Math.sin(az), Math.cos(phi), Math.sin(phi) * Math.cos(az), 0.048, skull, new THREE.Vector3());
+      for (let i = 0; i < 13; i++) {
+        const u = (i / 12) * 2 - 1;
+        const az = u * 0.62;
+        const phi = 0.70 + Math.abs(u) * 0.10;
+        const root = sampleSkull(Math.sin(phi) * Math.sin(az), Math.cos(phi), Math.sin(phi) * Math.cos(az), 0.052, skull, new THREE.Vector3());
         const norm = sampleSkullNormal(Math.sin(phi) * Math.sin(az), Math.cos(phi), Math.sin(phi) * Math.cos(az), skull, new THREE.Vector3());
-        crest.appendCurlTuft(root, norm, 0.088 * s, 0.068 * s, seedRoot + 500 + i * 17, 1.04, 4);
+        crest.appendCurlTuft(root, norm, 0.068 * s, 0.056 * s, seedRoot + 500 + i * 17, 1.02, 5);
       }
       addEdgeLayingHair(bangC, skull, volMul, seedRoot + 900);
     }
     backAmp = 0.28;
   } else if (hairId === 'heart_afro') {
-    // HEART AFRO — Iconic plush twin-lobed sculpted heart cloud halo with super joyful bounce!
+    // HEART AFRO — Plush twin-lobed velvety heart cloud halo with 2-tier curl sculpting & joyful bounce!
     bouncyAfro = true;
     const hatScale = isDomeHat ? 0.80 : 1.0;
-    const s = Math.min(1.18, volMul) * hatScale;
+    const s = Math.min(1.20, volMul) * hatScale;
     crown.appendVolumeShell(skull, {
-      baseOffset: 0.032,
-      topLift: 0.028,
-      sideSwell: 0.022,
-      backSwell: 0.026,
+      baseOffset: 0.034,
+      topLift: 0.030,
+      sideSwell: 0.024,
+      backSwell: 0.028,
       archLift: 0.18,
       fluteFreq: 20,
       fluteAmp: 0.007,
       partX: 0,
-      aoFloor: 0.50,
+      aoFloor: 0.58,
       aoCrown: 0.98,
       seed: seedRoot,
     });
-    const hCenter = new THREE.Vector3(0, 0.175 * hatScale, -0.095 * hatScale);
-    const rx = 0.54 * s;
-    const ry = 0.48 * s;
-    const rz = 0.46 * s;
+    const hCenter = new THREE.Vector3(0, 0.18 * hatScale, -0.09 * hatScale);
+    const rx = 0.56 * s;
+    const ry = 0.495 * s;
+    const rz = 0.47 * s;
     crest.pivot.copy(hCenter);
     crest.appendAfroCloud(hCenter, {
-      rx,
-      ry,
-      rz,
-      lobeAmp: 0.022,
-      lobeFreq: 3.8,
-      heartLobe: 1.0,
-      aoFloor: 0.54,
-      aoCrown: 1.16,
+      rx: rx * 0.98,
+      ry: ry * 0.98,
+      rz: rz * 0.98,
+      segU: 48,
+      segV: 30,
+      lobeAmp: 0.036,
+      lobeFreq: 4.6,
+      heartLobe: 1.08,
+      aoFloor: 0.60,
+      aoCrown: 1.08,
       seed: seedRoot + 31,
       uvScale: 3.4,
     });
-    addScallopedCurlLayer(crest, hCenter, rx, ry, rz, isDomeHat ? 52 : 124, 0.102 * s, 0.070 * s, seedRoot + 313, {
+    addScallopedCurlLayer(crest, hCenter, rx * 0.95, ry * 0.95, rz * 0.95, isDomeHat ? 42 : 82, 0.112 * s, 0.084 * s, seedRoot + 193, {
       skipFrontFace: true,
       faceMinNy: 0.24,
       faceMinNz: 0.26,
-      heartLobe: 1.0,
+      heartLobe: 1.08,
       minNy: -0.78,
-      twistLobes: 4,
+      twistLobes: 5,
+      aoFloor: 0.68,
+      aoCrown: 1.10,
     });
-    if (!isDomeHat) addEdgeLayingHair(bangC, skull, volMul, seedRoot + 900);
+    addScallopedCurlLayer(crest, hCenter, rx * 1.01, ry * 1.01, rz * 1.01, isDomeHat ? 88 : 195, 0.068 * s, 0.052 * s, seedRoot + 313, {
+      skipFrontFace: true,
+      faceMinNy: 0.24,
+      faceMinNz: 0.26,
+      heartLobe: 1.08,
+      minNy: -0.78,
+      twistLobes: 6,
+      aoFloor: 0.72,
+      aoCrown: 1.12,
+    });
+    if (!isDomeHat) {
+      addHairlineCurlRing(crest, skull, s, seedRoot + 600, 19, 1.08);
+      addEdgeLayingHair(bangC, skull, volMul, seedRoot + 900);
+    }
     backAmp = 0.26;
   } else if (hairId === 'afro_puffs') {
     // DOUBLE AFRO PUFFS — Full sculpted crown + TWO bouncy cloud puffs with scrunchies glued to their pivots!
@@ -1666,8 +1807,8 @@ export function getOrBuildHairGroom(
       fluteFreq: 26,
       fluteAmp: 0.006,
       partX: 0,
-      aoFloor: 0.54,
-      aoCrown: 1.02,
+      aoFloor: 0.62,
+      aoCrown: 1.04,
       seed: seedRoot,
     });
     addGatheredCrown(crown, skull, new THREE.Vector3(-0.27 * hSX, 0.30, -0.08 * hBZ), 14, volMul * 1.02, seedRoot);
@@ -1690,21 +1831,26 @@ export function getOrBuildHairGroom(
         rx: pr,
         ry: pr * 0.96,
         rz: pr * 0.98,
-        segU: 32,
-        segV: 20,
-        lobeAmp: 0.032,
+        segU: 34,
+        segV: 22,
+        lobeAmp: 0.036,
         lobeFreq: 4.4,
-        aoFloor: 0.54,
-        aoCrown: 1.15,
+        aoFloor: 0.64,
+        aoCrown: 1.08,
         seed: seedRoot + (k > 0 ? 43 : 97),
         uvScale: 2.8,
       });
-      addScallopedCurlLayer(bBucket, puffCenter, pr, pr * 0.96, pr * 0.98, 56, 0.072 * s, 0.052 * s, seedRoot + (k > 0 ? 401 : 601), {
+      addScallopedCurlLayer(bBucket, puffCenter, pr, pr * 0.96, pr * 0.98, 118, 0.048 * s, 0.036 * s, seedRoot + (k > 0 ? 401 : 601), {
         minNy: -0.96,
-        twistLobes: 4,
+        twistLobes: 5,
+        aoFloor: 0.70,
+        aoCrown: 1.10,
       });
     }
-    if (!isDomeHat) addEdgeLayingHair(bangC, skull, volMul, seedRoot + 800);
+    if (!isDomeHat) {
+      addHairlineCurlRing(crest, skull, s, seedRoot + 620, 15, 0.72);
+      addEdgeLayingHair(bangC, skull, volMul, seedRoot + 800);
+    }
     backAmp = 0.20;
   } else if (hairId === 'afro_puff_high') {
     // HIGH AFRO PUFF — Sleek full crown + towering lush cloud puff bouncing from its glued satin band!
@@ -1718,8 +1864,8 @@ export function getOrBuildHairGroom(
       archLift: 0.18,
       fluteFreq: 26,
       fluteAmp: 0.006,
-      aoFloor: 0.54,
-      aoCrown: 1.02,
+      aoFloor: 0.62,
+      aoCrown: 1.04,
       seed: seedRoot,
     });
     const anchor = new THREE.Vector3(0, 0.37, -0.06 * hBZ);
@@ -1732,20 +1878,25 @@ export function getOrBuildHairGroom(
       rx: pr * 1.12,
       ry: pr * 0.88,
       rz: pr * 1.06,
-      segU: 36,
-      segV: 22,
-      lobeAmp: 0.030,
+      segU: 38,
+      segV: 24,
+      lobeAmp: 0.034,
       lobeFreq: 4.6,
-      aoFloor: 0.54,
-      aoCrown: 1.16,
+      aoFloor: 0.64,
+      aoCrown: 1.08,
       seed: seedRoot + 53,
       uvScale: 3.0,
     });
-    addScallopedCurlLayer(crest, puffCenter, pr * 1.12, pr * 0.88, pr * 1.06, 76, 0.082 * s, 0.058 * s, seedRoot + 500, {
+    addScallopedCurlLayer(crest, puffCenter, pr * 1.12, pr * 0.88, pr * 1.06, 152, 0.054 * s, 0.040 * s, seedRoot + 500, {
       minNy: -0.78,
-      twistLobes: 4,
+      twistLobes: 5,
+      aoFloor: 0.70,
+      aoCrown: 1.10,
     });
-    if (!isDomeHat) addEdgeLayingHair(bangC, skull, volMul, seedRoot + 900);
+    if (!isDomeHat) {
+      addHairlineCurlRing(crest, skull, s, seedRoot + 640, 15, 0.72);
+      addEdgeLayingHair(bangC, skull, volMul, seedRoot + 900);
+    }
     backAmp = 0.22;
   } else if (hairId === 'triple_puffs') {
     // PUFF TRIO — Adorable 3-puff natural crown mohawk bouncing playfully across the head!
@@ -1759,8 +1910,8 @@ export function getOrBuildHairGroom(
       archLift: 0.20,
       fluteFreq: 24,
       fluteAmp: 0.006,
-      aoFloor: 0.52,
-      aoCrown: 0.98,
+      aoFloor: 0.62,
+      aoCrown: 1.02,
       seed: seedRoot,
     });
     const puffDefs: [number, number, number, number, number][] = [
@@ -1784,18 +1935,20 @@ export function getOrBuildHairGroom(
         rx: pr * 1.05,
         ry: pr * 0.96,
         rz: pr * 0.98,
-        segU: 28,
-        segV: 18,
-        lobeAmp: 0.030,
+        segU: 30,
+        segV: 20,
+        lobeAmp: 0.032,
         lobeFreq: 4.5,
-        aoFloor: 0.52,
-        aoCrown: 1.15,
+        aoFloor: 0.64,
+        aoCrown: 1.08,
         seed: seedRoot + pi * 37,
         uvScale: 2.6,
       });
-      addScallopedCurlLayer(crest, pc, pr * 1.05, pr * 0.96, pr * 0.98, 40, 0.058 * s, 0.042 * s, seedRoot + 200 + pi * 97, {
+      addScallopedCurlLayer(crest, pc, pr * 1.05, pr * 0.96, pr * 0.98, 88, 0.039 * s, 0.030 * s, seedRoot + 200 + pi * 97, {
         minNy: -0.92,
-        twistLobes: 4,
+        twistLobes: 5,
+        aoFloor: 0.70,
+        aoCrown: 1.10,
       });
     }
     if (!isDomeHat) addEdgeLayingHair(bangC, skull, volMul, seedRoot + 900);
@@ -1813,8 +1966,8 @@ export function getOrBuildHairGroom(
       backDrop: 0.04,
       fluteFreq: 30,
       fluteAmp: 0.004,
-      aoFloor: 0.46,
-      aoCrown: 0.92,
+      aoFloor: 0.60,
+      aoCrown: 0.98,
       seed: seedRoot,
     });
     const tCenter = new THREE.Vector3(0, 0.30, 0.05);
@@ -1826,16 +1979,18 @@ export function getOrBuildHairGroom(
       rx,
       ry,
       rz,
-      lobeAmp: 0.028,
+      lobeAmp: 0.032,
       lobeFreq: 4.8,
-      aoFloor: 0.50,
-      aoCrown: 1.15,
+      aoFloor: 0.64,
+      aoCrown: 1.08,
       seed: seedRoot + 41,
       uvScale: 3.2,
     });
-    addScallopedCurlLayer(crest, tCenter, rx, ry, rz, 78, 0.088 * s, 0.068 * s, seedRoot + 301, {
+    addScallopedCurlLayer(crest, tCenter, rx, ry, rz, 156, 0.056 * s, 0.044 * s, seedRoot + 301, {
       minNy: -0.35,
-      twistLobes: 4,
+      twistLobes: 5,
+      aoFloor: 0.70,
+      aoCrown: 1.10,
     });
     if (!isDomeHat) addEdgeLayingHair(bangC, skull, volMul * 0.88, seedRoot + 900);
     backAmp = 0.16;
@@ -1852,8 +2007,8 @@ export function getOrBuildHairGroom(
       backDrop: 0.02,
       fluteFreq: 34,
       fluteAmp: 0.004,
-      aoFloor: 0.44,
-      aoCrown: 0.88,
+      aoFloor: 0.58,
+      aoCrown: 0.94,
       seed: seedRoot,
     });
     const topCenter = new THREE.Vector3(0, 0.33, -0.02 * hBZ);
@@ -1865,64 +2020,75 @@ export function getOrBuildHairGroom(
       rx,
       ry,
       rz,
-      segU: 40,
-      segV: 24,
-      lobeAmp: 0.022,
+      segU: 42,
+      segV: 26,
+      lobeAmp: 0.024,
       lobeFreq: 5.2,
       flatTop: 0.90,
-      aoFloor: 0.50,
-      aoCrown: 1.15,
+      aoFloor: 0.64,
+      aoCrown: 1.08,
       seed: seedRoot + 29,
       uvScale: 3.6,
     });
-    addScallopedCurlLayer(crest, topCenter, rx, ry, rz, 86, 0.072 * s, 0.048 * s, seedRoot + 300, {
+    addScallopedCurlLayer(crest, topCenter, rx, ry, rz, 172, 0.048 * s, 0.036 * s, seedRoot + 300, {
       flatTop: 0.90,
       minNy: -0.18,
       twistLobes: 5,
+      aoFloor: 0.70,
+      aoCrown: 1.10,
     });
     if (!isDomeHat) addEdgeLayingHair(bangC, skull, volMul * 0.86, seedRoot + 900);
     backAmp = 0.16;
   } else if (hairId === 'twist_out') {
-    // TWIST-OUT FRO — Big rounded cloud halo covered in plump chunky defined scalloped twist-out puffs!
+    // TWIST-OUT FRO — Big rounded halo bursting with chunky, defined drooping 3D spiral twist-out coils!
     bouncyAfro = true;
     const hatScale = isDomeHat ? 0.80 : 1.0;
-    const s = Math.min(1.18, volMul) * hatScale;
+    const s = Math.min(1.20, volMul) * hatScale;
     crown.appendVolumeShell(skull, {
-      baseOffset: 0.032,
+      baseOffset: 0.034,
       topLift: 0.028,
       sideSwell: 0.024,
       backSwell: 0.028,
       archLift: 0.16,
       fluteFreq: 18,
       fluteAmp: 0.008,
-      aoFloor: 0.50,
+      aoFloor: 0.58,
       aoCrown: 0.98,
       seed: seedRoot,
     });
-    const cCenter = new THREE.Vector3(0, 0.14 * hatScale, -0.085 * hatScale);
+    const cCenter = new THREE.Vector3(0, 0.145 * hatScale, -0.08 * hatScale);
     const rx = 0.49 * s;
     const ry = 0.455 * s;
     const rz = 0.475 * s;
     crest.pivot.copy(cCenter);
     crest.appendAfroCloud(cCenter, {
-      rx,
-      ry,
-      rz,
-      lobeAmp: 0.028,
-      lobeFreq: 4.2,
-      aoFloor: 0.52,
-      aoCrown: 1.12,
+      rx: rx * 0.94,
+      ry: ry * 0.94,
+      rz: rz * 0.94,
+      segU: 44,
+      segV: 26,
+      lobeAmp: 0.042,
+      lobeFreq: 4.4,
+      aoFloor: 0.58,
+      aoCrown: 1.08,
       seed: seedRoot + 61,
-      uvScale: 3.0,
+      uvScale: 3.2,
     });
-    addScallopedCurlLayer(crest, cCenter, rx, ry, rz, isDomeHat ? 50 : 110, 0.118 * s, 0.088 * s, seedRoot + 200, {
+    addScallopedCurlLayer(crest, cCenter, rx * 0.96, ry * 0.96, rz * 0.96, isDomeHat ? 64 : 138, 0.086 * s, 0.066 * s, seedRoot + 200, {
       skipFrontFace: true,
       faceMinNy: 0.22,
       faceMinNz: 0.26,
       minNy: -0.78,
-      twistLobes: 3,
+      twistLobes: 4,
+      aoFloor: 0.68,
+      aoCrown: 1.10,
     });
-    if (!isDomeHat) addEdgeLayingHair(bangC, skull, volMul, seedRoot + 700);
+    // Signature drooping 3D twist-out coils bursting outward around crown, sides & back!
+    addTwistOutLayer(crest, cCenter, rx, ry, rz, isDomeHat ? 36 : 74, s, seedRoot + 333);
+    if (!isDomeHat) {
+      addHairlineCurlRing(crest, skull, s, seedRoot + 610, 17, 1.05);
+      addEdgeLayingHair(bangC, skull, volMul, seedRoot + 700);
+    }
     backAmp = 0.30;
   } else if (hairId === 'pineapple_fro') {
     // PINEAPPLE CURLS — High gathered natural crown erupting forward into a lush fountain of bouncy curl puffs!
@@ -1936,8 +2102,8 @@ export function getOrBuildHairGroom(
       archLift: 0.18,
       fluteFreq: 26,
       fluteAmp: 0.006,
-      aoFloor: 0.54,
-      aoCrown: 1.02,
+      aoFloor: 0.62,
+      aoCrown: 1.04,
       seed: seedRoot,
     });
     const anchor = new THREE.Vector3(0, 0.36, 0.08);
@@ -1950,20 +2116,25 @@ export function getOrBuildHairGroom(
       rx: pr * 1.18,
       ry: pr * 0.86,
       rz: pr * 1.24,
-      segU: 34,
-      segV: 22,
-      lobeAmp: 0.034,
+      segU: 36,
+      segV: 24,
+      lobeAmp: 0.038,
       lobeFreq: 4.8,
-      aoFloor: 0.54,
-      aoCrown: 1.16,
+      aoFloor: 0.64,
+      aoCrown: 1.08,
       seed: seedRoot + 73,
       uvScale: 3.0,
     });
-    addScallopedCurlLayer(crest, fCenter, pr * 1.18, pr * 0.86, pr * 1.24, 68, 0.095 * s, 0.072 * s, seedRoot + 411, {
+    addScallopedCurlLayer(crest, fCenter, pr * 1.18, pr * 0.86, pr * 1.24, 142, 0.060 * s, 0.046 * s, seedRoot + 411, {
       minNy: -0.65,
-      twistLobes: 4,
+      twistLobes: 5,
+      aoFloor: 0.70,
+      aoCrown: 1.10,
     });
-    if (!isDomeHat) addEdgeLayingHair(bangC, skull, volMul, seedRoot + 900);
+    if (!isDomeHat) {
+      addHairlineCurlRing(crest, skull, s, seedRoot + 660, 15, 0.72);
+      addEdgeLayingHair(bangC, skull, volMul, seedRoot + 900);
+    }
     backAmp = 0.24;
   } else if (hairId === 'cornrow_fro') {
     // CORNROW CROWN FRO — 11 crisp raised parallel cornrows sweeping smoothly back into a plush round puff!
@@ -2011,16 +2182,18 @@ export function getOrBuildHairGroom(
       rx: pr * 1.12,
       ry: pr * 1.00,
       rz: pr * 0.94,
-      lobeAmp: 0.030,
+      lobeAmp: 0.034,
       lobeFreq: 4.5,
-      aoFloor: 0.52,
-      aoCrown: 1.15,
+      aoFloor: 0.64,
+      aoCrown: 1.08,
       seed: seedRoot + 88,
       uvScale: 3.0,
     });
-    addScallopedCurlLayer(crest, froCenter, pr * 1.12, pr * 1.00, pr * 0.94, 72, 0.088 * s, 0.064 * s, seedRoot + 550, {
+    addScallopedCurlLayer(crest, froCenter, pr * 1.12, pr * 1.00, pr * 0.94, 144, 0.056 * s, 0.042 * s, seedRoot + 550, {
       minNy: -0.92,
-      twistLobes: 4,
+      twistLobes: 5,
+      aoFloor: 0.70,
+      aoCrown: 1.10,
     });
     if (!isDomeHat) addEdgeLayingHair(bangC, skull, volMul, seedRoot + 900);
     backAmp = 0.44;
@@ -2120,6 +2293,794 @@ export function getOrBuildHairGroom(
     }
     if (!isDomeHat) addEdgeLayingHair(bangC, skull, volMul, seedRoot + 900);
     backAmp = 0.92;
+  } else if (hairId === 'frohawk') {
+    // COILY FROHAWK — Crisp faded sides with a dramatic arching ridge of plush bouncing curls down the center!
+    bouncyAfro = true;
+    const s = Math.min(1.18, volMul);
+    crown.appendVolumeShell(skull, {
+      baseOffset: 0.014,
+      topLift: 0.022,
+      sideSwell: 0.004,
+      backSwell: 0.008,
+      archLift: 0.25,
+      backDrop: 0.02,
+      fluteFreq: 34,
+      fluteAmp: 0.003,
+      aoFloor: 0.58,
+      aoCrown: 0.94,
+      seed: seedRoot,
+    });
+    crest.pivot.set(0, 0.30, -0.02 * hBZ);
+    const segs = 7;
+    for (let i = 0; i < segs; i++) {
+      const u = i / (segs - 1);
+      const phi = THREE.MathUtils.lerp(0.62, 2.08, u);
+      const zSign = Math.cos(phi);
+      const root = sampleSkull(0, Math.sin(phi), zSign, 0.026, skull, new THREE.Vector3());
+      const norm = new THREE.Vector3(0, Math.sin(phi), zSign).normalize();
+      const pr = (0.145 + Math.sin(u * Math.PI) * 0.055) * s;
+      const pc = root.clone().addScaledVector(norm, pr * 0.56);
+      crest.appendAfroCloud(pc, {
+        rx: pr * 0.92,
+        ry: pr * 1.04,
+        rz: pr * 1.05,
+        segU: 26,
+        segV: 18,
+        lobeAmp: 0.032,
+        lobeFreq: 5.0,
+        aoFloor: 0.64,
+        aoCrown: 1.08,
+        seed: seedRoot + i * 29,
+        uvScale: 2.2,
+      });
+      addScallopedCurlLayer(crest, pc, pr * 0.92, pr * 1.04, pr * 1.05, 46, 0.042 * s, 0.034 * s, seedRoot + 300 + i * 53, {
+        minNy: -0.75,
+        twistLobes: 5,
+        aoFloor: 0.70,
+        aoCrown: 1.10,
+      });
+    }
+    if (!isDomeHat) addEdgeLayingHair(bangC, skull, volMul * 0.88, seedRoot + 900);
+    backAmp = 0.22;
+  } else if (hairId === 'half_up_afro') {
+    // HALF-UP AFRO PUFF — Lush natural curl cloud below + joyful bouncing top puff tied with a scrunchie!
+    bouncyAfro = true;
+    const hatScale = isDomeHat ? 0.80 : 1.0;
+    const s = Math.min(1.18, volMul) * hatScale;
+    crown.appendVolumeShell(skull, {
+      baseOffset: 0.032,
+      topLift: 0.028,
+      sideSwell: 0.024,
+      backSwell: 0.028,
+      archLift: 0.16,
+      backDrop: 0.14,
+      fluteFreq: 20,
+      fluteAmp: 0.008,
+      aoFloor: 0.60,
+      aoCrown: 0.98,
+      seed: seedRoot,
+    });
+    const backHalo = new THREE.Vector3(0, 0.08 * hatScale, -0.14 * hatScale);
+    back.pivot.copy(backHalo);
+    back.appendAfroCloud(backHalo, {
+      rx: 0.48 * s,
+      ry: 0.36 * s,
+      rz: 0.42 * s,
+      lobeAmp: 0.036,
+      lobeFreq: 5.0,
+      aoFloor: 0.62,
+      aoCrown: 1.06,
+      seed: seedRoot + 11,
+      uvScale: 2.8,
+    });
+    addScallopedCurlLayer(back, backHalo, 0.48 * s, 0.36 * s, 0.42 * s, isDomeHat ? 68 : 158, 0.064 * s, 0.048 * s, seedRoot + 109, {
+      skipFrontFace: true,
+      faceMinNy: 0.16,
+      faceMinNz: 0.22,
+      minNy: -0.82,
+      twistLobes: 5,
+      aoFloor: 0.68,
+      aoCrown: 1.10,
+    });
+    const anchor = new THREE.Vector3(0, 0.38 * hatScale, 0.04 * hatScale);
+    crest.pivot.copy(anchor);
+    tiePositions.push({ pos: new THREE.Vector3(0, 0, 0), rot: new THREE.Euler(Math.PI / 2 + 0.16, 0, 0), scale: 1.24, bone: 'crest' });
+    addGatheredCrown(crown, skull, anchor, 18, volMul * 0.98, seedRoot + 40);
+    const pr = 0.245 * s;
+    const puffC = anchor.clone().add(new THREE.Vector3(0, pr * 0.54, 0.03));
+    crest.appendAfroCloud(puffC, {
+      rx: pr * 1.12,
+      ry: pr * 0.88,
+      rz: pr * 1.06,
+      segU: 34,
+      segV: 22,
+      lobeAmp: 0.034,
+      lobeFreq: 4.8,
+      aoFloor: 0.64,
+      aoCrown: 1.08,
+      seed: seedRoot + 71,
+      uvScale: 2.6,
+    });
+    addScallopedCurlLayer(crest, puffC, pr * 1.12, pr * 0.88, pr * 1.06, 118, 0.046 * s, 0.036 * s, seedRoot + 511, {
+      minNy: -0.82,
+      twistLobes: 5,
+      aoFloor: 0.70,
+      aoCrown: 1.10,
+    });
+    if (!isDomeHat) {
+      addHairlineCurlRing(crest, skull, s, seedRoot + 680, 17, 0.82);
+      addEdgeLayingHair(bangC, skull, volMul, seedRoot + 900);
+    }
+    backAmp = 0.28;
+  } else if (hairId === 'cornrow_puffs') {
+    // CORNROW DOUBLE PUFFS — Sleek crisp braided crown cornrows leading into TWO bouncy scrunchie puffs!
+    bouncyAfro = true;
+    const s = Math.min(1.18, volMul);
+    crown.appendVolumeShell(skull, {
+      baseOffset: 0.016,
+      topLift: 0.014,
+      sideSwell: 0.010,
+      backSwell: 0.014,
+      archLift: 0.22,
+      fluteFreq: 14,
+      fluteAmp: 0.005,
+      partX: 0,
+      aoFloor: 0.44,
+      aoCrown: 0.90,
+      seed: seedRoot,
+    });
+    for (const k of [-1, 1] as const) {
+      const anchor = new THREE.Vector3(k * 0.275 * hSX, 0.31, -0.06 * hBZ);
+      for (let ri = 0; ri < 5; ri++) {
+        const u = ri / 4;
+        const az = k * THREE.MathUtils.lerp(0.18, 1.38, u);
+        const startPhi = 0.78 + u * 0.22;
+        const pts = buildGatheredCrownCurve(skull, az, startPhi, anchor, 0.028);
+        crown.appendRibbon(pts, {
+          baseW: 0.024 * volMul,
+          tipW: 0.018 * volMul,
+          thickness: 0.80,
+          profile: 'braid',
+          tubularSegs: 20,
+          radialSegs: 8,
+          seed: seedRoot + (k > 0 ? 100 : 200) + ri * 17,
+          rootAO: 0.48,
+          tipGlow: 1.12,
+          grooveDark: 0.46,
+        });
+      }
+      const bBucket = k < 0 ? bunL : bunR;
+      const bName = k < 0 ? 'bunL' : 'bunR';
+      bBucket.pivot.copy(anchor);
+      tiePositions.push({
+        pos: new THREE.Vector3(0, 0, 0),
+        rot: new THREE.Euler(Math.PI / 2, -k * 0.82, 0),
+        scale: 1.16,
+        bone: bName,
+      });
+      const pr = 0.25 * s;
+      const puffCenter = anchor.clone().add(new THREE.Vector3(k * pr * 0.56, pr * 0.54, -0.02));
+      bBucket.appendAfroCloud(puffCenter, {
+        rx: pr,
+        ry: pr * 0.96,
+        rz: pr * 0.98,
+        segU: 32,
+        segV: 20,
+        lobeAmp: 0.034,
+        lobeFreq: 4.8,
+        aoFloor: 0.64,
+        aoCrown: 1.08,
+        seed: seedRoot + (k > 0 ? 43 : 97),
+        uvScale: 2.6,
+      });
+      addScallopedCurlLayer(bBucket, puffCenter, pr, pr * 0.96, pr * 0.98, 118, 0.048 * s, 0.036 * s, seedRoot + (k > 0 ? 401 : 601), {
+        minNy: -0.94,
+        twistLobes: 5,
+        aoFloor: 0.70,
+        aoCrown: 1.10,
+      });
+    }
+    if (!isDomeHat) addEdgeLayingHair(bangC, skull, volMul, seedRoot + 900);
+    backAmp = 0.20;
+  } else if (hairId === 'fulani_braids') {
+    // FULANI BRAIDS — Iconic central braided part, side-swept temple cornrows & beaded face-framing braids!
+    crown.appendVolumeShell(skull, {
+      baseOffset: 0.018,
+      topLift: 0.016,
+      sideSwell: 0.012,
+      backSwell: 0.016,
+      archLift: 0.20,
+      fluteFreq: 16,
+      fluteAmp: 0.006,
+      partX: 0,
+      aoFloor: 0.44,
+      aoCrown: 0.90,
+      seed: seedRoot,
+    });
+    // Central scalp crown braid
+    const centerPts: THREE.Vector3[] = [];
+    for (let sIdx = 0; sIdx <= 18; sIdx++) {
+      const t = sIdx / 18;
+      const phi = THREE.MathUtils.lerp(0.68, 1.48, t);
+      centerPts.push(sampleSkull(0, Math.cos(phi), Math.sin(phi) * (1 - 2 * t), 0.034, skull, new THREE.Vector3()));
+    }
+    crown.appendRibbon(centerPts, {
+      baseW: 0.030 * volMul,
+      tipW: 0.024 * volMul,
+      thickness: 0.86,
+      profile: 'braid',
+      tubularSegs: 26,
+      radialSegs: 9,
+      seed: seedRoot + 7,
+      rootAO: 0.52,
+      tipGlow: 1.16,
+      grooveDark: 0.48,
+    });
+    // Side-swept curved cornrows curving gracefully over the temples
+    for (const k of [-1, 1] as const) {
+      for (let ri = 0; ri < 4; ri++) {
+        const u = ri / 3;
+        const pts: THREE.Vector3[] = [];
+        for (let sIdx = 0; sIdx <= 14; sIdx++) {
+          const t = sIdx / 14;
+          const az = k * THREE.MathUtils.lerp(0.28 + u * 0.22, 1.55 + u * 0.42, t);
+          const phi = THREE.MathUtils.lerp(0.55 + u * 0.16, 1.24 + u * 0.12, t);
+          pts.push(sampleSkull(Math.sin(phi) * Math.sin(az), Math.cos(phi), Math.sin(phi) * Math.cos(az), 0.030, skull, new THREE.Vector3()));
+        }
+        crown.appendRibbon(pts, {
+          baseW: 0.026 * volMul,
+          tipW: 0.020 * volMul,
+          thickness: 0.82,
+          profile: 'braid',
+          tubularSegs: 22,
+          radialSegs: 8,
+          seed: seedRoot + (k > 0 ? 50 : 120) + ri * 13,
+          rootAO: 0.48,
+          tipGlow: 1.12,
+        });
+      }
+      // Face-framing front Fulani braid dropping along each cheek
+      const cheekRoot = sampleSkull(k * 0.84, 0.24, 0.48, 0.038, skull, new THREE.Vector3());
+      const fPts = [
+        cheekRoot.clone(),
+        cheekRoot.clone().add(new THREE.Vector3(k * 0.04, -0.22, 0.04)),
+        cheekRoot.clone().add(new THREE.Vector3(k * 0.05, -0.46, 0.06)),
+        cheekRoot.clone().add(new THREE.Vector3(k * 0.02, -0.66, 0.05)),
+      ];
+      (k < 0 ? tailL : tailR).appendRibbon(fPts, {
+        baseW: 0.028 * volMul,
+        tipW: 0.015 * volMul,
+        thickness: 0.84,
+        profile: 'braid',
+        tubularSegs: 22,
+        radialSegs: 8,
+        seed: seedRoot + 300 + k * 19,
+        rootAO: 0.56,
+        tipGlow: 1.18,
+      });
+    }
+    // Lush flowing back braids
+    for (let i = 0; i < 15; i++) {
+      const u = (i / 14) * 2 - 1;
+      const root = sampleSkull(u * 0.72, -0.10, -0.78, 0.032, skull, new THREE.Vector3());
+      const len = 0.66 + hRange(seedRoot + i * 19, 2, -0.06, 0.10);
+      const pts: THREE.Vector3[] = [];
+      for (let sIdx = 0; sIdx <= 12; sIdx++) {
+        const t = sIdx / 12;
+        pts.push(new THREE.Vector3(root.x + u * t * 0.06, root.y - t * len, root.z - t * 0.07));
+      }
+      back.appendRibbon(pts, {
+        baseW: 0.028 * volMul,
+        tipW: 0.014 * volMul,
+        thickness: 0.82,
+        profile: 'braid',
+        tubularSegs: 22,
+        radialSegs: 8,
+        seed: seedRoot + 500 + i * 23,
+        rootAO: 0.54,
+        tipGlow: 1.14,
+      });
+    }
+    if (!isDomeHat) addEdgeLayingHair(bangC, skull, volMul * 0.92, seedRoot + 900);
+    backAmp = 0.86;
+    tailAmp = 0.82;
+  } else if (hairId === 'butterfly_locs') {
+    // BUTTERFLY LOCS — Chunky plush textured distressed boho locs with generous soft wave volume!
+    crown.appendVolumeShell(skull, {
+      baseOffset: 0.048,
+      topLift: 0.056,
+      sideSwell: 0.046,
+      backSwell: 0.054,
+      archLift: 0.12,
+      backDrop: 0.18,
+      fluteFreq: 18,
+      fluteAmp: 0.016,
+      partX: 0,
+      aoFloor: 0.52,
+      aoCrown: 1.08,
+      seed: seedRoot,
+    });
+    const tiers = [
+      { count: 24, endY: -0.66, lift: 0.048, flare: 0.105, w: 0.058, ao: 0.48 },
+      { count: 18, endY: -0.46, lift: 0.078, flare: 0.135, w: 0.052, ao: 0.56 },
+    ];
+    for (let ti = 0; ti < tiers.length; ti++) {
+      const tr = tiers[ti];
+      for (let i = 0; i < tr.count; i++) {
+        const t = i / (tr.count - 1);
+        const az = THREE.MathUtils.lerp(0.56, Math.PI * 2 - 0.56, t);
+        const isSideL = az > 0.54 && az < 1.72;
+        const isSideR = az > Math.PI * 2 - 1.72 && az < Math.PI * 2 - 0.54;
+        const bucket = isSideL ? sideR : isSideR ? sideL : back;
+        const seed = seedRoot + ti * 250 + i * 31;
+        const localEndY = tr.endY + hRange(seed, 3, -0.09, 0.08);
+        const pts = buildCrownFlowCurve(
+          skull,
+          0,
+          -0.01,
+          az,
+          localEndY,
+          tr.lift + (i % 2) * 0.016,
+          0,
+          0.036,
+          6.8,
+          seed * 0.8,
+          20,
+          tr.flare
+        );
+        bucket.appendRibbon(pts, {
+          baseW: tr.w * volMul,
+          tipW: 0.032 * volMul,
+          thickness: 0.86,
+          profile: 'coil',
+          bluntTip: true,
+          midSwell: 1.18,
+          tubularSegs: 28,
+          radialSegs: 9,
+          outwardHint: new THREE.Vector3(Math.sin(az), 0.22, Math.cos(az)).normalize(),
+          seed,
+          rootAO: tr.ao,
+          tipGlow: 1.16,
+          grooveDark: 0.36,
+        });
+      }
+    }
+    if (!isDomeHat) addEdgeLayingHair(bangC, skull, volMul, seedRoot + 900);
+    backAmp = 0.90;
+  } else if (hairId === 'cornrows_long') {
+    // BRAIDED CORNROWS (matches Cornrows / Braided Rows busts in reference sheet!)
+    // Deep crisp parted rows sweeping straight back over scalp into long cascading hanging braids!
+    crown.appendVolumeShell(skull, {
+      baseOffset: 0.014,
+      topLift: 0.012,
+      sideSwell: 0.008,
+      backSwell: 0.014,
+      archLift: 0.22,
+      fluteFreq: 13,
+      fluteAmp: 0.005,
+      aoFloor: 0.42,
+      aoCrown: 0.88,
+      seed: seedRoot,
+    });
+    const rowCount = 13;
+    for (let i = 0; i < rowCount; i++) {
+      const u = (i / (rowCount - 1)) * 2 - 1;
+      const azStart = u * 1.12;
+      const scalpPts: THREE.Vector3[] = [];
+      for (let sIdx = 0; sIdx <= 18; sIdx++) {
+        const t = sIdx / 18;
+        const az = THREE.MathUtils.lerp(azStart, Math.PI + u * 0.78, Math.pow(t, 0.92));
+        const phi = THREE.MathUtils.lerp(0.76 + Math.abs(u) * 0.14, 1.38, Math.pow(t, 1.05));
+        scalpPts.push(
+          sampleSkull(
+            Math.sin(phi) * Math.sin(az),
+            Math.cos(phi),
+            Math.sin(phi) * Math.cos(az),
+            0.032 + Math.sin(t * Math.PI * 11) * 0.006,
+            skull,
+            new THREE.Vector3()
+          )
+        );
+      }
+      crown.appendRibbon(scalpPts, {
+        baseW: 0.028 * volMul,
+        tipW: 0.024 * volMul,
+        thickness: 0.84,
+        profile: 'braid',
+        tubularSegs: 28,
+        radialSegs: 9,
+        seed: seedRoot + i * 29,
+        rootAO: 0.48,
+        tipGlow: 1.12,
+        grooveDark: 0.48,
+      });
+      const root = scalpPts[scalpPts.length - 1];
+      const dropLen = 0.68 + hRange(seedRoot + i * 13, 2, -0.08, 0.10) - Math.abs(u) * 0.06;
+      const hangPts: THREE.Vector3[] = [];
+      for (let hIdx = 0; hIdx <= 14; hIdx++) {
+        const t = hIdx / 14;
+        hangPts.push(
+          new THREE.Vector3(
+            root.x + u * t * 0.055 + Math.sin(t * Math.PI * 3.5 + i) * 0.012,
+            root.y - t * dropLen,
+            root.z - Math.pow(t, 0.9) * 0.065 + Math.cos(t * Math.PI * 2.5 + i) * 0.012
+          )
+        );
+      }
+      back.appendRibbon(hangPts, {
+        baseW: 0.026 * volMul,
+        tipW: 0.013 * volMul,
+        thickness: 0.82,
+        profile: 'braid',
+        tubularSegs: 24,
+        radialSegs: 8,
+        seed: seedRoot + 400 + i * 19,
+        rootAO: 0.56,
+        tipGlow: 1.14,
+        grooveDark: 0.46,
+      });
+    }
+    if (!isDomeHat) addEdgeLayingHair(bangC, skull, volMul * 0.95, seedRoot + 900);
+    backAmp = 0.88;
+  } else if (hairId === 'locs_swept') {
+    // SWEPT DREADLOCKS (matches Dreadlocks bust in reference sheet!) — Bold ropey locs sweeping back!
+    crown.appendVolumeShell(skull, {
+      baseOffset: 0.026,
+      topLift: 0.032,
+      sideSwell: 0.018,
+      backSwell: 0.030,
+      archLift: 0.22,
+      fluteFreq: 16,
+      fluteAmp: 0.010,
+      aoFloor: 0.46,
+      aoCrown: 0.94,
+      seed: seedRoot,
+    });
+    const locCount = 26;
+    for (let i = 0; i < locCount; i++) {
+      const layer = i < 14 ? 0 : 1;
+      const idx = layer === 0 ? i : i - 14;
+      const cnt = layer === 0 ? 14 : 12;
+      const u = (idx / (cnt - 1)) * 2 - 1;
+      const startAz = u * 0.96;
+      const startPhi = 0.72 + Math.abs(u) * 0.14 - layer * 0.10;
+      const seed = seedRoot + i * 37;
+      const start = sampleSkull(
+        Math.sin(startPhi) * Math.sin(startAz),
+        Math.cos(startPhi),
+        Math.sin(startPhi) * Math.cos(startAz),
+        0.032 + layer * 0.026,
+        skull,
+        new THREE.Vector3()
+      );
+      const pts: THREE.Vector3[] = [];
+      let hangAnchor: THREE.Vector3 | null = null;
+      const len = 0.72 + layer * 0.08 + hRange(seed, 3, -0.06, 0.08);
+      for (let sIdx = 0; sIdx <= 18; sIdx++) {
+        const t = sIdx / 18;
+        if (t < 0.45) {
+          const uT = t / 0.45;
+          const az = THREE.MathUtils.lerp(startAz, Math.PI + u * 0.92, uT);
+          const phi = THREE.MathUtils.lerp(startPhi, 1.05 + layer * 0.08, uT);
+          const lift = 0.045 + layer * 0.032 + Math.sin(uT * Math.PI) * 0.042;
+          pts.push(sampleSkull(Math.sin(phi) * Math.sin(az), Math.cos(phi), Math.sin(phi) * Math.cos(az), lift, skull, new THREE.Vector3()));
+        } else {
+          if (!hangAnchor) hangAnchor = (pts[pts.length - 1] || start).clone();
+          const uD = (t - 0.45) / 0.55;
+          pts.push(
+            new THREE.Vector3(
+              hangAnchor.x + u * uD * 0.09 + Math.sin(uD * Math.PI * 3.0 + seed) * 0.018,
+              hangAnchor.y - uD * len * 0.68 - Math.pow(uD, 1.3) * 0.12,
+              hangAnchor.z - uD * (0.20 + layer * 0.08) + Math.cos(uD * Math.PI * 2.5 + seed) * 0.015
+            )
+          );
+        }
+      }
+      back.appendRibbon(pts, {
+        baseW: 0.044 * volMul,
+        tipW: 0.028 * volMul,
+        thickness: 0.86,
+        profile: 'coil',
+        bluntTip: true,
+        tubularSegs: 28,
+        radialSegs: 9,
+        seed,
+        rootAO: 0.50,
+        tipGlow: 1.15,
+        grooveDark: 0.42,
+      });
+    }
+    backAmp = 0.72;
+  } else if (hairId === 'curly_voluminous') {
+    // VOLUMINOUS CURLS (matches Curly Voluminous / Curly Medium busts in reference sheet!)
+    crown.appendVolumeShell(skull, {
+      baseOffset: 0.062,
+      topLift: 0.072,
+      sideSwell: 0.068,
+      backSwell: 0.074,
+      archLift: 0.14,
+      backDrop: 0.20,
+      fluteFreq: 18,
+      fluteAmp: 0.018,
+      partX: -0.02,
+      aoFloor: 0.48,
+      aoCrown: 1.08,
+      seed: seedRoot,
+    });
+    const count = 42;
+    for (let i = 0; i < count; i++) {
+      const t = i / (count - 1);
+      const az = THREE.MathUtils.lerp(0.46, Math.PI * 2 - 0.46, t);
+      const isSideL = az > 0.46 && az < 1.72;
+      const isSideR = az > Math.PI * 2 - 1.72 && az < Math.PI * 2 - 0.46;
+      const bucket = isSideL ? sideR : isSideR ? sideL : back;
+      const seed = seedRoot + 100 + i * 29;
+      const leadPts = buildCrownFlowCurve(skull, -0.02, -0.01, az, 0.10, 0.062, 0, 0, 2, seed, 8, 0.055);
+      const rRoot = leadPts[leadPts.length - 1];
+      bucket.appendRibbon(leadPts, {
+        baseW: 0.060 * volMul,
+        tipW: 0.048 * volMul,
+        thickness: 0.62,
+        profile: 'ringlet',
+        tubularSegs: 12,
+        radialSegs: 8,
+        outwardHint: new THREE.Vector3(Math.sin(az), 0.28, Math.cos(az)).normalize(),
+        seed,
+        rootAO: 0.48,
+        tipGlow: 1.08,
+      });
+      const ringPts = buildHangingRingletCurve(
+        rRoot,
+        hRange(seed, 3, 0.56, 0.78),
+        0.056 * volMul,
+        0.030 * volMul,
+        hRange(seed, 5, 3.6, 5.2),
+        seed * 0.85,
+        Math.sin(az) * 0.088,
+        Math.cos(az) * 0.088,
+        0.024
+      );
+      bucket.appendRibbon(ringPts, {
+        baseW: 0.048 * volMul,
+        tipW: 0.014 * volMul,
+        thickness: 0.68,
+        profile: 'ringlet',
+        tubularSegs: 34,
+        radialSegs: 9,
+        seed: seed + 7,
+        rootAO: 0.62,
+        tipGlow: 1.18,
+        grooveDark: 0.30,
+      });
+    }
+    addCurlyDome(crown, skull, isDomeHat ? 42 : 96, false, volMul * 1.12, 0.94, seedRoot + 700);
+    if (!isDomeHat) addForeheadBangs(bangC, skull, 'curly', 10, 0.10, volMul * 1.08, seedRoot + 900);
+    backAmp = 0.76;
+  } else if (hairId === 'curly_short') {
+    // CURLY CROP (matches Curly Short bust in reference sheet!) — Lush tapered short head of bouncy curls!
+    crown.appendVolumeShell(skull, {
+      baseOffset: 0.042,
+      topLift: 0.056,
+      sideSwell: 0.028,
+      backSwell: 0.032,
+      archLift: 0.18,
+      backDrop: 0.08,
+      fluteFreq: 20,
+      fluteAmp: 0.016,
+      aoFloor: 0.48,
+      aoCrown: 1.06,
+      seed: seedRoot,
+    });
+    addCurlyDome(crown, skull, isDomeHat ? 50 : 124, false, volMul * 1.06, 0.84, seedRoot + 111);
+    if (!isDomeHat) addForeheadBangs(bangC, skull, 'curly', 10, 0.13, volMul * 1.04, seedRoot + 400);
+    backAmp = 0.24;
+  } else if (hairId === 'fade_high') {
+    // HIGH CURLY FADE (matches Fade (High) bust in reference sheet!) — Crisp tapered sides + bouncy curly top!
+    bouncyAfro = true;
+    const s = Math.min(1.18, volMul);
+    crown.appendVolumeShell(skull, {
+      baseOffset: 0.012,
+      topLift: 0.024,
+      sideSwell: 0.004,
+      backSwell: 0.006,
+      archLift: 0.25,
+      backDrop: 0.02,
+      fluteFreq: 36,
+      fluteAmp: 0.003,
+      aoFloor: 0.46,
+      aoCrown: 0.90,
+      seed: seedRoot,
+    });
+    const topCenter = new THREE.Vector3(0, 0.30, 0.04);
+    crest.pivot.copy(topCenter);
+    crest.appendAfroCloud(topCenter, {
+      rx: 0.32 * s,
+      ry: 0.19 * s,
+      rz: 0.35 * s,
+      lobeAmp: 0.030,
+      lobeFreq: 5.5,
+      aoFloor: 0.48,
+      aoCrown: 1.08,
+      seed: seedRoot + 19,
+      uvScale: 2.6,
+    });
+    addScallopedCurlLayer(crest, topCenter, 0.32 * s, 0.19 * s, 0.35 * s, 128, 0.048 * s, 0.040 * s, seedRoot + 205, {
+      minNy: -0.22,
+      twistLobes: 5,
+      aoFloor: 0.56,
+      aoCrown: 1.14,
+    });
+    if (!isDomeHat) addEdgeLayingHair(bangC, skull, volMul * 0.85, seedRoot + 900);
+    backAmp = 0.14;
+  } else if (hairId === 'side_braid') {
+    // SIDE BRAID (matches Braided (Side) bust in reference sheet!) — Lush swept crown + thick draped shoulder braid!
+    crown.appendVolumeShell(skull, {
+      baseOffset: 0.048,
+      topLift: 0.056,
+      sideSwell: 0.044,
+      backSwell: 0.046,
+      archLift: 0.14,
+      backDrop: 0.16,
+      fluteFreq: 20,
+      fluteAmp: 0.014,
+      partX: -0.10,
+      aoFloor: 0.52,
+      aoCrown: 1.08,
+      seed: seedRoot,
+    });
+    const anchor = new THREE.Vector3(0.32 * hSX, -0.02, 0.08);
+    addGatheredCrown(crown, skull, anchor, 24, volMul * 1.02, seedRoot);
+    const braidPts: THREE.Vector3[] = [];
+    for (let i = 0; i <= 20; i++) {
+      const t = i / 20;
+      braidPts.push(
+        new THREE.Vector3(
+          anchor.x + Math.sin(t * Math.PI * 0.85) * 0.065 + t * 0.03,
+          anchor.y - t * 0.72,
+          anchor.z + t * 0.16 + Math.sin(t * Math.PI * 2.0) * 0.018
+        )
+      );
+    }
+    tailR.pivot.copy(anchor);
+    tailR.appendRibbon(braidPts, {
+      baseW: 0.095 * volMul,
+      tipW: 0.032 * volMul,
+      thickness: 0.82,
+      profile: 'braid',
+      tubularSegs: 36,
+      radialSegs: 11,
+      seed: seedRoot + 301,
+      rootAO: 0.56,
+      tipGlow: 1.16,
+      grooveDark: 0.44,
+    });
+    tiePositions.push({ pos: anchor.clone().add(new THREE.Vector3(0.03, -0.64, 0.14)), rot: new THREE.Euler(Math.PI / 2, 0, 0), scale: 0.72, bone: 'crown' });
+    if (!isDomeHat) addForeheadBangs(bangC, skull, 'swept_r', 10, 0.08, volMul * 1.08, seedRoot + 600);
+    tailAmp = 0.78;
+    backAmp = 0.25;
+  } else if (hairId === 'low_ponytail') {
+    // LOW PONYTAIL (matches Ponytail (Low) bust in reference sheet!) — Soft draped crown + low nape tail!
+    crown.appendVolumeShell(skull, {
+      baseOffset: 0.044,
+      topLift: 0.048,
+      sideSwell: 0.038,
+      backSwell: 0.042,
+      archLift: 0.16,
+      backDrop: 0.18,
+      fluteFreq: 24,
+      fluteAmp: 0.012,
+      partX: 0.0,
+      aoFloor: 0.54,
+      aoCrown: 1.08,
+      seed: seedRoot,
+    });
+    const tie = new THREE.Vector3(0, -0.14, -0.39 * hBZ);
+    addGatheredCrown(crown, skull, tie, 28, volMul * 1.0, seedRoot);
+    tiePositions.push({ pos: tie.clone(), rot: new THREE.Euler(Math.PI / 2 - 0.35, 0, 0), scale: 1.08, bone: 'crown' });
+    back.pivot.copy(tie);
+    for (let i = 0; i < 14; i++) {
+      const u = (i / 13) * 2 - 1;
+      const pts: THREE.Vector3[] = [];
+      for (let sIdx = 0; sIdx <= 14; sIdx++) {
+        const t = sIdx / 14;
+        pts.push(
+          new THREE.Vector3(
+            tie.x + u * (0.02 + t * 0.09),
+            tie.y - t * 0.52,
+            tie.z - t * 0.12 - Math.sin(t * Math.PI) * 0.055
+          )
+        );
+      }
+      back.appendRibbon(pts, {
+        baseW: 0.052 * volMul,
+        tipW: 0.008 * volMul,
+        thickness: 0.50,
+        profile: 'lock',
+        tubularSegs: 20,
+        radialSegs: 8,
+        seed: seedRoot + 200 + i * 19,
+        rootAO: 0.52,
+        tipGlow: 1.14,
+      });
+    }
+    if (!isDomeHat) addForeheadBangs(bangC, skull, 'curtain', 10, 0.07, volMul * 1.08, seedRoot + 600);
+    backAmp = 0.85;
+  } else if (hairId === 'man_bun') {
+    // MAN BUN (matches Man Bun bust in reference sheet!) — Swept-back textured crown + high back knot bun!
+    crown.appendVolumeShell(skull, {
+      baseOffset: 0.036,
+      topLift: 0.044,
+      sideSwell: 0.024,
+      backSwell: 0.032,
+      archLift: 0.22,
+      fluteFreq: 24,
+      fluteAmp: 0.011,
+      aoFloor: 0.50,
+      aoCrown: 1.04,
+      seed: seedRoot,
+    });
+    const tie = new THREE.Vector3(0, 0.16, -0.40 * hBZ);
+    addGatheredCrown(crown, skull, tie, 28, volMul * 0.98, seedRoot);
+    tiePositions.push({ pos: tie.clone(), rot: new THREE.Euler(0.32, 0, 0), scale: 0.92, bone: 'crown' });
+    crest.pivot.copy(tie);
+    crest.appendCoilyKnot(tie.clone().add(new THREE.Vector3(0, 0.01, -0.02)), new THREE.Vector3(0, 0.32, -0.94).normalize(), 0.135 * volMul, 0.165 * volMul, seedRoot + 77);
+    backAmp = 0.20;
+  } else if (hairId === 'buzz_cut') {
+    // BUZZ CUT (matches Buzz Cut bust in reference sheet!) — Crisp velvety close-cropped sculpted cut!
+    crown.appendVolumeShell(skull, {
+      baseOffset: 0.016,
+      topLift: 0.016,
+      sideSwell: 0.008,
+      backSwell: 0.010,
+      archLift: 0.25,
+      backDrop: 0.04,
+      fluteFreq: 42,
+      fluteAmp: 0.002,
+      aoFloor: 0.46,
+      aoCrown: 0.92,
+      seed: seedRoot,
+    });
+    backAmp = 0.04;
+  } else if (hairId === 'slick_undercut') {
+    // SLICKED UNDERCUT (matches Undercut (Slicked Back) bust in reference sheet!)
+    crown.appendVolumeShell(skull, {
+      baseOffset: 0.014,
+      topLift: 0.022,
+      sideSwell: 0.004,
+      backSwell: 0.006,
+      archLift: 0.24,
+      backDrop: 0.02,
+      fluteFreq: 38,
+      fluteAmp: 0.003,
+      aoFloor: 0.44,
+      aoCrown: 0.88,
+      seed: seedRoot,
+    });
+    const sweepCount = 19;
+    for (let i = 0; i < sweepCount; i++) {
+      const u = (i / (sweepCount - 1)) * 2 - 1;
+      const pts: THREE.Vector3[] = [];
+      for (let sIdx = 0; sIdx <= 14; sIdx++) {
+        const t = sIdx / 14;
+        const az = THREE.MathUtils.lerp(u * 0.56, Math.PI + u * 0.48, Math.pow(t, 0.95));
+        const phi = THREE.MathUtils.lerp(0.76 + Math.abs(u) * 0.08, 0.92, t);
+        const lift = 0.045 + Math.sin(t * Math.PI) * (0.095 - Math.abs(u) * 0.030);
+        pts.push(sampleSkull(Math.sin(phi) * Math.sin(az), Math.cos(phi), Math.sin(phi) * Math.cos(az), lift, skull, new THREE.Vector3()));
+      }
+      crest.appendRibbon(pts, {
+        baseW: 0.052 * volMul,
+        tipW: 0.022 * volMul,
+        thickness: 0.56,
+        profile: 'blade',
+        tubularSegs: 20,
+        radialSegs: 9,
+        outwardHint: new THREE.Vector3(u * 0.3, 1.0, 0).normalize(),
+        seed: seedRoot + i * 23,
+        rootAO: 0.52,
+        tipGlow: 1.18,
+      });
+    }
+    backAmp = 0.14;
   } else if (hairId === 'pixie_curl') {
     // REF #2: Plump curly dome volume + 112 thick tumbling 3D J/C-curl hooks spilling over brow & temples!
     crown.appendVolumeShell(skull, {
@@ -2908,9 +3869,20 @@ export function getOrBuildHairGroom(
     hairId === 'twist_out' ||
     hairId === 'pineapple_fro' ||
     hairId === 'cornrow_fro' ||
+    hairId === 'cornrows_long' ||
     hairId === 'bantu_knots' ||
     hairId === 'locs_full' ||
-    hairId === 'box_braids';
+    hairId === 'locs_swept' ||
+    hairId === 'box_braids' ||
+    hairId === 'frohawk' ||
+    hairId === 'half_up_afro' ||
+    hairId === 'cornrow_puffs' ||
+    hairId === 'fulani_braids' ||
+    hairId === 'butterfly_locs' ||
+    hairId === 'fade_high' ||
+    hairId === 'side_braid' ||
+    hairId === 'buzz_cut' ||
+    hairId === 'slick_undercut';
   if (isBraided && hairId !== 'braids' && hairId !== 'braid_crown' && !isAfroStyle && !isDomeHat) {
     for (const k of [-1, 1] as const) {
       const pts: THREE.Vector3[] = [];

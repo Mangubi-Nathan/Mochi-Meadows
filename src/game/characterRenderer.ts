@@ -464,10 +464,38 @@ export function drawMochi(
       ellipse(0, -24.0 + hFy, 10.6 * hXScale, 7.8, hairCol, 0, ou, 0.9);
       ellipse(-4.6 * hXScale, -22.2 + hFy, 5.0 * hXScale, 4.2, hairShade, -0.2);
       ellipse(4.6 * hXScale, -22.2 + hFy, 5.0 * hXScale, 4.2, hairShade, 0.2);
-    } else if (hairId === 'locs_full' || hairId === 'box_braids') {
+    } else if (
+      hairId === 'locs_full' ||
+      hairId === 'box_braids' ||
+      hairId === 'cornrows_long' ||
+      hairId === 'locs_swept' ||
+      hairId === 'fulani_braids' ||
+      hairId === 'butterfly_locs'
+    ) {
       for (let i = -3; i <= 3; i++) {
         ellipse(i * 3.8 * hXScale, -1 + hFy, 2.3 * hXScale, 12.2, i % 2 === 0 ? hairCol : hairShade, i * -0.05, ou, 0.8);
       }
+    } else if (hairId === 'cornrow_puffs') {
+      for (const k of [-1, 1]) {
+        ellipse(k * 13.0 * hXScale, -19.5 + hFy, 7.6 * hXScale, 7.2, hairCol, 0, ou, 0.9);
+      }
+    } else if (hairId === 'half_up_afro') {
+      ellipse(0, -14.0 + hFy, 15.2 * hXScale, 10.6, hairCol, 0, ou, 0.9);
+      ellipse(0, -24.5 + hFy, 8.2 * hXScale, 6.8, hairCol, 0, ou, 0.9);
+    } else if (hairId === 'frohawk') {
+      ellipse(0, -20.5 + hFy, 7.8 * hXScale, 9.2, hairCol, 0, ou, 0.9);
+    } else if (hairId === 'curly_voluminous') {
+      for (let i = 0; i < 11; i++) {
+        const ang = Math.PI * 0.85 + (i / 10) * Math.PI * 1.3;
+        ellipse(Math.cos(ang) * 14.5 * hXScale, -10.5 + hFy + Math.sin(ang) * 11.2, 5.2 * hXScale, 5.2, i % 2 === 0 ? hairCol : hairShade, 0, ou, 0.85);
+      }
+    } else if (hairId === 'side_braid') {
+      ellipse(11.8 * hXScale, 2.0 + hFy, 4.0 * hXScale, 12.5, hairCol, 0.14, ou, 0.9);
+      ellipse(12.2 * hXScale, 4.0 + hFy, 2.6 * hXScale, 9.5, hairShade, 0.12);
+    } else if (hairId === 'low_ponytail') {
+      ellipse(0, -4.5 + hFy, 5.6 * hXScale, 10.5, hairCol, 0, ou, 0.9);
+    } else if (hairId === 'man_bun') {
+      ellipse(0, -19.5 + hFy, 5.4 * hXScale, 5.2, hairCol, 0, ou, 0.9);
     }
   }
 
@@ -1932,6 +1960,47 @@ export function drawMochi(
     } else if (hairId === 'afro_puff_high') {
       ellipse(0, -24.5 + hy, 8.6, 7.2, hairCol, 0, ou, 0.9);
       ellipse(-2.2, -26.5 + hy, 3.2, 1.2, hairHi, -0.14);
+    } else if (hairId === 'fade_high') {
+      ellipse(0, -20.5 + hy, 9.4, 4.6, hairCol, 0, ou, 0.9);
+      ellipse(-3.2, -22.2 + hy, 3.6, 2.4, hairShade, -0.1);
+      ellipse(3.2, -22.2 + hy, 3.6, 2.4, hairShade, 0.1);
+    } else if (hairId === 'curly_short' || hairId === 'curly_voluminous') {
+      for (const [cx, cy, rx, ry] of [
+        [-8.2, -17.6, 4.4, 4.0],
+        [-3.6, -20.8, 4.6, 4.0],
+        [3.6, -20.8, 4.6, 4.0],
+        [8.2, -17.6, 4.4, 4.0],
+      ]) {
+        ellipse(cx, cy + hy, rx, ry, hairCol, 0, ou, 0.85);
+      }
+      ellipse(-1.8, -22.4 + hy, 3.0, 1.1, hairHi, -0.12);
+    } else if (hairId === 'cornrows_long' || hairId === 'locs_swept') {
+      for (let i = -3; i <= 3; i++) {
+        ellipse(i * 2.8, -19.2 + hy, 1.6, 4.8, i % 2 === 0 ? hairCol : hairShade, i * -0.06, ou, 0.7);
+      }
+    } else if (hairId === 'slick_undercut') {
+      ellipse(0, -20.6 + hy, 9.6, 4.4, hairCol, -0.08, ou, 0.9);
+      ellipse(-2.6, -22.4 + hy, 4.4, 1.2, hairHi, -0.08);
+    } else if (hairId === 'buzz_cut') {
+      drawCrownArch(9.2, 11.4);
+    } else if (hairId === 'cornrow_puffs') {
+      for (const k of [-1, 1]) {
+        ellipse(k * 12.2, -20.5 + hy, 6.4, 6.2, hairCol, 0, ou, 0.9);
+        ellipse(k * 10.8, -22.2 + hy, 2.2, 1.2, hairHi, k * 0.3);
+      }
+    } else if (hairId === 'half_up_afro') {
+      ellipse(0, -24.2 + hy, 7.8, 6.2, hairCol, 0, ou, 0.9);
+      ellipse(-1.8, -26.0 + hy, 2.6, 1.0, hairHi, -0.14);
+    } else if (hairId === 'frohawk') {
+      ellipse(0, -22.2 + hy, 5.4, 7.8, hairCol, 0, ou, 0.9);
+      ellipse(-1.6, -25.4 + hy, 2.2, 1.2, hairHi, -0.12);
+    } else if (hairId === 'fulani_braids' || hairId === 'butterfly_locs') {
+      for (let i = -3; i <= 3; i++) {
+        ellipse(i * 2.8, -19.2 + hy, 1.6, 4.8, i % 2 === 0 ? hairCol : hairShade, i * -0.06, ou, 0.7);
+      }
+    } else if (hairId === 'side_braid' || hairId === 'low_ponytail' || hairId === 'man_bun') {
+      drawCrownArch(9.0, 12.2);
+      ellipse(-2.0, -20.6 + hy, 3.6, 1.2, hairHi, -0.12);
     }
     ctx.restore();
   }
@@ -1964,6 +2033,45 @@ export function drawMochi(
         circle(fx * hXScale, hAccY - 1.2, 1.8, hAccCol);
         circle(fx * hXScale, hAccY - 1.2, 0.7, '#ffd23f');
       }
+    } else if (look.hairAcc === 'afro_pick') {
+      ctx.save();
+      ctx.translate(10.5 * hXScale, hAccY - 1.5);
+      ctx.rotate(-0.68);
+      ctx.strokeStyle = '#ffd23f';
+      ctx.lineWidth = 1.0;
+      for (let ti = -2; ti <= 2; ti++) {
+        ctx.beginPath();
+        ctx.moveTo(ti * 1.1, 0);
+        ctx.lineTo(ti * 1.1, 5.2);
+        ctx.stroke();
+      }
+      ellipse(0, -2.0, 3.2, 2.0, hAccCol, 0, '#ffd23f', 0.8);
+      ctx.restore();
+    } else if (look.hairAcc === 'headwrap' || look.hairAcc === 'satin_bandana') {
+      ctx.strokeStyle = hAccCol;
+      ctx.lineWidth = look.hairAcc === 'headwrap' ? 4.4 : 3.0;
+      ctx.beginPath();
+      ctx.arc(0, -12 + fy + headYOff, 11.4 * hXScale, Math.PI * 1.08, Math.PI * 1.92);
+      ctx.stroke();
+      ellipse(0, hAccY - 1.2, look.hairAcc === 'headwrap' ? 4.6 : 2.8, 2.8, hAccCol, 0, '#ffd23f', 0.75);
+    } else if (look.hairAcc === 'cowrie_crown') {
+      for (const fx of [-7, -3.5, 0, 3.5, 7]) {
+        ellipse(fx * hXScale, hAccY - 1.0 + Math.abs(fx) * 0.14, 1.3, 2.0, '#fffaf0', 0, '#ffd23f', 0.65);
+      }
+    } else if (look.hairAcc === 'gold_cuffs' || look.hairAcc === 'halo_beads') {
+      for (const k of [-1, 1]) {
+        circle(k * 9.8 * hXScale, hAccY + 4.0, 1.35, '#ffd23f');
+        circle(k * 9.8 * hXScale, hAccY + 7.2, 1.2, hAccCol);
+      }
+    } else if (look.hairAcc === 'scrunchies') {
+      circle(-8.6 * hXScale, hAccY - 2.0, 2.8, hAccCol);
+      circle(8.6 * hXScale, hAccY - 2.0, 2.8, hAccCol);
+    } else if (look.hairAcc === 'hibiscus') {
+      for (let pi = 0; pi < 5; pi++) {
+        const ang = (pi / 5) * Math.PI * 2;
+        circle(8.6 * hXScale + Math.cos(ang) * 2.0, hAccY + 0.6 + Math.sin(ang) * 2.0, 1.5, hAccCol);
+      }
+      circle(8.6 * hXScale, hAccY + 0.6, 1.0, '#ffd23f');
     } else if (look.hairAcc === 'velvet_band') {
       ctx.strokeStyle = hAccCol;
       ctx.lineWidth = 2.2;
@@ -1992,8 +2100,16 @@ export function drawMochi(
           hairId === 'twist_out' ||
           hairId === 'cornrow_fro' ||
           hairId === 'bantu_knots' ||
-          hairId === 'quiff'
+          hairId === 'curly_voluminous' ||
+          hairId === 'fade_high' ||
+          hairId === 'quiff' ||
+          hairId === 'slick_undercut' ||
+          hairId === 'cornrow_puffs' ||
+          hairId === 'half_up_afro' ||
+          hairId === 'frohawk'
         ? 2.8
+        : hairId === 'buzz_cut'
+        ? 0.6
         : 1.4
       : 0;
   const hatY = (isSlime ? -17 : -22 + headYOff) - hairHatLift;

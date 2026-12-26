@@ -134,6 +134,7 @@ import {
   ReefFishSampleOut,
   collectVisibleSkyIslandAnchors,
 } from './ambientWildlife';
+import type { SpellProjectile } from './spellProjectiles';
 
 const _fishPoseScratch: ReefFishSampleOut = {
   tx: 0,
@@ -185,6 +186,7 @@ export interface World3DSyncState {
   blooms: BloomEffect[];
   magicRings: MagicRing[];
   particles: Particle[];
+  spellProjectiles?: SpellProjectile[];
   iceMap: Map<number, number>;
   lilyMap?: Map<number, number>;
   hotSprings?: { x: number; y: number; expires: number }[];
@@ -1187,6 +1189,16 @@ export class WorldRenderer3D {
   private auroraRibbons: THREE.Mesh[] = [];
   private bloomBatch: InstancedBatch;
   private ringVfxPool: THREE.Mesh[] = [];
+  private spellProjGeos!: Record<string, THREE.BufferGeometry>;
+  private spellProjPool: {
+    group: THREE.Group;
+    core: THREE.Mesh;
+    halo: THREE.Mesh;
+    ring: THREE.Mesh;
+    coreMat: THREE.MeshBasicMaterial;
+    haloMat: THREE.MeshBasicMaterial;
+    ringMat: THREE.MeshBasicMaterial;
+  }[] = [];
   private particleVfxBatch: InstancedBatch;
   private waterRipplesMesh!: THREE.InstancedMesh;
   private waterRipplesMax = 48;
@@ -2273,8 +2285,11 @@ export class WorldRenderer3D {
         uCol1: { value: new THREE.Color('#ff8ad8') },
         uCol2: { value: new THREE.Color('#6b3fa0') },
         uGlow: { value: new THREE.Color('#fff2b2') },
+        uDarkBase: { value: new THREE.Color('#140a28') },
         uIsMale: { value: 0 },
         uIsMerfolk: { value: 0 },
+        uMode: { value: 0 },
+        uRayFreq: { value: 14 },
       },
       vertexShader: /* glsl */ `
         varying vec3 vDir;
@@ -2289,39 +2304,157 @@ export class WorldRenderer3D {
         uniform vec3 uCol1;
         uniform vec3 uCol2;
         uniform vec3 uGlow;
+        uniform vec3 uDarkBase;
         uniform float uIsMale;
         uniform float uIsMerfolk;
+        uniform float uMode;
+        uniform float uRayFreq;
         varying vec3 vDir;
         void main() {
           float y = clamp(vDir.y * 0.5 + 0.5, 0.0, 1.0);
           float az = atan(vDir.z, vDir.x);
-          // Deep velvet zenith -> luminous horizon -> rich accent nadir
-          vec3 darkBase = mix(vec3(0.08, 0.04, 0.16), vec3(0.02, 0.07, 0.18), max(uIsMale, uIsMerfolk));
-          vec3 baseGrad = mix(uCol2 * 0.58, darkBase, smoothstep(0.18, 0.92, y));
-          float horizonBand = exp(-pow((y - 0.48) * 3.4, 2.0));
-          baseGrad = mix(baseGrad, uCol1 * 0.95, horizonBand * 0.62);
+          int mode = int(uMode + 0.5);
+          vec3 col = uDarkBase;
 
-          // Swirling anime ribbon aura waves
-          float waveA = sin(az * (uIsMale > 0.5 ? 6.0 : 5.0) + uTime * 1.45 + y * 5.0) * 0.5 + 0.5;
-          float waveB = cos(az * 9.0 - uTime * 1.85 - y * 6.0) * 0.5 + 0.5;
-          float ribbon = smoothstep(0.58, 0.96, waveA * 0.6 + waveB * 0.4) * (1.0 - abs(y - 0.52) * 1.55);
-          baseGrad += mix(uCol1, uGlow, 0.55) * max(0.0, ribbon) * (uIsMerfolk > 0.5 ? 0.58 : 0.48);
+          if (mode == 0) {
+            // FAIRY: Bright enchanted twilight glade with rising bokeh orbs & soft floral waves
+            col = mix(vec3(0.28, 0.14, 0.42), vec3(0.11, 0.25, 0.34), smoothstep(0.0, 0.9, y));
+            float wave = sin(az * 6.0 + uTime * 1.4 + y * 8.0) * 0.5 + 0.5;
+            col += mix(uCol1, uGlow, 0.5) * smoothstep(0.55, 0.98, wave) * 0.42 * (1.0 - abs(y - 0.52) * 1.3);
+            vec2 bg = vec2(az * 7.0, y * 9.0 - uTime * 0.65);
+            float bk = fract(sin(dot(floor(bg), vec2(41.7, 289.1))) * 43758.5453);
+            float orb = smoothstep(0.32, 0.05, length(fract(bg) - 0.5)) * step(0.68, bk);
+            col += mix(uGlow, vec3(0.85, 1.0, 0.72), 0.5) * orb * 0.75;
+          } else if (mode == 1) {
+            // ANGEL: Warm sunlit golden cathedral sky with descending zenith god-rays!
+            col = mix(vec3(0.95, 0.80, 0.56), vec3(0.45, 0.36, 0.55), smoothstep(0.12, 0.96, y));
+            float shaft = pow(max(0.0, cos(az * 14.0 + sin(uTime * 0.3) * 0.5)), 4.0);
+            col += vec3(1.0, 0.94, 0.76) * shaft * smoothstep(0.05, 0.95, y) * 0.68;
+            float zenithGlow = exp(-pow(abs((1.0 - y) * 2.2), 2.0));
+            col += vec3(1.0, 0.96, 0.84) * zenithGlow * 0.55;
+          } else if (mode == 2) {
+            // DRAGON: Cracked volcanic caldera floor glowing magma below dark ash sky
+            col = mix(vec3(0.75, 0.16, 0.04), vec3(0.09, 0.02, 0.02), smoothstep(0.08, 0.72, y));
+            float crack = abs(sin(az * 8.0 + sin(y * 11.0 - uTime * 2.4) * 1.6));
+            float lava = smoothstep(0.16, 0.01, crack) * smoothstep(0.78, 0.05, y);
+            col += vec3(1.0, 0.58, 0.12) * lava * 1.35;
+            float smoke = sin(az * 5.0 - uTime * 1.2 + y * 6.0) * 0.5 + 0.5;
+            col = mix(col, vec3(0.18, 0.04, 0.02), smoothstep(0.55, 0.98, smoke) * smoothstep(0.2, 0.9, y) * 0.45);
+          } else if (mode == 3) {
+            // BUTTERFLY: Warm sunset stained-glass rainbow ribbons sweeping diagonally
+            vec3 skyA = mix(vec3(0.95, 0.45, 0.58), vec3(0.32, 0.18, 0.58), y);
+            float diag = sin((az * 3.0 + y * 6.0) - uTime * 1.1) * 0.5 + 0.5;
+            float diag2 = cos((az * 4.0 - y * 5.0) + uTime * 0.85) * 0.5 + 0.5;
+            col = mix(skyA, mix(uCol1, uCol2, diag), 0.55);
+            col += uGlow * smoothstep(0.72, 0.98, diag2) * 0.45;
+          } else if (mode == 4) {
+            // CRYSTAL: Faceted kaleidoscopic diamond mirror-room tessellation
+            col = mix(vec3(0.08, 0.18, 0.36), vec3(0.22, 0.48, 0.72), y);
+            float fx = abs(fract((az * 7.0 + y * 11.0 + uTime * 0.3) * 0.5) - 0.5);
+            float fy = abs(fract((az * 7.0 - y * 11.0 - uTime * 0.28) * 0.5) - 0.5);
+            float edge = smoothstep(0.41, 0.495, fx + fy);
+            float glint = smoothstep(0.92, 1.0, sin(az * 15.0 + y * 19.0 + uTime * 3.2) * 0.5 + 0.5);
+            col += mix(uCol1, vec3(0.85, 0.96, 1.0), 0.7) * edge * 0.85 + vec3(1.0) * glint * 0.55;
+          } else if (mode == 5) {
+            // PHOENIX: Blazing solar flare corona ring & rising firestorms
+            col = mix(vec3(0.68, 0.18, 0.03), vec3(0.16, 0.03, 0.01), smoothstep(0.15, 0.88, y));
+            float flare = pow(max(0.0, cos(az * 18.0 + uTime * 1.4)), 6.0);
+            float corona = exp(-pow(abs((y - 0.5) * 4.5), 2.0));
+            col += vec3(1.0, 0.78, 0.22) * (flare * 0.65 + corona * 0.52);
+            float ember = sin(y * 28.0 - uTime * 5.0 + sin(az * 10.0) * 1.5) * 0.5 + 0.5;
+            col += vec3(1.0, 0.45, 0.08) * smoothstep(0.85, 0.99, ember) * 0.5;
+          } else if (mode == 6) {
+            // MOTH: Hushed velvet midnight sky with glowing silver lunar halo band
+            col = mix(vec3(0.03, 0.07, 0.15), vec3(0.06, 0.16, 0.24), smoothstep(0.0, 0.85, y));
+            float moonBand = exp(-pow(abs((y - 0.60) * 16.0), 2.0));
+            float mist = sin(az * 3.0 - uTime * 0.5 + y * 5.0) * 0.5 + 0.5;
+            col += vec3(0.68, 0.92, 0.98) * moonBand * 0.78 + uCol1 * smoothstep(0.6, 0.98, mist) * 0.22;
+          } else if (mode == 7) {
+            // PETAL: Soft blush sakura dawn with diagonal silk blossom veils
+            col = mix(vec3(0.96, 0.68, 0.78), vec3(0.55, 0.34, 0.62), smoothstep(0.08, 0.95, y));
+            float band = sin((y * 12.0 + az * 3.0) - uTime * 1.4) * 0.5 + 0.5;
+            col += vec3(1.0, 0.90, 0.95) * smoothstep(0.62, 0.96, band) * 0.42;
+          } else if (mode == 8) {
+            // STARLIGHT: Deep indigo cosmos with crisp constellation grid & bright star field
+            col = mix(vec3(0.04, 0.03, 0.18), vec3(0.01, 0.01, 0.07), smoothstep(0.1, 0.9, y));
+            float g1 = abs(fract(az * 5.0 / 3.14159 + y * 2.0) - 0.5);
+            float g2 = abs(fract(az * 5.0 / 3.14159 - y * 2.0) - 0.5);
+            float line = smoothstep(0.485, 0.5, max(g1, g2));
+            col += mix(uCol1, uGlow, 0.6) * line * 0.38;
+            vec2 sg = vec2(az * 24.0, y * 30.0);
+            float sc = fract(sin(dot(floor(sg), vec2(127.1, 311.7))) * 43758.5453);
+            float tw = 0.5 + 0.5 * sin(uTime * 4.5 + sc * 31.4);
+            float st = smoothstep(0.16, 0.02, length(fract(sg) - 0.5)) * step(0.68, sc) * tw;
+            col += vec3(1.0, 0.96, 0.85) * st * 1.65;
+          } else if (mode == 9) {
+            // TECH: Dark cyber wireframe tunnel with rushing horizontal scanlines
+            col = mix(vec3(0.01, 0.08, 0.14), vec3(0.01, 0.02, 0.06), smoothstep(0.25, 0.9, abs(y - 0.5) * 2.0));
+            float gA = abs(fract(az * 12.0 / 3.14159) - 0.5);
+            float gY = abs(fract(y * 18.0 - uTime * 1.4) - 0.5);
+            float grid = smoothstep(0.455, 0.495, max(gA, gY));
+            float scan = smoothstep(0.90, 1.0, sin(y * 54.0 - uTime * 9.0) * 0.5 + 0.5);
+            col += uCol1 * grid * 0.95 + uGlow * scan * 0.48;
+          } else if (mode == 10) {
+            // BAT: Blood-violet gothic storm eclipse with periodic lightning pulse
+            col = mix(vec3(0.16, 0.04, 0.24), vec3(0.04, 0.01, 0.07), smoothstep(0.1, 0.88, y));
+            float eRing = exp(-pow(abs((y - 0.58) * 14.0), 2.0));
+            float bolt = pow(max(0.0, sin(uTime * 5.8 + sin(uTime * 17.0))), 16.0);
+            float cloud = sin(az * 6.0 + uTime * 1.8) * 0.5 + 0.5;
+            col += uCol1 * eRing * 0.9 + vec3(0.85, 0.55, 1.0) * bolt * 0.55 * cloud;
+          } else if (mode == 11) {
+            // CLOUD: Bright sunlit cerulean daytime sky with soft white cumulus strata!
+            col = mix(vec3(0.76, 0.91, 1.0), vec3(0.22, 0.52, 0.90), smoothstep(0.15, 0.92, y));
+            float puff = sin(az * 5.0 + uTime * 0.45) * 0.5 + 0.5;
+            float strata = smoothstep(0.28 + puff * 0.22, 0.08, y);
+            col = mix(col, vec3(1.0, 1.0, 1.0), strata * 0.72);
+            float sun = exp(-pow(abs((y - 0.72) * 3.5), 2.0)) * 0.35;
+            col += vec3(1.0, 0.98, 0.88) * sun;
+          } else if (mode == 12) {
+            // PEARL: Luminous aquamarine ocean sunlit surface shimmering from zenith
+            col = mix(vec3(0.04, 0.24, 0.42), vec3(0.42, 0.88, 0.96), smoothstep(0.15, 0.96, y));
+            float cA = sin(az * 9.0 + uTime * 1.2 + y * 8.0);
+            float cB = cos(az * 6.0 - uTime * 1.5 - y * 11.0);
+            float caust = smoothstep(0.35, 0.95, (cA * cB) * 0.5 + 0.5);
+            col += vec3(0.88, 1.0, 1.0) * caust * smoothstep(0.2, 0.95, y) * 0.52;
+          } else if (mode == 13) {
+            // CORAL: Warm tropical turquoise-to-coral sunlit reef lagoon
+            col = mix(vec3(0.92, 0.36, 0.48), vec3(0.06, 0.68, 0.74), smoothstep(0.15, 0.85, y));
+            float rip = sin(az * 8.0 - uTime * 1.6 + y * 10.0) * 0.5 + 0.5;
+            col += mix(uGlow, vec3(1.0, 0.82, 0.68), 0.5) * smoothstep(0.62, 0.98, rip) * 0.42;
+          } else if (mode == 14) {
+            // ABYSSAL: Pitch-black trench void broken ONLY by crisp pulsing sonar rings!
+            col = vec3(0.004, 0.012, 0.036);
+            float pulse = sin(y * 24.0 - uTime * 4.0) * 0.5 + 0.5;
+            float sonar = smoothstep(0.88, 0.99, pulse) * (1.0 - abs(y - 0.5) * 1.3);
+            col += uGlow * max(0.0, sonar) * 1.05;
+            vec2 mg = vec2(az * 14.0, y * 16.0 + uTime * 0.4);
+            float mc = fract(sin(dot(floor(mg), vec2(53.1, 173.7))) * 43758.5453);
+            col += uCol1 * smoothstep(0.2, 0.02, length(fract(mg) - 0.5)) * step(0.86, mc) * 1.1;
+          } else if (mode == 15) {
+            // KELP: Deep emerald underwater forest with tall swaying kelp silhouettes
+            col = mix(vec3(0.02, 0.14, 0.11), vec3(0.08, 0.46, 0.34), smoothstep(0.12, 0.95, y));
+            float sway = sin(y * 8.0 + uTime * 1.2) * 0.35;
+            float frond = smoothstep(0.22, 0.0, abs(fract((az + sway) * 3.5 / 3.14159) - 0.5));
+            col = mix(col, vec3(0.01, 0.08, 0.05), frond * smoothstep(0.9, 0.1, y) * 0.65);
+            float sunRay = pow(max(0.0, cos(az * 6.0 + uTime * 0.4)), 5.0) * smoothstep(0.3, 0.98, y);
+            col += vec3(0.55, 0.98, 0.78) * sunRay * 0.38;
+          } else if (mode == 16) {
+            // SHARK: Storm-steel high-speed ocean current tunnel
+            col = mix(vec3(0.03, 0.08, 0.14), vec3(0.12, 0.34, 0.52), smoothstep(0.2, 0.8, y));
+            float streak = pow(max(0.0, sin(az * 20.0 - uTime * 8.0 + y * 4.0)), 10.0);
+            col += vec3(0.65, 0.92, 1.0) * streak * 0.78;
+            float band = exp(-pow(abs((y - 0.5) * 6.0), 2.0));
+            col += uGlow * band * 0.3;
+          } else {
+            // GOLDEN: Sunken royal temple with grand golden vertical light shafts
+            col = mix(vec3(0.04, 0.12, 0.26), vec3(0.28, 0.24, 0.14), smoothstep(0.1, 0.92, y));
+            float pillar = pow(max(0.0, cos(az * 8.0)), 10.0);
+            col += vec3(1.0, 0.84, 0.42) * pillar * 0.52 * smoothstep(0.05, 0.92, y);
+            float ray = pow(max(0.0, cos(az * 16.0 - uTime * 0.4)), 6.0);
+            col += vec3(1.0, 0.92, 0.58) * ray * smoothstep(0.2, 0.96, y) * 0.48;
+          }
 
-          // Dramatic radial anime starburst rays / god-rays sweeping around the dome
-          float rayFreq = uIsMale > 0.5 ? 18.0 : 14.0;
-          float ray = pow(max(0.0, cos(az * rayFreq + uTime * (uIsMale > 0.5 ? 0.9 : -0.55))), uIsMale > 0.5 ? 10.0 : 6.0);
-          float rayFade = smoothstep(0.05, 0.45, y) * (1.0 - smoothstep(0.72, 1.0, y));
-          baseGrad += uGlow * ray * rayFade * 0.44;
-
-          // Sparkling celestial stars / ocean caustic motes
-          vec2 sg = vec2(az * 14.0, y * 22.0);
-          float sc = fract(sin(dot(floor(sg), vec2(127.1, 311.7))) * 43758.5453);
-          vec2 sf = fract(sg) - 0.5;
-          float twinkle = 0.5 + 0.5 * sin(uTime * 4.2 + sc * 31.4);
-          float star = smoothstep(0.16, 0.02, length(sf)) * step(0.84, sc) * twinkle;
-          baseGrad += mix(vec3(1.0), uGlow, 0.45) * star * 1.15;
-
-          gl_FragColor = vec4(baseGrad, uAlpha * 0.92);
+          gl_FragColor = vec4(col, uAlpha * 0.94);
         }
       `,
     });
@@ -2944,6 +3077,97 @@ export class WorldRenderer3D {
       mesh.visible = false;
       this.scene.add(mesh);
       this.ringVfxPool.push(mesh);
+    }
+
+    // Pooled 3D Spell Projectiles (36 zero-GC reusable slots with distinct shape silhouettes)
+    const projSphereGeo = new THREE.SphereGeometry(0.24, 14, 10);
+    const projCrystalGeo = new THREE.OctahedronGeometry(0.28, 0);
+    projCrystalGeo.rotateX(Math.PI / 2);
+    projCrystalGeo.scale(0.68, 0.68, 2.05);
+    const projWaveGeo = new THREE.TorusGeometry(0.32, 0.085, 8, 18, Math.PI * 1.18);
+    projWaveGeo.rotateX(Math.PI / 2);
+    projWaveGeo.rotateY(-Math.PI * 0.09);
+    const projCrescentGeo = new THREE.TorusGeometry(0.32, 0.088, 8, 20, Math.PI * 1.25);
+    projCrescentGeo.rotateX(Math.PI / 2);
+    const projBloomGeo = new THREE.DodecahedronGeometry(0.26, 0);
+    const projStarShape = new THREE.Shape();
+    for (let si = 0; si < 10; si++) {
+      const sr = si % 2 === 0 ? 0.34 : 0.14;
+      const sa = (si / 10) * Math.PI * 2 - Math.PI / 2;
+      if (si === 0) projStarShape.moveTo(Math.cos(sa) * sr, Math.sin(sa) * sr);
+      else projStarShape.lineTo(Math.cos(sa) * sr, Math.sin(sa) * sr);
+    }
+    projStarShape.closePath();
+    const projStarGeo = new THREE.ExtrudeGeometry(projStarShape, {
+      depth: 0.1,
+      bevelEnabled: true,
+      bevelThickness: 0.03,
+      bevelSize: 0.02,
+      bevelSegments: 1,
+    });
+    projStarGeo.center();
+    const projHeartShape = new THREE.Shape();
+    projHeartShape.moveTo(0, -0.2);
+    projHeartShape.bezierCurveTo(0.24, -0.02, 0.3, 0.22, 0.12, 0.26);
+    projHeartShape.bezierCurveTo(0.04, 0.27, 0, 0.2, 0, 0.15);
+    projHeartShape.bezierCurveTo(0, 0.2, -0.04, 0.27, -0.12, 0.26);
+    projHeartShape.bezierCurveTo(-0.3, 0.22, -0.24, -0.02, 0, -0.2);
+    const projHeartGeo = new THREE.ExtrudeGeometry(projHeartShape, {
+      depth: 0.1,
+      bevelEnabled: true,
+      bevelThickness: 0.03,
+      bevelSize: 0.02,
+      bevelSegments: 1,
+    });
+    projHeartGeo.center();
+    const projHaloGeo = new THREE.SphereGeometry(0.42, 12, 8);
+    const projRingGeo = new THREE.TorusGeometry(0.4, 0.038, 6, 20);
+    this.spellProjGeos = {
+      fireball: projSphereGeo,
+      frost_lance: projCrystalGeo,
+      tide_wave: projWaveGeo,
+      bloom_orb: projBloomGeo,
+      heart_lantern: projHeartGeo,
+      comet_star: projStarGeo,
+      moon_crescent: projCrescentGeo,
+      solar_orb: projSphereGeo,
+    };
+    this.ownedGeos.push(
+      projSphereGeo,
+      projCrystalGeo,
+      projWaveGeo,
+      projCrescentGeo,
+      projBloomGeo,
+      projStarGeo,
+      projHeartGeo,
+      projHaloGeo,
+      projRingGeo
+    );
+    for (let i = 0; i < 36; i++) {
+      const grp = new THREE.Group();
+      const coreMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      const haloMat = new THREE.MeshBasicMaterial({
+        color: 0xffd23f,
+        transparent: true,
+        opacity: 0.52,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      this.ownedMats.push(coreMat, haloMat, ringMat);
+      const core = new THREE.Mesh(projSphereGeo, coreMat);
+      const halo = new THREE.Mesh(projHaloGeo, haloMat);
+      const ring = new THREE.Mesh(projRingGeo, ringMat);
+      grp.add(halo, core, ring);
+      grp.visible = false;
+      this.scene.add(grp);
+      this.spellProjPool.push({ group: grp, core, halo, ring, coreMat, haloMat, ringMat });
     }
 
     // Expanding Water Ripples & Footstep Dust/Splash Rings (pooled zero-GC InstancedMesh)
@@ -4865,14 +5089,33 @@ export class WorldRenderer3D {
             this.pushInstance('flowers', wx + 0.15, gy + 0.11, wz - 0.07, 0.86, 0.86, 0.86, -0.06, h2 * 6, 0.06, wt.flowerPetals[1]);
             this.pushInstance('flowers', wx, gy + 0.07, wz + 0.16, 0.64, 0.64, 0.64, 0, h3 * 6, 0, '#ffe475');
           } else if (dk === 11) {
-            // Crafted Oak Garden Bench with legs, armrests & backrest slats
+            // Crafted Storybook Oak Garden Bench (seat top = gy + 0.44) with slatted oak planks, wrought-iron frame, armrests & seasonal cushion
             if (localSlope < 0.26) {
-              this.pushInstance('propShadows', wx, gy + 0.03, wz, 0.88, 1, 0.64, 0, 0, 0, 0xffffff);
+              this.pushInstance('propShadows', wx, gy + 0.03, wz, 1.44, 1, 0.88, 0, 0, 0, 0xffffff);
             }
-            this.pushInstance('boxes', wx - 0.36, gy + 0.15, wz, 0.10, 0.30, 0.36, 0, 0, 0, '#5a3a28');
-            this.pushInstance('boxes', wx + 0.36, gy + 0.15, wz, 0.10, 0.30, 0.36, 0, 0, 0, '#5a3a28');
-            this.pushInstance('boxes', wx, gy + 0.30, wz, 1.02, 0.11, 0.44, 0, 0, 0, '#c78556');
-            this.pushInstance('boxes', wx, gy + 0.54, wz - 0.17, 1.02, 0.30, 0.10, -0.1, 0, 0, '#a36540');
+            // Wrought-iron legs, rear backrest uprights & armrest supports
+            this.pushInstance('boxes', wx - 0.64, gy + 0.20, wz + 0.19, 0.085, 0.40, 0.085, 0, 0, 0, '#463742');
+            this.pushInstance('boxes', wx + 0.64, gy + 0.20, wz + 0.19, 0.085, 0.40, 0.085, 0, 0, 0, '#463742');
+            this.pushInstance('boxes', wx - 0.64, gy + 0.51, wz - 0.24, 0.085, 1.02, 0.085, -0.09, 0, 0, '#463742');
+            this.pushInstance('boxes', wx + 0.64, gy + 0.51, wz - 0.24, 0.085, 1.02, 0.085, -0.09, 0, 0, '#463742');
+            this.pushInstance('boxes', wx - 0.64, gy + 0.55, wz + 0.17, 0.07, 0.26, 0.07, 0, 0, 0, '#463742');
+            this.pushInstance('boxes', wx + 0.64, gy + 0.55, wz + 0.17, 0.07, 0.26, 0.07, 0, 0, 0, '#463742');
+            // Under-seat rail & lower stretcher bar
+            this.pushInstance('boxes', wx, gy + 0.34, wz + 0.01, 1.32, 0.065, 0.44, 0, 0, 0, '#7c4c30');
+            this.pushInstance('boxes', wx, gy + 0.14, wz - 0.16, 1.30, 0.055, 0.055, 0, 0, 0, '#493c46');
+            // Three slatted oak seat planks (exact top surface = gy + 0.44)
+            this.pushInstance('boxes', wx, gy + 0.405, wz - 0.17, 1.48, 0.07, 0.16, 0, 0, 0, '#c78556');
+            this.pushInstance('boxes', wx, gy + 0.405, wz + 0.01, 1.48, 0.07, 0.16, 0, 0, 0, '#cf8e5e');
+            this.pushInstance('boxes', wx, gy + 0.405, wz + 0.19, 1.48, 0.07, 0.16, 0, 0, 0, '#c78556');
+            // Wide flat oak armrests
+            this.pushInstance('boxes', wx - 0.64, gy + 0.68, wz - 0.03, 0.125, 0.06, 0.52, 0, 0, 0, '#b06d42');
+            this.pushInstance('boxes', wx + 0.64, gy + 0.68, wz - 0.03, 0.125, 0.06, 0.52, 0, 0, 0, '#b06d42');
+            // Three angled slatted oak backrest planks
+            this.pushInstance('boxes', wx, gy + 0.62, wz - 0.24, 1.44, 0.105, 0.055, -0.09, 0, 0, '#b8764a');
+            this.pushInstance('boxes', wx, gy + 0.78, wz - 0.255, 1.44, 0.105, 0.055, -0.09, 0, 0, '#c78556');
+            this.pushInstance('boxes', wx, gy + 0.94, wz - 0.27, 1.50, 0.115, 0.065, -0.09, 0, 0, '#a36540');
+            // Cozy seasonal throw pillow resting against the left corner
+            this.pushInstance('boxes', wx - 0.48, gy + 0.53, wz - 0.10, 0.28, 0.24, 0.11, -0.22, 0.24, 0.06, wt.flowerPetals[0] || '#f4b6c2');
           } else if (dk === 12) {
             // Carved Timber Waypost Sign with stone plinth, post & gabled sign board
             this.pushInstance('rocks', wx, gy + 0.08, wz, 0.34, 0.16, 0.34, 0, 0, 0, '#9e97a8');
@@ -7012,6 +7255,86 @@ export class WorldRenderer3D {
       }
     }
 
+    // 3D Flying Spell Projectiles (pooled silhouettes + additive halos)
+    const activeProjs = W.spellProjectiles;
+    for (let i = 0; i < this.spellProjPool.length; i++) {
+      const slot = this.spellProjPool[i];
+      const sp = activeProjs && i < activeProjs.length ? activeProjs[i] : undefined;
+      if (sp) {
+        slot.group.visible = true;
+        const px3 = sp.x / T;
+        const pz3 = sp.y / T;
+        const pgy = fastActorGroundY3D(sp.x, sp.y, layer, W.B, W.SB, W.iceMap);
+        slot.group.position.set(px3, Math.max(pgy + 0.18, pgy + sp.z / T), pz3);
+
+        const moveYaw = Math.atan2(sp.vx, sp.vy);
+        slot.group.rotation.set(0, moveYaw, 0);
+
+        const desiredGeo = this.spellProjGeos[sp.shape] || this.spellProjGeos.fireball;
+        if (slot.core.geometry !== desiredGeo) {
+          slot.core.geometry = desiredGeo;
+        }
+
+        const lifeRatio = sp.maxAge > 0 ? Math.min(1, sp.age / sp.maxAge) : 0;
+        const fadeOut = lifeRatio > 0.78 ? Math.max(0.05, (1 - lifeRatio) / 0.22) : 1;
+        const popIn = sp.age < 0.09 ? sp.age / 0.09 : 1;
+        const pulse = 1 + Math.sin(sp.age * 16 + sp.bobPhase) * 0.12;
+        const baseS = sp.size * pulse * (0.45 + 0.55 * popIn) * fadeOut;
+
+        if (sp.shape === 'fireball') {
+          slot.core.scale.set(baseS * 0.92, baseS * 0.92, baseS * 1.38);
+          slot.core.rotation.set(sp.age * 5, sp.age * 7, 0);
+          slot.ring.rotation.set(0, 0, sp.age * 10);
+          slot.ring.scale.setScalar(baseS * 1.05);
+        } else if (sp.shape === 'frost_lance') {
+          slot.core.scale.setScalar(baseS * 1.15);
+          slot.core.rotation.set(0, 0, sp.age * 7.5);
+          slot.ring.rotation.set(0, Math.PI * 0.5, sp.age * 8);
+          slot.ring.scale.setScalar(baseS * 0.95);
+        } else if (sp.shape === 'tide_wave') {
+          slot.core.scale.set(baseS * 1.55, baseS * 1.1, baseS * 1.25);
+          slot.core.rotation.set(Math.sin(sp.age * 10) * 0.14, Math.PI, 0);
+          slot.ring.rotation.set(Math.PI * 0.5, 0, sp.age * 4);
+          slot.ring.scale.set(baseS * 1.28, baseS * 1.28, baseS * 0.6);
+        } else if (sp.shape === 'bloom_orb') {
+          slot.core.scale.setScalar(baseS * 1.0);
+          slot.core.rotation.set(sp.age * 4.2, sp.age * 5.8, sp.age * 2.1);
+          slot.ring.rotation.set(Math.PI * 0.35 + Math.sin(sp.age * 4) * 0.3, sp.age * 4, 0);
+          slot.ring.scale.setScalar(baseS * 1.22);
+        } else if (sp.shape === 'heart_lantern') {
+          slot.core.scale.setScalar(baseS * 1.18);
+          slot.core.rotation.set(0, Math.sin(sp.age * 5) * 0.25, 0);
+          slot.ring.rotation.set(0.3, sp.age * 5, 0);
+          slot.ring.scale.setScalar(baseS * 1.28);
+        } else if (sp.shape === 'comet_star') {
+          slot.core.scale.setScalar(baseS * 1.15);
+          slot.core.rotation.set(sp.age * 2, sp.age * 3, sp.age * 9.5);
+          slot.ring.rotation.set(0, 0, -sp.age * 10);
+          slot.ring.scale.setScalar(baseS * 1.25);
+        } else if (sp.shape === 'moon_crescent') {
+          slot.core.scale.setScalar(baseS * 1.35);
+          slot.core.rotation.set(0, sp.age * 13.5, 0);
+          slot.ring.rotation.set(Math.PI * 0.5, 0, -sp.age * 9);
+          slot.ring.scale.setScalar(baseS * 1.38);
+        } else {
+          // solar_orb
+          slot.core.scale.setScalar(baseS * 1.12);
+          slot.core.rotation.set(sp.age * 3, sp.age * 4, 0);
+          slot.ring.rotation.set(Math.sin(sp.age * 3) * 0.6, sp.age * 6, sp.age * 4);
+          slot.ring.scale.setScalar(baseS * 1.5);
+        }
+
+        slot.halo.scale.setScalar(baseS * (sp.shape === 'solar_orb' ? 1.75 : 1.35));
+        slot.coreMat.color.set(sp.glowColor);
+        slot.haloMat.color.set(sp.color);
+        slot.haloMat.opacity = (sp.shape === 'solar_orb' ? 0.62 : 0.48) * fadeOut;
+        slot.ringMat.color.set(sp.glowColor);
+        slot.ringMat.opacity = 0.72 * fadeOut;
+      } else {
+        slot.group.visible = false;
+      }
+    }
+
     // 3D Particles (supports Magic Surge shapes, altitude, swirl, and smooth fade)
     this.particleVfxBatch.count = 0;
     const maxParticlesFrame =
@@ -7394,18 +7717,37 @@ export class WorldRenderer3D {
               : 0;
           const wtForm = resolveWingForm(W.playerLook);
           const mtForm = resolveMerfolkForm(W.playerLook);
-          const wtEval = wt ? evaluateWingTransform(wt.progress, wtForm) : null;
-          const mtEval = mt ? evaluateMerfolkTransform(mt.progress, mtForm) : null;
+          const wtEval = wt ? evaluateWingTransform(wt.progress, wtForm, W.playerLook.wingStyle) : null;
+          const mtEval = mt ? evaluateMerfolkTransform(mt.progress, mtForm, W.playerLook.merfolkTailStyle) : null;
           const txLift = wtEval ? wtEval.lift : mtEval ? mtEval.lift : 0;
           const txSpin = wtEval ? wtEval.spinYaw : mtEval ? mtEval.spinYaw : 0;
+          const txOffX = wtEval ? wtEval.heroOffsetX : mtEval ? mtEval.heroOffsetX : 0;
+          const txOffZ = wtEval ? wtEval.heroOffsetZ : mtEval ? mtEval.heroOffsetZ : 0;
+          const txPitch = wtEval ? wtEval.heroPitch : mtEval ? mtEval.heroPitch : 0;
+          const txRoll = wtEval ? wtEval.heroRoll : mtEval ? mtEval.heroRoll : 0;
           const txEmote = wtEval ? wtEval.emote : mtEval ? mtEval.emote : isSailingNow ? 'idle' : undefined;
           const txGlowBoost = wtEval ? wtEval.glowBoost : mtEval ? mtEval.glowBoost : 0;
           if (wtEval || mtEval) {
-            this.playerRig.root.position.y = pY + txLift;
+            this.playerRig.root.position.set(
+              W.player.x / T + txOffX,
+              pY + txLift,
+              W.player.y / T + txOffZ
+            );
+            this.playerRig.root.rotation.x = txPitch;
+            this.playerRig.root.rotation.z = txRoll;
+          } else {
+            this.playerRig.root.rotation.x = 0;
+            this.playerRig.root.rotation.z = 0;
           }
           const anyTx = Boolean(wtEval || mtEval);
           const showWingsForTx = Boolean(wtEval && wtEval.parts.wings > 0.01);
-          const showMerfolkForTx = Boolean(mtEval && (mtEval.parts.tail > 0.01 || mtEval.parts.outfit > 0.01 || mtEval.parts.bracers > 0.01));
+          const showMerfolkForTx = Boolean(
+            mtEval &&
+              (mtEval.parts.tail > 0.01 ||
+                mtEval.parts.outfit > 0.01 ||
+                mtEval.parts.bracers > 0.01 ||
+                mtEval.parts.hair > 0.01)
+          );
           const glowTailWanted = !anyTx && !isSailingNow && layer === 'glowdeep' && Boolean(W.player.swim) && !isHouse;
           if (glowTailWanted) {
             this.playerGlowTailReveal = THREE.MathUtils.damp(this.playerGlowTailReveal, 1.0, 9.5, dt);
@@ -7429,7 +7771,7 @@ export class WorldRenderer3D {
             isFlying: wtEval ? wtEval.phase === 'wings' || wtEval.phase === 'pose' : mtEval || isSailingNow ? false : Boolean(W.player.isFlying),
             isSprinting: anyTx || isSailingNow ? false : Boolean(W.player.isSprinting),
             turnRate: anyTx ? 0 : this.playerTurnRate,
-            jumpZ: isSailingNow ? 0 : (W.player.z || 0) / T + txLift,
+            jumpZ: isSailingNow || anyTx ? 0 : (W.player.z || 0) / T,
             jumpVy: isSailingNow ? 0 : (W.player.vz || 0) / T,
             dt,
             moveSpeed: anyTx ? 0 : playerMoveSpeed,
@@ -7514,8 +7856,9 @@ export class WorldRenderer3D {
       const txForm = wt ? resolveWingForm(W.playerLook) : resolveMerfolkForm(W.playerLook);
       const isMaleTx = txForm === 'male';
       const txEval = wt
-        ? evaluateWingTransform(wt.progress, txForm)
-        : evaluateMerfolkTransform(mt!.progress, txForm);
+        ? evaluateWingTransform(wt.progress, txForm, W.playerLook.wingStyle)
+        : evaluateMerfolkTransform(mt!.progress, txForm, W.playerLook.merfolkTailStyle);
+      const prof = txEval.profile;
       const px = W.player.x / T;
       const pz = W.player.y / T;
       let col1Hex: string;
@@ -7534,82 +7877,168 @@ export class WorldRenderer3D {
       }
 
       this.txStageGroup.visible = true;
-      this.txStageGroup.position.set(px, pY + txEval.lift * 0.25, pz);
+      this.txStageGroup.position.set(
+        px + txEval.heroOffsetX * 0.45,
+        pY + txEval.lift * 0.25,
+        pz + txEval.heroOffsetZ * 0.45
+      );
 
-      // Pocket-dimension anime nebula backdrop dome centered on hero
+      // Pocket-dimension anime backdrop dome tailored to active variation
       this.txBackdropMesh.visible = txEval.backdropAlpha > 0.01;
       this.txBackdropMat.uniforms.uTime.value = t;
       this.txBackdropMat.uniforms.uAlpha.value = txEval.backdropAlpha;
       this.txBackdropMat.uniforms.uCol1.value.set(col1Hex);
       this.txBackdropMat.uniforms.uCol2.value.set(col2Hex);
       this.txBackdropMat.uniforms.uGlow.value.set(glowHex);
+      this.txBackdropMat.uniforms.uDarkBase.value.set(prof.backdropDarkHex);
       this.txBackdropMat.uniforms.uIsMale.value = isMaleTx ? 1.0 : 0.0;
       this.txBackdropMat.uniforms.uIsMerfolk.value = mt ? 1.0 : 0.0;
+      this.txBackdropMat.uniforms.uMode.value = prof.backdropMode;
+      this.txBackdropMat.uniforms.uRayFreq.value = prof.backdropRayFreq;
 
-      const sigilScale = 0.85 + txEval.runeAlpha * 0.48 + (txEval.shockwave > 0 ? txEval.shockwave * 0.55 : 0);
+      // Reposition sigil according to variation (floor / behind hero like rose window / overhead halo)
+      this.txSigilGroup.visible = txEval.runeAlpha > 0.02;
+      const sigilScale = 0.85 + txEval.runeAlpha * 0.56 + (txEval.shockwave > 0 ? txEval.shockwave * 0.55 : 0);
       this.txSigilGroup.scale.setScalar(sigilScale);
-      this.txSigilGroup.rotation.y = t * (mt ? -1.15 : isMaleTx ? 1.45 : 1.18);
-      this.txSigilStar.rotation.y = -t * (isMaleTx ? 2.6 : 2.1);
+      if (prof.sigilPlacement === 'behind_hero') {
+        const backDist = 1.35;
+        this.txSigilGroup.position.set(
+          -Math.sin(this.playerSmoothYaw) * backDist,
+          txEval.lift * 0.82 + 1.08,
+          -Math.cos(this.playerSmoothYaw) * backDist
+        );
+        this.txSigilGroup.rotation.set(Math.PI * 0.5, this.playerSmoothYaw, t * prof.helixDir * 0.72);
+        this.txSigilStar.rotation.y = -t * prof.helixDir * 1.4;
+      } else if (prof.sigilPlacement === 'overhead_halo') {
+        this.txSigilGroup.position.set(0, txEval.lift * 0.82 + 2.35, 0);
+        this.txSigilGroup.rotation.set(0.12, t * prof.helixDir * 0.85, 0);
+        this.txSigilStar.rotation.y = -t * prof.helixDir * 1.8;
+      } else {
+        this.txSigilGroup.position.set(0, 0.0, 0);
+        this.txSigilGroup.rotation.set(0, t * prof.helixDir * (1.05 + Math.abs(prof.astrolabeSpeed) * 0.22), 0);
+        this.txSigilStar.rotation.y = -t * prof.helixDir * (isMaleTx ? 2.6 : 2.1);
+      }
       this.txSigilOuterMat.color.set(glowHex);
-      this.txSigilOuterMat.opacity = txEval.runeAlpha * 0.92;
+      this.txSigilOuterMat.opacity = txEval.runeAlpha * 0.94;
       this.txSigilInnerMat.color.set(col1Hex);
-      this.txSigilInnerMat.opacity = txEval.runeAlpha * 0.8;
+      this.txSigilInnerMat.opacity = txEval.runeAlpha * 0.84;
       this.txSigilDiskMat.color.set(col2Hex);
-      this.txSigilDiskMat.opacity = txEval.runeAlpha * 0.24;
+      this.txSigilDiskMat.opacity = txEval.runeAlpha * 0.26;
 
-      // Triple counter-rotating tilted 3D astrolabe rings
+      // Triple counter-rotating tilted 3D astrolabe rings with distinct layout per variation
       this.txAstrolabeGroup.visible = txEval.astrolabeAlpha > 0.02;
-      this.txAstrolabeGroup.position.y = txEval.lift * 0.72 + 0.98;
-      const astroScale = 0.78 + txEval.astrolabeAlpha * 0.34 + txEval.shockwave * 0.65;
+      this.txAstrolabeGroup.position.y =
+        prof.astrolabeLayout === 'halo_crown'
+          ? txEval.lift * 0.82 + 1.82
+          : txEval.lift * 0.72 + 0.98;
+      const astroScale = (0.78 + txEval.astrolabeAlpha * 0.34 + txEval.shockwave * 0.65) * prof.astrolabeScale;
       this.txAstrolabeGroup.scale.setScalar(astroScale);
+      const baseTiltX =
+        prof.astrolabeLayout === 'vertical_gate'
+          ? [Math.PI * 0.5, Math.PI * 0.5, Math.PI * 0.5]
+          : prof.astrolabeLayout === 'flat_rings'
+          ? [0.06, -0.04, 0.08]
+          : prof.astrolabeLayout === 'halo_crown'
+          ? [Math.PI * 0.08, -Math.PI * 0.06, Math.PI * 0.1]
+          : prof.astrolabeLayout === 'tilted_x'
+          ? [Math.PI * 0.38, -Math.PI * 0.38, Math.PI * 0.5]
+          : [Math.PI * 0.24, -Math.PI * 0.31, Math.PI * 0.14];
+      const baseTiltZ =
+        prof.astrolabeLayout === 'vertical_gate'
+          ? [0.0, 0.0, 0.0]
+          : prof.astrolabeLayout === 'tilted_x'
+          ? [0.78, -0.78, 0.0]
+          : [0.25, -0.35, 0.62];
       for (let i = 0; i < this.txAstrolabeRings.length; i++) {
         const ring = this.txAstrolabeRings[i];
-        const dir = i % 2 === 0 ? 1 : -1;
-        const speed = (isMaleTx ? 2.6 : 2.0) + i * 0.65 + (txEval.subBeat === 'body' ? 1.8 : 0);
-        ring.rotation.y = t * speed * dir;
-        ring.rotation.x += 0;
+        const dir = (i % 2 === 0 ? 1 : -1) * prof.helixDir;
+        const speed = prof.astrolabeSpeed + i * 0.55 + (txEval.subBeat === 'body' ? 1.4 : 0);
+        ring.rotation.x = baseTiltX[i] * (prof.astrolabeLayout === 'sphere' ? prof.astrolabeTiltMult : 1);
+        ring.rotation.z =
+          prof.astrolabeLayout === 'vertical_gate'
+            ? t * speed * dir * 0.65
+            : baseTiltZ[i] * prof.astrolabeSpread;
+        ring.rotation.y =
+          prof.astrolabeLayout === 'vertical_gate'
+            ? this.playerSmoothYaw
+            : t * speed * dir;
+        if (prof.astrolabeLayout === 'vertical_gate') {
+          ring.position.set(0, 0, -0.95 - i * 0.42);
+        } else if (prof.astrolabeLayout === 'flat_rings') {
+          ring.position.set(0, (i - 1) * 0.62, 0);
+        } else {
+          ring.position.set(0, 0, 0);
+        }
         const mat = this.txAstrolabeMats[i];
         mat.color.set(i === 0 ? glowHex : i === 1 ? col1Hex : isMaleTx ? '#ffe48f' : col2Hex);
-        mat.opacity = txEval.astrolabeAlpha * (i === 0 ? 0.85 : i === 1 ? 0.72 : 0.62);
+        mat.opacity = txEval.astrolabeAlpha * (i === 0 ? 0.88 : i === 1 ? 0.74 : 0.64);
       }
 
-      // Sweeping morph ring follows exact transformed body zone!
+      // Sweeping morph ring follows exact transformed body zone & sweep pattern!
       this.txMorphRingGroup.visible = txEval.ringAlpha > 0.02;
       this.txMorphRingGroup.position.y = txEval.lift * 0.75 + txEval.ringY;
-      this.txMorphRingGroup.rotation.y = t * (mt ? -4.8 : isMaleTx ? 5.2 : 4.4);
+      this.txMorphRingGroup.rotation.y = t * prof.helixDir * (4.2 + Math.abs(prof.helixSpeed) * 0.35);
       const mrPulse = 0.94 + Math.sin(t * 15) * 0.09 + txEval.glowBoost * 0.18;
-      this.txMorphRingGroup.scale.set(mrPulse, 1, mrPulse);
+      this.txMorphRingGroup.scale.set(mrPulse, prof.ringMode === 'scan_grid' ? 0.5 : 1, mrPulse);
       this.txMorphRingMat.color.set(glowHex);
       this.txMorphRingMat.opacity = txEval.ringAlpha * 0.98;
       this.txMorphInnerMat.color.set(col1Hex);
       this.txMorphInnerMat.opacity = txEval.ringAlpha * 0.54;
 
-      // Twin spiral ribbons wrapping around the character (cinches tight on spin!)
+      // Twin spiral ribbons customized per helixMode
       this.txHelixGroup.visible = txEval.helixAlpha > 0.02;
       this.txHelixGroup.position.y = txEval.lift * 0.65;
-      this.txHelixGroup.rotation.y = t * (mt ? -3.8 : isMaleTx ? 4.8 : 4.0);
-      const hTight = txEval.subBeat === 'body' ? 0.78 : txEval.subBeat === 'burst' ? 1.26 : 0.9;
+      this.txHelixGroup.rotation.y = t * prof.helixSpeed;
+      const hTight =
+        (txEval.subBeat === 'body' ? 0.82 : txEval.subBeat === 'burst' ? 1.28 : 0.92) *
+        prof.helixRadiusMult;
       const hScale = hTight + Math.sin(t * 7) * 0.07;
-      this.txHelixGroup.scale.set(hScale, 1 + txEval.helixAlpha * 0.2, hScale);
+      if (prof.helixMode === 'flat_rings') {
+        this.txHelixGroup.rotation.x = Math.sin(t * 3.5) * 0.32;
+        this.txHelixGroup.scale.set(hScale * 1.18, 0.58 * prof.helixStretchY, hScale * 1.18);
+      } else if (prof.helixMode === 'chaotic') {
+        this.txHelixGroup.rotation.x = Math.sin(t * 5.2) * 0.25;
+        this.txHelixGroup.rotation.z = Math.cos(t * 4.4) * 0.22;
+        this.txHelixGroup.scale.set(hScale, (1 + txEval.helixAlpha * 0.2) * prof.helixStretchY, hScale);
+      } else if (prof.helixMode === 'tight_whip') {
+        this.txHelixGroup.rotation.x = 0;
+        this.txHelixGroup.rotation.z = 0;
+        this.txHelixGroup.scale.set(hScale * 0.82, (1.1 + txEval.helixAlpha * 0.25) * prof.helixStretchY, hScale * 0.82);
+      } else {
+        this.txHelixGroup.rotation.x = 0;
+        this.txHelixGroup.rotation.z = 0;
+        this.txHelixGroup.scale.set(hScale, (1 + txEval.helixAlpha * 0.2) * prof.helixStretchY, hScale);
+      }
       this.txHelixAMat.color.set(col1Hex);
       this.txHelixAMat.opacity = txEval.helixAlpha * 0.84;
       this.txHelixBMat.color.set(glowHex);
       this.txHelixBMat.opacity = txEval.helixAlpha * 0.88;
 
-      // Radiant Back-Halo Starburst fanning behind hero on reveal burst!
+      // Radiant Back-Halo Starburst silhouette tailored to backBurstStyle
       this.txBackBurstGroup.visible = txEval.haloBurst > 0.02;
       if (this.txBackBurstGroup.visible) {
         this.txBackBurstGroup.position.set(0, txEval.lift * 0.82 + 1.05, 0);
-        // Orient starburst halo flat facing the camera
-        this.txBackBurstGroup.rotation.set(0, this.playerSmoothYaw, t * (isMaleTx ? 0.95 : -0.68));
+        this.txBackBurstGroup.rotation.set(0, this.playerSmoothYaw, t * prof.helixDir * (isMaleTx ? 0.95 : -0.68));
         const bScale = 0.6 + txEval.haloBurst * (isMaleTx ? 1.18 : 1.08);
         this.txBackBurstGroup.scale.set(bScale, bScale, 1);
         this.txBackBurstMat.color.set(glowHex);
-        this.txBackBurstMat.opacity = txEval.haloBurst * 0.78;
+        this.txBackBurstMat.opacity = txEval.haloBurst * 0.56;
         for (let i = 0; i < this.txBackBurstBlades.length; i++) {
           const bl = this.txBackBurstBlades[i];
           const pulse = (i % 2 === 0 ? 1.12 : 0.84) + Math.sin(t * 10 + i) * 0.1;
-          bl.scale.set(isMaleTx ? 1.2 : 0.9, pulse, isMaleTx ? 1.0 : 0.8);
+          if (prof.backBurstStyle === 'cyber_cross') {
+            bl.scale.set(i % 2 === 0 ? 0.72 : 0.28, i % 2 === 0 ? 1.38 : 0.55, 0.7);
+          } else if (prof.backBurstStyle === 'flame_crown') {
+            bl.scale.set(1.25, pulse * (i < 5 ? 1.32 : 0.7), 1.0);
+          } else if (prof.backBurstStyle === 'petal_bloom') {
+            bl.scale.set(1.85, pulse * 0.82, 0.5);
+          } else if (prof.backBurstStyle === 'moon_crescent') {
+            bl.scale.set(0.9, i < 4 ? pulse * 1.18 : 0.32, 0.6);
+          } else if (prof.backBurstStyle === 'halo_ring') {
+            bl.scale.set(1.3, 0.58 + Math.sin(t * 8 + i) * 0.08, 0.6);
+          } else {
+            bl.scale.set(isMaleTx ? 1.2 : 0.9, pulse, isMaleTx ? 1.0 : 0.8);
+          }
         }
       }
 
@@ -7620,36 +8049,64 @@ export class WorldRenderer3D {
         const cScale = 0.72 + txEval.cocoonAlpha * 0.56 + txEval.shardBurst * 1.45;
         this.txCocoonMesh.scale.setScalar(cScale);
         this.txCocoonMat.color.set(col1Hex);
-        this.txCocoonMat.opacity = txEval.cocoonAlpha * 0.34;
+        this.txCocoonMat.opacity = txEval.cocoonAlpha * 0.16;
       }
 
-      // 24 radial shatter shards bursting outward on reveal snap!
+      // 24 radial shatter shards with unique shape & burst trajectory per variation!
       const showShards = txEval.shardBurst > 0.01 && txEval.shardBurst < 0.99;
       for (let i = 0; i < this.txShards.length; i++) {
         const sh = this.txShards[i];
-        sh.visible = showShards;
-        if (!showShards) continue;
-        const phi = (i / this.txShards.length) * Math.PI * 2 + (i % 3) * 0.35;
+        sh.visible = showShards && i < prof.shardCount;
+        if (!sh.visible) continue;
+        const sb = txEval.shardBurst;
+        const basePhi = (i / this.txShards.length) * Math.PI * 2 + (i % 3) * 0.35;
         const elev = ((i % 5) - 2) * 0.34;
-        const dist = 0.55 + Math.pow(txEval.shardBurst, 0.78) * (3.6 + (i % 4) * 0.72);
-        sh.position.set(
-          Math.cos(phi) * Math.cos(elev) * dist,
-          txEval.lift * 0.8 + 0.98 + Math.sin(elev) * dist + txEval.shardBurst * 0.5,
-          Math.sin(phi) * Math.cos(elev) * dist
-        );
+        const dist = 0.55 + Math.pow(Math.max(0, sb), 0.78) * (3.6 + (i % 4) * 0.72);
+        let sxPos = 0;
+        let syPos = 0;
+        let szPos = 0;
+        if (prof.shardTrajectory === 'fountain_up') {
+          sxPos = Math.cos(basePhi) * dist * 0.62;
+          syPos = txEval.lift * 0.5 + 0.25 + sb * (3.8 + (i % 4) * 0.6);
+          szPos = Math.sin(basePhi) * dist * 0.62;
+        } else if (prof.shardTrajectory === 'cascade_down') {
+          sxPos = Math.cos(basePhi) * dist * 0.85;
+          syPos = txEval.lift + 2.8 - sb * (2.6 + (i % 3) * 0.5);
+          szPos = Math.sin(basePhi) * dist * 0.85;
+        } else if (prof.shardTrajectory === 'vortex' || prof.shardTrajectory === 'spiral_burst') {
+          const vPhi = basePhi + sb * Math.PI * (prof.shardTrajectory === 'vortex' ? 2.8 : 1.6) * prof.helixDir;
+          sxPos = Math.cos(vPhi) * dist * 0.9;
+          syPos = txEval.lift * 0.7 + 0.65 + (elev * 1.4 + sb * 1.6);
+          szPos = Math.sin(vPhi) * dist * 0.9;
+        } else if (prof.shardTrajectory === 'ring_plane') {
+          sxPos = Math.cos(basePhi) * dist * 1.15;
+          syPos = txEval.lift * 0.8 + 0.98 + (i % 2 === 0 ? 0.14 : -0.14);
+          szPos = Math.sin(basePhi) * dist * 1.15;
+        } else {
+          sxPos = Math.cos(basePhi) * Math.cos(elev) * dist;
+          syPos = txEval.lift * 0.8 + 0.98 + Math.sin(elev) * dist + sb * 0.5;
+          szPos = Math.sin(basePhi) * Math.cos(elev) * dist;
+        }
+        sh.position.set(sxPos, syPos, szPos);
         sh.rotation.set(t * 6.5 + i, t * 5.2 - i, i * 0.8);
-        const sSc = (1 - txEval.shardBurst * 0.55) * (isMaleTx ? 1.15 : 1.0) * (0.85 + (i % 3) * 0.32);
-        sh.scale.set(isMaleTx ? sSc * 0.65 : sSc * 1.15, sSc * 1.7, sSc * 0.5);
+        const sSc = (1 - sb * 0.55) * (0.85 + (i % 3) * 0.32);
+        if (prof.shardShape === 'petal') sh.scale.set(sSc * 1.45, sSc * 1.15, sSc * 0.25);
+        else if (prof.shardShape === 'feather') sh.scale.set(sSc * 0.65, sSc * 2.4, sSc * 0.22);
+        else if (prof.shardShape === 'cube') sh.scale.set(sSc * 1.1, sSc * 1.1, sSc * 1.1);
+        else if (prof.shardShape === 'blade') sh.scale.set(sSc * 0.42, sSc * 2.6, sSc * 0.42);
+        else if (prof.shardShape === 'bubble') sh.scale.setScalar(sSc * 1.25);
+        else if (prof.shardShape === 'ember') sh.scale.set(sSc * 0.8, sSc * 1.65, sSc * 0.8);
+        else sh.scale.set(isMaleTx ? sSc * 0.65 : sSc * 1.15, sSc * 1.7, sSc * 0.5);
         const sm = this.txShardMats[i];
         sm.color.set(i % 3 === 0 ? '#ffffff' : i % 3 === 1 ? glowHex : col1Hex);
-        sm.opacity = (1 - txEval.shardBurst) * 0.95;
+        sm.opacity = (1 - sb) * 0.95;
       }
 
-      // Vertical radiant pillar
+      // Vertical radiant pillar tuned by pillarWidthMult
       this.txPillarMesh.visible = txEval.pillarAlpha > 0.02;
       this.txPillarMat.color.set(glowHex);
-      this.txPillarMat.opacity = txEval.pillarAlpha * 0.3;
-      const pRad = 0.82 + txEval.shockwave * 0.95;
+      this.txPillarMat.opacity = Math.min(0.28, txEval.pillarAlpha * 0.18);
+      const pRad = (0.82 + txEval.shockwave * 0.95) * prof.pillarWidthMult;
       this.txPillarMesh.scale.set(pRad, 1, pRad);
 
       // Burst shockwave ring when wings blossom / fluke awakens
@@ -7662,19 +8119,31 @@ export class WorldRenderer3D {
         this.txShockwaveMat.opacity = (1 - txEval.shockwave) * 0.96;
       }
 
-      // Orbiting elemental motes rising in a corkscrew vortex
+      // Orbiting elemental motes with unique per-variation trajectories
       const pNorm = wt ? wt.progress : mt!.progress;
       const moteAlpha = pNorm < 0.08 ? pNorm / 0.08 : pNorm > 0.92 ? (1 - pNorm) / 0.08 : 1;
       for (let i = 0; i < this.txMotes.length; i++) {
-        const ang = t * (mt ? -3.2 : isMaleTx ? 4.0 : 3.4) + (i / this.txMotes.length) * Math.PI * 2;
-        const cycle = (t * (mt ? 0.92 : 1.18) + i / this.txMotes.length) % 1;
-        const rad = 0.65 + (i % 3) * 0.28 + txEval.shockwave * 1.65;
+        const ang = t * prof.helixDir * (3.0 + Math.abs(prof.helixSpeed) * 0.2) + (i / this.txMotes.length) * Math.PI * 2;
+        const cycle = (t * (prof.moteTrajectory === 'rise_fast' ? 1.85 : 1.0) + i / this.txMotes.length) % 1;
+        const rad = 0.68 + (i % 3) * 0.28 + txEval.shockwave * 1.65;
         const mote = this.txMotes[i];
-        mote.position.set(
-          Math.cos(ang) * rad,
-          txEval.lift * 0.4 + 0.12 + cycle * 2.25,
-          Math.sin(ang) * rad
-        );
+        let mx = Math.cos(ang) * rad;
+        let my = txEval.lift * 0.4 + 0.12 + cycle * 2.25;
+        let mz = Math.sin(ang) * rad;
+        if (prof.moteTrajectory === 'snow_drift' || prof.moteTrajectory === 'meteor_fall') {
+          my = txEval.lift + 2.65 - cycle * 2.6;
+          mx += Math.sin(t * 2.4 + i) * 0.35;
+        } else if (prof.moteTrajectory === 'orbit_flat') {
+          my = txEval.lift * 0.7 + 0.92 + Math.sin(ang * 2 + i) * 0.22;
+        } else if (prof.moteTrajectory === 'bounce_bubble') {
+          mx += Math.sin(t * 4.5 + i * 1.7) * 0.18;
+          my = txEval.lift * 0.4 + 0.1 + cycle * 2.15 + Math.sin(cycle * Math.PI * 3) * 0.08;
+        } else if (prof.moteTrajectory === 'swarm') {
+          mx = Math.cos(ang * 1.3 + Math.sin(t * 2.5 + i)) * (rad * 1.1);
+          my = txEval.lift * 0.5 + 0.8 + Math.sin(t * 3.1 + i * 2.1) * 0.85;
+          mz = Math.sin(ang * 1.3 + Math.cos(t * 2.5 + i)) * (rad * 1.1);
+        }
+        mote.position.set(mx, my, mz);
         mote.rotation.set(t * 2.8 + i, t * 3.4, i);
         const sc = 0.7 + Math.sin(cycle * Math.PI) * 0.85 + txEval.glowBoost * 0.26;
         mote.scale.setScalar(sc);
@@ -8282,144 +8751,113 @@ export class WorldRenderer3D {
       targetNear = 0.4;
       dampPosLambda = 6;
       dampTargetLambda = 6;
-    } else if (wt) {
-      // Full-3D Anime Magical Girl / Magical Boy Wing Transformation Camera Cuts!
-      const p = wt.progress;
-      const wtForm = resolveWingForm(W.playerLook);
-      const isMaleCam = wtForm === 'male';
-      const wtEvalCam = evaluateWingTransform(p, wtForm);
+    } else if (wt || mt) {
+      // Storyboard-driven Full-3D Anime Transformation Camera Cuts (18 unique directors!)
+      const p = wt ? wt.progress : mt!.progress;
+      const evCam = wt
+        ? evaluateWingTransform(p, resolveWingForm(W.playerLook), W.playerLook.wingStyle)
+        : evaluateMerfolkTransform(p, resolveMerfolkForm(W.playerLook), W.playerLook.merfolkTailStyle);
+      const shot = evCam.shot;
+      const u = evCam.shotU;
       const baseFrontYaw = this.playerSmoothYaw;
-      const aspectPull = this.camera.aspect < 1 ? THREE.MathUtils.clamp(1 / Math.max(0.56, this.camera.aspect), 1.0, 1.48) : 1.0;
+      const aspectPull =
+        this.camera.aspect < 1
+          ? THREE.MathUtils.clamp(1 / Math.max(0.56, this.camera.aspect), 1.0, 1.5)
+          : 1.0;
+      const dir = evCam.profile.spinDir;
       let camOrbitYaw = baseFrontYaw;
-      let camDist = 3.9;
-      let camElev = 0.2;
-      let lookYOff = 1.02;
+      let camDist = shot.dist;
+      let camElev = shot.elev;
+      const lookYOff = shot.targetY;
 
-      if (wtEvalCam.camCut === 'hero_wide') {
-        const u = p / 0.11;
-        camOrbitYaw = baseFrontYaw + (isMaleCam ? -0.58 + u * 0.72 : 0.48 - u * 0.62);
-        camDist = 4.6 - u * 0.85;
-        camElev = isMaleCam ? -0.04 + u * 0.14 : 0.28 - u * 0.08;
-        lookYOff = 1.04;
-      } else if (wtEvalCam.camCut === 'eye_macro') {
-        const u = (p - 0.11) / 0.12;
-        camOrbitYaw = baseFrontYaw + Math.sin(u * Math.PI) * (isMaleCam ? -0.18 : 0.16);
-        camDist = 1.82;
-        camElev = 0.04;
-        lookYOff = 1.32;
-      } else if (wtEvalCam.camCut === 'low_track') {
-        const u = (p - 0.23) / 0.18;
-        camOrbitYaw = baseFrontYaw + (isMaleCam ? -0.45 - u * Math.PI * 0.95 : 0.45 + u * Math.PI * 1.05);
-        camDist = 2.85 + u * 0.35;
-        camElev = isMaleCam ? -0.08 + u * 0.16 : 0.02 + u * 0.14;
-        lookYOff = 0.38 + u * 0.66;
-      } else if (wtEvalCam.camCut === 'orbit_fast') {
-        const u = (p - 0.41) / 0.15;
-        camOrbitYaw = baseFrontYaw + (isMaleCam ? -Math.PI * 1.4 - u * Math.PI * 1.1 : Math.PI * 1.5 + u * Math.PI * 1.25);
-        camDist = 3.35 + u * 0.42;
-        camElev = isMaleCam ? 0.18 : 0.24;
-        lookYOff = 1.06;
-      } else if (wtEvalCam.camCut === 'hair_orbit') {
-        const u = (p - 0.56) / 0.135;
-        camOrbitYaw = baseFrontYaw + (isMaleCam ? -0.45 + u * 0.92 : 0.52 - u * 1.04);
-        camDist = 2.02;
-        camElev = 0.14;
-        lookYOff = 1.34;
-      } else if (wtEvalCam.camCut === 'rear_burst') {
-        const u = (p - 0.695) / 0.155;
-        camOrbitYaw = baseFrontYaw + Math.PI * (isMaleCam ? -0.82 : 0.84) + (isMaleCam ? 0.26 : -0.26) * u;
-        camDist = 3.8 + u * 0.95;
-        camElev = isMaleCam ? 0.06 + u * 0.14 : 0.22;
-        lookYOff = 1.12;
-      } else {
-        const u = (p - 0.85) / 0.15;
-        camOrbitYaw = baseFrontYaw + (isMaleCam ? -0.32 + u * 0.18 : 0.32 - u * 0.18);
-        camDist = 4.65 - u * 0.25;
-        camElev = isMaleCam ? 0.08 : 0.2;
-        lookYOff = 1.08;
+      switch (shot.cam) {
+        case 'wide_establish':
+          camOrbitYaw = baseFrontYaw + dir * (0.48 - u * 0.62);
+          camDist = shot.dist * (1.12 - u * 0.16);
+          break;
+        case 'overhead_god':
+          camOrbitYaw = baseFrontYaw + dir * (u * 1.15 - 0.58);
+          camElev = Math.max(0.68, shot.elev - u * 0.18);
+          break;
+        case 'low_hero':
+          camOrbitYaw = baseFrontYaw + dir * (-0.36 + u * 0.54);
+          camElev = Math.min(-0.14, shot.elev + u * 0.1);
+          break;
+        case 'eye_macro':
+          camOrbitYaw = baseFrontYaw + dir * Math.sin(u * Math.PI) * 0.18;
+          break;
+        case 'crown_close':
+          camOrbitYaw = baseFrontYaw + dir * (-0.52 + u * 1.04);
+          break;
+        case 'feet_track':
+          camOrbitYaw = baseFrontYaw + dir * (0.35 + u * Math.PI * 0.95);
+          break;
+        case 'side_profile_l':
+          camOrbitYaw = baseFrontYaw - Math.PI * 0.52 + u * 0.34;
+          break;
+        case 'side_profile_r':
+          camOrbitYaw = baseFrontYaw + Math.PI * 0.52 - u * 0.34;
+          break;
+        case 'rear_silhouette':
+          camOrbitYaw = baseFrontYaw + Math.PI + dir * (-0.24 + u * 0.48);
+          break;
+        case 'rear_wings':
+          camOrbitYaw = baseFrontYaw + Math.PI * dir * 0.85 - dir * u * 0.42;
+          camDist = shot.dist * (0.94 + u * 0.22);
+          break;
+        case 'dutch_whip':
+          camOrbitYaw = baseFrontYaw + dir * (Math.floor(u * 2.5) * 1.12 + 0.45);
+          camElev = shot.elev + (u < 0.5 ? -0.1 : 0.16);
+          break;
+        case 'spiral_ascent':
+          camOrbitYaw = baseFrontYaw + dir * (u * Math.PI * 1.85);
+          camElev = shot.elev + u * 0.34;
+          break;
+        case 'figure8_sweep':
+          camOrbitYaw = baseFrontYaw + Math.sin(u * Math.PI * 2) * 1.15;
+          camElev = shot.elev + Math.cos(u * Math.PI * 2) * 0.16;
+          break;
+        case 'pendulum_drift':
+          camOrbitYaw = baseFrontYaw + Math.sin(u * Math.PI * 1.5) * 0.92 * dir;
+          break;
+        case 'torpedo_chase':
+          camOrbitYaw = baseFrontYaw + Math.PI * 0.72 * dir + u * 0.45;
+          camDist = shot.dist * (1.2 - u * 0.32);
+          break;
+        case 'zoom_burst':
+          camOrbitYaw = baseFrontYaw + dir * (0.28 - u * 0.56);
+          camDist = shot.dist * (0.72 + u * 0.46);
+          break;
+        case 'finisher_low':
+          camOrbitYaw = baseFrontYaw + dir * (0.22 - u * 0.14);
+          camElev = Math.min(-0.1, shot.elev);
+          break;
+        case 'finisher_high':
+          camOrbitYaw = baseFrontYaw + dir * (-0.28 + u * 0.16);
+          camElev = Math.max(0.22, shot.elev);
+          break;
+        case 'finisher_side':
+          camOrbitYaw = baseFrontYaw + dir * (0.68 - u * 0.24);
+          break;
+        default:
+          camOrbitYaw = baseFrontYaw + dir * (0.26 - u * 0.18);
+          break;
       }
 
+      const heroWorldX = focusX + evCam.heroOffsetX;
+      const heroWorldZ = focusZ + evCam.heroOffsetZ;
       camDist *= aspectPull;
-      desiredCamX = focusX + Math.sin(camOrbitYaw) * Math.cos(camElev) * camDist;
-      desiredCamY = playerFeetY + wtEvalCam.lift + Math.sin(camElev) * camDist + 0.48;
-      desiredCamZ = focusZ + Math.cos(camOrbitYaw) * Math.cos(camElev) * camDist;
-      desiredTargetX = focusX;
-      desiredTargetY = playerFeetY + wtEvalCam.lift + lookYOff;
-      desiredTargetZ = focusZ;
-      targetFov = THREE.MathUtils.clamp(50 + wtEvalCam.fovOffset, 38, 68);
+      desiredCamX = heroWorldX + Math.sin(camOrbitYaw) * Math.cos(camElev) * camDist;
+      desiredCamY = playerFeetY + evCam.lift + Math.sin(camElev) * camDist + (wt ? 0.48 : 0.38);
+      desiredCamZ = heroWorldZ + Math.cos(camOrbitYaw) * Math.cos(camElev) * camDist;
+      desiredTargetX = heroWorldX;
+      desiredTargetY = playerFeetY + evCam.lift + lookYOff;
+      desiredTargetZ = heroWorldZ;
+      targetFov = THREE.MathUtils.clamp(50 + evCam.fovOffset, 36, 70);
       targetNear = 0.16;
-      dampPosLambda = wtEvalCam.cutSnap ? 36 : 12.5;
-      dampTargetLambda = wtEvalCam.cutSnap ? 42 : 16;
-      this.txCamRoll = THREE.MathUtils.damp(this.txCamRoll, wtEvalCam.camRoll, 11, dt);
-    } else if (mt) {
-      // Full-3D Anime Magical Girl / Magical Boy Merfolk Transformation Camera Cuts!
-      const p = mt.progress;
-      const mtForm = resolveMerfolkForm(W.playerLook);
-      const isMaleCam = mtForm === 'male';
-      const mtEvalCam = evaluateMerfolkTransform(p, mtForm);
-      const baseFrontYaw = this.playerSmoothYaw;
-      const aspectPull = this.camera.aspect < 1 ? THREE.MathUtils.clamp(1 / Math.max(0.56, this.camera.aspect), 1.0, 1.52) : 1.0;
-      let camOrbitYaw = baseFrontYaw;
-      let camDist = 3.8;
-      let camElev = 0.2;
-      let lookYOff = 0.9;
-
-      if (mtEvalCam.camCut === 'hero_wide') {
-        const u = p / 0.11;
-        camOrbitYaw = baseFrontYaw + (isMaleCam ? 0.56 - u * 0.72 : -0.48 + u * 0.62);
-        camDist = 4.5 - u * 0.8;
-        camElev = isMaleCam ? -0.02 + u * 0.14 : 0.24 - u * 0.08;
-        lookYOff = 0.96;
-      } else if (mtEvalCam.camCut === 'eye_macro') {
-        const u = (p - 0.11) / 0.12;
-        camOrbitYaw = baseFrontYaw + Math.sin(u * Math.PI) * (isMaleCam ? 0.16 : -0.14);
-        camDist = 1.82;
-        camElev = 0.04;
-        lookYOff = 1.32;
-      } else if (mtEvalCam.camCut === 'low_track') {
-        const u = (p - 0.23) / 0.18;
-        camOrbitYaw = baseFrontYaw + (isMaleCam ? 0.42 + u * Math.PI * 0.92 : -0.42 - u * Math.PI * 0.98);
-        camDist = 3.05 + u * 0.45;
-        camElev = 0.18 - u * 0.2;
-        lookYOff = 0.92 - u * 0.44;
-      } else if (mtEvalCam.camCut === 'orbit_fast') {
-        const u = (p - 0.41) / 0.15;
-        camOrbitYaw = baseFrontYaw + (isMaleCam ? Math.PI * 1.34 + u * Math.PI * 1.15 : -Math.PI * 1.4 - u * Math.PI * 1.25);
-        camDist = 3.35 + u * 0.45;
-        camElev = 0.1 + u * 0.16;
-        lookYOff = 0.72 + u * 0.36;
-      } else if (mtEvalCam.camCut === 'hair_orbit') {
-        const u = (p - 0.56) / 0.135;
-        camOrbitYaw = baseFrontYaw + (isMaleCam ? 0.45 - u * 0.9 : -0.5 + u * 1.0);
-        camDist = 2.02;
-        camElev = 0.14;
-        lookYOff = 1.32;
-      } else if (mtEvalCam.camCut === 'rear_burst') {
-        const u = (p - 0.695) / 0.155;
-        camOrbitYaw = baseFrontYaw + (isMaleCam ? -0.78 + u * 0.48 : 0.78 - u * 0.48);
-        camDist = 4.05 + u * 0.8;
-        camElev = 0.04 + u * 0.14;
-        lookYOff = 0.72 + u * 0.18;
-      } else {
-        const u = (p - 0.85) / 0.15;
-        camOrbitYaw = baseFrontYaw + (isMaleCam ? -0.26 + u * 0.18 : 0.28 - u * 0.18);
-        camDist = 4.65 - u * 0.2;
-        camElev = isMaleCam ? 0.08 : 0.16;
-        lookYOff = 0.82;
-      }
-
-      camDist *= aspectPull;
-      desiredCamX = focusX + Math.sin(camOrbitYaw) * Math.cos(camElev) * camDist;
-      desiredCamY = playerFeetY + mtEvalCam.lift + Math.sin(camElev) * camDist + 0.38;
-      desiredCamZ = focusZ + Math.cos(camOrbitYaw) * Math.cos(camElev) * camDist;
-      desiredTargetX = focusX;
-      desiredTargetY = playerFeetY + mtEvalCam.lift + lookYOff;
-      desiredTargetZ = focusZ;
-      targetFov = THREE.MathUtils.clamp(50 + mtEvalCam.fovOffset, 38, 68);
-      targetNear = 0.16;
-      dampPosLambda = mtEvalCam.cutSnap ? 36 : 12.5;
-      dampTargetLambda = mtEvalCam.cutSnap ? 42 : 16;
-      this.txCamRoll = THREE.MathUtils.damp(this.txCamRoll, mtEvalCam.camRoll, 11, dt);
+      dampPosLambda = evCam.cutSnap ? 40 : 13.5;
+      dampTargetLambda = evCam.cutSnap ? 46 : 16;
+      this.txCamRoll = THREE.MathUtils.damp(this.txCamRoll, evCam.camRoll, evCam.cutSnap ? 18 : 11, dt);
     } else if (isHouse && this.houseInspect) {
       const hi = this.houseInspect;
       const baseYaw = Math.atan2(hi.normalX, hi.normalZ);

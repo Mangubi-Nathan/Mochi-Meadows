@@ -1,10 +1,16 @@
 /**
- * Shared choreography timeline, per-part materialization curves, anime camera cuts,
- * and gender-specific Magical Girl / Magical Boy staging for Wing & Merfolk
+ * Shared choreography timeline, per-variation storyboards, hero motion paths,
+ * per-part materialization curves, and 3D stage cues for all 12 Wing and 6 Merfolk
  * full-3D transformation sequences.
- * Single source of truth used by WorldRenderer3D, MochiStudioPreview3D,
- * WardrobeModal, and the transformation overlays.
  */
+
+import {
+  TransformHeroEmote,
+  TransformShot,
+  TransformVariationProfile,
+  getMerfolkTransformProfile,
+  getWingTransformProfile,
+} from './transformProfiles';
 
 export type WingTransformPhase = 'spark' | 'closeup' | 'ribbons' | 'spin' | 'wings' | 'pose';
 export type MerfolkTransformPhase = 'bubbles' | 'closeup' | 'currents' | 'spin' | 'tail' | 'pose';
@@ -40,12 +46,18 @@ export interface MerfolkPartReveals {
   tail: number;
   outfit: number;
   bracers: number;
+  hair: number;
 }
 
 export interface TransformEvalBase {
+  profile: TransformVariationProfile;
+  shot: TransformShot;
+  shotIndex: number;
+  /** Progress inside current storyboard shot (0..1) */
+  shotU: number;
   subBeat: TransformSubBeat;
   camCut: TransformCamCut;
-  /** True on the exact opening frames of a dramatic anime camera cut */
+  /** True on the exact opening frames of a storyboard shot cut */
   cutSnap: boolean;
   /** World-local Y (0..1.9) of the sweeping transformation scan ring */
   ringY: number;
@@ -53,29 +65,26 @@ export interface TransformEvalBase {
   helixAlpha: number;
   pillarAlpha: number;
   runeAlpha: number;
-  /** Counter-rotating tilted 3D astrolabe rings (0..1) */
   astrolabeAlpha: number;
-  /** Expanding 3D prism/pearl cocoon sphere right before the burst (0..1) */
   cocoonAlpha: number;
-  /** Shattering 3D crystal/petal/bubble shard burst progression (0..1) */
   shardBurst: number;
-  /** 3D radiating back-halo starburst behind hero silhouette (0..1) */
   haloBurst: number;
-  /** Anime pocket-dimension backdrop dome fade (0..1) */
   backdropAlpha: number;
-  /** Dynamic anime Dutch-angle camera roll in radians */
   camRoll: number;
-  /** Additive FOV punch in degrees (-10 close-up compress .. +12 burst wide) */
   fovOffset: number;
-  /** Brief dramatic white/accent cut-flash intensity (0..1) */
   cutFlash: number;
   shockwave: number;
   glowBoost: number;
   lift: number;
   spinYaw: number;
-  /** Dynamic body pitch tilt for heroic lean / soaring pose */
+  /** Horizontal/depth hero choreography offset (meters) */
+  heroOffsetX: number;
+  heroOffsetZ: number;
+  /** Dynamic body pitch tilt for heroic lean / lunge / dive */
   heroPitch: number;
-  emote: 'float' | 'wink' | 'twirl' | 'cheer';
+  /** Dynamic body roll tilt for sway / dance / whip */
+  heroRoll: number;
+  emote: TransformHeroEmote;
 }
 
 export interface WingTransformEval extends TransformEvalBase {
@@ -92,7 +101,6 @@ function clamp01(v: number): number {
   return v <= 0 ? 0 : v >= 1 ? 1 : v;
 }
 
-/** Smooth elastic overshoot so newly formed armor/boots/tail/wings snap into place */
 export function easeOutBack(x: number, overshoot = 1.65): number {
   const t = clamp01(x);
   if (t === 0) return 0;
@@ -105,63 +113,45 @@ export function easeOutBack(x: number, overshoot = 1.65): number {
 
 function easeInOutCubic(x: number): number {
   const t = clamp01(x);
-  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(Math.max(0, -2 * t + 2), 3) / 2;
 }
 
 function easeOutQuart(x: number): number {
   const t = clamp01(x);
-  return 1 - Math.pow(1 - t, 4);
+  return 1 - Math.pow(Math.max(0, 1 - t), 4);
 }
 
 function segReveal(progress: number, start: number, end: number, overshoot = 1.65): number {
   if (progress <= start) return 0;
   if (progress >= end) return 1;
-  return easeOutBack((progress - start) / (end - start), overshoot);
+  return easeOutBack((progress - start) / Math.max(0.01, end - start), overshoot);
 }
 
-/** Local glow surge peaking right as a body zone transforms */
 function pulseBand(progress: number, start: number, end: number): number {
   if (progress <= start || progress >= end) return 0;
-  const u = (progress - start) / (end - start);
+  const u = (progress - start) / Math.max(0.01, end - start);
   return Math.sin(u * Math.PI);
 }
 
-/** Sharp anime cut-flash spike right after a camera cut boundary */
 function cutSpike(progress: number, at: number, width = 0.045): number {
   if (progress < at || progress > at + width) return 0;
-  const u = (progress - at) / width;
-  return Math.pow(1 - u, 2.2);
+  const u = (progress - at) / Math.max(0.001, width);
+  return Math.pow(Math.max(0, 1 - u), 2.2);
 }
 
-export function getWingPhaseFromProgress(p: number): WingTransformPhase {
-  if (p < 0.11) return 'spark';
-  if (p < 0.23) return 'closeup';
-  if (p < 0.45) return 'ribbons';
-  if (p < 0.69) return 'spin';
-  if (p < 0.85) return 'wings';
-  return 'pose';
+function resolveActiveShot(p: number, shots: TransformShot[]): { shot: TransformShot; index: number; u: number } {
+  for (let i = 0; i < shots.length; i++) {
+    const s = shots[i];
+    if (p >= s.start && (p < s.end || i === shots.length - 1)) {
+      const span = Math.max(0.001, s.end - s.start);
+      return { shot: s, index: i, u: clamp01((p - s.start) / span) };
+    }
+  }
+  const last = shots[shots.length - 1];
+  return { shot: last, index: shots.length - 1, u: 1 };
 }
 
-export function getMerfolkPhaseFromProgress(p: number): MerfolkTransformPhase {
-  if (p < 0.11) return 'bubbles';
-  if (p < 0.23) return 'closeup';
-  if (p < 0.45) return 'currents';
-  if (p < 0.69) return 'spin';
-  if (p < 0.85) return 'tail';
-  return 'pose';
-}
-
-function getSubBeat(p: number): TransformSubBeat {
-  if (p < 0.11) return 'awaken';
-  if (p < 0.23) return 'eyes';
-  if (p < 0.41) return 'lower';
-  if (p < 0.56) return 'body';
-  if (p < 0.69) return 'hair';
-  if (p < 0.85) return 'burst';
-  return 'finisher';
-}
-
-function getCamCut(sub: TransformSubBeat): TransformCamCut {
+function subBeatToCamCut(sub: TransformSubBeat): TransformCamCut {
   switch (sub) {
     case 'awaken':
       return 'hero_wide';
@@ -180,205 +170,384 @@ function getCamCut(sub: TransformSubBeat): TransformCamCut {
   }
 }
 
-/**
- * Evaluate full 3D anime Wing (Magical Girl / Magical Boy) transformation state at 0..1.
- * `form`: 'female' favors graceful sweeping ballet pirouettes & soft ribbon swells;
- * 'male' favors bold, crisp celestial-knight snaps, sharper tilts & heroic power pose.
- */
-export function evaluateWingTransform(
-  progress: number,
-  form: 'female' | 'male' = 'female'
-): WingTransformEval {
-  const p = clamp01(progress);
-  const isMale = form === 'male';
-  const phase = getWingPhaseFromProgress(p);
-  const subBeat = getSubBeat(p);
-  const camCut = getCamCut(subBeat);
+export function getWingPhaseFromProgress(p: number): WingTransformPhase {
+  if (p < 0.14) return 'spark';
+  if (p < 0.26) return 'closeup';
+  if (p < 0.45) return 'ribbons';
+  if (p < 0.72) return 'spin';
+  if (p < 0.88) return 'wings';
+  return 'pose';
+}
 
-  // Piece-by-piece anime armor/garment sweep:
-  // Boots -> Legs -> Torso -> Arms/Bracers -> Hair/Crown -> Grand Wings Burst
-  const parts: WingPartReveals = {
-    boots: segReveal(p, 0.24, 0.34, isMale ? 1.45 : 1.85),
-    legs: segReveal(p, 0.32, 0.42, isMale ? 1.4 : 1.65),
-    torso: segReveal(p, 0.41, 0.51, isMale ? 1.55 : 1.75),
-    arms: segReveal(p, 0.48, 0.57, isMale ? 1.55 : 1.78),
-    head: segReveal(p, 0.57, 0.67, isMale ? 1.65 : 1.92),
-    wings: segReveal(p, 0.695, 0.815, isMale ? 1.9 : 2.15),
-  };
+export function getMerfolkPhaseFromProgress(p: number): MerfolkTransformPhase {
+  if (p < 0.14) return 'bubbles';
+  if (p < 0.26) return 'closeup';
+  if (p < 0.45) return 'currents';
+  if (p < 0.72) return 'spin';
+  if (p < 0.88) return 'tail';
+  return 'pose';
+}
 
-  // Morph scan ring glides upward from ground to halo/wing root during materialization
-  let ringY = 0.08;
-  let ringAlpha = 0;
-  if (p >= 0.22 && p <= 0.72) {
-    const u = clamp01((p - 0.22) / 0.46);
-    ringY = 0.06 + u * 1.66;
-    ringAlpha = Math.sin(clamp01((p - 0.22) / 0.5) * Math.PI);
-  } else if (p > 0.72 && p < 0.88) {
-    ringY = 1.06;
-    ringAlpha = Math.max(0, 1 - (p - 0.72) / 0.16) * 0.5;
+function evalSpinYaw(p: number, prof: TransformVariationProfile): number {
+  const totalRad = prof.spinTurns * Math.PI * 2 * prof.spinDir;
+  if (p < 0.16) {
+    if (prof.spinCurve === 'pendulum') {
+      return Math.sin((p / 0.16) * Math.PI) * 0.32 * prof.spinDir;
+    }
+    return 0;
   }
+  if (p >= 0.78) {
+    const settle = clamp01((p - 0.78) / 0.12);
+    const nearestFront = Math.round(totalRad / (Math.PI * 2)) * (Math.PI * 2);
+    return totalRad + (nearestFront - totalRad) * easeInOutCubic(settle);
+  }
+  const u = clamp01((p - 0.16) / 0.62);
+  switch (prof.spinCurve) {
+    case 'snap': {
+      const q = u * 4;
+      const idx = Math.floor(q);
+      const frac = q - idx;
+      const stepped = (idx + easeOutQuart(Math.min(1, frac * 1.65))) / 4;
+      return totalRad * stepped;
+    }
+    case 'spiral':
+      return totalRad * (u < 0.5 ? 2.4 * u * u : 1 - Math.pow(Math.max(0, 1 - u), 2.4) * 2.4);
+    case 'pendulum':
+      return Math.sin(u * Math.PI * 2.6) * 0.78 * prof.spinDir + easeInOutCubic(u) * totalRad;
+    case 'surge': {
+      if (u < 0.20) {
+        return -Math.sin((u / 0.20) * Math.PI * 0.5) * 0.52 * prof.spinDir;
+      }
+      const uu = (u - 0.20) / 0.80;
+      return -0.52 * prof.spinDir + (totalRad + 0.52 * prof.spinDir) * easeInOutCubic(uu);
+    }
+    case 'hover':
+      return totalRad * easeInOutCubic(u);
+    default:
+      return totalRad * (0.28 * u + 0.72 * easeInOutCubic(u));
+  }
+}
+
+function evalLift(p: number, prof: TransformVariationProfile, isMale: boolean): number {
+  const peak = prof.liftPeak + (isMale ? 0.03 : 0);
+  switch (prof.liftCurve) {
+    case 'launch': {
+      if (p < 0.22) return easeOutQuart(p / 0.22) * peak * 0.18;
+      if (p < 0.42) return peak * (0.18 + easeOutQuart((p - 0.22) / 0.20) * 0.82);
+      return peak + Math.sin(clamp01((p - 0.42) / 0.58) * Math.PI * 2) * 0.05;
+    }
+    case 'sink_rise': {
+      if (p < 0.14) return easeOutQuart(p / 0.14) * peak * 0.36;
+      if (p < 0.30) return peak * (0.36 - Math.sin(((p - 0.14) / 0.16) * Math.PI * 0.5) * 0.32);
+      if (p < 0.74) return peak * (0.04 + easeInOutCubic((p - 0.30) / 0.44) * 0.96);
+      return peak + Math.sin(clamp01((p - 0.74) / 0.26) * Math.PI) * 0.12;
+    }
+    case 'vault': {
+      if (p < 0.20) return 0.02 + (p / 0.20) * 0.06;
+      if (p < 0.58) return 0.08 + easeOutBack((p - 0.20) / 0.38, 1.35) * (peak - 0.08);
+      return peak + Math.sin(clamp01((p - 0.58) / 0.42) * Math.PI) * 0.14;
+    }
+    case 'bob': {
+      const base = easeOutQuart(clamp01(p / 0.68)) * peak;
+      return base + Math.sin(p * Math.PI * 6.5) * 0.09;
+    }
+    case 'step': {
+      if (p < 0.24) return peak * 0.24 * easeOutQuart(p / 0.24);
+      if (p < 0.44) return peak * (0.24 + 0.28 * easeOutQuart(Math.min(1, (p - 0.24) / 0.06)));
+      if (p < 0.64) return peak * (0.52 + 0.26 * easeOutQuart(Math.min(1, (p - 0.44) / 0.06)));
+      return peak * (0.78 + 0.22 * easeOutQuart(Math.min(1, (p - 0.64) / 0.09)));
+    }
+    default: {
+      if (p < 0.14) return easeOutQuart(p / 0.14) * peak * 0.22;
+      if (p < 0.74) return peak * (0.22 + easeInOutCubic((p - 0.14) / 0.60) * 0.78);
+      return peak + Math.sin(clamp01((p - 0.74) / 0.26) * Math.PI) * 0.06;
+    }
+  }
+}
+
+function evalHeroPath(p: number, prof: TransformVariationProfile): { x: number; z: number } {
+  const amp = prof.heroPathAmp;
+  const fadeEnd = p > 0.86 ? Math.max(0, 1 - (p - 0.86) / 0.14) : 1;
+  switch (prof.heroPathMode) {
+    case 'figure8':
+      return {
+        x: Math.sin(p * Math.PI * 4) * amp * fadeEnd,
+        z: Math.sin(p * Math.PI * 2) * amp * 0.45 * fadeEnd,
+      };
+    case 'pendulum_sway':
+      return {
+        x: Math.sin(p * Math.PI * 3.2) * amp * fadeEnd,
+        z: Math.cos(p * Math.PI * 1.6) * amp * 0.25 * fadeEnd,
+      };
+    case 'spiral_orbit':
+      return {
+        x: Math.cos(p * Math.PI * 4) * amp * Math.sin(p * Math.PI) * fadeEnd,
+        z: Math.sin(p * Math.PI * 4) * amp * Math.sin(p * Math.PI) * fadeEnd,
+      };
+    case 'recoil_burst':
+      if (p < 0.68) return { x: 0, z: -Math.sin((p / 0.68) * Math.PI) * amp * 0.85 };
+      return { x: 0, z: Math.sin(clamp01((p - 0.68) / 0.20) * Math.PI) * amp * 0.95 };
+    case 'dive_launch':
+      if (p < 0.55) return { x: 0, z: Math.sin((p / 0.55) * Math.PI) * amp * 0.65 };
+      return { x: 0, z: -Math.sin(clamp01((p - 0.55) / 0.30) * Math.PI) * amp * 0.45 };
+    case 'step_lock':
+      return {
+        x: (Math.floor(p * 6) % 2 === 0 ? -1 : 1) * amp * 0.55 * fadeEnd,
+        z: 0,
+      };
+    case 'hover_bob':
+      return {
+        x: Math.sin(p * Math.PI * 5) * amp * 0.45 * fadeEnd,
+        z: Math.cos(p * Math.PI * 3) * amp * 0.3 * fadeEnd,
+      };
+    default:
+      return { x: 0, z: 0 };
+  }
+}
+
+function evalRing(p: number, prof: TransformVariationProfile, isMerfolk: boolean): { y: number; alpha: number } {
+  if (!prof.showMorphRing || p < 0.18 || p > 0.88) return { y: 0.9, alpha: 0 };
+  if (p > 0.74) {
+    return {
+      y: isMerfolk ? 0.66 : 1.06,
+      alpha: Math.max(0, 1 - (p - 0.74) / 0.14) * 0.46,
+    };
+  }
+  const u = clamp01((p - 0.18) / 0.56);
+  switch (prof.ringMode) {
+    case 'descend':
+      return { y: 1.72 - u * 1.62, alpha: Math.sin(u * Math.PI) * 0.96 };
+    case 'double_sweep': {
+      const wave = u < 0.5 ? u * 2 : 2 - u * 2;
+      return { y: 0.12 + wave * 1.52, alpha: Math.sin(u * Math.PI) * 0.96 };
+    }
+    case 'crisscross':
+      return { y: 0.88 + Math.sin(u * Math.PI * 3.2) * 0.74, alpha: Math.sin(u * Math.PI) * 0.94 };
+    case 'pulse_step': {
+      const st = Math.floor(u * 4) / 3;
+      return { y: 0.16 + st * 1.42, alpha: 0.55 + Math.sin(u * Math.PI * 4) * 0.4 };
+    }
+    case 'scan_grid': {
+      const cyc = (u * 3.5) % 1;
+      return { y: 0.08 + cyc * 1.66, alpha: Math.sin(u * Math.PI) * 0.98 };
+    }
+    default:
+      if (isMerfolk) {
+        if (u < 0.44) {
+          const d = u / 0.44;
+          return { y: 0.92 - d * 0.84, alpha: Math.sin(d * Math.PI * 0.92) * 0.96 };
+        }
+        const a = (u - 0.44) / 0.56;
+        return { y: 0.18 + a * 1.38, alpha: Math.sin(a * Math.PI) * 0.94 };
+      }
+      return { y: 0.08 + u * 1.58, alpha: Math.sin(u * Math.PI) * 0.94 };
+  }
+}
+
+function evalWingParts(p: number, prof: TransformVariationProfile, isMale: boolean): WingPartReveals {
+  const ov = isMale ? 1.45 : 1.75;
+  switch (prof.revealOrder) {
+    case 'top_down':
+    case 'head_first':
+      return {
+        head: segReveal(p, 0.22, 0.36, ov),
+        arms: segReveal(p, 0.32, 0.46, ov),
+        torso: segReveal(p, 0.42, 0.55, ov),
+        legs: segReveal(p, 0.50, 0.63, ov),
+        boots: segReveal(p, 0.58, 0.70, ov),
+        wings: segReveal(p, 0.72, 0.88, isMale ? 1.75 : 1.95),
+      };
+    case 'core_out':
+      return {
+        torso: segReveal(p, 0.22, 0.36, ov),
+        arms: segReveal(p, 0.34, 0.48, ov),
+        legs: segReveal(p, 0.44, 0.56, ov),
+        boots: segReveal(p, 0.52, 0.64, ov),
+        head: segReveal(p, 0.58, 0.71, ov),
+        wings: segReveal(p, 0.72, 0.88, isMale ? 1.85 : 2.0),
+      };
+    case 'wings_early':
+      return {
+        wings: segReveal(p, 0.22, 0.54, isMale ? 1.75 : 1.95),
+        torso: segReveal(p, 0.34, 0.48, ov),
+        arms: segReveal(p, 0.44, 0.56, ov),
+        legs: segReveal(p, 0.50, 0.64, ov),
+        boots: segReveal(p, 0.56, 0.68, ov),
+        head: segReveal(p, 0.62, 0.76, ov),
+      };
+    case 'flash_lock':
+      return {
+        boots: segReveal(p, 0.24, 0.30, 1.35),
+        legs: segReveal(p, 0.33, 0.39, 1.35),
+        torso: segReveal(p, 0.44, 0.50, 1.4),
+        arms: segReveal(p, 0.53, 0.59, 1.4),
+        head: segReveal(p, 0.61, 0.67, 1.45),
+        wings: segReveal(p, 0.72, 0.82, 1.7),
+      };
+    default:
+      return {
+        boots: segReveal(p, 0.22, 0.34, ov),
+        legs: segReveal(p, 0.32, 0.44, ov),
+        torso: segReveal(p, 0.42, 0.55, ov),
+        arms: segReveal(p, 0.52, 0.62, ov),
+        head: segReveal(p, 0.60, 0.72, isMale ? 1.55 : 1.82),
+        wings: segReveal(p, 0.74, 0.88, isMale ? 1.75 : 1.95),
+      };
+  }
+}
+
+function evalMerfolkParts(p: number, prof: TransformVariationProfile, isMale: boolean): MerfolkPartReveals {
+  const ov = isMale ? 1.45 : 1.7;
+  switch (prof.revealOrder) {
+    case 'head_first':
+      return {
+        hair: segReveal(p, 0.22, 0.36, ov),
+        outfit: segReveal(p, 0.34, 0.48, ov),
+        bracers: segReveal(p, 0.44, 0.56, ov),
+        tail: segReveal(p, 0.48, 0.76, ov),
+      };
+    case 'core_out':
+      return {
+        outfit: segReveal(p, 0.22, 0.38, ov),
+        tail: segReveal(p, 0.32, 0.60, ov),
+        bracers: segReveal(p, 0.50, 0.62, ov),
+        hair: segReveal(p, 0.60, 0.74, ov),
+      };
+    case 'wings_early':
+      return {
+        tail: segReveal(p, 0.22, 0.52, ov),
+        outfit: segReveal(p, 0.34, 0.50, ov),
+        bracers: segReveal(p, 0.46, 0.60, ov),
+        hair: segReveal(p, 0.58, 0.74, ov),
+      };
+    case 'flash_lock':
+      return {
+        tail: segReveal(p, 0.22, 0.42, 1.35),
+        outfit: segReveal(p, 0.42, 0.50, 1.35),
+        bracers: segReveal(p, 0.52, 0.59, 1.4),
+        hair: segReveal(p, 0.60, 0.68, 1.45),
+      };
+    default:
+      return {
+        tail: segReveal(p, 0.22, 0.44, ov),
+        outfit: segReveal(p, 0.42, 0.56, ov),
+        bracers: segReveal(p, 0.52, 0.62, ov),
+        hair: segReveal(p, 0.60, 0.72, isMale ? 1.55 : 1.82),
+      };
+  }
+}
+
+function evalBase(p: number, profile: TransformVariationProfile, isMale: boolean, isMerfolk: boolean): TransformEvalBase {
+  const { shot, index: shotIndex, u: shotU } = resolveActiveShot(p, profile.storyboard);
+  const subBeat = shot.subBeat;
+  const camCut = subBeatToCamCut(subBeat);
+  const ring = evalRing(p, profile, isMerfolk);
+  const path = evalHeroPath(p, profile);
 
   const backdropAlpha =
-    p < 0.07
-      ? easeOutQuart(p / 0.07)
-      : p > 0.91
-      ? Math.max(0, 1 - (p - 0.91) / 0.09)
+    p < 0.06
+      ? easeOutQuart(p / 0.06)
+      : p > 0.93
+      ? Math.max(0, 1 - (p - 0.93) / 0.07)
       : 1.0;
 
-  const helixAlpha =
-    p < 0.11
-      ? (p / 0.11) * 0.45
-      : p < 0.23
-      ? 0.45 + ((p - 0.11) / 0.12) * 0.42
-      : p < 0.69
-      ? 1.0
-      : Math.max(0, 1 - (p - 0.69) / 0.18) * 1.0;
+  const helixAlpha = !profile.showHelix
+    ? 0
+    : p < 0.10
+    ? (p / 0.10) * 0.55
+    : p < 0.78
+    ? 0.88
+    : Math.max(0, 1 - (p - 0.78) / 0.15) * 0.88;
 
-  const astrolabeAlpha =
-    p < 0.08
-      ? (p / 0.08) * 0.55
-      : p < 0.87
-      ? 0.72 + pulseBand(p, 0.41, 0.74) * 0.28
-      : Math.max(0, 1 - (p - 0.87) / 0.13) * 0.72;
+  const astrolabeAlpha = !profile.showAstrolabe
+    ? 0
+    : p < 0.08
+    ? (p / 0.08) * 0.6
+    : p < 0.90
+    ? 0.78 + pulseBand(p, 0.42, 0.78) * 0.22
+    : Math.max(0, 1 - (p - 0.90) / 0.10) * 0.78;
 
-  const cocoonAlpha =
-    p >= 0.58 && p < 0.72
-      ? Math.pow((p - 0.58) / 0.14, 1.35) * 0.92
-      : p >= 0.72 && p < 0.78
-      ? Math.max(0, 1 - (p - 0.72) / 0.06) * 0.92
-      : 0;
+  const cocoonAlpha = !profile.showCocoon
+    ? 0
+    : p >= 0.62 && p < 0.74
+    ? Math.pow(Math.max(0, (p - 0.62) / 0.12), 1.35) * 0.34
+    : p >= 0.74 && p < 0.81
+    ? Math.max(0, 1 - (p - 0.74) / 0.07) * 0.34
+    : 0;
 
-  const shardBurst = p >= 0.695 && p <= 0.96 ? clamp01((p - 0.695) / 0.265) : 0;
+  const burstStart =
+    profile.storyboard.find((s) => s.subBeat === 'burst')?.start ?? 0.72;
+  const shardBurst = p >= burstStart && p <= Math.min(0.98, burstStart + 0.22)
+    ? clamp01((p - burstStart) / 0.22)
+    : 0;
 
-  const haloBurst =
-    p < 0.69
-      ? pulseBand(p, 0.57, 0.69) * 0.28
-      : p <= 0.94
-      ? Math.sin(clamp01((p - 0.69) / 0.25) * Math.PI * 0.85) * 0.98
-      : Math.max(0, 1 - (p - 0.94) / 0.06) * 0.6;
+  const haloBurst = !profile.showBackBurst
+    ? 0
+    : p < burstStart
+    ? pulseBand(p, Math.max(0.2, burstStart - 0.18), burstStart) * 0.28
+    : p <= 0.96
+    ? Math.sin(clamp01((p - burstStart) / Math.max(0.08, 0.96 - burstStart)) * Math.PI * 0.88) * 0.92
+    : Math.max(0, 1 - (p - 0.96) / 0.04) * 0.5;
 
-  const pillarAlpha =
-    p < 0.12
-      ? Math.sin((p / 0.12) * Math.PI) * 0.65
-      : p >= 0.68 && p <= 0.9
-      ? Math.sin(((p - 0.68) / 0.22) * Math.PI) * 0.95
-      : p >= 0.23 && p < 0.68
-      ? 0.22 + pulseBand(p, 0.23, 0.68) * 0.24
-      : 0;
+  const pillarAlpha = !profile.showPillar
+    ? 0
+    : (p < 0.16
+        ? Math.sin((p / 0.16) * Math.PI) * 0.5
+        : p >= burstStart - 0.02 && p <= 0.94
+        ? Math.sin(clamp01((p - (burstStart - 0.02)) / Math.max(0.08, 0.96 - burstStart)) * Math.PI) * 0.68
+        : 0.22 + pulseBand(p, 0.16, burstStart) * 0.2) * profile.pillarIntensity;
 
-  const runeAlpha =
-    p < 0.09 ? p / 0.09 : p < 0.88 ? 0.98 : Math.max(0, 1 - (p - 0.88) / 0.12);
+  const runeAlpha = !profile.showFloorSigil
+    ? 0
+    : p < 0.08
+    ? p / 0.08
+    : p < 0.92
+    ? 0.96
+    : Math.max(0, 1 - (p - 0.92) / 0.08);
 
-  const shockwave = p >= 0.695 && p <= 0.93 ? clamp01((p - 0.695) / 0.235) : 0;
+  const shockwave = p >= burstStart && p <= Math.min(0.96, burstStart + 0.18)
+    ? clamp01((p - burstStart) / 0.18)
+    : 0;
 
   const glowBoost =
-    pulseBand(p, 0.24, 0.36) * 0.75 +
-    pulseBand(p, 0.38, 0.53) * 0.85 +
-    pulseBand(p, 0.56, 0.69) * 1.15 +
-    pulseBand(p, 0.69, 0.86) * 1.85;
+    pulseBand(p, 0.20, 0.44) * 0.52 +
+    pulseBand(p, 0.44, 0.62) * 0.62 +
+    pulseBand(p, 0.62, burstStart) * 0.78 +
+    pulseBand(p, burstStart, Math.min(0.96, burstStart + 0.18)) * 1.25;
 
-  // Dramatic cut-flashes on major anime camera transitions
-  const cutFlash = Math.min(
-    1,
-    cutSpike(p, 0.0, 0.04) * 0.55 +
-      cutSpike(p, 0.11, 0.032) * 0.4 +
-      cutSpike(p, 0.56, 0.035) * 0.55 +
-      cutSpike(p, 0.695, 0.065) * 0.95
-  );
-
-  // Brief crisp camera snap flags on beat boundaries
-  const cutSnap =
-    (p >= 0.11 && p < 0.128) ||
-    (p >= 0.23 && p < 0.248) ||
-    (p >= 0.41 && p < 0.428) ||
-    (p >= 0.56 && p < 0.578) ||
-    (p >= 0.695 && p < 0.715) ||
-    (p >= 0.85 && p < 0.868);
-
-  // Dramatic levitation: ascends smoothly through transformation, lifts on reveal burst
-  const lift =
-    p < 0.11
-      ? easeOutQuart(p / 0.11) * (isMale ? 0.22 : 0.18)
-      : p < 0.56
-      ? (isMale ? 0.22 : 0.18) + ((p - 0.11) / 0.45) * 0.36
-      : p < 0.72
-      ? (isMale ? 0.58 : 0.54) + Math.sin(((p - 0.56) / 0.16) * Math.PI * 0.5) * 0.18
-      : (isMale ? 0.76 : 0.72) + Math.sin(((p - 0.72) / 0.28) * Math.PI) * 0.1;
-
-  // Magical Girl: graceful accelerating triple ballet pirouette;
-  // Magical Boy: sharp dramatic half-spin lock-on + crisp heroic full revolution into power stance!
-  let spinYaw = 0;
-  if (isMale) {
-    if (p >= 0.23 && p < 0.45) {
-      spinYaw = easeInOutCubic((p - 0.23) / 0.22) * Math.PI * 1.0;
-    } else if (p >= 0.45 && p < 0.69) {
-      spinYaw = Math.PI * 1.0 + easeInOutCubic((p - 0.45) / 0.24) * Math.PI * 3.0;
-    } else if (p >= 0.69) {
-      spinYaw = Math.PI * 4.0;
-    }
-  } else {
-    if (p >= 0.23 && p < 0.45) {
-      const u = (p - 0.23) / 0.22;
-      spinYaw = u * u * Math.PI * 1.6;
-    } else if (p >= 0.45 && p < 0.69) {
-      const u = (p - 0.45) / 0.24;
-      spinYaw = Math.PI * 1.6 + easeInOutCubic(u) * Math.PI * 4.4;
-    } else if (p >= 0.69) {
-      spinYaw = Math.PI * 6.0;
+  // Compute flash strictly from storyboard shot cuts!
+  let cutFlash = 0;
+  for (let i = 0; i < profile.storyboard.length; i++) {
+    const s = profile.storyboard[i];
+    if (s.flash && s.flash > 0) {
+      cutFlash += cutSpike(p, s.start, s.subBeat === 'burst' ? 0.055 : 0.036) * s.flash;
     }
   }
+  cutFlash = Math.min(0.58, cutFlash);
 
-  // Dramatic Dutch-angle camera tilt for true anime cinematography
-  let camRoll = 0;
-  if (subBeat === 'eyes') camRoll = isMale ? -0.14 : 0.08;
-  else if (subBeat === 'lower') camRoll = isMale ? 0.16 : -0.1;
-  else if (subBeat === 'body') camRoll = Math.sin((p - 0.41) * 16) * (isMale ? 0.15 : 0.09);
-  else if (subBeat === 'hair') camRoll = isMale ? -0.12 : 0.1;
-  else if (subBeat === 'burst') camRoll = (1 - (p - 0.69) / 0.16) * (isMale ? 0.14 : -0.09);
-  else if (subBeat === 'finisher') camRoll = isMale ? -0.05 : 0.04;
+  const cutSnap = Boolean(shot.snap && p - shot.start < 0.02);
+  const lift = evalLift(p, profile, isMale);
+  const spinYaw = evalSpinYaw(p, profile);
 
-  // Dynamic dolly-zoom FOV kick (tight macro compress -> wide explosive reveal!)
-  let fovOffset = 0;
-  if (subBeat === 'awaken') fovOffset = 4 - (p / 0.11) * 5;
-  else if (subBeat === 'eyes') fovOffset = -10;
-  else if (subBeat === 'lower') fovOffset = 2;
-  else if (subBeat === 'body') fovOffset = 5;
-  else if (subBeat === 'hair') fovOffset = -6;
-  else if (subBeat === 'burst') fovOffset = 12 * Math.sin(clamp01((p - 0.69) / 0.16) * Math.PI) + 4;
-  else fovOffset = 1.5;
+  const camRoll = shot.roll * (1 - shotU * 0.25) + Math.sin(p * Math.PI * 3) * 0.012;
+  const fovOffset = shot.fov * (subBeat === 'burst' ? Math.sin(Math.min(1, shotU) * Math.PI) * 0.85 + 0.15 : 1);
 
   const heroPitch =
-    subBeat === 'burst'
-      ? isMale
-        ? -0.08
-        : -0.05
-      : subBeat === 'finisher'
-      ? isMale
-        ? -0.04
-        : 0.02
-      : 0;
-
-  const emote: WingTransformEval['emote'] =
-    phase === 'closeup'
-      ? isMale
-        ? 'float'
-        : 'wink'
-      : phase === 'ribbons' || phase === 'spin'
-      ? 'twirl'
-      : phase === 'wings' || phase === 'pose'
-      ? isMale
-        ? 'cheer'
-        : 'cheer'
-      : 'float';
+    profile.heroPitchBias +
+    shot.leanPitch +
+    Math.sin(p * Math.PI * 4) * profile.heroTiltWave * 0.4;
+  const heroRoll = shot.leanRoll + Math.sin(p * Math.PI * 3.5) * profile.heroTiltWave * 0.55;
 
   return {
-    phase,
+    profile,
+    shot,
+    shotIndex,
+    shotU,
     subBeat,
     camCut,
     cutSnap,
-    parts,
-    ringY,
-    ringAlpha,
+    ringY: ring.y,
+    ringAlpha: ring.alpha,
     helixAlpha,
     pillarAlpha,
     runeAlpha,
@@ -394,214 +563,42 @@ export function evaluateWingTransform(
     glowBoost,
     lift,
     spinYaw,
+    heroOffsetX: path.x,
+    heroOffsetZ: path.z,
     heroPitch,
-    emote,
+    heroRoll,
+    emote: shot.emote,
   };
 }
 
-/**
- * Evaluate full 3D anime Merfolk (Magical Girl / Magical Boy) transformation state at 0..1.
- */
+export function evaluateWingTransform(
+  progress: number,
+  form: 'female' | 'male' = 'female',
+  styleId?: string
+): WingTransformEval {
+  const p = clamp01(progress);
+  const isMale = form === 'male';
+  const profile = getWingTransformProfile(styleId);
+  const base = evalBase(p, profile, isMale, false);
+  return {
+    ...base,
+    phase: getWingPhaseFromProgress(p),
+    parts: evalWingParts(p, profile, isMale),
+  };
+}
+
 export function evaluateMerfolkTransform(
   progress: number,
-  form: 'female' | 'male' = 'female'
+  form: 'female' | 'male' = 'female',
+  styleId?: string
 ): MerfolkTransformEval {
   const p = clamp01(progress);
   const isMale = form === 'male';
-  const phase = getMerfolkPhaseFromProgress(p);
-  const subBeat = getSubBeat(p);
-  const camCut = getCamCut(subBeat);
-
-  // Tail forms from hips downward first, then bodice/armor, bracers, & crown/hair lock in
-  const parts: MerfolkPartReveals = {
-    tail: segReveal(p, 0.24, 0.46, isMale ? 1.55 : 1.85),
-    outfit: segReveal(p, 0.44, 0.56, isMale ? 1.5 : 1.75),
-    bracers: segReveal(p, 0.52, 0.63, isMale ? 1.6 : 1.85),
-  };
-
-  // Scan ring sweeps DOWN forging the scaled tail, then UP forging armor/crown
-  let ringY = 0.78;
-  let ringAlpha = 0;
-  if (p >= 0.22 && p < 0.46) {
-    const u = clamp01((p - 0.22) / 0.24);
-    ringY = 0.92 - u * 0.88;
-    ringAlpha = Math.sin(u * Math.PI * 0.88) * 0.98;
-  } else if (p >= 0.46 && p <= 0.72) {
-    const u = clamp01((p - 0.46) / 0.26);
-    ringY = 0.22 + u * 1.24;
-    ringAlpha = Math.sin(u * Math.PI) * 0.96;
-  } else if (p > 0.72 && p < 0.88) {
-    ringY = 0.62;
-    ringAlpha = Math.max(0, 1 - (p - 0.72) / 0.16) * 0.45;
-  }
-
-  const backdropAlpha =
-    p < 0.07
-      ? easeOutQuart(p / 0.07)
-      : p > 0.91
-      ? Math.max(0, 1 - (p - 0.91) / 0.09)
-      : 1.0;
-
-  const helixAlpha =
-    p < 0.11
-      ? (p / 0.11) * 0.48
-      : p < 0.23
-      ? 0.48 + ((p - 0.11) / 0.12) * 0.42
-      : p < 0.70
-      ? 1.0
-      : Math.max(0, 1 - (p - 0.70) / 0.18) * 1.0;
-
-  const astrolabeAlpha =
-    p < 0.08
-      ? (p / 0.08) * 0.55
-      : p < 0.87
-      ? 0.72 + pulseBand(p, 0.41, 0.74) * 0.28
-      : Math.max(0, 1 - (p - 0.87) / 0.13) * 0.72;
-
-  const cocoonAlpha =
-    p >= 0.58 && p < 0.72
-      ? Math.pow((p - 0.58) / 0.14, 1.35) * 0.9
-      : p >= 0.72 && p < 0.78
-      ? Math.max(0, 1 - (p - 0.72) / 0.06) * 0.9
-      : 0;
-
-  const shardBurst = p >= 0.695 && p <= 0.96 ? clamp01((p - 0.695) / 0.265) : 0;
-
-  const haloBurst =
-    p < 0.69
-      ? pulseBand(p, 0.57, 0.69) * 0.3
-      : p <= 0.94
-      ? Math.sin(clamp01((p - 0.69) / 0.25) * Math.PI * 0.85) * 0.95
-      : Math.max(0, 1 - (p - 0.94) / 0.06) * 0.6;
-
-  const pillarAlpha =
-    p < 0.12
-      ? Math.sin((p / 0.12) * Math.PI) * 0.6
-      : p >= 0.68 && p <= 0.9
-      ? Math.sin(((p - 0.68) / 0.22) * Math.PI) * 0.9
-      : p >= 0.23 && p < 0.68
-      ? 0.2 + pulseBand(p, 0.23, 0.68) * 0.25
-      : 0;
-
-  const runeAlpha =
-    p < 0.09 ? p / 0.09 : p < 0.88 ? 0.96 : Math.max(0, 1 - (p - 0.88) / 0.12);
-
-  const shockwave = p >= 0.695 && p <= 0.93 ? clamp01((p - 0.695) / 0.235) : 0;
-
-  const glowBoost =
-    pulseBand(p, 0.24, 0.46) * 0.95 +
-    pulseBand(p, 0.44, 0.58) * 0.85 +
-    pulseBand(p, 0.56, 0.69) * 1.15 +
-    pulseBand(p, 0.69, 0.86) * 1.75;
-
-  const cutFlash = Math.min(
-    1,
-    cutSpike(p, 0.0, 0.04) * 0.52 +
-      cutSpike(p, 0.11, 0.032) * 0.38 +
-      cutSpike(p, 0.56, 0.035) * 0.52 +
-      cutSpike(p, 0.695, 0.065) * 0.92
-  );
-
-  const cutSnap =
-    (p >= 0.11 && p < 0.128) ||
-    (p >= 0.23 && p < 0.248) ||
-    (p >= 0.41 && p < 0.428) ||
-    (p >= 0.56 && p < 0.578) ||
-    (p >= 0.695 && p < 0.715) ||
-    (p >= 0.85 && p < 0.868);
-
-  // Lift higher during tail reveal so the full undulating fluke clears the ground gracefully!
-  const lift =
-    p < 0.11
-      ? easeOutQuart(p / 0.11) * 0.24
-      : p < 0.46
-      ? 0.24 + ((p - 0.11) / 0.35) * 0.42
-      : 0.66 + Math.sin(clamp01((p - 0.46) / 0.54) * Math.PI) * 0.16;
-
-  let spinYaw = 0;
-  if (isMale) {
-    if (p >= 0.23 && p < 0.45) {
-      spinYaw = easeInOutCubic((p - 0.23) / 0.22) * Math.PI * 1.0;
-    } else if (p >= 0.45 && p < 0.69) {
-      spinYaw = Math.PI * 1.0 + easeInOutCubic((p - 0.45) / 0.24) * Math.PI * 3.0;
-    } else if (p >= 0.69) {
-      spinYaw = Math.PI * 4.0;
-    }
-  } else {
-    if (p >= 0.23 && p < 0.45) {
-      const u = (p - 0.23) / 0.22;
-      spinYaw = u * u * Math.PI * 1.6;
-    } else if (p >= 0.45 && p < 0.69) {
-      const u = (p - 0.45) / 0.24;
-      spinYaw = Math.PI * 1.6 + easeInOutCubic(u) * Math.PI * 4.4;
-    } else if (p >= 0.69) {
-      spinYaw = Math.PI * 6.0;
-    }
-  }
-
-  let camRoll = 0;
-  if (subBeat === 'eyes') camRoll = isMale ? 0.12 : -0.08;
-  else if (subBeat === 'lower') camRoll = isMale ? -0.15 : 0.1;
-  else if (subBeat === 'body') camRoll = Math.sin((p - 0.41) * 16) * (isMale ? -0.14 : 0.08);
-  else if (subBeat === 'hair') camRoll = isMale ? 0.1 : -0.09;
-  else if (subBeat === 'burst') camRoll = (1 - (p - 0.69) / 0.16) * (isMale ? -0.12 : 0.08);
-  else if (subBeat === 'finisher') camRoll = isMale ? 0.04 : -0.03;
-
-  let fovOffset = 0;
-  if (subBeat === 'awaken') fovOffset = 4 - (p / 0.11) * 5;
-  else if (subBeat === 'eyes') fovOffset = -9.5;
-  else if (subBeat === 'lower') fovOffset = 2;
-  else if (subBeat === 'body') fovOffset = 5;
-  else if (subBeat === 'hair') fovOffset = -5.5;
-  else if (subBeat === 'burst') fovOffset = 11.5 * Math.sin(clamp01((p - 0.69) / 0.16) * Math.PI) + 4;
-  else fovOffset = 1.5;
-
-  const heroPitch =
-    subBeat === 'burst'
-      ? isMale
-        ? -0.07
-        : -0.04
-      : subBeat === 'finisher'
-      ? isMale
-        ? -0.03
-        : 0.02
-      : 0;
-
-  const emote: MerfolkTransformEval['emote'] =
-    phase === 'closeup'
-      ? isMale
-        ? 'float'
-        : 'wink'
-      : phase === 'currents' || phase === 'spin'
-      ? 'twirl'
-      : phase === 'tail' || phase === 'pose'
-      ? 'cheer'
-      : 'float';
-
+  const profile = getMerfolkTransformProfile(styleId);
+  const base = evalBase(p, profile, isMale, true);
   return {
-    phase,
-    subBeat,
-    camCut,
-    cutSnap,
-    parts,
-    ringY,
-    ringAlpha,
-    helixAlpha,
-    pillarAlpha,
-    runeAlpha,
-    astrolabeAlpha,
-    cocoonAlpha,
-    shardBurst,
-    haloBurst,
-    backdropAlpha,
-    camRoll,
-    fovOffset,
-    cutFlash,
-    shockwave,
-    glowBoost,
-    lift,
-    spinYaw,
-    heroPitch,
-    emote,
+    ...base,
+    phase: getMerfolkPhaseFromProgress(p),
+    parts: evalMerfolkParts(p, profile, isMale),
   };
 }

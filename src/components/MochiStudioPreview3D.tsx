@@ -53,6 +53,7 @@ interface MochiStudioPreview3DProps {
     tail: number;
     outfit: number;
     bracers: number;
+    hair?: number;
   };
   transformGlowBoost?: number;
   merfolkPose?: MerfolkPreviewPose;

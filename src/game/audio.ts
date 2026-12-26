@@ -5,6 +5,7 @@
  */
 
 import { MUSIC_TRACKS, WeatherId, SeasonId } from './constants';
+import { getMerfolkTransformProfile, getWingTransformProfile } from './transformProfiles';
 
 interface SynthNodes {
   ctx: BaseAudioContext;
@@ -3444,7 +3445,8 @@ class AudioManager {
   public playAnimeTransformBeat(
     kind: 'wing' | 'merfolk',
     form: 'female' | 'male',
-    subBeat: 'awaken' | 'eyes' | 'lower' | 'body' | 'hair' | 'burst' | 'finisher'
+    subBeat: 'awaken' | 'eyes' | 'lower' | 'body' | 'hair' | 'burst' | 'finisher',
+    styleId?: string
   ) {
     this.init();
     const nodes = this.getRunningLiveNodes();
@@ -3453,15 +3455,52 @@ class AudioManager {
     const now = ctx.currentTime + 0.008;
     const isMale = form === 'male';
     const isMer = kind === 'merfolk';
+    const prof = isMer
+      ? getMerfolkTransformProfile(styleId)
+      : getWingTransformProfile(styleId);
+    const baseMidi = (isMale ? 54 : 66) + prof.rootMidiOffset;
+    const sc = prof.scaleIntervals;
+    const noteAt = (deg: number, oct = 0) =>
+      baseMidi + sc[((deg % sc.length) + sc.length) % sc.length] + oct * 12;
+    const useBellPrimary =
+      prof.timbre === 'bell' || prof.timbre === 'crystal_glass' || prof.timbre === 'chime';
+    const useSynthTone =
+      prof.timbre === 'synth' || prof.timbre === 'ember' || prof.timbre === 'deep_sonar';
 
-    // Subtle rising shimmer whoosh helper
+    const playNote = (midi: number, tOff: number, dur: number, vol: number) => {
+      if (useBellPrimary) {
+        this.bellWith(nodes, midi, now + tOff, dur, vol);
+      } else {
+        this.harpWith(nodes, midi, now + tOff, dur, vol);
+      }
+      if (useSynthTone) {
+        try {
+          const osc = ctx.createOscillator();
+          const og = ctx.createGain();
+          osc.type = prof.timbre === 'deep_sonar' ? 'sine' : prof.timbre === 'ember' ? 'sawtooth' : 'triangle';
+          const freq = 440 * Math.pow(2, (midi - 69) / 12);
+          osc.frequency.setValueAtTime(freq, now + tOff);
+          og.gain.setValueAtTime(0.0001, now + tOff);
+          og.gain.linearRampToValueAtTime(vol * 0.42, now + tOff + 0.02);
+          og.gain.exponentialRampToValueAtTime(0.0001, now + tOff + dur * 0.72);
+          osc.connect(og);
+          og.connect(dryBus);
+          osc.start(now + tOff);
+          osc.stop(now + tOff + dur * 0.75);
+        } catch {
+          // ignore edge cases
+        }
+      }
+    };
+
+    // Subtle rising/falling shimmer whoosh helper
     const playSweep = (f0: number, f1: number, dur: number, peak: number) => {
       if (!this.noiseBuffer) return;
       const src = ctx.createBufferSource();
       src.buffer = this.noiseBuffer;
       const bp = ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.Q.value = isMale ? 2.1 : 1.4;
+      bp.Q.value = prof.timbre === 'synth' || prof.timbre === 'crystal_glass' ? 3.2 : isMale ? 2.1 : 1.4;
       bp.frequency.setValueAtTime(f0, now);
       bp.frequency.exponentialRampToValueAtTime(f1, now + dur);
       const ng = ctx.createGain();
@@ -3475,15 +3514,15 @@ class AudioManager {
       src.stop(now + dur + 0.04);
     };
 
-    // Sub-bass heroic drop / thump for anime impact cuts
+    // Sub-bass heroic drop / thump scaled by variation impactWeight
     const playImpact = (f0: number, f1: number, dur: number, peak: number) => {
       try {
         const osc = ctx.createOscillator();
         const og = ctx.createGain();
-        osc.type = isMale ? 'triangle' : 'sine';
+        osc.type = prof.timbre === 'ember' || prof.impactWeight > 1.25 ? 'triangle' : 'sine';
         osc.frequency.setValueAtTime(f0, now);
         osc.frequency.exponentialRampToValueAtTime(f1, now + dur);
-        og.gain.setValueAtTime(peak, now);
+        og.gain.setValueAtTime(peak * prof.impactWeight, now);
         og.gain.exponentialRampToValueAtTime(0.0001, now + dur);
         osc.connect(og);
         og.connect(dryBus);
@@ -3494,64 +3533,98 @@ class AudioManager {
       }
     };
 
+    const tempoMul =
+      prof.tempoFeel === 'presto'
+        ? 0.68
+        : prof.tempoFeel === 'allegro'
+        ? 0.85
+        : prof.tempoFeel === 'largo'
+        ? 1.42
+        : 1.0;
+
+    // Distinct per-variation FX accent!
+    const playSignatureAccent = (isBurst = false) => {
+      try {
+        if (prof.timbre === 'deep_sonar') {
+          const osc = ctx.createOscillator();
+          const og = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(isBurst ? 1120 : 880, now);
+          osc.frequency.exponentialRampToValueAtTime(isBurst ? 620 : 740, now + 1.15);
+          og.gain.setValueAtTime(0.0001, now);
+          og.gain.linearRampToValueAtTime(0.068, now + 0.02);
+          og.gain.exponentialRampToValueAtTime(0.0001, now + 1.25);
+          osc.connect(og);
+          og.connect(fxGain);
+          osc.start(now);
+          osc.stop(now + 1.3);
+        } else if (prof.id === 'tech' || prof.id === 'shark') {
+          [0, 0.045, 0.09].forEach((dt, idx) => {
+            const osc = ctx.createOscillator();
+            const og = ctx.createGain();
+            osc.type = 'square';
+            const f = (prof.id === 'tech' ? 520 : 280) * (1 + idx * 0.45 + (isBurst ? 0.5 : 0));
+            osc.frequency.setValueAtTime(f, now + dt);
+            osc.frequency.exponentialRampToValueAtTime(f * 1.35, now + dt + 0.04);
+            og.gain.setValueAtTime(0.0001, now + dt);
+            og.gain.linearRampToValueAtTime(0.024, now + dt + 0.005);
+            og.gain.exponentialRampToValueAtTime(0.0001, now + dt + 0.055);
+            osc.connect(og);
+            og.connect(dryBus);
+            osc.start(now + dt);
+            osc.stop(now + dt + 0.06);
+          });
+        } else if (prof.timbre === 'ember') {
+          playSweep(180, isBurst ? 980 : 620, isBurst ? 0.85 : 0.48, isBurst ? 0.1 : 0.068);
+        }
+      } catch {
+        // ignore audio edge case
+      }
+    };
+
     if (subBeat === 'awaken') {
-      playSweep(isMale ? 280 : 520, isMale ? 1400 : 2200, 0.48, 0.055);
+      playSignatureAccent(false);
+      playSweep(isMale ? 260 : 500, isMale ? 1400 : 2200, 0.48 * tempoMul, 0.052);
       if (isMer) {
-        this.playBubblePop(ctx, dryBus, now, 300, 780, 0.12, 0.05);
-        this.playBubblePop(ctx, dryBus, now + 0.11, 410, 980, 0.11, 0.045);
+        this.playBubblePop(ctx, dryBus, now, prof.id === 'abyssal' ? 180 : 320, prof.id === 'abyssal' ? 520 : 860, 0.14, 0.05);
+        this.playBubblePop(ctx, dryBus, now + 0.11 * tempoMul, 410, 980, 0.11, 0.042);
       }
-      if (isMale) {
-        playImpact(140, 56, 0.34, 0.09);
-        [52, 59, 64].forEach((m, i) => this.harpWith(nodes, m, now + i * 0.06, 0.95, 0.062));
-      } else {
-        [72, 76, 79].forEach((m, i) => this.harpWith(nodes, m, now + i * 0.055, 0.95, 0.058));
-      }
+      if (prof.impactWeight >= 1.05 || isMale) playImpact(140, 48, 0.34, 0.072);
+      [0, 2, 4].forEach((d, i) => playNote(noteAt(d), i * 0.065 * tempoMul, 0.95 * tempoMul, 0.058));
     } else if (subBeat === 'eyes') {
-      // Crisp glint ping on macro eye close-up
-      this.bellWith(nodes, isMale ? 71 : 84, now, 0.9, 0.072);
-      this.bellWith(nodes, isMale ? 78 : 91, now + 0.06, 0.85, 0.058);
+      playSignatureAccent(false);
+      this.bellWith(nodes, noteAt(4, 1), now, 0.9 * tempoMul, 0.072);
+      this.bellWith(nodes, noteAt(0, 2), now + 0.065 * tempoMul, 0.85 * tempoMul, 0.058);
+      if (prof.timbre === 'deep_sonar') playImpact(180, 62, 0.65, 0.088);
       if (isMer) this.playBubblePop(ctx, dryBus, now + 0.12, 540, 1280, 0.1, 0.04);
     } else if (subBeat === 'lower') {
-      playSweep(380, 1750, 0.56, 0.052);
-      const notes = isMale ? [55, 62, 67, 71, 74] : [69, 73, 76, 81, 85];
-      notes.forEach((m, i) => this.harpWith(nodes, m, now + i * 0.068, 0.92, 0.056));
+      playSweep(prof.ringMode === 'descend' ? 1900 : 360, prof.ringMode === 'descend' ? 420 : 1850, 0.56 * tempoMul, 0.05);
+      const degs = prof.ringMode === 'descend' ? [5, 4, 3, 2, 0] : [0, 1, 2, 4, 5];
+      degs.forEach((d, i) => playNote(noteAt(d), i * 0.068 * tempoMul, 0.92 * tempoMul, 0.056));
     } else if (subBeat === 'body') {
-      playSweep(480, 2400, 0.62, 0.062);
-      if (isMale) {
-        playImpact(120, 48, 0.28, 0.08);
-        [59, 66, 71, 74, 78].forEach((m, i) => this.bellWith(nodes, m, now + i * 0.052, 0.88, 0.055));
-      } else {
-        [74, 78, 81, 85, 90].forEach((m, i) => this.bellWith(nodes, m, now + i * 0.052, 0.88, 0.052));
-      }
+      playSignatureAccent(false);
+      playSweep(480, 2500, 0.62 * tempoMul, 0.06);
+      if (prof.impactWeight >= 1.0 || isMale) playImpact(122, 44, 0.3, 0.07);
+      [0, 2, 3, 4, 6].forEach((d, i) => playNote(noteAt(d, i > 2 ? 1 : 0), i * 0.052 * tempoMul, 0.9 * tempoMul, 0.054));
     } else if (subBeat === 'hair') {
-      // Radiant shimmering ascend for new 3D transformation hairstyle & crown!
-      const notes = isMale ? [64, 71, 76, 83] : [79, 83, 86, 91, 95];
-      notes.forEach((m, i) => this.bellWith(nodes, m, now + i * 0.048, 1.05, 0.058));
-      playSweep(640, 3200, 0.45, 0.055);
+      [2, 4, 5, 7].forEach((d, i) => this.bellWith(nodes, noteAt(d, 1), now + i * 0.048 * tempoMul, 1.05 * tempoMul, 0.058));
+      playSweep(640, 3200, 0.45 * tempoMul, 0.052);
     } else if (subBeat === 'burst') {
-      // Explosive anime metamorphosis climax chord!
-      playImpact(isMale ? 165 : 130, isMale ? 42 : 54, 0.55, isMale ? 0.14 : 0.09);
-      playSweep(isMale ? 320 : 520, isMale ? 3800 : 4200, 0.72, 0.075);
-      const chord = isMale
-        ? isMer
-          ? [48, 55, 60, 67, 72, 79, 84]
-          : [50, 57, 62, 69, 74, 81, 86]
-        : isMer
-        ? [64, 71, 76, 80, 83, 88, 95]
-        : [67, 74, 79, 83, 86, 91, 98];
-      chord.forEach((m, i) => {
-        this.bellWith(nodes, m, now + i * 0.036, 1.55, isMale && i < 2 ? 0.08 : 0.072);
-        this.harpWith(nodes, m - (isMale ? 0 : 12), now + i * 0.036, 1.35, 0.055);
+      playSignatureAccent(true);
+      playImpact(isMale ? 165 : 132, isMale ? 38 : 50, 0.58 * tempoMul, 0.095);
+      playSweep(isMale ? 320 : 520, 4000, 0.72 * tempoMul, 0.075);
+      [0, 2, 4, 7, 9, 11, 14].forEach((d, i) => {
+        const oct = d >= 7 ? 1 : 0;
+        this.bellWith(nodes, noteAt(d, oct), now + i * 0.036 * tempoMul, 1.55 * tempoMul, 0.07);
+        this.harpWith(nodes, noteAt(d, Math.max(-1, oct - 1)), now + i * 0.036 * tempoMul, 1.35 * tempoMul, 0.052);
       });
       if (isMer) {
         [0.02, 0.09, 0.17, 0.25].forEach((dt, i) => {
-          this.playBubblePop(ctx, dryBus, now + dt, 340 + i * 120, 960 + i * 190, 0.12, 0.048);
+          this.playBubblePop(ctx, dryBus, now + dt, 300 + i * 130, 920 + i * 200, 0.12, 0.048);
         });
       }
     } else if (subBeat === 'finisher') {
-      // Clean sparkling anime hero-pose resolution chime
-      const endNotes = isMale ? [74, 81, 86] : [86, 91, 98];
-      endNotes.forEach((m, i) => this.bellWith(nodes, m, now + i * 0.055, 1.4, 0.068));
+      [0, 4, 7].forEach((d, i) => playNote(noteAt(d, 1), i * 0.06 * tempoMul, 1.45 * tempoMul, 0.068));
     }
   }
 

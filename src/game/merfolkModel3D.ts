@@ -225,6 +225,10 @@ export function createMerfolkRigParts(): MerfolkRigParts {
     iridescenceIOR: 1.45,
     emissive: new THREE.Color(0x0c4a6e),
     emissiveIntensity: 0.14,
+    transparent: false,
+    opacity: 1.0,
+    depthWrite: true,
+    side: THREE.FrontSide,
   });
 
   const finMat = new THREE.MeshPhysicalMaterial({
@@ -509,21 +513,23 @@ function rebuildMerfolkGeometry(
   const tzRatio = hipRZ / 0.22;
 
   // ---- 1. Sculpted Seamless 3-Segment Tapered Tail (sized directly to hipRX / hipRZ) ----
+  // Points MUST run bottom-to-top (increasing Y) so Three.js LatheGeometry winds normals outward!
   const upperGeo = trackGeo(
     parts,
     new THREE.LatheGeometry(
       [
-        new THREE.Vector2(0.0, 0.065),
-        new THREE.Vector2(0.218, 0.045),
-        new THREE.Vector2(0.228, -0.02),
-        new THREE.Vector2(0.212, -0.16),
-        new THREE.Vector2(0.172, -0.34),
         new THREE.Vector2(0.0, -0.36),
+        new THREE.Vector2(0.172, -0.34),
+        new THREE.Vector2(0.212, -0.16),
+        new THREE.Vector2(0.228, -0.02),
+        new THREE.Vector2(0.218, 0.045),
+        new THREE.Vector2(0.0, 0.065),
       ],
       28
     )
   );
   upperGeo.scale(txRatio, 1.0, tzRatio);
+  upperGeo.computeVertexNormals();
   const upperMesh = new THREE.Mesh(upperGeo, parts.scaleMat);
   upperMesh.castShadow = true;
   upperMesh.receiveShadow = true;
@@ -533,16 +539,17 @@ function rebuildMerfolkGeometry(
     parts,
     new THREE.LatheGeometry(
       [
-        new THREE.Vector2(0.0, 0.05),
-        new THREE.Vector2(0.176, 0.02),
-        new THREE.Vector2(0.152, -0.14),
-        new THREE.Vector2(0.114, -0.32),
         new THREE.Vector2(0.0, -0.34),
+        new THREE.Vector2(0.114, -0.32),
+        new THREE.Vector2(0.152, -0.14),
+        new THREE.Vector2(0.176, 0.02),
+        new THREE.Vector2(0.0, 0.05),
       ],
       24
     )
   );
   midGeo.scale(txRatio, 1.0, tzRatio);
+  midGeo.computeVertexNormals();
   const midMesh = new THREE.Mesh(midGeo, parts.scaleMat);
   midMesh.castShadow = true;
   midMesh.receiveShadow = true;
@@ -552,16 +559,17 @@ function rebuildMerfolkGeometry(
     parts,
     new THREE.LatheGeometry(
       [
-        new THREE.Vector2(0.0, 0.05),
-        new THREE.Vector2(0.118, 0.02),
-        new THREE.Vector2(0.094, -0.12),
-        new THREE.Vector2(0.066, -0.28),
         new THREE.Vector2(0.0, -0.3),
+        new THREE.Vector2(0.066, -0.28),
+        new THREE.Vector2(0.094, -0.12),
+        new THREE.Vector2(0.118, 0.02),
+        new THREE.Vector2(0.0, 0.05),
       ],
       22
     )
   );
   lowerGeo.scale(txRatio, 1.0, tzRatio);
+  lowerGeo.computeVertexNormals();
   const lowerMesh = new THREE.Mesh(lowerGeo, parts.scaleMat);
   lowerMesh.castShadow = true;
   lowerMesh.receiveShadow = true;
@@ -1173,6 +1181,7 @@ export interface UpdateMerfolkOpts {
   tailCol2?: string;
   glowCol?: string;
   iridescent?: boolean;
+  opaqueTail?: boolean;
   outfitCol1?: string;
   outfitCol2?: string;
   hipBaseY: number;
@@ -1193,6 +1202,7 @@ export interface UpdateMerfolkOpts {
     tail: number;
     outfit: number;
     bracers: number;
+    hair?: number;
   };
   transformGlowBoost?: number;
 }
@@ -1254,19 +1264,33 @@ export function updateMerfolkRigParts(parts: MerfolkRigParts, opts: UpdateMerfol
   const oCol1 = opts.outfitCol1 || outfitDef.defaultCol1;
   const oCol2 = opts.outfitCol2 || outfitDef.defaultCol2;
 
+  const opaque = Boolean(opts.opaqueTail);
+  if (parts.finMat.transparent === opaque || parts.finMat.opacity !== (opaque ? 1.0 : 0.88)) {
+    parts.finMat.transparent = !opaque;
+    parts.finMat.opacity = opaque ? 1.0 : 0.88;
+    parts.finMat.depthWrite = true;
+    parts.finMat.needsUpdate = true;
+  }
+  if (parts.scaleMat.transparent) {
+    parts.scaleMat.transparent = false;
+    parts.scaleMat.opacity = 1.0;
+    parts.scaleMat.depthWrite = true;
+    parts.scaleMat.needsUpdate = true;
+  }
+
   parts.scaleMat.color.set(col1);
   parts.scaleMat.emissive.set(col1);
-  parts.scaleMat.emissiveIntensity = (irid ? 0.16 : 0.06) + glowBoost * 0.55;
+  parts.scaleMat.emissiveIntensity = (irid ? 0.16 : 0.06) + glowBoost * 0.52;
   parts.scaleMat.iridescence = irid ? 0.9 : 0.1;
 
   parts.finMat.color.set(col2);
   parts.finMat.emissive.set(glow);
-  parts.finMat.emissiveIntensity = (irid ? 0.24 : 0.1) + glowBoost * 0.72;
+  parts.finMat.emissiveIntensity = (opaque ? (irid ? 0.12 : 0.04) : (irid ? 0.24 : 0.1)) + glowBoost * 0.65;
   parts.finMat.iridescence = irid ? 0.85 : 0.1;
 
   parts.glowMat.color.set(glow);
   parts.glowMat.emissive.set(glow);
-  parts.glowMat.emissiveIntensity = 0.58 + Math.sin(opts.time * 3.6) * 0.16 + glowBoost * 1.1;
+  parts.glowMat.emissiveIntensity = 0.58 + Math.sin(opts.time * 3.6) * 0.16 + glowBoost * 1.0;
 
   parts.outfitMat1.color.set(oCol1);
   parts.outfitMat1.emissive.set(glow);
@@ -1277,8 +1301,37 @@ export function updateMerfolkRigParts(parts: MerfolkRigParts, opts: UpdateMerfol
   const hipYLocal = isSlime ? -0.14 : isHuman ? (opts.form === 'male' ? -0.184 : -0.182) : -0.19;
   parts.tailRoot.position.set(0, torsoCenterY + hipYLocal * tsy, 0);
 
-  const rxScale = THREE.MathUtils.lerp(0.28, 1.0, Math.min(1, rTail)) * (rTail > 1 ? 1 + (rTail - 1) * 0.22 : 1);
-  parts.tailRoot.scale.set(rxScale * bx, rTail, rxScale * bz);
+  // Real-time segment-by-segment tail materialization growing DOWN from hips to fanning fluke!
+  const rawTail = pr ? THREE.MathUtils.clamp(pr.tail, 0, 1.3) : opts.revealScale !== undefined ? THREE.MathUtils.clamp(opts.revealScale, 0, 1.25) : 1.0;
+  const tailNorm = THREE.MathUtils.clamp(rawTail, 0, 1);
+  const isGrowingTail = pr !== undefined && tailNorm < 0.995;
+  if (isGrowingTail) {
+    const segK = (a: number, b: number) => {
+      const u = THREE.MathUtils.clamp((tailNorm - a) / Math.max(0.01, b - a), 0, 1);
+      return u * u * (3 - 2 * u);
+    };
+    const kTrim = Math.max(0.001, segK(0.0, 0.28));
+    const kUp = Math.max(0.001, segK(0.06, 0.44));
+    const kMid = Math.max(0.001, segK(0.26, 0.66));
+    const kLow = Math.max(0.001, segK(0.46, 0.86));
+    const kFlukeRaw = segK(0.66, 1.0);
+    const kFluke = Math.max(0.001, kFlukeRaw * (1 + Math.sin(kFlukeRaw * Math.PI) * 0.14));
+
+    parts.tailRoot.scale.set(bx, 1, bz);
+    parts.hipTrimGroup.scale.set(kTrim, kTrim, kTrim);
+    parts.upperSegGroup.scale.set(0.65 + 0.35 * kUp, kUp, 0.65 + 0.35 * kUp);
+    parts.midSegGroup.scale.set(0.55 + 0.45 * kMid, kMid, 0.55 + 0.45 * kMid);
+    parts.lowerSegGroup.scale.set(0.45 + 0.55 * kLow, kLow, 0.45 + 0.55 * kLow);
+    parts.flukeMeshGroup.scale.set(kFluke, kFluke, Math.max(0.4, kFlukeRaw));
+  } else {
+    const rxScale = THREE.MathUtils.lerp(0.28, 1.0, Math.min(1, rTail)) * (rTail > 1 ? 1 + (rTail - 1) * 0.22 : 1);
+    parts.tailRoot.scale.set(rxScale * bx, rTail, rxScale * bz);
+    parts.hipTrimGroup.scale.set(1, 1, 1);
+    parts.upperSegGroup.scale.set(1, 1, 1);
+    parts.midSegGroup.scale.set(1, 1, 1);
+    parts.lowerSegGroup.scale.set(1, 1, 1);
+    parts.flukeMeshGroup.scale.set(1, 1, 1);
+  }
 
   // Graceful traveling-wave dolphin kick tailored to active preview pose or live swimming
   if (opts.studioPreview) {

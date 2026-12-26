@@ -1285,9 +1285,25 @@ export const HAIR_OPTIONS: readonly HairOption[] = [
   { id: 'twist_out', label: '🌀 Twist-Out Fro', style: 'unisex' },
   { id: 'pineapple_fro', label: '🍍 Pineapple Curls', style: 'unisex' },
   { id: 'cornrow_fro', label: '⚡ Cornrow Crown Fro', style: 'unisex' },
+  { id: 'cornrows_long', label: '⚡ Braided Cornrows', style: 'unisex' },
   { id: 'bantu_knots', label: '🌺 Bantu Knots', style: 'unisex' },
   { id: 'locs_full', label: '🌿 Full Locs', style: 'unisex' },
+  { id: 'locs_swept', label: '🌿 Swept Dreadlocks', style: 'male' },
   { id: 'box_braids', label: '💛 Full Box Braids', style: 'unisex' },
+  { id: 'frohawk', label: '⚡ Coily Frohawk', style: 'unisex' },
+  { id: 'half_up_afro', label: '🎀 Half-Up Afro Puff', style: 'unisex' },
+  { id: 'cornrow_puffs', label: '✨ Cornrow Double Puffs', style: 'unisex' },
+  { id: 'fulani_braids', label: '🐚 Fulani Braids', style: 'unisex' },
+  { id: 'butterfly_locs', label: '🦋 Butterfly Locs', style: 'unisex' },
+  // Reference Chart Signature Styles (Curly, Braided, Fade & Classic)
+  { id: 'curly_voluminous', label: '🌀 Voluminous Curls', style: 'female' },
+  { id: 'curly_short', label: '🍃 Curly Crop', style: 'male' },
+  { id: 'fade_high', label: '🔥 High Curly Fade', style: 'male' },
+  { id: 'side_braid', label: '🌾 Side Braid', style: 'female' },
+  { id: 'low_ponytail', label: '🌸 Low Ponytail', style: 'female' },
+  { id: 'man_bun', label: '🍂 Man Bun', style: 'male' },
+  { id: 'buzz_cut', label: '✨ Buzz Cut', style: 'male' },
+  { id: 'slick_undercut', label: '💼 Slicked Undercut', style: 'male' },
 ];
 
 export const AFRO_HAIR_IDS = new Set<string>([
@@ -1302,9 +1318,17 @@ export const AFRO_HAIR_IDS = new Set<string>([
   'twist_out',
   'pineapple_fro',
   'cornrow_fro',
+  'cornrows_long',
   'bantu_knots',
   'locs_full',
+  'locs_swept',
   'box_braids',
+  'frohawk',
+  'half_up_afro',
+  'cornrow_puffs',
+  'fulani_braids',
+  'butterfly_locs',
+  'fade_high',
 ]);
 
 export function isAfroHairId(hairId?: string): boolean {
@@ -1349,8 +1373,21 @@ const HAIR_STYLE_ALIASES: Record<string, string> = {
   pineapple: 'pineapple_fro',
   puff_trio: 'triple_puffs',
   locs: 'locs_full',
-  dreadlocks: 'locs_full',
-  cornrows: 'cornrow_fro',
+  dreadlocks: 'locs_swept',
+  dreads_swept: 'locs_swept',
+  cornrows: 'cornrows_long',
+  braided_rows: 'cornrows_long',
+  afro_natural: 'signature_afro',
+  curly_medium: 'curly_voluminous',
+  voluminous_curls: 'curly_voluminous',
+  high_fade: 'fade_high',
+  side_braided: 'side_braid',
+  low_pony: 'low_ponytail',
+  buzz: 'buzz_cut',
+  undercut_slick: 'slick_undercut',
+  coily_mohawk: 'frohawk',
+  half_up_fro: 'half_up_afro',
+  fulani: 'fulani_braids',
 };
 
 export function resolveHairStyleId(hair?: string): string {
@@ -1430,10 +1467,30 @@ export function resolveHairTexture(hairTex: string | undefined, hairId?: string)
     return hairTex;
   }
   const id = resolveHairStyleId(hairId);
-  if (id === 'braids' || id === 'braid_crown' || id === 'box_braids') return 'braided';
-  if (AFRO_HAIR_IDS.has(id)) return 'coily';
-  if (id === 'twin_drills' || id === 'tousled' || id === 'pixie_curl') return 'curly';
-  if (id === 'long_wavy' || id === 'glam_waves' || id === 'curtains') return 'wavy';
+  if (
+    id === 'braids' ||
+    id === 'braid_crown' ||
+    id === 'box_braids' ||
+    id === 'cornrows_long' ||
+    id === 'fulani_braids' ||
+    id === 'side_braid'
+  ) {
+    return 'braided';
+  }
+  if (
+    id === 'twin_drills' ||
+    id === 'tousled' ||
+    id === 'pixie_curl' ||
+    id === 'curly_voluminous' ||
+    id === 'curly_short' ||
+    id === 'fade_high'
+  ) {
+    return 'curly';
+  }
+  if (id === 'buzz_cut' || AFRO_HAIR_IDS.has(id)) return 'coily';
+  if (id === 'long_wavy' || id === 'glam_waves' || id === 'curtains' || id === 'low_ponytail' || id === 'man_bun') {
+    return 'wavy';
+  }
   if (id === 'spiky' || id === 'quiff' || id === 'pomp' || id === 'undercut' || id === 'idol_ponytail') return 'feathered';
   return 'silky';
 }
@@ -1565,6 +1622,14 @@ export const FACE_DECAL_OPTIONS = [
 
 export const HAIR_ACC_OPTIONS = [
   ['none', '— No Clip'],
+  ['afro_pick', '🪮 Golden Afro Pick'],
+  ['headwrap', '🧣 Satin Headwrap'],
+  ['satin_bandana', '🎀 Knotted Bandana'],
+  ['cowrie_crown', '🐚 Cowrie Shell Halo'],
+  ['gold_cuffs', '✨ Gold Hair Cuffs'],
+  ['scrunchies', '☁️ Plush Scrunchies'],
+  ['hibiscus', '🌺 Tropical Hibiscus'],
+  ['halo_beads', '📿 Temple Hair Beads'],
   ['side_bow', '🎀 Side Silk Bow'],
   ['pearl_clips', '🦪 Pearl Bobby Pins'],
   ['star_pins', '⭐ Celestial Pins'],

@@ -447,7 +447,7 @@ export const HOUSE_INTERACTABLES: HouseInteractable[] = [
     localX: -2.85,
     localZ: 4.4,
     radius: 2.1,
-    poseSpot: { mode: 'sit', localX: -1.9, localZ: 4.4, elevationY: 0.49, facingYaw: -Math.PI / 2, exitLocalX: -2.9, exitLocalZ: 5.65 },
+    poseSpot: { mode: 'sit', localX: -1.9, localZ: 4.4, elevationY: 0.585, facingYaw: -Math.PI / 2, exitLocalX: -2.9, exitLocalZ: 5.65 },
   },
   {
     id: 'sit_hearth_chair',
@@ -457,7 +457,7 @@ export const HOUSE_INTERACTABLES: HouseInteractable[] = [
     localX: -3.25,
     localZ: 6.85,
     radius: 1.9,
-    poseSpot: { mode: 'sit', localX: -3.95, localZ: 6.85, elevationY: 0.44, facingYaw: -2.45, exitLocalX: -2.9, exitLocalZ: 6.85 },
+    poseSpot: { mode: 'sit', localX: -3.95, localZ: 6.85, elevationY: 0.49, facingYaw: -2.45, exitLocalX: -2.9, exitLocalZ: 6.85 },
   },
   {
     id: 'sit_cushion',
@@ -561,7 +561,7 @@ export const HOUSE_INTERACTABLES: HouseInteractable[] = [
     localX: 13.0,
     localZ: 8.6,
     radius: 2.3,
-    poseSpot: { mode: 'feast', localX: 13.0, localZ: 5.1, elevationY: 0.48, facingYaw: 0, exitLocalX: 13.0, exitLocalZ: 4.1 },
+    poseSpot: { mode: 'feast', localX: 13.0, localZ: 5.1, elevationY: 0.52, facingYaw: 0, exitLocalX: 13.0, exitLocalZ: 4.1 },
   },
   {
     id: 'sit_dining_chair',
@@ -571,7 +571,7 @@ export const HOUSE_INTERACTABLES: HouseInteractable[] = [
     localX: 13.0,
     localZ: 4.6,
     radius: 1.9,
-    poseSpot: { mode: 'sit', localX: 13.0, localZ: 5.1, elevationY: 0.48, facingYaw: 0, exitLocalX: 13.0, exitLocalZ: 4.1 },
+    poseSpot: { mode: 'sit', localX: 13.0, localZ: 5.1, elevationY: 0.52, facingYaw: 0, exitLocalX: 13.0, exitLocalZ: 4.1 },
   },
   {
     id: 'admire_china',
@@ -645,7 +645,7 @@ export const HOUSE_INTERACTABLES: HouseInteractable[] = [
     localX: 0.0,
     localZ: -6.8,
     radius: 2.0,
-    poseSpot: { mode: 'write', localX: 0.0, localZ: -3.9, elevationY: 0.46, facingYaw: Math.PI, exitLocalX: -1.45, exitLocalZ: -3.2 },
+    poseSpot: { mode: 'write', localX: 0.0, localZ: -3.9, elevationY: 0.52, facingYaw: Math.PI, exitLocalX: -1.45, exitLocalZ: -3.2 },
   },
   {
     id: 'sit_study',
@@ -655,7 +655,7 @@ export const HOUSE_INTERACTABLES: HouseInteractable[] = [
     localX: 0.0,
     localZ: -3.0,
     radius: 1.9,
-    poseSpot: { mode: 'read', localX: 0.0, localZ: -3.9, elevationY: 0.46, facingYaw: Math.PI, exitLocalX: -1.45, exitLocalZ: -3.2 },
+    poseSpot: { mode: 'read', localX: 0.0, localZ: -3.9, elevationY: 0.52, facingYaw: Math.PI, exitLocalX: -1.45, exitLocalZ: -3.2 },
   },
   {
     id: 'read_book',
@@ -727,7 +727,7 @@ export const HOUSE_INTERACTABLES: HouseInteractable[] = [
     localX: 10.6,
     localZ: -7.1,
     radius: 1.75,
-    poseSpot: { mode: 'sit', localX: 10.6, localZ: -5.8, elevationY: 0.44, facingYaw: Math.PI / 2, exitLocalX: 10.6, exitLocalZ: -7.2 },
+    poseSpot: { mode: 'sit', localX: 10.6, localZ: -5.8, elevationY: 0.525, facingYaw: Math.PI / 2, exitLocalX: 10.6, exitLocalZ: -7.2 },
   },
   {
     id: 'open_aquarium',
@@ -769,7 +769,7 @@ export const HOUSE_INTERACTABLES: HouseInteractable[] = [
     localX: 24.8,
     localZ: -5.6,
     radius: 2.0,
-    poseSpot: { mode: 'sit', localX: 26.15, localZ: -5.6, elevationY: 0.45, facingYaw: -Math.PI / 2, exitLocalX: 24.6, exitLocalZ: -5.6 },
+    poseSpot: { mode: 'sit', localX: 26.16, localZ: -5.42, elevationY: 0.49, facingYaw: -Math.PI / 2, exitLocalX: 24.6, exitLocalZ: -5.6 },
   },
   {
     id: 'sit_swing',
@@ -779,7 +779,7 @@ export const HOUSE_INTERACTABLES: HouseInteractable[] = [
     localX: 21.2,
     localZ: -2.8,
     radius: 1.9,
-    poseSpot: { mode: 'sit', localX: 21.2, localZ: -2.8, elevationY: 0.56, facingYaw: 0.4, exitLocalX: 22.5, exitLocalZ: -2.4 },
+    poseSpot: { mode: 'sit', localX: 21.2, localZ: -2.8, elevationY: 0.62, facingYaw: 0.4, exitLocalX: 22.5, exitLocalZ: -2.4 },
   },
   {
     id: 'touch_birdbath',
@@ -2781,11 +2781,24 @@ export function buildHouseInterior3D(
   const gardenBench = tagInteractable(new THREE.Group(), 'sit_sunroom');
   gardenBench.position.set(26.15, 0, -5.6);
   gardenBench.rotation.y = -Math.PI / 2;
-  addBox(gardenBench, 1.76, 0.1, 0.68, 0, 0.44, 0, pack.timber);
-  addBox(gardenBench, 1.76, 0.48, 0.1, 0, 0.74, -0.28, pack.timber);
-  addBox(gardenBench, 0.1, 0.42, 0.62, -0.8, 0.21, 0, ironMat);
-  addBox(gardenBench, 0.1, 0.42, 0.62, 0.8, 0.21, 0, ironMat);
-  addBox(gardenBench, 0.38, 0.14, 0.36, -0.38, 0.54, 0, pastelPinkMat);
+  // Slatted cedar seat (exact top = 0.49)
+  addBox(gardenBench, 1.76, 0.09, 0.21, 0, 0.445, -0.22, pack.timber);
+  addBox(gardenBench, 1.76, 0.09, 0.21, 0, 0.445, 0.01, pack.timber);
+  addBox(gardenBench, 1.76, 0.09, 0.21, 0, 0.445, 0.24, pack.timber);
+  // Slatted tilted backrest
+  const gbLowSlat = addBox(gardenBench, 1.76, 0.14, 0.08, 0, 0.66, -0.29, pack.timber);
+  gbLowSlat.rotation.x = -0.09;
+  const gbTopSlat = addBox(gardenBench, 1.80, 0.16, 0.09, 0, 0.88, -0.31, pack.timber);
+  gbTopSlat.rotation.x = -0.09;
+  // Iron leg frames, lower stretcher & oak armrests
+  addBox(gardenBench, 0.09, 0.42, 0.62, -0.82, 0.21, 0, ironMat);
+  addBox(gardenBench, 0.09, 0.42, 0.62, 0.82, 0.21, 0, ironMat);
+  addBox(gardenBench, 1.62, 0.06, 0.06, 0, 0.16, -0.18, ironMat);
+  addBox(gardenBench, 0.08, 0.28, 0.08, -0.82, 0.56, 0.22, ironMat);
+  addBox(gardenBench, 0.08, 0.28, 0.08, 0.82, 0.56, 0.22, ironMat);
+  addBox(gardenBench, 0.13, 0.06, 0.60, -0.82, 0.70, 0.0, pack.timber);
+  addBox(gardenBench, 0.13, 0.06, 0.60, 0.82, 0.70, 0.0, pack.timber);
+  addBox(gardenBench, 0.42, 0.22, 0.18, -0.44, 0.59, -0.12, pastelPinkMat);
   root.add(gardenBench);
 
   const swingChair = tagInteractable(new THREE.Group(), 'sit_swing');

@@ -113,6 +113,12 @@ import {
   tickScreenShake,
   ScreenShakeState,
 } from './game/magicSurge';
+import {
+  SpellProjectile,
+  spawnSpellProjectiles,
+  tickSpellProjectiles,
+  draw2DSpellProjectile,
+} from './game/spellProjectiles';
 import { updateNPCWeatherBehavior, getNPCWeatherChatter } from './game/npcWeatherBehavior';
 import { useDeviceProfile } from './game/useDeviceProfile';
 import { TouchControls } from './components/TouchControls';
@@ -834,6 +840,7 @@ export default function App() {
     echoTargets3D: { x: number; y: number; kind: 'echo' | 'diary' }[];
     blooms: BloomEffect[];
     magicRings: MagicRing[];
+    spellProjectiles: SpellProjectile[];
     exploredMask: Uint8Array;
     starSenseTimer: number;
     moonPullTimer: number;
@@ -962,6 +969,7 @@ export default function App() {
     echoTargets3D: [],
     blooms: [],
     magicRings: [],
+    spellProjectiles: [],
     exploredMask: new Uint8Array(N * N),
     starSenseTimer: 0,
     moonPullTimer: 0,
@@ -6670,6 +6678,53 @@ export default function App() {
       );
     }
 
+    // Launch real-time flying 3D/2D projectiles for projectile-type spells
+    const projSpellId = spell.id === 'sunburst' ? 'dawn_break' : spell.id;
+    let projTargetX: number | undefined;
+    let projTargetY: number | undefined;
+    if (projSpellId === 'hush_hug' || projSpellId === 'hug') {
+      const curLayerH = getPlayerLayer(W.player);
+      let bestD = 540;
+      for (const h of W.hollows) {
+        if (h.soothed || (h.w ?? 0) !== curLayerH) continue;
+        const hd = Math.hypot(h.x - W.player.x, h.y - W.player.y);
+        if (hd < bestD) {
+          bestD = hd;
+          projTargetX = h.x;
+          projTargetY = h.y;
+        }
+      }
+    } else if (projSpellId === 'star_sense' || projSpellId === 'weave') {
+      const seekPool = W.player.dive
+        ? W.pearls
+        : W.player.sky
+        ? [...W.feathers, ...W.rings]
+        : W.stars;
+      let bestD = 620;
+      for (const it of seekPool) {
+        if (it.got) continue;
+        const id = Math.hypot(it.x - W.player.x, it.y - W.player.y);
+        if (id < bestD) {
+          bestD = id;
+          projTargetX = it.x;
+          projTargetY = it.y;
+        }
+      }
+    }
+    const projGlowColor = modeVar?.burstColors?.[0] || seasonVar?.burstColors?.[0] || '#fff8d6';
+    spawnSpellProjectiles(W.spellProjectiles, {
+      spellId: projSpellId,
+      originX: W.player.x,
+      originY: W.player.y,
+      dirX: Math.hypot(W.player.dx, W.player.dy) > 0.01 ? W.player.dx : W.player.face || 1,
+      dirY: Math.hypot(W.player.dx, W.player.dy) > 0.01 ? W.player.dy : 0,
+      baseZ: W.player.z || 0,
+      accentColor: spellRingColor,
+      glowColor: projGlowColor,
+      targetX: projTargetX,
+      targetY: projTargetY,
+    });
+
     // Spell-specific environmental & player interactions (Seasonal + Merfolk Abyssal + Sky Flight shifts!)
     if (spell.id === 'star_sense' || spell.id === 'weave') {
       const baseSense = upgrades.lens ? 36 : 20;
@@ -8339,6 +8394,7 @@ export default function App() {
       W.hotSprings = [];
       W.blooms = [];
       clearMagicPools(W.particles, W.magicRings);
+      W.spellProjectiles.length = 0;
       W.screenShake.intensity = 0;
       W.screenShake.duration = 0;
       W.screenShake.elapsed = 0;
@@ -9055,18 +9111,20 @@ export default function App() {
     if (act.kind === 'bench') {
       const exitX = W.player.x;
       const exitY = W.player.y;
+      const seatX = target.x + 0.06 * T;
+      const seatY = target.y - 0.04 * T;
       W.player.outdoorPose = {
         mode: 'sit',
-        x: target.x,
-        y: target.y,
-        elevationY: 0.3,
+        x: seatX,
+        y: seatY,
+        elevationY: 0.44,
         facingYaw: 0,
         exitX,
         exitY,
         label: act.label,
       };
-      W.player.x = target.x;
-      W.player.y = target.y;
+      W.player.x = seatX;
+      W.player.y = seatY;
       W.player.vx = 0;
       W.player.vy = 0;
       W.player.moveTarget = null;
@@ -9096,7 +9154,7 @@ export default function App() {
         mode: 'sit',
         x: seatX,
         y: seatY,
-        elevationY: 0.34,
+        elevationY: 0.355,
         facingYaw,
         exitX,
         exitY,
@@ -9386,6 +9444,7 @@ export default function App() {
               blooms: W.blooms,
               magicRings: W.magicRings,
               particles: W.particles,
+              spellProjectiles: W.spellProjectiles,
               iceMap: W.iceMap,
               lilyMap: W.lilyMap,
               hotSprings: W.hotSprings,
@@ -11993,6 +12052,185 @@ export default function App() {
         return;
       }
 
+      // 2b. Real-time Flying Spell Projectiles (3D + 2D shared simulation)
+      if (W.spellProjectiles.length > 0) {
+        const projSurf = !W.player.sky && !W.player.dive && !W.player.glowdeep && !W.player.moonroad && !W.player.house;
+        const projLayer = getPlayerLayer(W.player);
+        let projCoinGain = 0;
+        let dkDirty = false;
+        tickSpellProjectiles(W.spellProjectiles, {
+          dt,
+          playerX: W.player.x,
+          playerY: W.player.y,
+          particles: W.particles,
+          magicRings: W.magicRings,
+          lowQuality: lowQ,
+          getHomingTarget: (p) => {
+            if (p.spellId === 'hush_hug') {
+              let best: { x: number; y: number } | null = null;
+              let bestD = 560;
+              for (const h of W.hollows) {
+                if (h.soothed || (h.w ?? 0) !== projLayer) continue;
+                const d = Math.hypot(h.x - p.x, h.y - p.y);
+                if (d < bestD) {
+                  bestD = d;
+                  best = { x: h.x, y: h.y };
+                }
+              }
+              return best;
+            }
+            if (p.spellId === 'star_sense') {
+              const pool = W.player.dive ? W.pearls : W.player.sky ? [...W.feathers, ...W.rings] : W.stars;
+              let best: { x: number; y: number } | null = null;
+              let bestD = 640;
+              for (const it of pool) {
+                if (it.got) continue;
+                const d = Math.hypot(it.x - p.x, it.y - p.y);
+                if (d < bestD) {
+                  bestD = d;
+                  best = { x: it.x, y: it.y };
+                }
+              }
+              return best;
+            }
+            return null;
+          },
+          onTilePass: (p, tx, ty) => {
+            if (tx < 1 || ty < 1 || tx >= N - 1 || ty >= N - 1) return false;
+            const k = ty * N + tx;
+            const cx = tx * T + T * 0.5;
+            const cy = ty * T + T * 0.5;
+            if (p.spellId === 'frost_bridge') {
+              if (projSurf && W.B[k] < 2 && !W.iceMap.has(k)) {
+                W.iceMap.set(k, W.time + 28);
+                spawnPooledBurst(W.particles, ['#b8f2ff', '#ffffff', '#7de8ff'], 5, 48, cx, cy, {
+                  life: 0.55,
+                  shape: 'crystal',
+                });
+              }
+            } else if (p.spellId === 'ember_warmth') {
+              if (W.iceMap.has(k)) {
+                W.iceMap.delete(k);
+                spawnPooledBurst(W.particles, ['#ff9e44', '#a5f3fc', '#ffffff'], 5, 52, cx, cy, {
+                  life: 0.45,
+                  shape: 'spark',
+                });
+              }
+              if (projSurf && W.DK[k] === 6 && W.TW[k] === 0) {
+                W.DK[k] = 0;
+                dkDirty = true;
+                const g = Math.round(6 * coinMult);
+                projCoinGain += g;
+                spawnMagicRing(W.magicRings, { x: cx, y: cy, m: 0.65, r: 72, c: '#ff7b47' });
+                spawnPooledBurst(W.particles, ['#ff6b35', '#ffd23f', '#b89f8d'], 12, 95, cx, cy, {
+                  life: 0.65,
+                  shape: 'spark',
+                });
+                spawnWorldPopup(cx, cy - 14, `+${g} 🪙 🪨`, '#ffb86b', 1.05);
+                return true;
+              }
+            } else if (p.spellId === 'dawn_break') {
+              if (W.iceMap.has(k)) {
+                W.iceMap.delete(k);
+              }
+              if (projSurf && (W.B[k] === 2 || W.B[k] === 3) && W.DK[k] === 0 && W.TW[k] === 0 && Math.random() < 0.45) {
+                W.DK[k] = 1;
+                dkDirty = true;
+              }
+            } else if (p.spellId === 'bloom') {
+              if (projSurf && (W.B[k] === 2 || W.B[k] === 3) && W.DK[k] === 0 && W.TW[k] === 0 && Math.random() < 0.5) {
+                W.DK[k] = 1;
+                dkDirty = true;
+                W.blooms.push({ x: cx, y: cy, u: false, b: W.time, c: (tx + ty) % 4, e: W.time + 38 });
+              }
+              if (projSurf && (W.DK[k] === 2 || W.DK[k] === 4 || W.DK[k] === 5 || W.DK[k] === 7 || W.DK[k] === 8) && !W.shakenTiles.has(k)) {
+                W.shakenTiles.add(k);
+                const g = Math.round(3 * coinMult);
+                projCoinGain += g;
+                spawnPooledBurst(W.particles, ['#ff9ebb', '#ffd23f', '#ffffff'], 8, 65, cx, cy, {
+                  life: 0.65,
+                  shape: 'petal',
+                });
+                spawnWorldPopup(cx, cy - 14, `+${g} 🪙 🌸`, '#ffb3d6', 0.96);
+              }
+            } else if (p.spellId === 'tide_song') {
+              if ((W.B[k] < 2 || W.DK[k] === 8) && !W.shakenTiles.has(k)) {
+                W.shakenTiles.add(k);
+                const g = Math.round(2 * coinMult);
+                projCoinGain += g;
+                spawnPooledBurst(W.particles, ['#38bdf8', '#a5f3fc', '#ffffff'], 6, 52, cx, cy, {
+                  life: 0.5,
+                  shape: 'orb',
+                });
+              }
+            }
+            return false;
+          },
+          onHitCheck: (p) => {
+            if (p.spellId === 'hush_hug' || p.spellId === 'ember_warmth' || p.spellId === 'dawn_break' || p.spellId === 'tide_song') {
+              for (const h of W.hollows) {
+                if (!h.soothed && (h.w ?? 0) === projLayer && Math.hypot(h.x - p.x, h.y - p.y) <= p.radius + 14) {
+                  h.soothed = true;
+                  h.bloomT = 1;
+                  const g = Math.round(10 * coinMult);
+                  projCoinGain += g;
+                  spawnMagicRing(W.magicRings, { x: h.x, y: h.y, m: 0.95, r: 95, c: '#ff9ebb' });
+                  spawnPooledBurst(W.particles, ['#ff7aa8', '#ffd23f', '#ffffff'], 14, 78, h.x, h.y, {
+                    life: 0.85,
+                    shape: 'heart',
+                  });
+                  spawnWorldPopup(h.x, h.y - 22, `Soothed! +${g} 🪙 💖`, '#ffb3c7', 1.12);
+                  return true;
+                }
+              }
+            }
+            if (p.spellId === 'moon_pull') {
+              const pullR = p.radius + 44;
+              const pullPools: { x: number; y: number; got: number }[][] = W.player.dive
+                ? [W.pearls]
+                : W.player.sky
+                ? [W.feathers, W.rings]
+                : [W.stars];
+              for (const pool of pullPools) {
+                for (const it of pool) {
+                  if (it.got) continue;
+                  const dx = p.x - it.x;
+                  const dy = p.y - it.y;
+                  const d = Math.hypot(dx, dy);
+                  if (d < pullR && d > 1) {
+                    const pullSpd = 210 * dt;
+                    it.x += (dx / d) * Math.min(d, pullSpd);
+                    it.y += (dy / d) * Math.min(d, pullSpd);
+                  }
+                }
+              }
+            }
+            if (p.spellId === 'star_sense') {
+              const pool = W.player.dive ? W.pearls : W.player.sky ? [...W.feathers, ...W.rings] : W.stars;
+              for (const it of pool) {
+                if (!it.got && Math.hypot(it.x - p.x, it.y - p.y) <= p.radius + 10) {
+                  spawnMagicRing(W.magicRings, { x: it.x, y: it.y, m: 1.0, r: 108, c: '#ffd23f' });
+                  return true;
+                }
+              }
+            }
+            return false;
+          },
+          onImpact: (p) => {
+            spawnPooledBurst(W.particles, [p.color, p.glowColor, '#ffffff'], 9, 75, p.x, p.y, {
+              life: 0.55,
+              shape: p.shape === 'bloom_orb' ? 'petal' : p.shape === 'frost_lance' ? 'crystal' : p.shape === 'heart_lantern' ? 'heart' : 'spark',
+            });
+          },
+        });
+        if (dkDirty) W.dkRevision += 1;
+        if (projCoinGain > 0) {
+          setCoins((c) => c + projCoinGain);
+          setTotalCoins((c) => c + projCoinGain);
+          audio.chime();
+        }
+      }
+
       // 3. Render Canvas (deterministic pixel-budget DPR — never cleared mid-walk by micro viewport jitter)
       const canvas = canvasRef.current;
       if (canvas) {
@@ -12396,6 +12634,7 @@ export default function App() {
               sync.blooms = W.blooms;
               sync.magicRings = W.magicRings;
               sync.particles = W.particles;
+              sync.spellProjectiles = W.spellProjectiles;
               sync.iceMap = W.iceMap;
               sync.lilyMap = W.lilyMap;
               sync.hotSprings = W.hotSprings;
@@ -13701,6 +13940,9 @@ export default function App() {
           if (!dropNonEssentialUi) {
             for (let i = 0; i < W.particles.length; i++) {
               draw2DParticle(ctx, W.particles[i]);
+            }
+            for (let i = 0; i < W.spellProjectiles.length; i++) {
+              draw2DSpellProjectile(ctx, W.spellProjectiles[i]);
             }
           }
 
